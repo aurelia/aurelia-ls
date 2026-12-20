@@ -87,6 +87,15 @@ Watch mode follows earlier extension candidates for directly resolved relative i
 `ids.js` would win a clean resolution but Vite still returns a cached `ids.ts`, the watcher refuses
 the ambiguous edge. Remove the conflicting file or use the intended explicit extension.
 
+For a linked resource package, replacing the link can leave the original
+source file intact. The production watcher also follows the package link
+that selected that file. If you switch from one checkout to another and
+Vite still resolves the first, the build fails rather than publishing
+the first checkout's card or controller. Restart the watcher to use the
+new checkout, or restore the original link. This check covers the selected
+compiler inputs, not arbitrary dependencies of the application. Restart
+after changing Vite resolution settings.
+
 The adapter checks the consuming module's resolution, validates the selected source through the ordinary source
 transform, then checks the production module graph and retained import bindings. File normalization is for
 source ownership only: two live IDs for one compiled package source can supply distinct constructors.

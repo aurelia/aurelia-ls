@@ -1,6 +1,6 @@
 import { EventEmitter } from "node:events";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, watch, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, watch, writeFileSync,
   type FSWatcher,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -83,6 +83,45 @@ describe("AOT negative watch inputs", () => {
     expect(existsSync(dirname(signal))).toBe(false);
     inputs.add(file);
     expect(observed).toEqual([signal]);
+  });
+
+  it("observes only the selected package link, including restoration after a failed open", async () => {
+    const modules = join(root, "node_modules/@dispatch");
+    const link = join(modules, "shift");
+    const file = join(link, "entry.js");
+    const alias = (dir: string) => symlinkSync(join(root, dir), link, "junction");
+    mkdirSync(modules, { recursive: true });
+    for (const dir of ["day", "night"]) {
+      mkdirSync(join(root, dir));
+      writeFileSync(join(root, dir, "entry.js"), "export const name='same';");
+    }
+    alias("day");
+    inputs.add(file);
+    inputs.admitted();
+    const signal = observed.find(file => !file.startsWith(root))!;
+    const read = () => readFileSync(signal, "utf8");
+    const changed = (version: string) => vi.waitFor(() => expect(read()).toBe(version), { timeout: 5000 });
+    await changed("0");
+    symlinkSync(join(root, "night"), join(modules, "peer"), "junction");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(read()).toBe("0");
+    unlinkSync(link);
+    alias("night");
+    await changed("1");
+    begin();
+    inputs.add(file);
+    inputs.admitted();
+    unlinkSync(link);
+    await changed("2");
+    begin(); // No session when the package is missing.
+    alias("day");
+    await changed("3");
+    begin();
+    inputs.add("some-other-input.ts");
+    inputs.admitted();
+    unlinkSync(link);
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(read()).toBe("3");
   });
 
   it("subscribes only to missing local conventions; declaration and installed inputs use ordinary file watches", async () => {

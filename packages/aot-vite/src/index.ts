@@ -360,6 +360,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
             bundle, read: id => this.getModuleInfo(id), resourceSource,
           });
         }
+        watchers.get(this.environment)?.admitted();
       } catch (error) {
         registry.discard(this.environment);
         throw error;

@@ -327,12 +327,24 @@ interface PackageResolutionRead {
 /** Recheck consumed package boundaries, not all of node_modules. In particular,
  * a new nested installation can supersede an entry without touching a watched
  * source or the previously selected manifest. Never watch whole directories. */
-function packageResolutionInputs(reads: ReturnType<SemanticApp['project']['inputGeneration']['readRegisteredInputs']>) {
+function packageResolutionInputs(
+  reads: ReturnType<SemanticApp['project']['inputGeneration']['readRegisteredInputs']>,
+  admittedSources?: ReadonlyMap<string, string>,
+) {
   const inputs: PackageResolutionRead[] = [];
+  const linkedSources: string[] = [];
   const resolved = createHash('sha256');
   for (const { descriptor, readKey, observedRevision, value } of reads) {
     switch (descriptor.kind) {
       case SemanticRuntimeProjectInputReadKind.Realpath:
+        // The physical module remains valid when a package link is retargeted.
+        // Keep the corresponding logical file as a second watch input, only
+        // when this resolution actually supplied a selected compiler operand.
+        if (typeof value === 'string' && admittedSources?.has(canonicalPath(value))
+          && canonicalPath(descriptor.fileName) !== canonicalPath(value)
+          && canonicalPath(descriptor.fileName).includes('/node_modules/')) {
+          linkedSources.push(descriptor.fileName);
+        }
         break;
       case SemanticRuntimeProjectInputReadKind.DirectoryExistence:
         if (value !== false || !canonicalPath(descriptor.directoryName).split('/').includes('node_modules')) continue;
@@ -354,7 +366,7 @@ function packageResolutionInputs(reads: ReturnType<SemanticApp['project']['input
     // a newly created Vite cache can denote the same package selection.
     if (value === true || typeof value === 'string') resolved.update(JSON.stringify([readKey, observedRevision]));
   }
-  return { inputs, revision: resolved.digest('hex') };
+  return { inputs, linkedSources, revision: resolved.digest('hex') };
 }
 
 /** One publication slot per invocation, never reused by a later or overlapping build. */
@@ -411,7 +423,7 @@ export class SemanticAotBuildSession {
   ) {
     this.#resolution = resolution;
     this.#inputs = inputs;
-    this.#watchFiles = Object.freeze(inputs.map(input => input.fileName));
+    this.#watchFiles = Object.freeze([...inputs.map(input => input.fileName), ...resolution.linkedSources]);
     this.#publication = publication;
     if (compilation.fallbackScope === 'application'
       && (pending.length > 0 || runtimeConfiguration.replacements.length > 0 || runtimeConfiguration.artifacts.size > 0)) {
@@ -1017,7 +1029,7 @@ export class SemanticAotArtifactProvider {
       });
       const reads = app.project.inputGeneration.readRegisteredInputs();
       const watch = watchedInputs(app.project, reads);
-      const resolution = packageResolutionInputs(reads);
+      const resolution = packageResolutionInputs(reads, admittedSources);
       if (request.development && pending.length === 1 && compilation.fallbackScope === 'none'
         && request.frameworkLinks == null && request.nominatedEntry == null) {
         const resource = pending[0]!;

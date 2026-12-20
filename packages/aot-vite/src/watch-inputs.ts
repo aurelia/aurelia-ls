@@ -1,4 +1,4 @@
-import { mkdtempSync, rmdirSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { lstatSync, mkdtempSync, realpathSync, rmdirSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -68,16 +68,21 @@ export function runtimeStyleInputs(html: string, options?: AotConventionOptions)
 /**
  * Vite 8 / Rolldown observes edits to existing addWatchFile inputs, even after a
  * buildStart error, but cannot subscribe to a path that has never existed. Track
- * those exact negative reads until they materialize. A single private file wakes
+ * those exact negative reads until they materialize. A resolved source also
+ * needs its logical package link: the old physical file may remain untouched
+ * after switching a junction to a different package. A single private file wakes
  * the ordinary Vite watcher; it is not an import, output file or compiler input.
  */
 export class WatchInputs {
   readonly #files = new Set<string>();
   readonly #missing = new Set<string>();
+  readonly #links = new Map<string, string | undefined>();
+  readonly #active = new Set<string>();
   readonly #parents = new Map<string, { watcher: FSWatcher; names: Set<string> }>();
   #addWatchFile?: (file: string) => void;
   #timer?: ReturnType<typeof setTimeout>;
   #signal?: string;
+  #armed = false;
   #revision = 0;
 
   constructor(private readonly root: string) {}
@@ -85,6 +90,16 @@ export class WatchInputs {
   begin(addWatchFile: (file: string) => void): void {
     this.#reset();
     this.#addWatchFile = addWatchFile;
+    // Removing a package may make the next semantic session fail before
+    // handing back any watch files. Observe its return on that same watcher.
+    for (const link of this.#links.keys()) this.#observeLink(link);
+  }
+
+  /** Only a validated graph can retire selectors from a prior build. */
+  admitted(): void {
+    for (const link of this.#links.keys()) {
+      if (!this.#active.has(link)) this.#links.delete(link);
+    }
   }
 
   add(file: string): void {
@@ -92,6 +107,11 @@ export class WatchInputs {
     const absolute = resolve(this.root, file);
     if (this.#files.has(absolute)) return;
     this.#files.add(absolute);
+    const locator = /^(.*\/node_modules\/(?:@[^/]+\/)?[^/]+)\//u.exec(absolute.replaceAll("\\", "/"))?.[1];
+    if (locator && lstatSync(locator, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      this.#active.add(locator);
+      if (!this.#links.has(locator)) this.#observeLink(locator);
+    }
     if (!isFile(absolute)) {
       this.#observeMissing(absolute);
       return;
@@ -110,14 +130,26 @@ export class WatchInputs {
     }
   }
 
-  #observeMissing(file: string): void {
-    if (this.#missing.size === 0) {
+  #armSignal(): void {
+    if (!this.#armed) {
       if (this.#signal == null) {
         this.#signal = join(mkdtempSync(join(tmpdir(), "aurelia-aot-watch-")), "revision");
         writeFileSync(this.#signal, "0");
       }
       this.#addWatchFile!(this.#signal);
+      this.#armed = true;
     }
+  }
+
+  #observeLink(link: string): void {
+    this.#armSignal();
+    this.#links.set(link, targetOf(link));
+    this.#observeParent(link);
+    if (this.#links.get(link) !== targetOf(link)) this.#changed();
+  }
+
+  #observeMissing(file: string): void {
+    this.#armSignal();
     this.#missing.add(file);
     this.#observeParent(file);
     // The file may already have appeared between add() and fs.watch().
@@ -167,6 +199,10 @@ export class WatchInputs {
       this.#releaseParents();
       let wake = false;
       try {
+        for (const [link, target] of this.#links) {
+          this.#observeParent(link);
+          if (target !== targetOf(link)) wake = true;
+        }
         for (const file of this.#missing) {
           this.#observeParent(file);
           if (isFile(file)) {
@@ -197,16 +233,28 @@ export class WatchInputs {
     this.#releaseParents();
     this.#files.clear();
     this.#missing.clear();
+    this.#active.clear();
+    this.#armed = false;
     this.#addWatchFile = undefined;
   }
 
   close(): void {
     this.#reset();
+    this.#links.clear();
     if (this.#signal != null) {
       rmSync(this.#signal, { force: true });
       rmdirSync(dirname(this.#signal));
       this.#signal = undefined;
     }
+  }
+}
+
+function targetOf(link: string): string | undefined {
+  try {
+    return sourcePathKey(realpathSync.native(link));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
   }
 }
 
