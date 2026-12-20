@@ -2,8 +2,12 @@ import path from 'node:path';
 import { expect, test } from 'vitest';
 import { createSemanticRuntime, type SemanticTemplateRenameResult, type SemanticTemplateReferencesResult } from '../src/index.js';
 import { routerReviewApp } from './support/router-review-app.js';
+import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { DeclarationFrameworkHost } from './framework-package-fixture.js';
+import { semanticAppQueryKey } from '../src/api/app-query-identity.js';
+import { semanticAppQueryCatalogShape, unsupportedSemanticAppQuerySelectorFields } from '../src/api/app-query-catalog.js';
 
-function setup(members: string, extra = '', inherits = '') {
+function setup(members: string, extra = '', inherits = '', uncertain = false) {
   const fixture = routerReviewApp();
   const script = `import {Aurelia, StandardConfiguration, customElement} from '@aurelia/runtime-html';
 import template from './app.html';
@@ -12,9 +16,13 @@ ${extra}
 export class App ${inherits} { ${members} }
 new Aurelia().register(StandardConfiguration).app({component:App,host:document.body}).start();`;
   fixture.save('app.ts', script);
-  fixture.save('app.html', '<button click.trigger="hold()">Hold</button>');
+  fixture.save('app.html', uncertain
+    ? '<button click.trigger:left.stop.prevent="hold()">Hold</button>'
+    : '<button click.trigger="hold()">Hold</button>');
   const run = async () => {
-    const runtime = await createSemanticRuntime({ workspaceRoot: fixture.root });
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: fixture.root, ...(uncertain && { projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new DeclarationFrameworkHost()) }),
+    });
     const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
     function cursor(marker: string) {
       expect(script.indexOf(marker)).toBeGreaterThan(-1);
@@ -22,8 +30,8 @@ new Aurelia().register(StandardConfiguration).app({component:App,host:document.b
       const prefix = script.slice(0, offset).split('\n');
       return { filePath: path.join(fixture.root, 'app.ts'), offset, line: prefix.length - 1, character: prefix.at(-1)!.length };
     }
-    const rename = (marker: string, newName?: string) =>
-      app.ask({ kind: 'template-rename-from-typescript', cursor: cursor(marker), newName }).value as SemanticTemplateRenameResult;
+    const rename = (marker: string, newName?: string, retainDormantListeners?: true) =>
+      app.ask({ kind: 'template-rename-from-typescript', cursor: cursor(marker), newName, retainDormantListeners }).value as SemanticTemplateRenameResult;
     const refs = (marker: string) =>
       app.ask({ kind: 'template-references', cursor: cursor(marker) }).value as SemanticTemplateReferencesResult;
     return { rename, refs, script, dispose: () => { runtime.retireWorkspaceIncarnation(); fixture.dispose(); } };
@@ -85,3 +93,66 @@ test('reject an escaped selection that TypeScript would silently omit from its o
     });
   } finally { dispose(); }
 }, 90_000);
+
+test('a disputed listener veto reaches quoted usages and declarations in the same TS family, not a namesake', async () => {
+  const { rename, dispose } = await setup(
+    'hold() {} run() { this["hold"](); }',
+    "interface Handler { hold(): void } class Other { hold(){} run() { this['hold']() } }", 'implements Handler', true,
+  );
+  try {
+    for (const marker of ['this["hold"]', 'hold(): void', 'hold() {}']) {
+      expect.soft(rename(marker, 'pause'), marker).toMatchObject({
+        status: 'not-available', reason: 'unresolved-candidates', editBlocker: 'listener-target-unverified', edits: [],
+      });
+    }
+    expect(rename("this['hold']", 'pause').reason).toBe('no-aurelia-references');
+  } finally { dispose(); }
+}, 90_000);
+
+test('a new spelling cannot capture a disputed listener through an implementing owner', async () => {
+  const { rename, dispose } = await setup(
+    'spare() {}', 'interface Handler { spare(): void }', 'implements Handler', true,
+  );
+  try {
+    for (const marker of ['spare(): void', 'spare() {}']) {
+      expect.soft(rename(marker, 'hold'), marker).toMatchObject({
+        status: 'not-available', reason: 'unresolved-candidates', editBlocker: 'listener-target-unverified', edits: [],
+      });
+      expect(rename(marker, 'pause').reason).toBe('no-aurelia-references');
+    }
+  } finally { dispose(); }
+}, 90_000);
+
+test('only an editor asking to keep a conditional receiver gets a current TS plan, never hypothetical HTML edits', async () => {
+  const { rename, dispose } = await setup('spare() {}', 'class Other { own(){} }', '', true);
+  try {
+    for (const retain of [undefined, true, undefined, true] as const) {
+      const current = rename('spare()', 'backup', retain);
+      if (retain) {
+        expect(rename('spare()', undefined, retain)).toMatchObject({
+          status: 'available', templateReferenceCount: 0, edits: [],
+        });
+        expect(current).toMatchObject({
+          status: 'available', templateReferenceCount: 0, candidateRows: [],
+          edits: [{ oldText: 'spare', newText: 'backup', source: { path: expect.stringContaining('app.ts') } }],
+        });
+      } else {
+        expect(current.reason).toBe('no-aurelia-references');
+      }
+      expect(rename('own()', 'backup', retain).reason).toBe('no-aurelia-references');
+      expect(rename('spare()', 'hold', retain)).toMatchObject({
+        status: 'not-available', editBlocker: 'listener-target-unverified', edits: [],
+      });
+    }
+  } finally { dispose(); }
+}, 90_000);
+
+test('only TS-initiated conditional rename changes query identity', () => {
+  const ordinary = { kind: 'template-rename-from-typescript' as const, newName: 'pause' };
+  const retained = { ...ordinary, retainDormantListeners: true as const };
+  expect(semanticAppQueryCatalogShape(retained)).toEqual(retained);
+  expect(semanticAppQueryKey(ordinary)).not.toEqual(semanticAppQueryKey(retained));
+  const wrongOrigin = { ...retained, kind: 'template-rename' as const };
+  expect(unsupportedSemanticAppQuerySelectorFields(wrongOrigin)).toEqual(['retainDormantListeners']);
+  expect(semanticAppQueryCatalogShape(wrongOrigin)).not.toHaveProperty('retainDormantListeners');
+});
