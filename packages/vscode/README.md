@@ -97,6 +97,17 @@ and check their uses.
 
 ### When a rename stops
 
+In `<button disabled.bind>Approve</button>`, `disabled` names both the
+button property and the value on your view model. Renaming them together
+could leave the button enabled. Write `disabled.bind="disabled"` first,
+then press **F2** on `disabled` **inside the quotes**. If you choose `isDisabled`,
+the result should be `disabled.bind="isDisabled"`.
+
+The same distinction matters in a listener. If `book({ ticket })` sends
+an object to a handler that reads `input.ticket`, spell out
+`book({ ticket: ticket })` before renaming the value. The handler still
+expects the key on the left.
+
 Suppose you rename a boolean from `busy` to `loading`. Fine for a progress
 indicator, but what if the component is also a page? The router can try to
 call `loading` when you enter it. Try `isLoading` instead. If you want to
@@ -107,6 +118,10 @@ A shared template can use one name for different declarations. Choose
 **Go to Definition** to see which components supply it. If the uses disagree,
 a name would hide another binding, or a reference can't be resolved safely,
 Aurelia can refuse the entire edit.
+
+If the proposed component name already appears in the app, check those
+tags too. Registering a component under that name can change what an
+untouched tag renders. Pick a free name in the affected scope.
 
 When Aurelia refuses F2, it won't offer just the HTML or script half of the
 rename. Ordinary script symbols still go to the TypeScript provider. If you

@@ -194,6 +194,14 @@ and you lose both.
 | `partial` | Check the messages. Settings outside the faulty section or entry can still apply. |
 | `rejected` | None of the file's settings apply. The defaults are the same as for an absent file. |
 
+**In this checkout**, fallback settings let you keep reading the project.
+They don't give Aurelia permission to rename across templates and scripts
+or offer template Quick Fixes if it rejected the file or couldn't apply
+all the source exclusions. For instance, a generated file can turn up
+in **Find References** precisely because its exclusion failed. Correct
+the configuration and ask again. An invalid severity on its own doesn't
+block those edits.
+
 - **Whole file:** unreadable or malformed JSONC, a non-object root, an
   unknown or repeated top-level field, an invalid `$schema` or a missing
   or unsupported version. A tool can recognize the version number and

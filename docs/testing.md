@@ -62,6 +62,23 @@ Run the collector controls with `node --test --test-concurrency=1 scripts/owner-
 after building semantic-runtime. Coverage helps find a path to challenge. It doesn't establish that
 the assertion would catch a bad result, or how the implementation scales.
 
+## Would the test notice the wrong answer?
+
+For a migration, try swapping the old and new readings while leaving
+`changed` alone. Then substitute another file with the same basename.
+The [asset checks](../packages/semantic-runtime/test/framework-freeze-vite.test.ts)
+derive the path and the exact encoded URL from the application, not from
+another projection of the same report. The
+[lifecycle checks](../packages/semantic-runtime/test/framework-versions-lifecycle.test.ts)
+also require advice that makes sense for the **destination** of a rollback.
+
+For a rename, try adding a plausible extra edit. Then leave the edit list
+alone and give a second component the proposed name. The first challenge
+tests the [set of edits](../packages/semantic-runtime/test/semantic-conformance-rename.test.ts);
+the second tests the [meaning of a tag that wasn't edited](../packages/mcp/test/saved-rename.test.ts).
+Even perfect execution coverage of the existing checks won't tell you
+which of those promises is missing.
+
 ## Give an application a history
 
 The [assignment-form regression](../packages/language-server/test/integration/diagnostics-workspace-history.test.ts)
