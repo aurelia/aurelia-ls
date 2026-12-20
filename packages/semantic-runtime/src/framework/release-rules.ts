@@ -414,6 +414,18 @@ export function frameworkTargetRule(target: SemanticFrameworkTarget, id: RuleId)
   return releases[target][id];
 }
 
+// Separate from the #2610 first-listener decision. A peer can retain
+// an interim item on these tested endpoints; do not infer later pins.
+const nestedIndexWitnesses = new Set<string>(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', FREEZE_PROFILE]);
+
+export function hasNestedIndexWitness(selection: SemanticFrameworkSelection, base: SemanticFrameworkProfile): boolean {
+  const profile = isRouterRedesignProfile(selection.profile) ? base : selection.profile;
+  if (profile !== 'installed') return nestedIndexWitnesses.has(profile);
+  const owners = selection.packages.filter(edge => edge.name === runtime && edge.kind !== 'type'
+    && (edge.role === 'compiler' || edge.role === 'other'));
+  return owners.length > 0 && owners.every(edge => edge.version != null && nestedIndexWitnesses.has(edge.version));
+}
+
 const ruleIds = Object.keys(rules) as RuleId[];
 
 function toolingRule(id: RuleId): boolean {
