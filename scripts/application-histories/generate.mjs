@@ -9,6 +9,7 @@ const changes = {
 };
 const extra = {
   semantic: [], browser: [], migration: ['hold', 'page'], editor: ['open', 'draft', 'close'],
+  topology: ['extend', 'undoExtend'],
 };
 export const profiles = Object.freeze(Object.keys(extra));
 
@@ -35,6 +36,8 @@ export function advance(state, step) {
     case 'close': return state.open ? { ...state, open: false, dirty: false } : null;
     case 'hold': return state.provider !== 'detached' ? { ...state, held: true } : null;
     case 'page': return state.held ? state : null;
+    case 'extend': return { ...state, extended: true };
+    case 'undoExtend': return { ...state, extended: false };
     default: return null;
   }
 }
@@ -81,6 +84,7 @@ export function generateHistory(profile, seed, length) {
       }
       for (const step of extra[profile]) {
         if (step === 'page' || (step === 'draft' && state.dirty) || !advance(state, step)) continue;
+        if ((step === 'extend' && state.extended) || (step === 'undoExtend' && !state.extended)) continue;
         choices.push(step, step, step);
       }
       // Relink while a reader is live. Preserve other histories too:

@@ -19,6 +19,7 @@ test('a saved seed reproduces the order, including a real held-page challenge', 
       'day', 'night', 'detach', 'rename', 'undoRename', 'repair', 'undoRepair',
       'preserve', 'follow', 'rekey', 'undoRekey', 'inspect', 'restart',
       ...(profile === 'editor' ? ['open', 'draft', 'close'] : profile === 'migration' ? ['hold', 'page'] : []),
+      ...(profile === 'topology' ? ['extend', 'undoExtend'] : []),
     ].sort());
   }
 });

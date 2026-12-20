@@ -7,6 +7,7 @@ const observers = {
   migration: () => import('./migration.mjs'),
   editor: () => import('./editor.mjs'),
   browser: () => import('./browser.mjs'),
+  topology: () => import('./topology.mjs'),
 };
 
 process.once('message', async ({ profile, steps }) => {
