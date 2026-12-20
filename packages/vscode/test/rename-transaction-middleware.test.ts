@@ -213,10 +213,15 @@ describe("rename transaction middleware", () => {
     const harness = renameHarness();
     const action = {
       title: "Declare member",
-      data: { semanticRuntime: { resolve: { schema: "aurelia.template-code-action-resolve/1" } } },
+      data: { semanticRuntime: { resolve: {
+        schema: "aurelia.template-code-action-resolve/1",
+        textDocument: { uri: harness.originUri },
+      } } },
     };
     const resolved = { ...action, edit: harness.protocolEdit };
-    harness.rawClient.sendRequest.mockResolvedValueOnce(resolved as never);
+    // Both server answers agree. Only the closed target on disk changes.
+    harness.rawClient.code2ProtocolConverter.asCodeActionSync.mockReturnValue(action);
+    harness.rawClient.sendRequest.mockResolvedValue(resolved as never);
     harness.rawClient.protocol2CodeConverter.asCodeAction.mockImplementationOnce(async () => {
       writeFileSync(harness.targetPath, "export const changed = true;\n", "utf8");
       return { ...action, edit: harness.convertedEdit };
@@ -229,6 +234,10 @@ describe("rename transaction middleware", () => {
     );
 
     expect(result).toBe(action);
+    expect(harness.rawClient.protocol2CodeConverter.asCodeAction).toHaveBeenCalledOnce();
+    expect(harness.rawClient.sendRequest).toHaveBeenCalledTimes(2);
+    expect(harness.rawClient.sendRequest).toHaveBeenLastCalledWith("codeAction/resolve", action, harness.inputs.token);
+    expect(readFileSync(harness.targetPath, "utf8")).toBe("export const changed = true;\n");
     expect(harness.logger.warn).toHaveBeenCalledWith(expect.stringContaining("content changed"));
     expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("Request the code action again"));
   });
