@@ -161,7 +161,9 @@ import {
 } from '../template/built-in-syntax.js';
 import {
   PropertyBinding,
+  SpreadValueBinding,
 } from '../template/runtime-binding.js';
+import { htmlAsciiLowercase } from '../template/html-ascii.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { AttributeClassificationKind } from '../template/attribute-syntax.js';
 import type { BindingCommandExecutable } from '../template/binding-command-execution.js';
@@ -1334,7 +1336,7 @@ export class SemanticAppTemplateQueries {
     handles: boolean,
   ) {
     // Each interpretation must see the same binding/observation join. Keep it only for this inquiry.
-    const accessSites = this.templateRuntimeExpressionAccessSites();
+    const accessSites = this.templateRuntimeExpressionAccessSites(query.newName);
     const lexical = this.templateLexicalReferenceContext(query, handles, accessSites);
     // All candidate families compete for the same authored token. Resolve it
     // once inside this query, with identity handles even for compact output.
@@ -1975,14 +1977,16 @@ export class SemanticAppTemplateQueries {
         );
         // A navigable access isn't necessarily a replaceable token. Check
         // each rendered occurrence before collapsing shared source spans.
-        if (site.dualRole && !referenceBlocker) {
+        if (site.rewriteLimit && !referenceBlocker) {
           const where = row.source?.label ?? site.definitionName;
           referenceBlocker = {
             reason: SemanticTemplateRenameUnavailableReason.SourceNotEditable,
             coverage: SemanticRuntimeAnswerCoverage.Complete,
-            summary: site.dualRole === 'target'
-              ? `The implicit binding at ${where} also names its target. Give it an explicit value before renaming '${selectedMemberName}'.`
-              : `The object shorthand at ${where} also names a payload key. Write '${selectedMemberName}: ${selectedMemberName}' before renaming the value.`,
+            summary: site.rewriteLimit === 'spread'
+              ? `The spread at ${where} cannot keep that name in an HTML attribute. Use an explicit ...$bindables value before renaming.`
+              : site.rewriteLimit === 'target'
+                ? `The implicit binding at ${where} also names its target. Give it an explicit value before renaming '${selectedMemberName}'.`
+                : `The object shorthand at ${where} also names a payload key. Write '${selectedMemberName}: ${selectedMemberName}' before renaming the value.`,
           };
         }
         if (!sourceReferencesMatchExactSpan(row.source, targetSource)) {
@@ -2056,7 +2060,7 @@ export class SemanticAppTemplateQueries {
     };
   }
 
-  private templateRuntimeExpressionAccessSites(): readonly TemplateRuntimeExpressionAccessSite[] {
+  private templateRuntimeExpressionAccessSites(newName?: string | null): readonly TemplateRuntimeExpressionAccessSite[] {
     const sites: TemplateRuntimeExpressionAccessSite[] = [];
     const scanned = new Set<ProductHandle>();
     const inferred = new Set<ProductHandle>();
@@ -2115,13 +2119,24 @@ export class SemanticAppTemplateQueries {
         const observedDependencies = accessUses.flatMap(
           (accessUse) => observedByAccessUse.get(accessUse.productHandle) ?? [],
         );
+        // In ...card the attribute name is the expression. Unlike value.bind
+        // it does not also name a property to be written on the element.
+        const spread = binding instanceof SpreadValueBinding && binding.attribute.rawName?.startsWith('...')
+          && htmlAsciiLowercase(binding.attribute.rawName) !== '...$bindables';
+        const unsafeSpread = spread && newName && (
+          newName !== htmlAsciiLowercase(newName) || newName === '$attrs' || newName === '$bindables'
+          || resource.compilation.html.nodes.some(node => node instanceof HtmlElement
+            && node.productHandle === binding.node.productHandle
+            && node.attributes.some(attr => attr.productHandle !== binding.attribute.productHandle
+              && htmlAsciiLowercase(attr.rawName ?? '') === '...' + newName))
+        );
+        const implicitTarget = inferred.has(expressionProductHandle)
+          || (!spread && 'attribute' in binding && binding.attribute && implicit.has(binding.attribute.productHandle));
         sites.push({
           definitionName: resource.compilation.definition.name,
           bindingKind: binding.bindingKind,
           resolution,
-          dualRole: inferred.has(expressionProductHandle)
-            || ('attribute' in binding && binding.attribute && implicit.has(binding.attribute.productHandle))
-            ? 'target' : shorthand.has(expression) ? 'key' : null,
+          rewriteLimit: unsafeSpread ? 'spread' : implicitTarget ? 'target' : shorthand.has(expression) ? 'key' : null,
           uncertainLet: uncertainLetAccess(this.store, risks, resolution),
           computedKey: computed.has(resolution),
           accessUses,
@@ -2201,7 +2216,7 @@ export class SemanticAppTemplateQueries {
       null,
       null,
       handles,
-      accessSites ?? this.templateRuntimeExpressionAccessSites(),
+      accessSites ?? this.templateRuntimeExpressionAccessSites(newName),
     );
     const bindableEvidence = this.bindablePropertyReferenceEvidence(
       selectedMemberName,
@@ -2551,7 +2566,7 @@ interface ReferenceRowsForTarget {
 }
 
 interface TemplateRuntimeExpressionAccessSite {
-  readonly dualRole: 'target' | 'key' | null;
+  readonly rewriteLimit: 'target' | 'key' | 'spread' | null;
   readonly uncertainLet: UncertainLetTarget | null;
   readonly definitionName: string;
   readonly bindingKind: SemanticTemplateReferenceRow['bindingKind'];
