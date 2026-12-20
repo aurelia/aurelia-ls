@@ -17,6 +17,8 @@ const view = path.join(workspaceRoot, 'src/ui-virtualization-app.html');
 
 const pluginCalls = `
 import type { DialogOpenPromise as Open } from '@aurelia/dialog';
+import type { VirtualRepeat as Rows } from '@aurelia/ui-virtualization';
+export type Repeater = Rows;
 import type { IValidationRules, ValidationRules } from '@aurelia/validation';
 declare const concrete: ValidationRules<{ count: number }>;
 declare const rules: IValidationRules<{ address: string }>;
@@ -98,6 +100,10 @@ test('a replaced declaration cannot certify a match by retaining the package ver
 test('compare admitted virtual iterator lowering and plugin declarations, not similarly named calls or core repeat', async () => {
   const overlay = new MutableProjectSourceOverlay();
   const script = readFileSync(entry, 'utf8') + pluginCalls;
+  // The pressure fixture normally supplies its own ambient class. Select
+  // the actual declaration here and restore the local shadow below.
+  const shim = path.join(workspaceRoot, 'src/aurelia-ui-virtualization.d.ts');
+  overlay.write(shim, '');
   overlay.write(entry, script);
   overlay.write(view, markup);
   const runtime = await createSemanticRuntime({
@@ -122,17 +128,19 @@ test('compare admitted virtual iterator lowering and plugin declarations, not si
       expect(labels('virtual-repeat-gap')).toEqual([declarations[0]]);
       expect(labels('virtual-repeat-observation')).toEqual([...declarations].sort());
       expect(labels('virtual-repeat-detach')).toEqual([...declarations].sort());
+      expect(labels('virtual-repeat-types')).toEqual(['VirtualRepeat']);
       const rows = assessFrameworkMigration(answer).rows.filter(row => plugin.test(row.rule));
       expect(rows).toHaveLength(sites.length);
       for (const site of sites) {
-        const detach = site.rule === 'virtual-repeat-detach';
-        const enabled = detach ? compareTo === FREEZE_PROFILE
+        const enabled = site.rule === 'virtual-repeat-types' ? compareTo !== '2.0.0-rc.2'
+          : site.rule === 'virtual-repeat-detach' ? compareTo === FREEZE_PROFILE
           : site.rule === 'validation-typed-rules' ? compareTo !== '2.0.0-rc.0'
           : compareTo === '2.0.0-rc.2' || compareTo === FREEZE_PROFILE;
         expect(site.state).toBe('known');
         expect(site.value).toBe(enabled ? 'enabled' : 'disabled');
+        const enabledInRc2 = site.rule !== 'virtual-repeat-types' && site.rule !== 'virtual-repeat-detach';
         expect(rows.find(row => row.rule === site.rule && row.source?.start === site.start)?.status)
-          .toBe(enabled === !detach ? 'unchanged' : 'changed');
+          .toBe(enabled === enabledInRc2 ? 'unchanged' : 'changed');
       }
       expect(app.isCurrent()).toBe(true);
     }
@@ -146,7 +154,7 @@ test('compare admitted virtual iterator lowering and plugin declarations, not si
     const preview = runtime.frameworkReport({ projectKey, compareTo: '2.0.0-rc.1' });
     const review = assessFrameworkMigration(preview);
     expect(review.rows.filter(row => row.rule.startsWith('virtual-repeat-')).map(row => row.status))
-      .toEqual(Array(7).fill('unknown'));
+      .toEqual(Array(8).fill('unknown'));
     expect(review.rows.find(row => row.rule === 'validation-email-deprecated')?.status).toBe('changed');
     expect(app.isCurrent()).toBe(false);
 
@@ -154,9 +162,40 @@ test('compare admitted virtual iterator lowering and plugin declarations, not si
     overlay.write(entry, script.replace('StandardConfiguration, DefaultVirtualizationConfiguration', 'StandardConfiguration'));
     const unregistered = runtime.frameworkReport({ projectKey, compareTo: '2.0.0-rc.0' }).value;
     for (const side of [unregistered.active, unregistered.proposed!]) {
-      expect(side.observations.some(site => site.rule.startsWith('virtual-repeat-'))).toBe(false);
+      expect(side.observations.filter(site => site.rule.startsWith('virtual-repeat-')).map(site => site.rule))
+        .toEqual(['virtual-repeat-types']);
       expect(side.observations.some(site => site.rule === 'dialog-when-closed')).toBe(true);
     }
+    overlay.write(shim, readFileSync(shim, 'utf8'));
+    const shadowed = runtime.frameworkReport({ projectKey, compareTo: FREEZE_PROFILE }).value;
+    expect(shadowed.active.observations.some(site => site.rule === 'virtual-repeat-types')).toBe(false);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test('type-only imports and re-exports review the exact renderer without selecting a plugin runtime', async () => {
+  const overlay = new MutableProjectSourceOverlay();
+  const script = readFileSync(entry, 'utf8') + `
+    import type { StateBindingInstructionRenderer as State } from '@aurelia/state';
+    export type { DispatchBindingInstructionRenderer as Dispatch } from '@aurelia/state';
+    import type { TranslationBindBindingRenderer, TranslationBindingRenderer } from '@aurelia/i18n';
+    export type Renderers = [typeof State, typeof TranslationBindBindingRenderer, typeof TranslationBindingRenderer];
+    class StateBindingInstructionRenderer {}
+  `;
+  overlay.write(entry, script);
+  const runtime = await createSemanticRuntime({
+    workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const report = runtime.frameworkReport({ projectKey, compareTo: FREEZE_PROFILE });
+    expect(report.value.active.rules.some(r => r.id === 'i18n-text')).toBe(false);
+    const types = assessFrameworkMigration(report).rows.filter(row => row.rule.endsWith('-renderer-types'));
+    expect(types.map(row => [row.status, row.area, script.slice(row.source!.start, row.source!.end)])).toEqual([
+      ['changed', 'declarations', 'StateBindingInstructionRenderer'],
+      ['changed', 'declarations', 'DispatchBindingInstructionRenderer'],
+      ['changed', 'declarations', 'TranslationBindBindingRenderer'],
+    ]);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
 

@@ -27,7 +27,8 @@ const fetchClient = ['@aurelia/fetch-client'];
 const dialog = ['@aurelia/dialog'];
 const virtual = ['@aurelia/ui-virtualization'];
 const compatibility = ['@aurelia/compat-v1'];
-const plugins = new Set<readonly string[]>([translation, validation, validationHtml, fetchClient, dialog, virtual, compatibility]);
+const statePlugin = ['@aurelia/state'];
+const plugins = new Set<readonly string[]>([translation, validation, validationHtml, fetchClient, dialog, virtual, compatibility, statePlugin]);
 
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
@@ -67,6 +68,10 @@ const rules = {
   'virtual-repeat-gap': [virtual, 'Account for static gaps in virtual-repeat (#2409).'],
   'virtual-repeat-observation': [virtual, 'Use a dedicated virtual repeater and observe inner collection changes (#2410).'],
   'virtual-repeat-detach': [virtual, 'Deactivate virtual rows on detach and dispose them with the repeater (#2573).'],
+  'virtual-repeat-types': [virtual, 'Keep the virtual repeater declaration free of an unmet internal callback requirement (#2620).'],
+  'compat-listener-types': [compatibility, 'Declare the exported compatibility ListenerBindingRenderer (#2620).'],
+  'state-renderer-types': [statePlugin, 'Omit injected services from state renderer declarations (#2620).'],
+  'i18n-renderer-types': [translation, 'Preserve the readonly translation bind renderer target in declarations (#2620).'],
   'router.context': [router, 'Support IContextRouter and explicit current-context paths (#2368, #2369).'],
   'router.eager-loading': [router, 'Support eager route loading (#2355).'],
   'router.load-receiver': [router, 'Set a string on the custom element\'s load target (#2391).'],
@@ -134,6 +139,10 @@ const rc0 = {
   'virtual-repeat-gap': false,
   'virtual-repeat-observation': false,
   'virtual-repeat-detach': false,
+  'virtual-repeat-types': true,
+  'compat-listener-types': false,
+  'state-renderer-types': false,
+  'i18n-renderer-types': false,
   'router.context': false,
   'router.eager-loading': false,
   'router.load-receiver': false,
@@ -200,6 +209,8 @@ const rc2 = {
   'dialog-when-closed': true,
   'virtual-repeat-gap': true,
   'virtual-repeat-observation': true,
+  // Only RC.2 introduced the iterator interface with the missing member.
+  'virtual-repeat-types': false,
   'router.path-normalization': true,
   'router.containerless-viewport': true,
   'router.encoded-residue': true,
@@ -254,6 +265,10 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
     'validation-object-results': true,
     'validation-object-trigger': true,
     'fetch-body-content-type': true,
+    'virtual-repeat-types': true,
+    'compat-listener-types': true,
+    'state-renderer-types': true,
+    'i18n-renderer-types': true,
   },
   'redesign-2595': originalRedesign,
   'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
@@ -273,7 +288,8 @@ function toolingRule(id: RuleId): boolean {
 function declarationRule(id: RuleId): boolean {
   return id === 'compat-computed-from-types' || id === 'computed-decorator-types' || id === 'computed-universal-types'
     || id === 'element-define-types' || id === 'watch-method-types' || id === 'dialog-when-closed'
-    || id === 'validation-typed-rules' || id === 'validation-email-deprecated';
+    || id === 'validation-typed-rules' || id === 'validation-email-deprecated'
+    || id === 'virtual-repeat-types' || id === 'compat-listener-types' || id === 'state-renderer-types' || id === 'i18n-renderer-types';
 }
 
 // Keep optional package gaps out of unrelated projects. An unresolved

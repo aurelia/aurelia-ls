@@ -121,6 +121,90 @@ function typedCloseResult(method: ts.MethodDeclaration | ts.MethodSignature): bo
   return null;
 }
 
+const pluginTypeModules = new Set(['@aurelia/compat-v1', '@aurelia/state', '@aurelia/i18n', '@aurelia/ui-virtualization']);
+
+// RC.0/.1 have no iterator interface. RC.2 requires an internal method on
+// that interface but strips it from the class; the freeze strips both.
+function consistentVirtualRepeat(owner: TypeSystemProject, name: ts.Node): boolean | null {
+  const cls = owner.readProgramAliasedSymbolAtLocation(name)?.declarations?.find(ts.isClassDeclaration);
+  const interfaces = cls?.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ImplementsKeyword)?.types;
+  if (!interfaces?.some(node => ts.isIdentifier(node.expression) && node.expression.text === 'IVirtualRepeater')) return null;
+  const target = interfaces.find(node => ts.isIdentifier(node.expression) && node.expression.text === 'IIterateBindingTarget');
+  if (!target) return true;
+  const type = owner.readProgramTypeFromTypeNode(target);
+  if (!type?.getSymbol()?.declarations?.some(ts.isInterfaceDeclaration)) return null;
+  return type.getProperty('handleItemsChangeChange') == null;
+}
+
+/** These contracts affect imports and inferred re-exports even without a call.
+ * The JS renderer can exist while its named type re-export is broken. */
+function pluginTypeSites(
+  file: ts.SourceFile,
+  owner: TypeSystemProject,
+  framework: SemanticFrameworkSelection,
+): SemanticFrameworkObservation[] {
+  const rows: SemanticFrameworkObservation[] = [];
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement)) continue;
+    const source = statement.moduleSpecifier;
+    if (!source || !ts.isStringLiteralLike(source) || !pluginTypeModules.has(source.text)) continue;
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : statement.exportClause;
+    if (!bindings || !(ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) continue;
+    const filePath = path.resolve(file.fileName);
+    const edge = framework.packages.find(pkg => pkg.name === source.text && pkg.specifier === source.text
+      && canonicalTypeSystemPath(pkg.importer) === canonicalTypeSystemPath(filePath));
+    if (!edge?.manifest) continue;
+    const root = canonicalTypeSystemPath(path.dirname(edge.manifest));
+    const barrel = owner.readProgramSymbolAtLocation(source)?.declarations?.find(ts.isSourceFile);
+    if (!barrel) continue;
+    const sameOwner = isTypeSystemPathAtOrUnder(canonicalTypeSystemPath(barrel.fileName), root);
+    for (const item of bindings.elements) {
+      const imported = item.propertyName ?? item.name;
+      const name = imported.text;
+      const location = { filePath, start: imported.getStart(), end: imported.end };
+      if (source.text === '@aurelia/ui-virtualization' && name === 'VirtualRepeat') {
+        rows.push(observation(location, framework.rules, 'virtual-repeat-types',
+          'VirtualRepeat declares that it implements an interface whose required callback is missing from its declaration.',
+          'The VirtualRepeat declaration has no unmet internal callback requirement.',
+          sameOwner ? consistentVirtualRepeat(owner, item.name) : null));
+        continue;
+      }
+      const compat = source.text === '@aurelia/compat-v1' && name === 'ListenerBindingRenderer';
+      const translation = source.text === '@aurelia/i18n' && name === 'TranslationBindBindingRenderer';
+      const state = source.text === '@aurelia/state'
+        && (name === 'StateBindingInstructionRenderer' || name === 'DispatchBindingInstructionRenderer');
+      if (!(compat || translation || state)) continue;
+      const symbol = owner.readProgramAliasedSymbolAtLocation(item.name);
+      const type = symbol && owner.readProgramTypeOfSymbolAtLocation(symbol, item.name);
+      const renderer = type?.getConstructSignatures()[0]?.getReturnType();
+      const target = renderer?.getProperty('target');
+      const targetType = target && owner.readProgramTypeOfSymbolAtLocation(target, item.name);
+      const literal = targetType?.isNumberLiteral() ? targetType.value : null;
+      if (compat) {
+        rows.push(observation(location, framework.rules, 'compat-listener-types',
+          'The compatibility package re-exports ListenerBindingRenderer without a matching declaration in compat-event.',
+          'The compatibility package declares the listener renderer with the delegate target and render signature.',
+          !sameOwner ? null : literal === 141 ? true : type && (type.flags & ts.TypeFlags.Any) ? false : null));
+      } else if (translation) {
+        const readonly = target?.valueDeclaration
+          && (ts.getCombinedModifierFlags(target.valueDeclaration) & ts.ModifierFlags.Readonly) !== 0;
+        rows.push(observation(location, framework.rules, 'i18n-renderer-types',
+          'TranslationBindBindingRenderer has a writable number target in the declaration.',
+          'TranslationBindBindingRenderer declares a readonly target matching itTranslationBind.',
+          !sameOwner ? null : literal === 101 && readonly ? true : targetType?.flags === ts.TypeFlags.Number && !readonly ? false : null));
+      } else {
+        const services = renderer?.getProperty('_stateContainer') && renderer.getProperty('_storeRegistry');
+        const expected = name === 'StateBindingInstructionRenderer' ? 120 : 121;
+        rows.push(observation(location, framework.rules, 'state-renderer-types',
+          name + ' requires private injected service fields in addition to the target and render method.',
+          name + ' exposes the target and render method without requiring private injected services.',
+          !sameOwner || literal !== expected || !renderer?.getProperty('render') ? null : !services));
+      }
+    }
+  }
+  return rows;
+}
+
 /** A type-only import can establish a declaration contract, not service
  * registration. Runtime comparisons describe the package policy if used. */
 export function collectPluginSites(
@@ -132,7 +216,8 @@ export function collectPluginSites(
   const { project } = configuration;
   const packages = framework.packages.filter(edge => edge.name === '@aurelia/dialog' || edge.name === '@aurelia/validation'
     || edge.name === '@aurelia/validation-html' || edge.name === '@aurelia/fetch-client');
-  if (packages.length === 0) return rows;
+  const typeImports = framework.packages.some(edge => edge.name != null && pluginTypeModules.has(edge.name));
+  if (packages.length === 0 && !typeImports) return rows;
   const hasFetch = packages.some(edge => edge.name === '@aurelia/fetch-client' && edge.kind !== 'type');
   const hasController = packages.some(edge => edge.name === '@aurelia/validation-html' && edge.kind !== 'type');
   function owns(node: ts.Node, name: string, typeOnly = false): boolean {
@@ -162,6 +247,8 @@ export function collectPluginSites(
     const owner = typeSystem.forSourceFile(filePath);
     const file = owner.readProgramSourceFileByProjectPath(source.path);
     if (file == null || file.isDeclarationFile) continue;
+    if (typeImports) rows.push(...pluginTypeSites(file, owner, framework));
+    if (packages.length === 0) continue;
     function inspect(call: ts.CallExpression): void {
       const target = call.expression;
       if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return;
