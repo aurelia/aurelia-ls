@@ -1,0 +1,95 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { expect, test } from 'vitest';
+import { semanticAppQueryKey } from '../src/api/app-query-identity.js';
+import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { routerReviewApp } from './support/router-review-app.js';
+
+function setup() {
+  const app = routerReviewApp();
+  app.save('app.ts', `import {Aurelia, StandardConfiguration, customElement} from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customElement({name:'app-root',template}) export class App { label='Start'; }
+    new Aurelia().register(StandardConfiguration).app({component:App,host:document.body}).start();`);
+  app.save('app.html', '<p>${label}</p>');
+  return app;
+}
+
+const cursor = { filePath: 'app.html', line: 0, character: 6 };
+const request = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app' } as const;
+
+test('a retained generator answer distinguishes a backslash from two slashes in application text', async () => {
+  const fixture = path.resolve(import.meta.dirname, '../fixtures/app-builder/minimal-app-shell-decorator/app-builder-request.json');
+  const template = readFileSync(fixture, 'utf8');
+  const app = setup();
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });
+  const ask = (name: string) => session.run(({ runtime }) => runtime.answerAppBuilderQuery({
+    ...JSON.parse(template.replace('"Aurelia Decorator App"', JSON.stringify(name))), inquiryProfile: request.inquiryProfile,
+  }));
+  const title = (name: string) => ({
+    sourcePlan: { projectTooling: { files: expect.arrayContaining([expect.objectContaining({
+      path: 'index.html', text: expect.stringContaining(`<title>${name}</title>`),
+    })]) } },
+  });
+  try {
+    const first = await ask('Orders\\History');
+    const second = await ask('Orders//History');
+    expect(first.value).toMatchObject(title('Orders\\History'));
+    expect(second.value).toMatchObject(title('Orders//History'));
+    expect((await ask('Orders\\History')).value).toBe(first.value);
+    await session.clearAnalysisCache({}, () => {});
+    const actual = await ask('Orders//History');
+    expect(second.value).toEqual(actual.value);
+    expect(second.value).not.toBe(actual.value);
+  } finally { await session.dispose(); app.dispose(); }
+}, 60_000);
+
+test('a different destination cannot share the claim identity of a valid member edit', async () => {
+  const app = setup();
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  const query = (newName?: string) => ({ kind: 'template-rename', cursor, newName } as const);
+  const ask = (name: string) => runtime.answerAppQuery({ ...request, ...query(name) });
+  try {
+    expect(new Set([undefined, 'no-new-name', 'heading', 'heading '].map(name => semanticAppQueryKey(query(name)))).size)
+      .toBe(4);
+    expect((await ask('heading')).value).toMatchObject({ status: 'available', edits: [expect.anything(), expect.anything()] });
+    expect((await ask('heading ')).value).toMatchObject({ edits: [], reason: 'invalid-new-name' });
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 60_000);
+
+test('a stale lookup key cannot borrow the implicit resource selection', async () => {
+  const app = setup();
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  const ask = (templateResourceScopeIdentityKey?: string) =>
+    runtime.answerAppQuery({ ...request, kind: 'template-resource-availability', cursor, templateResourceScopeIdentityKey });
+  try {
+    expect((await ask()).selection).toBe('exact');
+    expect((await ask('no-template-resource-scope')).selection).toBe('absent');
+    expect((await ask()).selection).toBe('exact');
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 60_000);
+
+test('a seam filter cannot stand in for all seams on the same app', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/app-task-execution-order');
+  const runtime = await createSemanticRuntime({ workspaceRoot });
+  const ask = (openSeamKindKey?: string) =>
+    runtime.answerAppQuery({ ...request, kind: 'open-seams', openSeamKindKey, page: { size: 0 } });
+  try {
+    const none = await ask('all-open-seam-kinds');
+    expect(none.page?.totalRows).toBe(0);
+    const all = await ask();
+    expect(all.page!.totalRows).toBeGreaterThan(0);
+    expect(all.value).toMatchObject({ displayText: expect.not.stringContaining('all-open-seam-kinds') });
+    expect((await ask('all-open-seam-kinds')).value).toBe(none.value);
+    const kind = 'configuration.open-configuration-option';
+    const batch = await runtime.answerAppQueries({
+      ...request, queries: [kind, kind + ' ', kind].map(openSeamKindKey => ({
+        kind: 'open-seams', openSeamKindKey, page: { size: 0 },
+      })),
+    });
+    const counts = batch.value.rows.map(row => row.answer.page!.totalRows);
+    expect(counts[0]).toBeGreaterThan(0);
+    expect(counts).toEqual([counts[0], 0, counts[0]]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);

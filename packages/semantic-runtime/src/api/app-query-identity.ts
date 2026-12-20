@@ -217,22 +217,22 @@ export function semanticAppQueryKey(query: SemanticAppQuery): string {
     shapedQuery.diagnosticPageSize ?? 'default-diagnostic-page',
     shapedQuery.analysisLimitationPageSize ?? 'default-analysis-limitation-page',
     shapedQuery.openSeamPageSize ?? 'default-open-seam-page',
-    shapedQuery.openSeamKindKey ?? 'all-open-seam-kinds',
-    shapedQuery.openSeamReasonKind ?? 'all-open-seam-reasons',
-    shapedQuery.sourceRole ?? 'all-source-roles',
-    shapedQuery.openSeamClusterKey ?? 'all-open-seam-clusters',
-    shapedQuery.openSeamSiteKey ?? 'all-open-seam-sites',
+    selectedText(shapedQuery.openSeamKindKey, 'all-open-seam-kinds'),
+    selectedText(shapedQuery.openSeamReasonKind, 'all-open-seam-reasons'),
+    selectedText(shapedQuery.sourceRole, 'all-source-roles'),
+    selectedText(shapedQuery.openSeamClusterKey, 'all-open-seam-clusters'),
+    selectedText(shapedQuery.openSeamSiteKey, 'all-open-seam-sites'),
     shapedQuery.rowPageSize ?? 'default-row-page',
     shapedQuery.page?.size ?? 'all',
     pageCursorKey(shapedQuery.page?.cursor),
-    shapedQuery.sourceFile?.filePath ?? 'no-source-file',
+    selectedText(shapedQuery.sourceFile?.filePath, 'no-source-file'),
     semanticObservedDependencyLocusKey(shapedQuery.observedDependencyLocus),
     shapedQuery.includeDeclaration ?? 'default-include-declaration',
-    shapedQuery.newName ?? 'no-new-name',
+    selectedText(shapedQuery.newName, 'no-new-name'),
     ...(shapedQuery.retainDormantListeners ? ['retain-dormant-listeners'] : []),
-    shapedQuery.templateResourceScopeIdentityKey ?? 'no-template-resource-scope',
-    shapedQuery.resourceIdentityKey ?? 'no-resource-identity',
-    shapedQuery.frameworkCapability ?? 'all-framework-capabilities',
+    selectedText(shapedQuery.templateResourceScopeIdentityKey, 'no-template-resource-scope'),
+    selectedText(shapedQuery.resourceIdentityKey, 'no-resource-identity'),
+    selectedText(shapedQuery.frameworkCapability, 'all-framework-capabilities'),
     shapedQuery.cursor == null
       ? 'no-cursor'
       : `${shapedQuery.cursor.filePath}:${shapedQuery.cursor.line}:${shapedQuery.cursor.character}:${shapedQuery.cursor.offset ?? 'no-offset'}`,
@@ -240,7 +240,12 @@ export function semanticAppQueryKey(query: SemanticAppQuery): string {
   return parts.map((part) => queryKeyPart(String(part))).join('|');
 }
 
-/** Cursors are opaque input. Preserve their spelling even inside normalized compound keys. */
+/** A literal selector (even an empty or unknown one) cannot stand for its absence. */
+function selectedText(value: string | null | undefined, absent: string): string {
+  return value == null ? absent : '=' + value;
+}
+
+/** Cursors are opaque input. Preserve their spelling even inside compound keys. */
 function pageCursorKey(cursor: string | null | undefined): string {
   return cursor == null ? 'start' : `cursor:${encodeURIComponent(JSON.stringify(cursor))}`;
 }
@@ -405,13 +410,10 @@ function observedDependencySourceFilePath(
     : null;
 }
 
-/** Normalize one semantic-runtime query-key segment for cache and claim identity strings. */
+/** Escape one exact segment. Only the path owner can normalize a path;
+ * this boundary also receives literal filters, edit text and serialized source plans. */
 export function queryKeyPart(value: string): string {
-  // Escape the key grammar and escape marker injectively while keeping ordinary identity strings readable.
-  return value
-    .trim()
-    .replace(/\\/g, '/')
-    .replace(/[\u0000-\u001f%|,:]/g, (part) =>
-      `%${part.charCodeAt(0).toString(16).padStart(2, '0')}`
-    );
+  return value.replace(/[\u0000-\u001f%|,:\\]/g, (part) =>
+    `%${part.charCodeAt(0).toString(16).padStart(2, '0')}`
+  );
 }
