@@ -2,7 +2,11 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { queryKeyPart, semanticAppQueryKey } from '../src/api/app-query-identity.js';
-import { SemanticObservedDependencyLocusKind, type SemanticBindingObservedDependencyResult } from '../src/api/contracts.js';
+import {
+  SemanticObservedDependencyLocusKind,
+  type SemanticBindingObservedDependencyResult,
+  type SemanticBindingObservedDependencySummaryResult,
+} from '../src/api/contracts.js';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { routerReviewApp } from './support/router-review-app.js';
@@ -53,6 +57,46 @@ test('a submitted owner is stable through caller reuse, retained replay and the 
     const rows = (followed.value as SemanticBindingObservedDependencyResult).rows;
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every(row => row.owner.ownerKey === expected)).toBe(true);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('follow-up pages retain only the selected dependency scope, not caller state', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-routed-state-backed-form');
+  const runtime = await createSemanticRuntime({ workspaceRoot });
+  const kind = 'binding-observed-dependencies';
+  try {
+    const first = await runtime.answerAppQuery({ ...request, kind, page: { size: 1 } });
+    const row = (first.value as SemanticBindingObservedDependencyResult).rows[0]!;
+    const summary = await runtime.answerAppQuery({ ...request, kind: 'binding-observed-dependency-summary' });
+    const cluster = (summary.value as SemanticBindingObservedDependencySummaryResult).rows[0]!;
+    const filePath = row.owner.source?.path;
+    if (!filePath) throw new Error('Expected a file-backed owner');
+    const scopes = [
+      { kind: SemanticObservedDependencyLocusKind.Project },
+      { kind: SemanticObservedDependencyLocusKind.SourceFile, sourceFile: { filePath } },
+      { kind: SemanticObservedDependencyLocusKind.Row, rowKey: row.rowKey },
+      { kind: SemanticObservedDependencyLocusKind.Cluster, clusterKey: cluster.clusterKey },
+    ] as const;
+    for (const scope of scopes) {
+      const observedDependencyLocus = 'sourceFile' in scope
+        ? { ...scope, sourceFile: { filePath, viewState: first }, viewState: first }
+        : { ...scope, viewState: first };
+      const issued = await runtime.answerAppQuery({ ...request, kind, observedDependencyLocus, page: { size: 0 } });
+      const next = issued.continuations!.find(item => item.kind === 'next-page')!.targetQuery!;
+      expect(next.observedDependencyLocus).toStrictEqual(scope);
+      const page = await runtime.answerAppQuery({ ...request, ...next });
+      const rows = (page.value as SemanticBindingObservedDependencyResult).rows;
+      expect(rows.length).toBeGreaterThan(0);
+      if (scope.kind === SemanticObservedDependencyLocusKind.Cluster) {
+        expect(page.page?.totalRows).toBe(cluster.count);
+        expect(rows.every(r => r.bindingKind === cluster.bindingKind && r.occurrence.dependencyKind === cluster.dependencyKind)).toBe(true);
+      } else {
+        expect(rows[0]!.rowKey).toBe(row.rowKey);
+        if (scope.kind === SemanticObservedDependencyLocusKind.Row) expect(page.page?.totalRows).toBe(1);
+        if (scope.kind === SemanticObservedDependencyLocusKind.Project) expect(page.page?.totalRows).toBe(first.page?.totalRows);
+        if (scope.kind === SemanticObservedDependencyLocusKind.SourceFile) expect(rows.every(r => r.owner.source?.path === filePath)).toBe(true);
+      }
+    }
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 
