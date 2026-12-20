@@ -39,7 +39,16 @@ test.each([true, false])('a blocked task can reach project 13 (first row is an a
         name, dependencies: plain ? {} : { '@aurelia/runtime-html': '2.0.0-rc.2' },
       }));
     }
-    const blocked = await api.call('aurelia_check', { page: { size: 0, cursor: 'not-a-project-page' } });
+    const orphaned = await api.call('aurelia_check', { page: { size: 0, cursor: 'not-a-project-page' } });
+    expect(orphaned.answer).toMatchObject({
+      result: 'invalid', selection: 'not-applicable', coverage: 'not-applicable', value: { nextCall: null },
+    });
+    expect(orphaned.answer).not.toHaveProperty('value.choices');
+    expect(orphaned.text).toContain('restart without a cursor');
+    expect(orphaned.text).not.toMatch(/^(?:Next|Map) call:/mu);
+
+    // A fresh check can offer a chooser, but only the map can continue it.
+    const blocked = await api.call('aurelia_check', { page: { size: 0 } });
     expect(blocked.text).toContain('aurelia_check was not run');
     expect(blocked.text).not.toMatch(/^Map call:/mu);
     const next = follow(blocked.text, 'Next');
