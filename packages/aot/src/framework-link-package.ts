@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile, readdir, realpath } from 'node:fs/promises';
+import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
 
 export interface AotFrameworkLinkPackageRequest {
@@ -218,9 +218,13 @@ class FrameworkLinkPackageReader {
   }
 
   private async listLinkFiles(relativePath = ''): Promise<string[]> {
-    const entries = await readdir(path.join(this.packageRoot, 'dist/link', relativePath), { withFileTypes: true });
-    const files = await Promise.all(entries.map(async (entry) => {
-      const name = `${relativePath}${entry.name}`;
+    const directory = path.join(this.packageRoot, 'dist/link', relativePath);
+    if (!relativePath) this.require((await lstat(directory)).isDirectory(), 'Expected a real link directory.');
+    // On Windows a deduplicated regular file can have Dirent's symlink bit.
+    // Check the entry itself, never follow an actual link to establish its type.
+    const files = await Promise.all((await readdir(directory)).map(async (file) => {
+      const name = `${relativePath}${file}`;
+      const entry = await lstat(path.join(directory, file));
       this.require(!entry.isSymbolicLink(), `Link directory contains symbolic link '${name}'.`);
       if (entry.isDirectory()) return this.listLinkFiles(`${name}/`);
       this.require(entry.isFile(), `Link directory contains non-file '${name}'.`);

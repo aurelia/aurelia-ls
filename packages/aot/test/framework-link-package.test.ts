@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { Dirent } from 'node:fs';
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   AotFrameworkLinkPackageError,
@@ -17,6 +18,20 @@ beforeEach(async () => { fixture = await createFixture(); });
 afterEach(async () => { await rm(fixture.root, { recursive: true, force: true }); });
 
 describe('published framework link package', () => {
+  it('distinguishes an ambiguous directory listing from an actual link', async () => {
+    const hint = vi.spyOn(Dirent.prototype, 'isSymbolicLink').mockReturnValue(true);
+    try {
+      expect((await readAotFrameworkLinkPackage(fixture.request)).modules).toHaveLength(2);
+    } finally {
+      hint.mockRestore();
+    }
+    // A real junction to an empty directory must not disappear as an empty inventory.
+    const empty = path.join(fixture.root, 'empty');
+    await mkdir(empty);
+    await symlink(empty, path.join(fixture.root, 'dist/link/peer'), 'junction');
+    await expect(readAotFrameworkLinkPackage(fixture.request)).rejects.toThrow("symbolic link 'peer'");
+  });
+
   it('preloads a pinned package graph and its adjacent maps', async () => {
     const result = await readAotFrameworkLinkPackage(fixture.request);
     expect(result).toMatchObject({
