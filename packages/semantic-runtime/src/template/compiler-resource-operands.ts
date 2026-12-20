@@ -13,6 +13,8 @@ import type { ResourceRecognitionProjectResult } from '../resources/resource-rec
 import { ResourceCarrierKind } from '../resources/resource-kind.js';
 import { staticDefinitionFields, staticDefinitionWrites } from './static-definition-writes.js';
 
+const inheritedBindables = new Set(['bindables']);
+
 export interface CompilerResourceImport {
   readonly importer: string;
   readonly specifier: string | null;
@@ -148,7 +150,10 @@ export function compilerResourceOperands(
         const namespace = ts.isIdentifier(initializer) && source.evaluation.environment.readValue(initializer.text);
         if (namespace && namespace.kind === EvaluationValueKind.ModuleNamespace) {
           const target = sources.get(key(namespace.moduleKey));
-          if (target) checkProducer(target, element.propertyName && readPropertyName(element.propertyName) || node.text, binding.value);
+          if (target) {
+            const name = element.propertyName && readPropertyName(element.propertyName);
+            checkProducer(target, name ?? node.text, binding.value);
+          }
         }
       }
       visitValue(binding.value);
@@ -167,7 +172,27 @@ export function compilerResourceOperands(
       const fields = staticDefinitionFields(observation?.definition?.type);
       const environment = sources.get(key(target.getSourceFile().fileName))?.evaluation.environment;
       if (observation?.carrierKind === ResourceCarrierKind.StaticAu && target.name) {
-        writes.add(environment?.readValue(target.name.text) ?? null, target, fields);
+        const value = environment?.readValue(target.name.text);
+        writes.add(value ?? null, target, fields);
+        // Bindable convergence reads the nearest Type.bindables in the
+        // constructor chain. Do not apply this to own-only class defaults
+        // (e.g. shadowOptions), or walk past a shadowing class field.
+        if (fields.has('bindables') && value?.kind === EvaluationValueKind.Class) {
+          let current = value;
+          while (!current.properties.has('bindables') && current.baseClass) {
+            const base = current.baseClass;
+            const heritage = current.declaration.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword);
+            if (heritage) visit(heritage);
+            current = base;
+            writes.add(current, target, inheritedBindables);
+            const member = current.properties.get('bindables')?.node;
+            if (member && ts.isPropertyDeclaration(member) && member.initializer) {
+              paths.add(path.resolve(member.getSourceFile().fileName));
+              if (ts.isComputedPropertyName(member.name)) visit(member.name.expression);
+              visit(member.initializer);
+            }
+          }
+        }
       }
       for (const member of target.members) {
         if (ts.isPropertyDeclaration(member) && member.initializer && hasStaticModifier(member)) {

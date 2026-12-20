@@ -99,6 +99,24 @@ test('immutable forwarding cannot outlive the selected producer; direct and stag
   }
 }, 60_000);
 
+test('only the nearest inherited bindables participate in the static element definition', async () => {
+  const component = (after = '', fields = '') => badge(
+    "class Base { static bindables = keys; } class Middle extends Base {}", after, '[]', fields,
+  ).replace('class Badge {', 'class Badge extends Middle {');
+  const batch = await handoff(component());
+  const compiled = batch.resources.find(resource => resource.resourceName === 'demo-badge')?.value;
+  expect(compiled?.definitions[0]?.header.bindables.map(field => field.name)).toEqual(['caption']);
+  expect(batch.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'keys' }));
+
+  for (const edit of ["Base.bindables = ['other'];", "Base.bindables[0] = 'other';"]) {
+    expectLateWrite(await handoff(component(edit)), 'badge');
+    const shadowed = await handoff(component(edit, "static bindables = ['caption'];"));
+    expect(shadowed.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+  }
+  const ownDefault = await handoff(component("Base.shadowOptions = { mode: 'open' };"));
+  expect(ownDefault.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+}, 60_000);
+
 test('the first definition consumes the static class inputs alongside $au', async () => {
   const clean = await handoff(badge('', 'Badge.unrelated = [1]; Badge.unrelated.push(2);', '[]',
     "static bindables = keys; static shadowOptions = { mode: 'open' };"));
