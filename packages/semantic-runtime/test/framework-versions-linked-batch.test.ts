@@ -1,4 +1,4 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
@@ -147,5 +147,46 @@ test('the consumer follows a renamed workspace provider without claiming its sou
     expectProvider(h.night);
     h.apply('day');
     expectProvider(h.entry);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test('a linked batch import can split from the renderer even if both resolve to the same runtime file', async () => {
+  const h = stageDispatchHistory(workspace());
+  h.apply('night');
+  h.apply('preserve');
+  // The physical importer still reaches the baseline package via vendor.
+  // Preserving the public link starts the next lookup inside the app.
+  const linkRuntime = (root: string) => {
+    const target = path.join(root, 'node_modules/@aurelia/runtime');
+    mkdirSync(path.dirname(target), { recursive: true });
+    symlinkSync(dependency('runtime'), target, process.platform === 'win32' ? 'junction' : 'dir');
+    return target;
+  };
+  const physical = linkRuntime(path.dirname(path.dirname(h.night)));
+  const preserved = readFileSync(h.config, 'utf8');
+  const runtime = await createSemanticRuntime({ workspaceRoot: h.root });
+  const inspect = (status: 'unchanged' | 'unknown') => {
+    const report = runtime.frameworkReport({ projectKey: app, compareTo: FREEZE_PROFILE });
+    const rows = assessFrameworkMigration(report).rows.filter(row => row.rule === 'array-index-resubscribe');
+    expect(rows).toMatchObject([{ source: { filePath: path.join(path.dirname(h.night), 'shift.html') }, status }]);
+    return semanticRuntimeAnalysisReceiptFor(report)!;
+  };
+  try {
+    const original = inspect('unchanged');
+    const logical = linkRuntime(h.root);
+    expect(realpathSync(logical)).toBe(realpathSync(physical));
+    expect(original.isCurrent()).toBe(false);
+    inspect('unknown');
+    h.apply('follow');
+    inspect('unchanged');
+    h.apply('preserve');
+    inspect('unknown');
+    writeFileSync(h.config, "export default {resolve:{preserveSymlinks:true,dedupe:['@aurelia/runtime']}}");
+    inspect('unchanged');
+    writeFileSync(h.config, preserved);
+    const split = inspect('unknown');
+    unlinkSync(logical);
+    expect(split.isCurrent()).toBe(false);
+    inspect('unchanged');
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
