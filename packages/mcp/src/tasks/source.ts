@@ -17,7 +17,7 @@ import {
   type SemanticTemplateReferencesResult,
   type SemanticTemplateRenameResult,
 } from '@aurelia-ls/semantic-runtime';
-import { needsCompilerReview, referenceLines, renameLines, sourceLocation } from '../edit-text.js';
+import { needsCompilerReview, referenceLine, referenceLines, renameLines, sourceLocation } from '../edit-text.js';
 import { diagnosticMessage } from '../result-text.js';
 import { bindableTarget, inspectBindables } from './bindables.js';
 import { packageCall } from './framework.js';
@@ -73,6 +73,7 @@ export function finishSourceTask(
 interface RenameInput extends PointTask {
   readonly newName?: string;
   readonly expectedText?: string;
+  readonly view?: 'candidates';
 }
 
 export function validateRename(input: RenameInput) {
@@ -89,6 +90,46 @@ function selectedToken(context: Context, input: PointTask, source: SemanticSourc
   return text != null && source.end <= text.length ? { start: source.start, text: text.slice(source.start, source.end) } : null;
 }
 
+// The same candidate can block both a reference claim and a plan. Do
+// not borrow either collection's cursor or return a plan on this view.
+function candidateEvidence(
+  input: RenameInput, projectKey: string,
+  answer: SemanticRuntimeAnswer<SemanticTemplateRenameResult | SemanticTemplateReferencesResult>,
+) {
+  const { candidateRows, targetSource } = answer.value;
+  const candidateCount = candidateRows.length;
+  const dedicated = input.view === 'candidates';
+  if (!dedicated && !candidateCount) return { fields: { candidateCount, candidateRows }, lines: [] };
+  if (!answer.analysisBasis) throw new Error('Candidate evidence is missing its source revision.');
+  const { filePath, line, character, offset, newName, expectedText } = input;
+  const request = dedicated ? input.page : undefined;
+  const { rows, page } = pageSemanticRuntimeRows(candidateRows, bindSemanticRuntimePageInput({
+    size: request?.size ?? 5, cursor: request?.cursor,
+  }, {
+    queryKey: JSON.stringify(['rename-candidates', answer.analysisBasis.semanticWorkspaceKey, projectKey,
+      canonicalTypeSystemPath(filePath), line, character, offset, newName, expectedText]),
+    epochKey: JSON.stringify([answer.analysisBasis.revision, targetSource, candidateRows]),
+    orderingKey: 'task-rename-candidates-v1',
+  }, { maxSize: 5, maxRowsJsonBytes: 8 * 1024 }));
+  const fields = { candidateRows: rows, candidateCount };
+  if (dedicated) {
+    const summary = page.cursorProblem?.message ?? 'Unproven candidates only. These are not verified references or edits.';
+    const response = page.cursorProblem
+      ? { ...answer, page, summary, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable }
+      : { ...answer, page, summary };
+    return finishSourceTask('aurelia_rename', input, projectKey, response, {
+      ...fields, view: input.view, targetSource, selectedMemberName: answer.value.selectedMemberName,
+    }, rows.map(referenceLine));
+  }
+  const candidateCall = page.nextCursor == null ? null : {
+    name: 'aurelia_rename', arguments: {
+      ...input, projectKey, view: 'candidates', page: { size: 5, cursor: page.nextCursor },
+    },
+  };
+  return { fields: { ...fields, candidatePage: page, candidateCall },
+    lines: candidateCall ? ['Candidate call: ' + JSON.stringify(candidateCall)] : [] };
+}
+
 export async function renameTask(
   context: Context, projectKey: string, input: RenameInput,
 ) {
@@ -99,7 +140,7 @@ export async function renameTask(
   // authority, not the extension, to choose the rename operation.
   const refs = await context.runtime.answerAppQuery({
     ...common, kind: Query.TemplateReferences,
-    page: newName == null ? { size: page?.size ?? 8, cursor: page?.cursor } : { size: 0 },
+    page: newName == null && !input.view ? { size: page?.size ?? 8, cursor: page?.cursor } : { size: 0 },
   }) as SemanticRuntimeAnswer<SemanticTemplateReferencesResult>;
   const name = 'aurelia_rename';
   if (refs.result !== Result.Answered) return finishSourceTask(name, input, projectKey, refs, {}, []);
@@ -116,7 +157,9 @@ export async function renameTask(
     }, {}, []);
   }
   if (newName == null || refs.selection !== Selection.Exact || !refs.value.origin) {
-    const value = refs.value;
+    const candidates = candidateEvidence(input, projectKey, refs);
+    if ('answer' in candidates) return candidates;
+    const value = { ...refs.value, ...candidates.fields };
     const explainCall = ambiguous && value.origin === 'template' ? {
       name: 'aurelia_explain', arguments: {
         ...taskWorkspace(input), projectKey, filePath: input.filePath,
@@ -128,14 +171,14 @@ export async function renameTask(
       newName == null ? 'References only; no edits. Locations are half-open UTF-16 offsets.'
         : 'No edit plan. The selected spelling does not establish one exact rename target.',
       ...referenceLines(value),
+      ...candidates.lines,
       ...(explainCall ? ['Inspect this token: ' + JSON.stringify(explainCall)] : []),
       ...(newName == null && refs.selection === Selection.Exact && refs.coverage === Coverage.Complete
         ? ['Add newName to request a plan.'] : []),
     ];
     // A reference page cannot be used as an edit-plan cursor.
     return finishSourceTask(name, input, projectKey, newName == null ? refs : { ...refs, page: null },
-      { ...value, ...(explainCall ? { explainCall } : {}),
-        candidateRows: value.candidateRows.slice(0, 5), candidateCount: value.candidateRows.length }, lines);
+      { ...value, ...(explainCall ? { explainCall } : {}) }, lines);
   }
   const plan = await context.runtime.answerAppQuery({
     ...common, newName,
@@ -143,7 +186,7 @@ export async function renameTask(
   }) as SemanticRuntimeAnswer<SemanticTemplateRenameResult>;
   if (plan.result !== Result.Answered) return finishSourceTask(name, input, projectKey, plan, {}, []);
   if (!plan.analysisBasis) throw new Error('Rename plan is missing its source revision.');
-  const { edits, candidateRows, activeSource } = plan.value;
+  const { edits, activeSource } = plan.value;
   const token = selectedToken(context, input, activeSource);
   const selectedText = token?.text ?? null;
   if (expectedText != null && expectedText !== selectedText) {
@@ -157,6 +200,8 @@ export async function renameTask(
       page: null,
     }, {}, []);
   }
+  const candidates = candidateEvidence(input, projectKey, plan);
+  if ('answer' in candidates) return candidates;
   // Bind even a one-page review to the entire selection, not just the old
   // tokens: an additional caller can leave every earlier span untouched.
   const at = token ? { filePath: input.filePath, offset: token.start }
@@ -188,11 +233,12 @@ export async function renameTask(
     ...plan.value, origin: refs.value.origin, edits: window.rows, editCount: edits.length,
     ...(packagesCall ? { packagesCall } : {}),
     selectedText, newName, editKinds, partial, recheckCall,
-    candidateRows: candidateRows.slice(0, 5), candidateCount: candidateRows.length,
+    ...candidates.fields,
   };
   const lines = window.rows.length || !edits.length
-    ? renameLines({ ...value, candidateRows })
+    ? renameLines(value)
     : ['No edits shown on this page.'];
+  lines.push(...candidates.lines);
   if (plan.value.reason && plan.value.displayText !== plan.summary) lines.push(plan.value.displayText);
   if (packagesCall) lines.push('Check the compiler and its imports: ' + JSON.stringify(packagesCall));
   if (partial) lines.push('Partial page. Inspect all edits before changing source.');

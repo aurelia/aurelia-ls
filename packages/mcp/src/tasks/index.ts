@@ -88,6 +88,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
     operation('aurelia_rename', 'Find references or plan a rename',
       'Find Aurelia references across TypeScript and HTML, or preview rename edits and explicit public aliases. No writes.',
       { ...position, page, newName: z.string().min(1).optional().describe('Proposed name. Omit for references.'),
+        view: z.literal('candidates').optional().describe('Follow candidateCall to page unproven locations separately. Never returns edits or verified references.'),
         expectedText: z.string().min(1).optional().describe('With newName, require this exact spelling under the cursor. Recheck the plan before editing.') },
       run('aurelia_rename', renameTask, validateRename)),
     operation('aurelia_explain', 'Explain a template token',

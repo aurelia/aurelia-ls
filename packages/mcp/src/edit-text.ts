@@ -25,8 +25,8 @@ export function needsCompilerReview(editBlocker: unknown) {
   return editBlocker === 'let-target-unverified' || editBlocker === 'listener-target-unverified';
 }
 
-export function renameLines(result: SemanticTemplateRenameResult, maxEdits = 20): string[] {
-  const { status, reason, targetSource, edits, preservedAliases, candidateRows } = result;
+export function renameLines(result: SemanticTemplateRenameResult & CandidatePreview, maxEdits = 20): string[] {
+  const { status, reason, targetSource, edits, preservedAliases } = result;
   const lines = [
     `Rename: ${status}${reason ? ' (' + reason + ')' : ''}${targetSource ? '; target ' + sourceLocation(targetSource) : ''}.`,
   ];
@@ -44,23 +44,29 @@ export function renameLines(result: SemanticTemplateRenameResult, maxEdits = 20)
     for (const row of preservedAliases.rows) lines.push('  ' + referenceLine(row));
     if (preservedAliases.total > preservedAliases.rows.length) lines.push('More preserved usages: page references at the same cursor.');
   }
-  return [...lines, ...candidateLines(candidateRows)];
+  return [...lines, ...candidateLines(result)];
 }
 
-function candidateLines(rows: readonly SemanticTemplateReferenceRow[]): string[] {
-  if (!rows.length) return [];
+interface CandidatePreview {
+  readonly candidateRows: readonly SemanticTemplateReferenceRow[];
+  readonly candidateCount?: number;
+}
+
+function candidateLines({ candidateRows, candidateCount = candidateRows.length }: CandidatePreview): string[] {
+  if (!candidateCount) return [];
+  const preview = candidateRows.slice(0, 5);
   return [
-    `Unproven candidates: ${rows.length}.`,
-    ...rows.slice(0, 5).map(row => '  ' + referenceLine(row)),
-    ...(rows.length > 5 ? ['Only the first 5 candidates shown.'] : []),
+    `Unproven candidates: ${candidateCount}.`,
+    ...preview.map(row => '  ' + referenceLine(row)),
+    ...(candidateCount > preview.length ? [`Only the first ${preview.length} candidates shown.`] : []),
   ];
 }
 
-export function referenceLines(value: SemanticTemplateReferencesResult): string[] {
+export function referenceLines(value: SemanticTemplateReferencesResult & CandidatePreview): string[] {
   return [
     ...(value.targetSource == null ? [] : ['Target: ' + sourceLocation(value.targetSource)]),
     ...value.rows.map(row => 'Reference: ' + referenceLine(row)),
-    ...candidateLines(value.candidateRows),
+    ...candidateLines(value),
   ];
 }
 
