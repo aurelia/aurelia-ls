@@ -135,7 +135,7 @@ function createContext(options: {
   const selectors: unknown[] = [];
   const registrations: Array<{ dispose: ReturnType<typeof vi.fn> }> = [];
   const warnings: string[] = [];
-  const renameFromTs = vi.fn(async () => options.renameResponse ?? notApplicableResponse());
+  const renameFromTs = vi.fn(async (_uri?: string, _position?: unknown, _name?: string) => options.renameResponse ?? notApplicableResponse());
   const registerRenameProvider = vi.fn((selector: unknown, provider: StubProvider): StubDisposable => {
     selectors.push(selector);
     providers.push(provider);
@@ -180,6 +180,7 @@ function createContext(options: {
       WorkspaceEdit: StubWorkspaceEdit,
       workspace: {
         ...inputs.workspace,
+        asRelativePath: (uri: StubUri) => uri.path.slice(1),
         applyEdit,
         textDocuments: options.textDocuments ?? defaultDocuments,
         fs: {
@@ -385,6 +386,17 @@ describe("native TypeScript rename cooperation", () => {
     expect(handlers.size).toBe(0);
   });
 
+  test("a dirty hidden use cannot be handed to the native TypeScript extension", async () => {
+    const hidden = { ...createDocument("plaintext", "file:///summary.ts"), isDirty: true };
+    const h = createContext({ textDocuments: [createDocument(), hidden] });
+    const { transform } = native(h);
+    await activateFeature(h.ctx);
+    expect(await transform("prepareRename", location)).toEqual({ defaultBehavior: true });
+    expect(await transform("rename", partial)).toBeNull();
+    hidden.languageId = "typescript";
+    expect(await transform("rename", partial)).toBe(partial);
+  });
+
   test("passes through exact native-only ranges, edit metadata and unrelated files", async () => {
     const h = createContext();
     const { transform } = native(h);
@@ -468,11 +480,40 @@ describe("native TypeScript rename cooperation", () => {
 });
 
 describe.each(["typescript", "html"])("final native rename inputs: %s", language => {
-  async function pause(at: "conversion" | "replay", other?: StubDocument) {
+  test.each(["already dirty", "after prepare", "without prepare"])("vetoes an unseen dirty non-target: %s", async phase => {
+    const ts = createDocument();
+    const html = createDocument("html", "file:///app.html", 7, templateText);
+    const hidden = { ...createDocument("plaintext", "file:///summary.ts"), isDirty: true };
+    const docs = [ts, html];
+    const h = createContext({ textDocuments: docs });
+    const origin = language === "html" ? html : ts;
+    const position = new StubPosition(0, 4);
+    const prepare = { ...availableResponse(), selectionKey: "title" };
+    h.renameFromTs.mockImplementation(async (_uri, _pos, name) => name == null ? prepare : successResponse());
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    if (phase === "already dirty") docs.push(hidden);
+    if (phase !== "without prepare") expect(await provider.prepareRename(origin, position, h.inputs.token)).toBeDefined();
+    if (phase !== "already dirty") docs.push(hidden);
+    expect(await provider.provideRenameEdits(origin, position, "heading", h.inputs.token)).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toMatch(/summary\.ts.*language mode/iu);
+    expect(h.applyEdit).not.toHaveBeenCalled();
+    expect(h.inputs.listening).toBe(0);
+    hidden.languageId = "typescript";
+    await provider.prepareRename(origin, position, h.inputs.token);
+    expect((await provider.provideRenameEdits(origin, position, "heading", h.inputs.token))?.replacements).toHaveLength(2);
+  });
+
+  async function pause(at: "conversion" | "replay", other?: StubDocument, separateSession = false) {
     const ts = createDocument();
     const html = createDocument("html", "file:///app.html", 7, templateText);
     const documents = [ts, html, ...(other ? [other] : [])];
     const h = createContext({ textDocuments: documents });
+    if (separateSession) {
+      const peer = { ...h.languageSession, client: {} };
+      Object.assign(h.ctx.languageClient, { sessionForUri: (uri: StubUri | string) =>
+        uri.toString() === other?.uri.toString() ? peer : h.languageSession });
+    }
     const origin = language === "typescript" ? ts : html;
     const position = origin === ts ? new StubPosition(2, 11) : new StubPosition(0, 4);
     // Providers may be invoked against a document that isn't the focused editor.
@@ -527,6 +568,17 @@ describe.each(["typescript", "html"])("final native rename inputs: %s", language
     };
     return { ...h, documents, origin, read, open, close, finish };
   }
+
+  test.each(["another session", "not a project input", "synchronized", "saved"] as const)(
+    "an off-page buffer does not consume an unrelated edit: %s", async outcome => {
+      const peer = createDocument(outcome === "synchronized" ? "typescript" : "plaintext",
+        outcome === "not a project input" ? "file:///memo.txt" : "file:///second/app.ts");
+      peer.isDirty = outcome !== "saved";
+      const h = await pause("conversion", peer, outcome === "another session");
+      expect((await h.finish())?.replacements).toHaveLength(2);
+      expect(h.warnings).toEqual([]);
+    },
+  );
 
   test.each(["open", "close", "replace"])("permits clean unrelated JSON %s during replay", async action => {
     const pkg = createDocument("json", "file:///package.json", 1, "{}");

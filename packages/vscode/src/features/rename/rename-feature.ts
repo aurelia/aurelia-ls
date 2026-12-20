@@ -6,7 +6,7 @@ import type { RenameFromTsResponse } from "../../types.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
 import { assertRenamePlan, nativeRenameBoundary } from "./native-rename.js";
 import { AureliaSemanticSessionState } from "../../client-core.js";
-import { projectInputScope } from "../project-inputs.js";
+import { projectInputScope, requireSynchronizedInputs } from "../project-inputs.js";
 import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "../../client-languages.js";
 import { coordinateNativeTypeScriptRename } from "./typescript-native.js";
 
@@ -58,6 +58,7 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
           : await lsp.prepareTemplateRename(document.uri.toString(), position, token);
         if (!current()) throw new Error("The Aurelia workspace session changed; retry the rename.");
         if (!prepared) return undefined;
+        requireSynchronizedInputs(ctx, document.uri.toString());
         const { start, end } = prepared.range;
         return {
           range: new vscode.Range(new vscode.Position(start.line, start.character), new vscode.Position(end.line, end.character)),
@@ -76,6 +77,7 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
           if (!inputs.sameSession(document.uri)) {
             throw new Error("Aurelia cross-domain rename was blocked because the workspace session changed; retry the rename.");
           }
+          requireSynchronizedInputs(ctx, document.uri.toString());
         };
         const uri = document.uri.toString();
         const version = document.version;
@@ -86,14 +88,15 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
         if (!script && selectionKey == null) {
           const prepared = await lsp.prepareTemplateRename(uri, position, token);
           if (token?.isCancellationRequested) return undefined;
-          assertSessionCurrent();
           if (!prepared) return undefined;
+          assertSessionCurrent();
           selectionKey = prepared.selectionKey;
         }
         const read = script
           ? () => scriptEdit(ctx, uri, version, position, newName, token)
           : () => lsp.renameTemplate(uri, position, newName, token);
 
+        assertSessionCurrent();
         const plan = await read();
         if (token?.isCancellationRequested) return undefined;
         assertSessionCurrent();
@@ -134,6 +137,11 @@ async function prepareScript(
   const result = await ctx.lsp.renameFromTs(document.uri.toString(), position, undefined, token, document.version);
   if (result.status === "blocked" || result.status === "refused") throw scriptRenameFailure(result);
   assertNoUnresolvedCandidates(result);
+  // An invisible template can supply the first use of a member. Do not hand
+  // that selection to TS before the user has typed the replacement.
+  if (result.status !== "not-applicable" || result.reason === "no-aurelia-references") {
+    requireSynchronizedInputs(ctx, document.uri.toString());
+  }
   if (result.status === "not-applicable") return undefined;
   if (result.status !== "available") throw new Error("Aurelia rename returned an edit during preparation.");
   return result;

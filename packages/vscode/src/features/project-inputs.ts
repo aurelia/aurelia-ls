@@ -17,14 +17,26 @@ export function unsynchronizedReviewInput(ctx: ClientContext, origin: string): s
   const { vscode, languageClient } = ctx;
   const owner = languageClient.sessionForUri(origin);
   if (!owner) return null;
+  return unsynchronizedInput(vscode, uri => languageClient.sessionForUri(uri)?.client === owner.client);
+}
+
+/** Reused by language-client middleware, which owns its session by incarnation. */
+export function unsynchronizedInput(
+  vscode: ClientContext["vscode"], owns: (uri: Uri) => boolean,
+): string | null {
   for (const doc of vscode.workspace.textDocuments) {
     if (!doc.isDirty || doc.isClosed || doc.isUntitled || hasSynchronizedLanguage(doc)
       || !/\.(?:[cm]?[jt]sx?|html|jsonc?|css)$/iu.test(doc.uri.path)
-      || languageClient.sessionForUri(doc.uri)?.client !== owner.client) continue;
+      || !owns(doc.uri)) continue;
     const name = vscode.workspace.asRelativePath(doc.uri, true);
     return `Aurelia cannot see unsaved changes in ${name} in this language mode. Save or discard them, or restore the source language, then recheck.`;
   }
   return null;
+}
+
+export function requireSynchronizedInputs(ctx: ClientContext, origin: string) {
+  const reason = unsynchronizedReviewInput(ctx, origin);
+  if (reason) throw new Error(reason);
 }
 
 interface WatchOptions {

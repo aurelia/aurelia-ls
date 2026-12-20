@@ -6,6 +6,7 @@ import { documentUriIdentityKey } from "../../core/uri-identity.js";
 import type { VscodeApi } from "../../vscode-api.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
 import { assertRenamePlan } from "../rename/native-rename.js";
+import { requireSynchronizedInputs } from "../project-inputs.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import { createPreviewDiff, previewFiles, type FilePreview, type PreviewDiff } from "./edit-preview.js";
 
@@ -86,7 +87,9 @@ async function previewRename(
   if (!script && document.languageId !== "html" && document.languageId !== "aurelia-html") throw new Error(unavailable);
   const readScript = async (name?: string) => {
     const answer = await lsp.renameFromTs(uri, position, name, token, documentVersion);
-    if (answer.status === "not-applicable") throw new Error("No Aurelia rename here. Use F2 for ordinary script symbols.");
+    if (answer.status === "not-applicable") {
+      throw new Error("No Aurelia edit plan. A script-only rename can leave template uses unchanged. Check object and payload keys before renaming.");
+    }
     if (answer.status === "blocked" || answer.status === "refused") throw new Error(answer.message);
     if (answer.candidateCount) throw new Error("Unresolved references prevent a complete rename.");
     return answer;
@@ -96,9 +99,15 @@ async function previewRename(
     const answer = await readScript();
     return answer.status === "available" ? answer : null;
   };
+  const current = () => {
+    if (!session.current()) return false;
+    requireSynchronizedInputs(ctx, uri);
+    return true;
+  };
+  if (!current()) return false;
   const initial = await session.read(prepare);
   if (!sameCursor()) return false;
-  if (!session.current()) throw new Error(changed);
+  if (!current()) throw new Error(changed);
   if (!initial?.selectionKey) throw new Error(unavailable);
   const newName = await vscode.window.showInputBox({
     title: "Aurelia: Preview Rename", prompt: `New name for ${initial.placeholder}`,
@@ -106,7 +115,7 @@ async function previewRename(
     validateInput: value => !value.trim() || value === initial.placeholder ? "Enter a different name." : undefined,
   }, token);
   if (!newName || newName === initial.placeholder || !sameCursor()) return false;
-  if (!session.current()) throw new Error(changed);
+  if (!current()) throw new Error(changed);
 
   const readPlan = async () => {
     if (!script) return lsp.renameTemplate(uri, position, newName, token);
@@ -115,7 +124,7 @@ async function previewRename(
   };
   const edit = await session.read(readPlan);
   if (!sameCursor()) return false;
-  if (!session.current() || !edit) throw new Error(changed);
+  if (!current() || !edit) throw new Error(changed);
   assertRenamePlan(initial.selectionKey, edit, edit);
   const sources = await assertWorkspaceEditTransactionCurrent(vscode, edit, changed);
   if (!sameCursor()) return false;
@@ -129,7 +138,7 @@ async function previewRename(
   const targets = new Set([...sources.keys()].map(uri => documentUriIdentityKey(vscode, uri)));
   const opened = vscode.workspace.textDocuments.filter(doc => targets.has(documentUriIdentityKey(vscode, doc.uri)))
     .map(doc => ({ doc, version: doc.version }));
-  const stillCurrent = () => session.current() && opened.every(({ doc, version }) => !doc.isClosed && doc.version === version);
+  const stillCurrent = () => current() && opened.every(({ doc, version }) => !doc.isClosed && doc.version === version);
   while (stillCurrent()) {
     const item = await vscode.window.showQuickPick(items, {
       title, placeHolder: "Review file diffs or continue to confirmation", matchOnDetail: true, matchOnDescription: true,

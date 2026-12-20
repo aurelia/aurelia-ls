@@ -141,6 +141,43 @@ test.each([script, template])("previews the complete rename at %s and submits ex
   expect(h.warn.mock.calls[0]?.[1]?.detail).toContain("display-label");
 });
 
+test.each([script, template])("rejects a stable hidden draft before presenting or applying a partial preview from %s", async origin => {
+  const h = harness(origin);
+  const hidden = { ...h.ts, languageId: "plaintext", uri: h.vscode.Uri.parse("file:///repo/summary.ts") };
+  (h.vscode.workspace.textDocuments as unknown as object[]).push(hidden);
+  await h.run();
+  expect(h.warn.mock.calls.at(-1)?.[0]).toMatch(/summary\.ts.*language mode/u);
+  expect(h.input).not.toHaveBeenCalled();
+  expect(h.pick).not.toHaveBeenCalled();
+  expect(h.apply).not.toHaveBeenCalled();
+  hidden.languageId = "typescript";
+  await h.run();
+  expect(h.apply).toHaveBeenCalledOnce();
+});
+
+test.each(["input", "confirmation", "conversion", "replay"])("withdraws a preview when a hidden draft appears at %s", async phase => {
+  const h = harness();
+  const hidden = { ...h.ts, languageId: "plaintext", uri: h.vscode.Uri.parse("file:///repo/aurelia.project.json") };
+  const makeInvisible = () => (h.vscode.workspace.textDocuments as unknown as object[]).push(hidden);
+  if (phase === "input") h.input.mockImplementationOnce(() => { makeInvisible(); return "caption"; });
+  if (phase === "confirmation") h.warn.mockImplementationOnce((_msg, _options, button) => { makeInvisible(); return button; });
+  if (phase === "conversion") h.convertWorkspaceEdit.mockImplementationOnce(async () => { makeInvisible(); return h.converted; });
+  if (phase === "replay") h.readPlan.mockResolvedValueOnce(plan()).mockImplementationOnce(async () => { makeInvisible(); return plan(); });
+  await h.run();
+  expect(h.apply).not.toHaveBeenCalled();
+  expect(h.warn.mock.calls.at(-1)?.[0]).toContain("aurelia.project.json");
+});
+
+test("no proven link is not advice that native F2 would also update structural template keys", async () => {
+  const h = harness();
+  h.renameFromTs.mockResolvedValueOnce({ status: "not-applicable", message: "No proven references." } as never);
+  await h.run();
+  expect(h.warn.mock.calls.at(-1)?.[0]).toMatch(/template.*(?:use|key)/iu);
+  expect(h.warn.mock.calls.at(-1)?.[0]).not.toContain("Use F2");
+  expect(h.input).not.toHaveBeenCalled();
+  expect(h.apply).not.toHaveBeenCalled();
+});
+
 test("a stopped confirmation belongs to that attempt, not the next review of the same names", async () => {
   const h = harness();
   h.readPlan.mockResolvedValueOnce(plan()).mockResolvedValueOnce(plan("new inputs"));
@@ -369,7 +406,8 @@ test.each(["open", "close", "replace", "dirty", "edit and save", "synchronized",
     await h.run();
     const unchanged = ["open", "close", "replace"].includes(outcome);
     expect(h.apply).toHaveBeenCalledTimes(unchanged ? 1 : 0);
-    if (!unchanged) expect(h.warn.mock.calls.at(-1)?.[0]).toContain("changed");
+    if (outcome === "dirty") expect(h.warn.mock.calls.at(-1)?.[0]).toContain("unsaved changes in /repo/package.json");
+    else if (!unchanged) expect(h.warn.mock.calls.at(-1)?.[0]).toContain("changed");
   },
 );
 
