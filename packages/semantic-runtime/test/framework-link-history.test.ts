@@ -57,6 +57,16 @@ function workspace(preserveSymlinks: boolean) {
   }
   return {
     root, config,
+    // Both facades see identical runtime-html bytes. The next import
+    // resolves beside the entry chosen by this command.
+    nestRuntime() {
+      mkdirSync(linked('invoices/src', '@aurelia'), { recursive: true });
+      for (const name of ['aurelia', '@aurelia/runtime-html', compiler]) {
+        symlinkSync(linked('vendor', name), linked('invoices/src', name), 'junction');
+      }
+      write('invoices', 'src/main.ts', "import Aurelia from 'aurelia'; import { App } from '../app'; Aurelia.app(App).start();");
+      write('invoices', 'main.ts', "import './src/main';");
+    },
     swap(to: 'patch' | 'vendor') {
       const file = linked('invoices', compiler);
       unlinkSync(file);
@@ -125,3 +135,54 @@ test.each([false, true])('a link-only installer change reaches its Vite command,
       expect((await read('requests')).app).toBe(peer.app);
     } finally { runtime.retireWorkspaceIncarnation(); }
   }, 100_000);
+
+test('deduping an intermediate link changes the compiler behind identical runtime files', async () => {
+  const fixture = workspace(false);
+  fixture.nestRuntime();
+  const rootOnly = "{resolve:{preserveSymlinks:true,dedupe:['@aurelia/runtime-html']}}";
+  fixture.config(rootOnly);
+  const open = () => createSemanticRuntime({
+    workspaceRoot: fixture.root, projects: [{ rootDir: 'invoices' }, { rootDir: 'requests' }],
+  });
+  const runtime = await open();
+  const read = async (engine = runtime, projectKey = 'invoices') => {
+    const app = await engine.openApp({ projectKey, analysisDepth: 'binding-observation' });
+    const report = engine.frameworkReport({ projectKey });
+    const result = app.ask({ kind: 'template-rename-from-typescript', newName: 'buyerName', cursor: {
+      filePath: path.join(fixture.root, projectKey, 'app.ts'), offset: model.indexOf('recipientName') + 1,
+      line: 0, character: 0,
+    } });
+    const edges = report.value.active.packages.filter(edge => edge.kind !== 'type' && edge.role === 'compiler');
+    return {
+      current: () => [semanticRuntimeAnalysisReceiptFor(result)?.isCurrent(), semanticRuntimeAnalysisReceiptFor(report)?.isCurrent()],
+      proposal: result.value as SemanticTemplateRenameResult,
+      compiler: edges.find(row => row.name === compiler),
+    };
+  };
+  try {
+    const peer = await read(runtime, 'requests');
+    const clean = await read();
+    expect(clean.proposal.edits.map(edit => edit.oldText)).toEqual(['recipientName', 'recipientName']);
+    fixture.swap('patch');
+    expect.soft(clean.current()).toEqual([false, false]);
+    const changed = await read();
+    expect.soft(changed.compiler?.viteRemap).toBe('both');
+    expect.soft(changed.proposal).toMatchObject({ status: 'not-available', edits: [] });
+    const cold = await open();
+    try {
+      expect((await read(cold)).proposal).toMatchObject({ status: 'not-available', edits: [] });
+    } finally { cold.retireWorkspaceIncarnation(); }
+
+    fixture.config("({command})=>({resolve:{preserveSymlinks:true,dedupe:command==='serve'?['@aurelia/runtime-html']:[]}})");
+    expect((await read()).compiler?.viteRemap).toBe('serve');
+    for (const config of ['{resolve:{preserveSymlinks:true}}', rootOnly.replace('true', 'false')]) {
+      fixture.config(config);
+      expect((await read()).proposal.edits).toEqual(clean.proposal.edits);
+    }
+    fixture.config(rootOnly);
+    expect((await read()).compiler?.viteRemap).toBe('both');
+    fixture.swap('vendor');
+    expect((await read()).proposal.edits).toEqual(clean.proposal.edits);
+    expect(peer.current()).toEqual([true, true]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);

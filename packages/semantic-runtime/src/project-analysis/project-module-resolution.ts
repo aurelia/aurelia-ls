@@ -298,8 +298,14 @@ export class ProjectModuleResolver {
     containingFile: string,
     specifier: string,
     inheritedMode?: ts.ResolutionMode,
+    dedupeRoot?: string,
   ): ProjectPackageEdge {
     const importer = path.resolve(this.rootDir, containingFile);
+    if (dedupeRoot != null) {
+      // Dedupe moves the search anchor, not the importer's mode or conditions.
+      return this.implementationResolver(this.optionsForFile(importer))
+        .resolvePackageEdge(path.join(dedupeRoot, 'package.json'), specifier, inheritedMode);
+    }
     const javascript = runtimeJavaScriptExtensions.has(path.extname(importer).toLowerCase());
     if (!javascript && !isDeclarationFilePath(importer)) {
       return this.resolvePackageEdge(importer, specifier, inheritedMode ?? this.getImpliedNodeFormatForFile(importer));

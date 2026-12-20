@@ -337,37 +337,51 @@ export class FrameworkPackageGraph {
    * when the facade bytes are identical. Carry the command's importer
    * through the selected closure, not just one level below the application.
    */
-  linkDisagreements(rows: readonly SemanticFrameworkPackage[], preserve: boolean): ReadonlySet<SemanticFrameworkPackage> {
+  linkDisagreements(
+    rows: readonly SemanticFrameworkPackage[], preserve: boolean,
+    dedupe: (specifier: string) => { root: string; optional: boolean } | undefined,
+  ): ReadonlySet<SemanticFrameworkPackage> {
     const changed = new Set<SemanticFrameworkPackage>();
     const visited = new Map<SemanticFrameworkPackage, Set<string>>();
     const physical = (file: string) => this.inputs.host.realpath(file);
+
     const visit = (owner: TypeSystemProject, row: SemanticFrameworkPackage, importer: string): void => {
-      const paths = visited.get(row) ?? new Set<string>();
-      if (paths.has(importer)) return;
-      paths.add(importer);
-      visited.set(row, paths);
-      for (const child of this.children.get(row) ?? []) {
-        if (!child.runtimeFile) continue;
+      if (!row.runtimeFile) return;
+      const selection = dedupe(row.specifier);
+      // An unknown list may or may not contain the ID. Check both choices
+      // before trusting an unchanged file as authority for its dependencies.
+      const roots = selection?.optional ? [selection.root, undefined] : [selection?.root];
+      for (const root of roots) {
         let next: string | null;
-        if (canonicalTypeSystemPath(importer) === canonicalTypeSystemPath(child.importer)) {
-          next = preserve ? this.logicalEntries.get(child) ?? child.runtimeFile : physical(child.runtimeFile);
+        if (!root && canonicalTypeSystemPath(importer) === canonicalTypeSystemPath(row.importer)) {
+          next = preserve ? this.logicalEntries.get(row) ?? row.runtimeFile : physical(row.runtimeFile);
         } else {
-          const mode = child.mode === 'require' ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
-          const candidate = owner.readImplementationPackageEdge(importer, child.specifier, mode);
+          const mode = row.mode === 'require' ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
+          const candidate = owner.readImplementationPackageEdge(importer, row.specifier, mode, root);
           if (!candidate.runtimeFile || canonicalTypeSystemPath(physical(candidate.runtimeFile))
-            !== canonicalTypeSystemPath(physical(child.runtimeFile))) {
-            changed.add(child);
+            !== canonicalTypeSystemPath(physical(row.runtimeFile))) {
+            changed.add(row);
             continue;
           }
           next = preserve ? candidate.logicalRuntimeFile : physical(candidate.runtimeFile);
         }
-        if (next && this.children.has(child)) visit(owner, child, next);
+        const children = this.children.get(row);
+        if (!next || !children) continue;
+        const paths = visited.get(row) ?? new Set<string>();
+        if (paths.has(next)) continue;
+        paths.add(next);
+        visited.set(row, paths);
+        for (const child of children) visit(owner, child, next);
       }
     };
-    for (const root of rows) {
-      if (root.kind !== 'value' || root.role === 'tooling' || !root.runtimeFile || !this.children.has(root)) continue;
-      const importer = preserve ? this.logicalEntries.get(root) ?? root.runtimeFile : physical(root.runtimeFile);
-      visit(this.typeSystem.forSourceFile(root.importer), root, importer);
+    for (const row of rows) {
+      if (row.kind !== 'value' || row.role === 'tooling' || !row.runtimeFile) continue;
+      const linked = this.logicalImportersFor(row);
+      if (!linked && !this.children.has(row)) continue;
+      const owner = this.typeSystem.forSourceFile(row.importer);
+      if (linked) {
+        for (const file of linked) visit(owner, row, preserve ? file : physical(file));
+      } else visit(owner, row, row.importer);
     }
     return changed;
   }

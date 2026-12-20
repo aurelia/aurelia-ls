@@ -10,7 +10,7 @@ import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import type { RouterOptionsModel } from '../router/model.js';
 import type { FrameworkPackageGraph } from './installed-packages.js';
-import { viteRemapFor, type ViteRemap } from '../resources/vite-resolution.js';
+import { viteDedupeFor, viteRemapFor, type ViteRemap } from '../resources/vite-resolution.js';
 import { frameworkRules, resourceMetadataRules, selectFramework, withRegisteredRouter } from './release-rules.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
@@ -40,19 +40,17 @@ function annotateImports(graph: FrameworkPackageGraph, remaps: readonly ViteRema
     if (!remaps.length) return rows;
     // Two roots can share a physical dependency but reach it through different
     // links. Contrast only the importers admitted by the selected app.
-    const links = new Map<boolean, ReadonlySet<SemanticFrameworkPackage>>();
-    for (const policy of policies) {
-      for (const preserve of policy.preserveSymlinks == null ? [false, true] : [policy.preserveSymlinks]) {
-        if (!links.has(preserve)) links.set(preserve, graph.linkDisagreements(active, preserve));
-      }
-    }
+    const links = policies.flatMap(({ command, preserveSymlinks }) =>
+      (preserveSymlinks == null ? [false, true] : [preserveSymlinks]).map(preserve => ({
+        command, changed: graph.linkDisagreements(active, preserve, specifier => {
+          const rule = viteDedupeFor(imports, specifier, command);
+          return rule?.dedupeRoot ? { root: rule.dedupeRoot, optional: rule.match !== 'package' } : undefined;
+        }),
+      })));
     return rows.map(edge => {
       if (edge.kind === 'type' || edge.role === 'tooling') return edge;
       const redirect = viteRemapFor(imports, edge.specifier, root => graph.disagreesWithDedupe(edge, root), command =>
-        policies.some(rule => (rule.command === command || rule.command === 'both')
-          && (rule.preserveSymlinks == null
-            ? links.get(true)?.has(edge) || links.get(false)?.has(edge)
-            : links.get(rule.preserveSymlinks)?.has(edge))));
+        links.some(rule => (rule.command === command || rule.command === 'both') && rule.changed.has(edge)));
       if (!redirect) return edge;
       const variants = projected.get(edge) ?? [];
       const known = variants.find(row => row.viteRemap === redirect.viteRemap && row.viteAliasRisk === redirect.viteAliasRisk);

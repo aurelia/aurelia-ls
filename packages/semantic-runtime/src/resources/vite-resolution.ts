@@ -181,6 +181,14 @@ function matches(rule: ViteImportRemap, id: string): boolean {
   return rule.match !== 'exact' && name.startsWith(find);
 }
 
+export function viteDedupeFor(rules: readonly ViteImportRemap[], specifier: string, command: Command) {
+  const entries = rules.filter(rule => rule.dedupeRoot && (rule.command === command || rule.command === 'both')
+    && matches(rule, specifier));
+  // An opaque list MAY redirect this request. A named entry (even in a
+  // partially known list) is sufficient to move the lookup to the root.
+  return entries.find(rule => rule.match === 'package') ?? entries[0];
+}
+
 export function viteRemapFor(
   rules: readonly ViteImportRemap[], specifier: string, divergent?: (root: string) => boolean,
   linkChange?: (command: 'build' | 'serve') => boolean,
@@ -189,9 +197,9 @@ export function viteRemapFor(
     const applies = (rule: ViteImportRemap) => (rule.command === command || rule.command === 'both') && matches(rule, specifier);
     const alias = rules.find(rule => !rule.dedupeRoot && applies(rule));
     if (alias && !alias.identity && alias.match !== 'possible-prefix') return alias;
-    const dedupe = rules.find(rule => rule.dedupeRoot && applies(rule));
+    const dedupe = viteDedupeFor(rules, specifier, command);
     // Dedupe replaces the lookup anchor with the project root.
-    if (dedupe?.dedupeRoot) return divergent?.(dedupe.dedupeRoot) ? dedupe : alias;
+    if (dedupe?.dedupeRoot && divergent?.(dedupe.dedupeRoot)) return dedupe;
     return linkChange?.(command) ? { identity: false, match: 'package' as const } : alias;
   }
   const build = winner('build'), serve = winner('serve');

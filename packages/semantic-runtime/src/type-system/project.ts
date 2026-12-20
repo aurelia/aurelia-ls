@@ -725,8 +725,10 @@ export class TypeSystemProject {
   }
 
   /** Follow an installed implementation's own package dependency, isolated from consumer-only TS aliases. */
-  readImplementationPackageEdge(importer: string, specifier: string, mode?: ts.ResolutionMode): ProjectPackageEdge {
-    return this.moduleResolver.resolveImplementationPackageEdge(importer, specifier, mode);
+  readImplementationPackageEdge(
+    importer: string, specifier: string, mode?: ts.ResolutionMode, dedupeRoot?: string,
+  ): ProjectPackageEdge {
+    return this.moduleResolver.resolveImplementationPackageEdge(importer, specifier, mode, dedupeRoot);
   }
 
   disagreesWithBareImport(
