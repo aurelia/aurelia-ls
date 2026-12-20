@@ -263,6 +263,20 @@ test('the first-stop control changes only rendering lifetime and keeps a distinc
   assert.equal(template(), original);
 });
 
+test('the first-stop prediction must distinguish the stale screen even when both manifests are right', () => {
+  const rule = 'array-index-resubscribe';
+  const source = { filePath: 'shift.html', start: 5, end: 13 };
+  const site = value => ({ observations: [{ ...source, rule, state: 'known', value }] });
+  const report = { active: site('disabled'), proposed: site('enabled') };
+  const assessment = { rows: [{ rule, source, status: 'changed', before: 'old', after: 'new' }] };
+  const stale = { stop: 'South', manifest: ['North', 'South'] };
+  const fresh = { ...stale, stop: 'North' };
+  const compare = (from, to) => checkComparison(rule, source, report, assessment, from, to);
+  assert.equal(compare(stale, fresh).status, 'changed');
+  assert.throws(() => compare(fresh, stale), /array-index-resubscribe/);
+  assert.throws(() => compare(stale, stale), /array-index-resubscribe/);
+});
+
 test('a count-preserving reversal, wrong location or missing self observation cannot certify a native site', () => {
   const rule = 'observation-watch-immediate';
   const source = { filePath: 'index.js', start: 5, end: 100 };

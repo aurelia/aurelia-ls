@@ -259,15 +259,22 @@ report the RC.2 manifest and the conflict with published RC.2 on the selected
 entries. That checks a deliberate interpretation, not a new way to infer one.
 The installed fixture trees themselves do not receive this setting.
 
-The printed `comparison.json` is a **two-site** regression check on every
-ordered pair, not a second framework census. For static startup, the watch
+The printed `comparison.json` checks two sites on every ordered pair and
+a third when the freeze is included. For static startup, the watch
 under `@dispatch/shift` must explain the driver badge; the repeat under
 `dispatch-counter` must explain which scope receives the typed stop. Each
 prediction must agree with the installed target's own reading and the
 independently observed outcome. Self and unchanged comparisons require
 positive evidence at the same locations. A changed count alone cannot pass.
 
-The `entryChanges` controls replace one byte at a time in the disposable
+On a freeze run, `firstStop` checks the conditional `trips[0]` read, not
+the entire destination expression. The first reversal after reopening
+distinguishes all three RCs from the freeze. Keeping the reader mounted
+must remove the conditional-site finding; restoring `if.bind` must bring it
+back. This is a last-subscriber case, not a claim about a second subscriber
+joining during a batch.
+
+The published `entryChanges` controls replace one byte at a time in the disposable
 package copies. Neither edit changes the version or size. A change to the
 compiler's development export must withdraw confidence in the binding name
 for edits, even when the selected production file still matches. A change

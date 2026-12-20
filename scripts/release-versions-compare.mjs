@@ -7,16 +7,18 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { digest, fixtureInputs, read, sha, write } from './release-hosts/install.mjs';
-import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
+import { checkShift, checkStops, stageDispatch } from './release-versions-dispatch.mjs';
 import { assertRuns, checkVersionPackage, nativeMatrix, nativePlan, revisions, targetKey } from './release-versions-matrix.mjs';
 import { freezeIdentity, freezeProfile, freezeReference } from './release-versions-freeze.mjs';
 import { versionPackages } from './release-workspace.mjs';
 
 const watch = 'observation-watch-immediate';
 const repeat = 'repeat-object-reactivity';
+const index = 'array-index-resubscribe';
 const sites = {
   [watch]: { project: '@dispatch/shift', file: 'vendor/shift/index.js', owner: '@aurelia/runtime', effect: 'driver badge' },
   [repeat]: { project: 'dispatch-counter', file: 'vendor/shift/shift.html', owner: '@aurelia/template-compiler', effect: 'submitted fallback' },
+  [index]: { project: 'dispatch-counter', file: 'vendor/shift/shift.html', owner: '@aurelia/runtime', effect: 'first stop after reversing again' },
 };
 
 // Match each side separately, not just "one changed row". In particular a
@@ -27,6 +29,10 @@ function checkReading(rule, observation, native) {
   if (rule === watch) {
     assert.equal(observation.value, native.edited.badge === 'Driver changed' ? 'enabled' : 'disabled', rule);
     return native.edited.badge;
+  }
+  if (rule === index) {
+    assert.equal(observation.value, native.stop === native.manifest[0] ? 'enabled' : 'disabled', rule);
+    return native.stop;
   }
   assert.equal(rule, repeat);
   assert.equal(observation.value === 'no-row-locals', native.payload.fallback === 'West', rule);
@@ -39,7 +45,7 @@ function sourceSite(root, rule) {
   const file = sites[rule].file;
   const filePath = path.join(root, file);
   const text = readFileSync(filePath, 'utf8');
-  const needle = rule === watch ? 'this.observation.watch(' : '{ destination: depot } of trips';
+  const needle = rule === watch ? 'this.observation.watch(' : rule === index ? 'trips[0]' : '{ destination: depot } of trips';
   assert.equal(text.split(needle).length, 2, file);
   const start = text.indexOf(needle);
   const end = rule === watch ? text.indexOf(');', start) + 1 : start + needle.length;
@@ -92,8 +98,10 @@ export function checkDirections(pairs, nativePairs) {
   assert.ok(nativePairs.length, 'Empty native comparison set');
   assert.deepEqual(keys(pairs), keys(nativePairs), 'Missing or unexpected comparison');
   const self = new Map(pairs.filter(p => p.from === p.to).map(p => [p.from, p]));
+  const fields = self.has(freezeProfile) ? ['watch', 'repeat', 'firstStop'] : ['watch', 'repeat'];
   for (const pair of pairs) {
-    for (const key of ['watch', 'repeat']) {
+    for (const key of fields) {
+      assert.ok(pair[key]?.active && pair[key].proposed, 'Missing ' + key + ' evidence');
       assert.deepEqual(pair[key].active, self.get(pair.from)?.[key].active, 'Inconsistent installed ' + key);
       assert.deepEqual(pair[key].proposed, self.get(pair.to)?.[key].active, 'Reversed or inconsistent target ' + key);
     }
@@ -248,6 +256,7 @@ async function compareEndpoint(endpoint, inputs, sr) {
       const owner = report.active.packages.find(row => row.name === name && row.kind !== 'type');
       if (endpoint.profile) {
         assert.ok(assessment.installed.conflicts > 0 && assessment.installed.freezeEntries > 0);
+        assert.deepEqual(assessment.installed.differentFromFreeze ?? [], [], 'Unexpectedly mixed frozen installation');
         assert.equal(owner?.build?.state, 'conflict', name);
         assert.deepEqual(owner.build.matches, [freezeProfile]);
       } else {
@@ -312,11 +321,13 @@ async function compareEndpoint(endpoint, inputs, sr) {
     sameSources(history.linked);
     assert.deepEqual(join(repeat, target), contrast.repeat, 'The static site did not return');
     assert.deepEqual(join(watch, watchTarget), subscription.watch, 'The watch did not return');
+    const firstStop = plan.freeze && compareFirstStop(app, sameSources, review, runs, label, pairs, endpoints);
     const snapshot = ({ edited, payload }) => ({ edited, payload });
     return {
       pairs,
       control: {
         from, repeatTarget: targetKey(target), watchTarget: targetKey(watchTarget), mutable, late,
+        ...(firstStop && { firstStop }),
         ...(activation ? { activation } : { entryChanges: checkEntryChanges(parent, runtime, sr, target, app.root) }),
         // The application, not the disappearance of a row, verifies the repair.
         original: snapshot(history.original), tracking: snapshot(history.tracking), repaired: snapshot(history.explicit),
@@ -326,6 +337,37 @@ async function compareEndpoint(endpoint, inputs, sr) {
     runtime?.retireWorkspaceIncarnation();
     rmSync(parent, { recursive: true, force: true });
   }
+}
+
+// Unlike the service and row controls, this read distinguishes even RC.2
+// from the freeze. Compare the next reversal, not the initial reattachment.
+function compareFirstStop(app, sameSources, review, runs, label, pairs, endpoints) {
+  const history = runs[label].stops;
+  const returned = key => checkStops(runs[key].stops.itinerary.states, { frozen: key === 'freeze', continuous: false });
+  const installed = returned(label);
+  app.save('itinerary');
+  sameSources(history.itinerary);
+  function join(target) {
+    const { report, assessment } = review(index, target);
+    return checkComparison(index, sourceSite(app.root, index), report, assessment, installed, returned(target.label));
+  }
+  for (const [i, target] of endpoints.entries()) pairs[i].firstStop = join(target);
+  const contrast = pairs.findIndex(pair => pair.firstStop.status === 'changed');
+  assert.ok(contrast >= 0, 'No contrasting first-stop delivery');
+  const target = endpoints[contrast];
+  app.save('continuous');
+  sameSources(history.continuous);
+  const continuous = checkStops(history.continuous.states, { frozen: label === 'freeze', continuous: true });
+  const { report } = review(index, target);
+  for (const side of [report.active, report.proposed]) {
+    assert.ok(!side.observations.some(row => row.rule === index), 'Continuous read reported as a detached subscription');
+  }
+  app.save('itinerary');
+  sameSources(history.restored);
+  assert.deepEqual(join(target), pairs[contrast].firstStop, 'Conditional index reading did not return');
+  app.save('original');
+  sameSources(runs[label].dispatch.linked);
+  return { target: targetKey(target), installed, continuous };
 }
 
 async function main(file, requireFreeze) {
@@ -366,7 +408,8 @@ async function main(file, requireFreeze) {
     result.comparisons.push(...pairs);
     result.controls.push(control);
     for (const pair of pairs) {
-      console.log(pair.from, '→', pair.to, 'watch:', pair.watch.status, 'repeat:', pair.repeat.status);
+      console.log(pair.from, '→', pair.to, 'watch:', pair.watch.status, 'repeat:', pair.repeat.status,
+        pair.firstStop ? 'first stop: ' + pair.firstStop.status : '');
     }
     console.log('Mutable watch:', control.mutable.status, 'Late activation:', control.late.status, control.late.reason ?? '');
   }
