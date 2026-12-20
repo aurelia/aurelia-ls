@@ -12,6 +12,58 @@ and prints its path. Run host tests on your own copy. See `installed.json` for t
 workspace-relative package instances, dependency edges, npm origins and integrity values.
 Staging alone is **not** a browser or migration pass.
 
+## Include the frozen preview
+
+The published run remains RC.0, RC.1 and RC.2 only. To add the full
+**unreleased** `freeze-5ca34bb1f0` endpoint use a trusted local copy of the
+verified preview index and its archives:
+
+```sh
+node scripts/release-versions.mjs --offline --browser --freeze "/absolute/path/to/preview.json"
+```
+
+Use the frozen input format, not a checkout. `preview.json` must give the
+identity fields from [the frozen reference](../../scripts/framework-freeze.json)
+(schema 1, label, rev, tree, lockBlob), kind `local-unreleased-framework-preview`
+and `notPublishedRc2: true`. For each of its 31 package names use the verified
+version, integrity, SHA-256, ESM, CJS and types hashes and an absolute `file`
+pointing to the matching `.tgz`. Locations can change, bytes cannot. The
+runner validates the archives against the reference before installing any
+of them. It does not build the framework.
+
+- `apps.freeze` uses the same 14-package fixture set, all from local archives.
+  `apps.freezeTools` uses only the frozen Vite plugin and conventions with a
+  registry RC.2 runtime. Both still advertise RC.2. The latter is a deliberate
+  mixed control, **not** a supported installation or a comparison target.
+  The two local installs resolve the lock twice before `npm ci` to accommodate
+  npm's optional Rollup peer placement. No legacy-peer override is used.
+- `browser.json` adds seven directed pairs: three upgrades, three reversals
+  and the frozen self-comparison. `from` and `to` use the distinct profile
+  key, never the RC.2 label. The historical options below remain separate.
+  The active Node plugin must load the expected `@aurelia/plugin-conventions`
+  **and** `@aurelia/plugin-conventions/node` bytes on both frozen tool paths.
+- The frozen and mixed builds leave the review title unstamped. But only
+  the coherent frozen install fixes the stale count after the last pop and
+  sends the bare Reports link to Report rather than Archive. To keep Archive,
+  the test changes both links to the path `archive` and exports the private
+  attribute. The identical repaired source must stamp the title and land at
+  Archive via click **and** cold address on all three installs, including the
+  separate published RC.2 fallback. A previously copied `/reports` bookmark
+  still opens **Report** on the freeze but **Archive** on RC.2. Check existing
+  addresses separately. Undo must restore the original build.
+
+The [first-stop control](itinerary/shift.html) reverses two stops without
+changing the count. Hide the summary, reverse the array, show the summary,
+and reverse again. On the last reversal all three RCs can display South
+while submitting North. The freeze displays North; the ticket on a separate
+array stays correct on every build. The `continuous` control changes only
+`if.bind` to `show.bind` so the binding stays subscribed. It keeps DOM alive
+and isn't a general replacement for conditional rendering. The harness
+undoes that change and repeats the interaction. Stage this input with
+`start('linked')` and `save('itinerary')` on the dispatch helper below.
+
+## Published controls and historical snapshots
+
 The denominator comes from the independently collected [release census](../../scripts/release-census.json),
 not from analyzer profiles, the nearest checkout, successful builds or the number of lockfile rows.
 For each published fixture package the runner verifies the lock against the recorded archive URL
@@ -52,7 +104,7 @@ in the new temporary installations with the official Vite plugin. No LS build, a
 AOT compilation supplies the expected result. The driver serves the actual output in memory to fresh
 Chromium pages with all network requests intercepted. `browser.json` records the source and JS entry
 digests, module paths, observations and a final `verified` flag. Keep it with `installed.json`.
-Its `matrix` lists each published endpoint once and compares every ordered pair, including
+Its `matrix` lists each selected full endpoint once and compares every ordered pair, including
 self and reverse. Read `changed` as paths into the two `runs` entries. A direct comparison
 uses the original endpoint observations, not the union of adjacent steps. These are native
 observations on the same sources, **not** analyzer predictions, coverage of every census package,
@@ -188,6 +240,15 @@ private copies of the dispatch project and checks its sources against the
 browser hashes. If only analyzer code changed, rebuild it and reuse the run.
 Regenerate the native evidence after changing the inputs, controls or census.
 Do not pass receipts or package trees from an untrusted source.
+
+Add `--require-freeze` when qualifying all 16 cells so accidentally supplying
+an older nine-cell run fails. On a `--freeze` receipt the comparison first checks that the actual preview
+does **not** activate automatically. It then writes the version-2
+`frameworkProfile: "freeze-5ca34bb1f0"` setting in its private copies of
+both projects. The published apps stay on `installed`. The review must still
+report the RC.2 manifest and the conflict with published RC.2 on the selected
+entries. That checks a deliberate interpretation, not a new way to infer one.
+The installed fixture trees themselves do not receive this setting.
 
 The printed `comparison.json` is a **two-site** regression check on every
 ordered pair, not a second framework census. For static startup, the watch

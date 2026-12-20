@@ -239,12 +239,12 @@ cannot remove the runtime compiler. Where known, `start`/`end` are half-open UTF
 `loc` and printed locations follow Vite's one-based lines and zero-based columns. A hook diagnostic can identify
 the hook declaration in a different file from its consuming template.
 
-A `processContent` hook returning `false` suppresses child compilation. If a containerless host still has material
-children after the hook, RC.2 removes those children with the host. AOT refuses to certify that loss in either mode.
-Keep the host, consume the children in the hook, or allow projection. Formatting whitespace, comments and hosts
-without remaining children do not trigger this refusal.
-
 ## Hook and plugin support
+
+When `processContent` returns `false`, Aurelia still compiles host bindings and the component's own view.
+It skips compilation and projection of the remaining children. On a regular host those children can remain
+as literal markup. With `containerless` on the definition or its use, they disappear with the host, even
+inside `if.bind`. To project them, return `true` or nothing instead.
 
 Shared hook support includes owned document factories, node copying, text edits, contextual innerHTML, structural
 selectors, variadic append and generated

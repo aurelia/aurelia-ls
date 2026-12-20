@@ -8,7 +8,7 @@ import type {
   SemanticRuntimeAnswer,
   SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { entrySummary, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText, renameNotice, ruleExplanation } from '../framework-review.js';
+import { entrySummary, freezeGuidance, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText, renameNotice, ruleExplanation } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -100,14 +100,14 @@ export function frameworkTask(
   const guidance = view ? value.guidance
     : `Project rules shown: ${active.rules.length}/${totals.activeRules} (cited, edit cautions or unresolved examples). `
     + 'Check each importer. Unknown or absent observations do not verify compatibility. '
-    + 'After saving, repeat without page.cursor. aurelia_check uses the active profile.';
+    + 'After saving, repeat without page.cursor. aurelia_check uses the active profile.' + freezeGuidance(value);
   const site = (row: SemanticFrameworkObservation) =>
     `${relative(row.filePath)}@${row.start}..${row.end} [${row.rule}]` + placementText(row.placement, relative);
   const pin = (selection: SemanticFrameworkSelection) =>
     selection.profile + (selection.revision == null ? '' : ' at ' + selection.revision);
   const lines = [
     `Saved projectKey=${projectKey} · ${projectRoot} · reported evidence coverage=${answer.coverage}`,
-    'Project installation (excluding type-only edges): ' + value.installed.summary,
+    'Project installation (type-only edges count only for declarations): ' + value.installed.summary,
     entrySummary(totals),
     `Active: ${pin(active)}. ` + (active.profile === 'installed' ? 'Rules follow the selected importers.' : 'Explicit interpretation; installation unchanged.'),
     `Active totals: ${totals.activePackages} package edges, ${totals.activeObservations} observations, ${totals.activeUnknownRules} unknown rules.`,

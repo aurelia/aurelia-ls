@@ -71,11 +71,34 @@ test("the first screen distinguishes a selected-file match from a unique build",
   const active = { ...review, installed: { ...review.installed, sharedEntries: 1 }, active: { ...review.active, packages: [{
     ...edge, importer, kind: "dependency" as const, build: { state: "matched" as const, matches: [rc1, rc2], reason: "Shared file." },
   }] } };
-  expect(frameworkChoices(active)[0]?.detail).toContain("Selected JS entries match · shared across releases: 1");
+  expect(frameworkChoices(active)[0]?.detail).toContain("Selected JS entries match · shared across builds: 1");
   const entry = frameworkReviewItems(vscode, active, false, uri).packages.find(row => row.explanation);
   expect(entry?.detail).toContain("from @aurelia/runtime-html/dist/esm/index.mjs");
   expect(entry?.explanation).toContain(importer);
   expect(frameworkChoices(review)[0]?.detail).not.toContain("entries match");
+});
+
+test("a shared file cannot identify the API freeze or switch the profile, even beside a freeze-only match", () => {
+  const freeze = "freeze-5ca34bb1f0";
+  const active: FrameworkReview = {
+    ...review, installed: { ...review.installed, sharedEntries: 1, freezeEntries: 1, conflicts: 1 },
+    targets: [...review.targets, { profile: "redesign-2595", routerOnly: true, label: "Original" }, { profile: freeze, label: "Freeze" }],
+    configuration: { applicationState: "partial", diagnosticCount: 1, source: null },
+    active: { ...review.active, packages: [
+      { ...edge, build: { state: "conflict", matches: [freeze], reason: "Not published RC.2" } },
+      { ...edge, name: "aurelia", build: { state: "matched", matches: [rc2, freeze], reason: "Shared file" } },
+    ] },
+  };
+  const choice = frameworkChoices(active)[0]!;
+  expect(frameworkChoices(active).slice(2, 4).map(row => row.label)).toEqual(["Choose App…", "Compare with Freeze"]);
+  expect(choice.description).toMatch(/Check configuration: partial.*Installed packages/u);
+  expect(choice.detail).toContain("1 JS file matches only freeze · 1 import differs from release");
+  const { all, packages } = frameworkReviewItems(vscode, active, false, uri);
+  expect(all[0]?.explanation).toContain('"frameworkProfile": "freeze-5ca34bb1f0"');
+  const [exclusive, shared] = packages.filter(item => item.explanation);
+  expect(exclusive?.detail).toContain("Selected JS matches only the API freeze · conflicts with manifest");
+  expect(shared?.detail).toContain("shared by 2.0.0-rc.2, freeze-5ca34bb1f0");
+  expect(shared?.explanation).toContain("does not identify the entire installation");
 });
 
 test.each(["build", "serve", "both"] as const)("warns about a %s Vite remap even on a matched analyzer entry", viteRemap => {

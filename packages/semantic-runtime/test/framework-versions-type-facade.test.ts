@@ -94,3 +94,46 @@ test('a type-only facade can re-export private declaration owners without select
     rmSync(workspaceRoot, { recursive: true, force: true });
   }
 }, 90_000);
+
+test.each([false, true])('equal package IDs cannot erase a second facade type owner (reverse=%s)', async reverse => {
+  const workspaceRoot = mkdtempSync(path.join(tmpdir(), 'au-barrel-owners-'));
+  const put = (file: string, value: string | object) => {
+    const target = path.join(workspaceRoot, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  const names = reverse ? ['mixed', 'pure'] : ['pure', 'mixed'];
+  put('package.json', { name: 'barrel-app', private: true, type: 'module' });
+  put('tsconfig.json', { compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', types: [] },
+    files: names.map(name => name + '/view.ts') });
+  const compiler = '@aurelia/template-compiler';
+  for (const name of names) {
+    put(name + '/view.ts', (name === 'mixed'
+      ? "import { Marker, type ITemplateCompiler } from 'aurelia'; export const token = Marker;"
+      : "import type { ITemplateCompiler } from 'aurelia';") + ' export type Compile = ITemplateCompiler["compile"];');
+    const folder = name + '/node_modules/aurelia/';
+    put(folder + 'package.json', { name: 'aurelia', version: two, types: 'dist/types/index.d.ts' });
+    put(folder + 'dist/types/index.d.ts',
+      "export declare const Marker: number; export { ITemplateCompiler } from '@aurelia/template-compiler';");
+    const dep = folder + 'node_modules/' + compiler + '/';
+    put(dep + 'package.json', { name: compiler, version: two, types: 'dist/types/index.d.ts' });
+    put(dep + 'dist/types/index.d.ts', "export * from './interfaces-template-compiler';");
+    put(dep + 'dist/types/interfaces-template-compiler.d.ts',
+      'export interface ITemplateCompiler { compile(): "' + name + '" }');
+  }
+  const runtime = await createSemanticRuntime({ workspaceRoot, projectDiscovery: 'single-root' });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const { active } = runtime.frameworkReport({ projectKey }).value;
+    const edges = active.packages.filter(edge => edge.name === compiler && edge.kind === 'type');
+    expect(edges.map(row => path.relative(workspaceRoot, row.importer).split(path.sep)[0]).sort()).toEqual(['mixed', 'pure']);
+    for (const row of edges) {
+      expect(row.build).toBeUndefined();
+      expect(row.declarationIssues).toContain('dist/types/interfaces-template-compiler.d.ts');
+      expect(row.manifest).toBe(path.join(path.dirname(row.importer), '..', '..', 'node_modules', compiler, 'package.json'));
+    }
+  } finally {
+    runtime.retireWorkspaceIncarnation();
+    rmSync(workspaceRoot, { recursive: true, force: true });
+  }
+}, 90_000);

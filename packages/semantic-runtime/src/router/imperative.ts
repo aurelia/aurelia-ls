@@ -77,7 +77,7 @@ export function imperativeRegistrationProblem(
 /** Distinguish an unavailable API from an unverified registration. */
 export function imperativeServiceProblem(
   app: AureliaAppWorldProjectEmission,
-  input: ImperativeNavigationInput,
+  input: Pick<ImperativeNavigationInput, 'kind' | 'needsHydratedContext' | 'ownerIdentity' | 'kernelManifest' | 'routerManifest'>,
   options: RouterOptionsModel | null,
   provider: string | null,
 ): string | null {
@@ -107,6 +107,33 @@ export function imperativeServiceProblem(
     return 'The injected router and RouterConfiguration resolve to different package instances. Check the dependency graph.';
   }
   return null;
+}
+
+/** A direct LegacyUrlSyntax registration affects cold entry, not authored
+ * navigation. An unused import or an unrelated registry of the same name
+ * cannot enable it. Caller-supplied runtime registries remain unmodeled. */
+export function registeredLegacySyntax(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel) {
+  const { configuration, diWorld } = app.appWorld;
+  const imports = new NavigationImports(app.typeSystem);
+  let legacy = false;
+  for (const operation of diWorld.registrationOperations) {
+    if (operation.container.productHandle !== options.container.productHandle) continue;
+    const source = configuration.evaluationBindings.runtimeValueSourceNodeForProduct(operation.admission.productHandle);
+    if (!source || !(ts.isIdentifier(source) || ts.isPropertyAccessExpression(source)
+      || ts.isElementAccessExpression(source))) continue;
+    const token = imports.value(source);
+    if (token?.name !== 'LegacyUrlSyntax') continue;
+    if (!routerInterpretation(options.activeProfile)?.splitPathAndIdentity) {
+      return { legacy: false, problem: 'This router does not export the registered LegacyUrlSyntax. Check startup before relying on links.' };
+    }
+    const manifest = registeredRouterManifest(app, options);
+    if (token.reason || !manifest || !token.manifest
+      || canonicalTypeSystemPath(token.manifest) !== canonicalTypeSystemPath(manifest)) {
+      return { legacy: false, problem: 'Verify the registered LegacyUrlSyntax export and router instance before testing saved URLs.' };
+    }
+    legacy = true;
+  }
+  return { legacy, problem: null };
 }
 
 export function registeredRouterManifest(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel): string | null {

@@ -8,6 +8,7 @@ import { documentUriIdentityKey } from "../../core/uri-identity.js";
 import type { VscodeApi } from "../../vscode-api.js";
 import { workspaceFolderContainsUri } from "../../workspace-activation.js";
 import { activeUrls, brief, entryDestination, urlSample } from "./router-url-entries.js";
+import { routerName } from "./router-target.js";
 
 type Owner = Pick<AureliaLanguageClientSession, "client" | "incarnation">;
 type Review = Pick<RouterMigrationSiteReview, "projectRootUri" | "projectKey" | "target" | "targetRevision" | "activeProfile">;
@@ -83,7 +84,7 @@ function* reminders(api: Api, review: Review, change: RouterMigrationProposal) {
       if (url == null) continue;
       const proposed = entryDestination(editedAfter?.[field]);
       const legacy = entryDestination(editedLegacy?.[field]);
-      yield `At edit · old ${role.toLowerCase()} ${urlSample(url)} · #2595: ${proposed} · Legacy: ${legacy} · ${where} · ${label} · retest`;
+      yield `At edit · old ${role.toLowerCase()} ${urlSample(url)} · ${routerName(change.target)}: ${proposed} · Legacy: ${legacy} · ${where} · ${label} · retest`;
     }
   }
 }

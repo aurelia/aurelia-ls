@@ -1,4 +1,4 @@
-import { frameworkInputKey, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
+import { frameworkInputKey, resourceMetadataForSource, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import { FrameworkPackageGraph } from '../framework/installed-packages.js';
 import { conventionRules } from '../framework/release-rules.js';
@@ -9,14 +9,18 @@ import { collectParserObservations } from '../template/parser-observations.js';
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
-import { collectCountSites } from '../observation/collection-count-sites.js';
+import { collectHydrationSites, collectLifecycleSites, collectPortalCallbackTypeSites } from '../observation/lifecycle-sites.js';
+import { collectKeyedMethodSites } from '../observation/keyed-method-sites.js';
+import { collectCollectionSites } from '../observation/collection-count-sites.js';
 import { observeCompositionRules } from '../observation/rc-compose.js';
 import { collectElementDefineTypeSites } from '../observation/rc-compose-types.js';
 import { collectDecoratorTypeSites } from '../observation/rc-decorator-types.js';
 import { collectRcObservationSites, collectRcShowSites } from '../observation/rc-observation-sites.js';
-import { collectPluginSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
 import { collectPreprocessHostSites } from '../resources/resource-convention-host.js';
+import { collectPluginSites, collectValidationTriggerSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
 import { collectDiObservations } from '../di/framework-observations.js';
+import { collectScopedResolverObservations } from '../di/scoped-resolver-observations.js';
+import { collectObservableSites } from '../observation/freeze-observable.js';
 import { collectLinkedElseObservations } from '../template/linked-else-observations.js';
 import { collectOptionalAncestorObservations } from '../template/optional-ancestor-observations.js';
 import { performance } from 'node:perf_hooks';
@@ -464,22 +468,30 @@ export class AureliaAppWorldProjectEmission {
       observations: [
         ...this.resources.frameworkObservations,
         ...collectDiObservations(this.store, this.typeSystem, this.preTemplate.framework, this.appWorld.diWorld.issues),
+        ...collectScopedResolverObservations(this.store, this.typeSystem, this.preTemplate.framework, this.templates.resources,
+          this.preTemplate.serviceRoots.sourceApiRoots.resolveCallSites),
+        ...collectObservableSites(this.typeSystem, this.preTemplate.framework),
         ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
-        ...collectPluginSites(this.project, this.typeSystem, this.preTemplate.framework),
         ...collectPreprocessHostSites(this.typeSystem, this.preTemplate.framework),
+        ...collectPortalCallbackTypeSites(this.typeSystem, this.preTemplate.framework),
+        ...collectHydrationSites(this.project, this.typeSystem, this.preTemplate.framework),
+        ...collectPluginSites(this.configuration, this.typeSystem, this.preTemplate.framework),
         ...this.templates.resources.flatMap(resource => [
           ...observeCompositionRules(this.store, resource, dir),
           ...collectRcShowSites(this.store, resource, dir),
           ...collectVirtualRepeatSites(this.store, resource, dir),
+          ...collectValidationTriggerSites(this.store, resource, dir),
           ...collectI18nObservations(this.store, resource, dir, this.i18n),
           ...collectKeyMappingObservations(this.store, resource, dir),
           ...collectParserObservations(this.store, resource, dir),
           ...collectNativeTextObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
-          ...collectCountSites(this.store, resource, dir, this.computedObserverSources),
+          ...collectLifecycleSites(this.store, resource, dir),
+          ...collectKeyedMethodSites(this.store, resource, dir),
+          ...collectCollectionSites(this.store, resource, dir, this.computedObserverSources),
           ...collectLinkedElseObservations(this.store, resource, dir),
           ...collectOptionalAncestorObservations(this.store, resource, dir),
         ]),
@@ -719,7 +731,7 @@ class AureliaAppWorldProjectConstructionFrame {
       ? factories => conventionRules(
         this.frameworkProfile, capture(factories).conventions, this.project.projectConfiguration.frameworkProfile,
       )
-      : undefined);
+      : undefined, capture);
     const resourceIndex = this.indexResources(resources);
     this.materializeResourceDefinitionApiIssues(typeSystem, resources);
     this.materializeScopeApiIssues(typeSystem);
@@ -1161,6 +1173,7 @@ class AureliaAppWorldProjectConstructionFrame {
     evaluation: StaticProjectEvaluationResult,
     typeSystem: TypeSystemProject,
     selectConventionRules: ConventionRuleSelector | undefined,
+    packages: () => FrameworkPackageGraph,
   ): ResourceRecognitionProjectResult {
     return this.measure('resource-recognition', () =>
       new ResourceRecognitionProjectPass().recognizeAndEmit(
@@ -1172,6 +1185,9 @@ class AureliaAppWorldProjectConstructionFrame {
         this.publication,
         this.conventionTransformAdmissions,
         selectConventionRules,
+        this.support.buildCompilerTarget == null ? remaps => resourceMetadataForSource(
+          packages(), this.frameworkProfile, this.project.projectConfiguration.frameworkProfile, remaps,
+        ) : undefined,
       )
     );
   }

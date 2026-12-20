@@ -2,7 +2,23 @@ import { watch, type FSWatcher } from "node:fs";
 import { realpath } from "node:fs/promises";
 import path from "node:path";
 import type { Disposable } from "vscode";
+import type { FrameworkReview } from "@aurelia-ls/language-server/protocol";
 import { canonicalWorkspaceHostPath as canonical } from "../../core/uri-identity.js";
+
+/** Watch only the paths the semantic owner actually compared. An alternate
+ * file belongs to this package, not the workspace or current editor. */
+export function* frameworkEntryFiles(packages: FrameworkReview["active"]["packages"]) {
+  for (const { manifest, runtimeFile, build } of packages) {
+    if (runtimeFile) yield runtimeFile;
+    if (!manifest || !path.isAbsolute(manifest)) continue;
+    yield manifest;
+    const root = path.dirname(manifest);
+    for (const file of build?.variantFiles ?? []) {
+      if (!file || path.isAbsolute(file) || file.split(/[\\/]/u).includes("..")) continue;
+      yield path.join(root, file);
+    }
+  }
+}
 
 /**
  * VS Code can omit changes inside node_modules, including replacements

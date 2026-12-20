@@ -5,6 +5,7 @@ import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { evaluationModuleHostPathKey, ResolvedEvaluationModuleSourceScope } from '../evaluation/package-origin.js';
 import { EvaluationValueKind } from '../evaluation/values.js';
+import { FREEZE_PROFILE } from '../framework/versions.js';
 import { registrationKeyPressure } from '../registration/evaluated-registration-value.js';
 import {
   semanticSourceReferenceMatchesFilePath,
@@ -380,6 +381,15 @@ function compilerPackageConflict(app: SemanticApp, emission: AureliaAppWorldProj
   }
   for (const edge of framework.packages) {
     if (edge.role !== 'compiler' || edge.kind === 'type') continue;
+    // The full preview still advertises RC.2. These three implementations
+    // differ from both qualified AOT graphs; other entries (including the
+    // parser) can be shared with the historical preview. Never infer a
+    // positive ABI match from the version label or an editing profile.
+    if ((edge.name === '@aurelia/template-compiler' || edge.name === '@aurelia/runtime-html' || edge.name === '@aurelia/runtime')
+      && edge.build?.state === 'conflict' && edge.build.matches.includes(FREEZE_PROFILE)) {
+      return `Resolved ${edge.name} from ${edge.importer} matches ${FREEZE_PROFILE}, not a supported AOT target. `
+        + 'Use the official JIT plugin or install the matching compiler and runtime packages.';
+    }
     if (edge.status === 'mismatch') {
       return `Conflicting package owners for '${edge.specifier}' from ${edge.importer}. Align the compiler package resolutions or use JIT.`;
     }

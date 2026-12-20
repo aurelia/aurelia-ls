@@ -18,7 +18,7 @@ import {
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 import {
   ObserverLocator,
-  ObserverLocatorConfiguration,
+  type ObserverLocatorConfiguration,
 } from '../observation/observer-locator.js';
 import {
   expressionResourceOccurrences,
@@ -215,6 +215,8 @@ export class RuntimeExpressionResourcePlan {
     targetObserverOverridesByBinding: ReadonlyMap<ProductHandle, RuntimeBindingTargetObserverOverride>,
     sourceEvaluationReachabilityByBinding: ReadonlyMap<ProductHandle, RuntimeOperationReachability>,
     sourceEvaluationReachabilityByChain: ReadonlyMap<string, RuntimeOperationReachability>,
+    /** A keyed CallFunction invokes the member on its receiver in this binding's runtime. */
+    readonly keyedMethodReceiver = false,
   ) {
     for (const entry of modeEntries) {
       this.effectiveModesByChain.set(
@@ -474,6 +476,7 @@ export class RuntimeExpressionResourcePlanningRequest {
     readonly runtimeRendering: RuntimeRenderingEmission,
     readonly observerLocatorConfiguration: ObserverLocatorConfiguration,
     readonly expressionWorld: CheckerExpressionTypeWorld,
+    readonly keyedMethodReceiver = false,
   ) {}
 }
 
@@ -803,6 +806,7 @@ export class RuntimeExpressionResourcePlanner {
       targetObserverOverridesByBinding,
       sourceEvaluationReachabilityByBinding,
       sourceEvaluationReachabilityByChain,
+      input.keyedMethodReceiver,
     );
   }
 

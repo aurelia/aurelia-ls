@@ -4,7 +4,7 @@ import ts from 'typescript';
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { ProjectModuleResolutionOpeningKind, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
-import { frameworkBuild, frameworkEntryInspector } from './build-identity.js';
+import { frameworkBuild, frameworkDeclarationInspector, frameworkEntryInspector } from './build-identity.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { isFrameworkPreviewRequest, publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
@@ -101,20 +101,23 @@ function facadeTypeExports(
   row: SemanticFrameworkPackage,
   source: ts.StringLiteralLike,
 ): readonly ts.StringLiteralLike[] {
-  if (row.kind !== 'type' || row.name !== 'aurelia' || !row.resolvedFile || row.status === 'mismatch') return [];
-  const entry = owner.readProgramSourceFileByHostPath(row.resolvedFile);
-  if (!entry) return [];
+  if (row.name !== 'aurelia' || !row.resolvedFile || row.status === 'mismatch') return [];
   const parent = source.parent;
   const imports = ts.isImportDeclaration(parent) ? parent.importClause?.namedBindings
     : ts.isExportDeclaration(parent) ? parent.exportClause : null;
   const names = imports && (ts.isNamedImports(imports) || ts.isNamedExports(imports))
-    ? new Set(imports.elements.map(item => (item.propertyName ?? item.name).text)) : null;
+    ? new Set(imports.elements.filter(item => row.kind === 'type' || item.isTypeOnly)
+      .map(item => (item.propertyName ?? item.name).text)) : null;
+  if (row.kind !== 'type' && !names?.size) return [];
+  const entry = owner.readProgramSourceFileByHostPath(row.resolvedFile);
+  if (!entry) return [];
   const exports: ts.StringLiteralLike[] = [];
   for (const statement of entry.statements) {
     if (!ts.isExportDeclaration(statement)) continue;
     const literal = statement.moduleSpecifier;
     if (!literal || !ts.isStringLiteralLike(literal)
-      || (literal.text !== '@aurelia/runtime-html' && literal.text !== '@aurelia/runtime')) continue;
+      || (literal.text !== '@aurelia/runtime-html' && literal.text !== '@aurelia/runtime'
+        && literal.text !== '@aurelia/template-compiler')) continue;
     const clause = statement.exportClause;
     if (names && clause && ts.isNamedExports(clause) && !clause.elements.some(item => names.has(item.name.text))) continue;
     exports.push(literal);
@@ -145,13 +148,14 @@ export class FrameworkPackageGraph {
     // selected entry; never skip the importing site's own resolution.
     const probes = new Map<string, ProjectPackageEdge>();
     const inspect = frameworkEntryInspector(inputs);
+    const declarations = frameworkDeclarationInspector(inputs);
     const visit = (
       owner: TypeSystemProject, edge: ProjectPackageEdge, role: Role, kind: Kind, fromCompiler = false,
     ): SemanticFrameworkPackage => {
       const key = JSON.stringify([owner.configFilePath, edge.importer, edge.specifier, edge.mode, kind, role]);
       const prior = rows.get(key);
       if (prior != null) return prior;
-      const selectedRow = packageRow(edge, role, kind, inputs);
+      const selectedRow = declarations(packageRow(edge, role, kind, inputs));
       // A spelling decision can change which source a template read edits.
       // Keep that decision current when *only* a conditional entry changes.
       const spellingOwner = role === 'compiler' && (edge.name === '@aurelia/template-compiler'
@@ -193,7 +197,14 @@ export class FrameworkPackageGraph {
           const owner = typeSystem.forSourceFile(sourceFile.fileName);
           const row = visit(owner, edge, roleFor(name), kind);
           for (const literal of facadeTypeExports(owner, row, source)) {
-            visit(owner, owner.readImportPackageEdge(literal), 'other', 'type');
+            // With identical package IDs TypeScript can reuse the first
+            // barrel's statements in a different copy. Resolve the importer
+            // at this physical barrel, not at the redirected syntax node.
+            const barrel = row.resolvedFile!;
+            const imported = canonicalTypeSystemPath(literal.getSourceFile().fileName) === canonicalTypeSystemPath(barrel)
+              ? owner.readImportPackageEdge(literal)
+              : owner.readPackageEdge(barrel, literal.text, row.mode === 'require' ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext);
+            visit(owner, imported, 'other', 'type');
           }
           if (kind === 'value' && (row.role === 'tooling' || (canProvideCompiler && row.role === 'compiler'))) {
             roots.set(source.getStart(sourceFile), row);

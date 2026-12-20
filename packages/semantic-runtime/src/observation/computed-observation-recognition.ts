@@ -2,7 +2,9 @@ import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type { SemanticFrameworkSelection } from '../framework/versions.js';
-import { closedObservationOptions, legacyObservationApi, untrustedObservationImport } from './rc-observation-authority.js';
+import {
+  closedObservationOptions, hasObservationOwner, legacyObservationApi, observationImport, untrustedObservationImport,
+} from './rc-observation-authority.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
   readImportedExportName,
@@ -185,9 +187,27 @@ export function computedGetterObservation(
   decorator: ComputedDecoratorRead,
   checker: ts.TypeChecker,
   framework: SemanticFrameworkSelection | undefined,
-): { dependency: ComputedDependencyRead; accessor: boolean } {
+): { dependency: ComputedDependencyRead; accessor: boolean; normalizedSelector?: boolean } {
   const dependency = readComputedDependency(decorator, ComputedObservationMemberKind.Getter);
   const config = decorator.call?.arguments[0];
+  const options = framework?.rules.find(rule => rule.id === 'computed-getter-options');
+  if (framework && options && decorator.call && (config == null || configuredGetterSelector(decorator, dependency))) {
+    // All three RCs install a non-tracking dependency for @computed().
+    // Configured selectors can fail during subscription, unlike shorthand selectors.
+    const declaration = observationImport(decorator.call.expression, checker);
+    const normalized = options.state === 'enabled' && (options.basis === 'explicit'
+      || (declaration != null && hasObservationOwner(declaration, framework)));
+    if (config == null) {
+      return { dependency: computedDependencyRead(normalized
+        ? ComputedObservationDependencyMode.ProxyAutoTrack : ComputedObservationDependencyMode.Open), accessor: false };
+    }
+    if (!closedObservationOptions(unwrapExpression(config))) {
+      return { dependency: computedDependencyRead(ComputedObservationDependencyMode.Open), accessor: false };
+    }
+    // Preserve the selector as source evidence even where observation can
+    // fail. Only a normalized options object closes observer construction.
+    return { dependency, accessor: false, normalizedSelector: normalized };
+  }
   if (decorator.call != null && config != null && closedObservationOptions(unwrapExpression(config))
     && legacyObservationApi(decorator.call.expression, checker, framework, 'computed-empty-deps')) {
     if (dependency.dependencyMode === ComputedObservationDependencyMode.Disabled) {
@@ -199,6 +219,15 @@ export function computedGetterObservation(
     if (dependency.dependencyMode === ComputedObservationDependencyMode.ProxyAutoTrack) return { dependency, accessor: true };
   }
   return { dependency, accessor: false };
+}
+
+export function configuredGetterSelector(decorator: ComputedDecoratorRead, dependency: ComputedDependencyRead): boolean {
+  const options = decorator.call?.arguments[0];
+  if (!options || dependency.dependencyMode !== ComputedObservationDependencyMode.DependencyFunction) return false;
+  const object = unwrapExpression(options);
+  if (!ts.isObjectLiteralExpression(object)) return false;
+  const deps = readPropertyInitializer(object, 'deps');
+  return deps != null && dependency.dependencyFunctions.some(fn => fn === unwrapExpression(deps));
 }
 
 export function readComputedDependency(

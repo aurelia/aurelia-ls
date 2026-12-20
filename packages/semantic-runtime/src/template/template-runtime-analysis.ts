@@ -646,6 +646,7 @@ class TemplateRuntimeAnalysisFrame {
       runtimeRendering,
       this.request.compilerWorld.world.observerLocatorConfiguration,
       this.expressionWorld,
+      frameworkRuleEnabled(this.request.compilerWorld.frameworkRules, 'keyed-method-receiver', false),
     ));
   }
 

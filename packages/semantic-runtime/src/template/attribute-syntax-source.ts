@@ -10,6 +10,7 @@ import type { KernelStoreReadView, KernelStoreRecord } from '../kernel/store.js'
 import {
   AttributePatternLiteralReference,
   AttributePatternPartReference,
+  AttributeSyntaxKind,
   type AttributeParserParseResult,
 } from './attribute-syntax.js';
 
@@ -35,7 +36,7 @@ export function attributeSyntaxPartSources(
   const nameSourceAddressHandle = nameSource instanceof SourceSpanAddress
     ? nameSource.handle
     : nameSource;
-  if (parse.execution.syntaxKind === 'plain') {
+  if (parse.execution.syntaxKind === AttributeSyntaxKind.Plain) {
     return new AttributeSyntaxPartSources(nameSourceAddressHandle, null, [], [], []);
   }
   const nameSourceAddress = nameSource instanceof SourceSpanAddress
@@ -65,9 +66,13 @@ export function attributeSyntaxPartSources(
     ? parse.execution.target.length
     : transformedRefTarget.end - transformedRefTarget.start;
   const targetSource = publish('target', targetStart, targetStart + targetLength);
-  const commandStart = parse.execution.command == null
+  const pattern = parse.interpretation?.pattern;
+  const syntheticCommand = pattern === '@PART' || pattern === '@PART:PART' || pattern === ':PART';
+  const eventCommand = pattern === 'PART.trigger:PART' || pattern === 'PART.capture:PART'
+    ? parse.interpretation?.partOccurrences[1] : null;
+  const commandStart = parse.execution.command == null || syntheticCommand
     ? -1
-    : parse.execution.rawName.lastIndexOf(parse.execution.command);
+    : eventCommand?.start ?? parse.execution.rawName.lastIndexOf(parse.execution.command);
   const commandSource = commandStart < 0 || parse.execution.command == null
     ? null
     : publish('command', commandStart, commandStart + parse.execution.command.length);
@@ -92,6 +97,7 @@ export function attributeSyntaxPartSources(
           occurrence.partIndex,
           authoredRawName.slice(occurrence.start, occurrence.end),
           source.handle,
+          pattern === '@PART:PART' && occurrence.partIndex === 1 ? 2 : occurrence.partIndex,
         )];
   });
   const symbolSet = new Set(parse.matchedPattern?.compiledPattern.symbols ?? []);

@@ -1,4 +1,5 @@
 import type { ProjectBootFrame } from '../boot/frames.js';
+import { FREEZE_PROFILE } from '../framework/versions.js';
 import type { Container } from '../di/container.js';
 import {
   EvaluationBoundaryKind,
@@ -60,6 +61,7 @@ import {
   MultiAttrInstruction,
   PropertyBindingInstruction,
   SetPropertyInstruction,
+  TemplateBindingMode,
 } from '../template/instruction-ir.js';
 import { bindingExpressionAstForProduct, readTemplateExpressionParse } from '../template/expression-parse-product.js';
 import { TemplateProductDetails } from '../template/product-details.js';
@@ -69,6 +71,7 @@ import type { RuntimeRenderingEmission } from '../template/runtime-rendering-mat
 import type { TemplateCompilationProjectEmission } from '../template/template-compilation-project-pass.js';
 import {
   NavigationInstructionKind,
+  RouteableComponentKind,
   RouterIssueKind,
   RouterIssueModel,
   RouterIssuePhase,
@@ -78,6 +81,7 @@ import {
   ViewportInstructionModel,
   ViewportInstructionTreeModel,
   type RouteConfigContextModel,
+  type RouteConfigModel,
   type RouteContextModel,
   type RouterLinkSlot,
 } from './model.js';
@@ -88,6 +92,7 @@ import { routerInterpretation } from './interpretation.js';
 import {
   EagerRouteComponentKind,
   RouteEagerPathGenerationIndex,
+  selectLocalRouteId,
   type EagerPathGenerationResult,
   type EagerPathGenerationInstruction,
   type EagerRouteParameterValue,
@@ -107,14 +112,17 @@ import {
   RouterStringNavigationInstructionPrefixKind,
 } from './router-string-navigation-instruction.js';
 import type { RouteRecognizerMaterializationProjectResult } from './route-recognizer-materialization.js';
+import { closedRouteTable } from './route-recognition-materialization.js';
 import type { RouteRuntimeTopologyProjectResult } from './route-runtime-topology.js';
-import { routeRuntimeContextsByComponentDefinition } from './route-topology-index.js';
+import { routeConfigIndex, routeRuntimeContextsByComponentDefinition } from './route-topology-index.js';
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { routerOpenSeamRecords, routerProductRecords } from './router-product-records.js';
 import type { RouterOptionsMaterializationProjectResult } from './router-options-materialization.js';
 import { RouterResourceInstructionKind, selectedRouterAttribute } from './resource-selection.js';
 
 const enum RouterLoadBindableName {
+  /** Path-primary LoadCustomAttribute keeps authored route ids in a separate bindable. */
+  Path = 'path',
   /** Load custom attribute route/component bindable consumed before ViewportInstructionTree creation. */
   Route = 'route',
   /** Load custom attribute params bindable that switches route strings into eager component+params instructions. */
@@ -144,6 +152,8 @@ interface ClosedRouteExpressionInstruction {
   readonly kind: 'route-expression';
   readonly site: RouterResourceInstructionSite;
   readonly value: string;
+  /** A named route can be found above the host. The site still identifies the original placement. */
+  readonly identityContext?: RouteContextModel;
   readonly hasDynamicParts?: boolean;
   readonly generated?: ViewportInstructionTreeModel['generated'];
   readonly valueSourceAddressHandle: AddressHandle | null;
@@ -184,6 +194,10 @@ interface MaterializedViewportInstructionEmission {
 interface RouteInstructionMaterializationState {
   readonly occurrences: RouteInstructionOccurrence[];
   readonly explicitRoutes: ReadonlySet<ProductHandle>;
+  readonly identityLookup: {
+    readonly configs: ReadonlyMap<IdentityHandle, RouteConfigModel>;
+    readonly conflicts: ReadonlySet<IdentityHandle | null>;
+  } | null;
   readonly sourceValueEvaluator: RuntimeBindingSourceValueEvaluator;
   readonly resourceIndex: ResourceDefinitionIndex;
   readonly eagerPathGeneration: RouteEagerPathGenerationIndex;
@@ -406,6 +420,12 @@ function createRouteInstructionMaterializationState(
       resource.compilation.bindingCommandLowering.multiBindingSegments.flatMap(segment =>
         segment.attribute.productHandle != null && segment.bindable?.reference.name === RouterLoadBindableName.Route
           ? [segment.attribute.productHandle] : []))),
+    identityLookup: routeConfigContexts.routerOptions.readRouterOptions().some(row => row.activeProfile === FREEZE_PROFILE)
+      ? {
+          configs: routeConfigIndex(routeConfigContexts),
+          conflicts: new Set(routeRecognizer.readIssues().map(issue => issue.recognizer.identityHandle)),
+        }
+      : null,
     resourceIndex,
     eagerPathGeneration: new RouteEagerPathGenerationIndex(routeConfigContexts, routeRecognizer),
     routeContextsByDefinition: routeRuntimeContextsByComponentDefinition(routeConfigContexts, routeRuntime),
@@ -610,6 +630,46 @@ function routeContextsFromContainerAncestry(
   return matches;
 }
 
+/** A literal property binding supplies a value, unlike a from-view binding
+ * or a field whose initial value may change before the link is used. */
+function isLiteralStringBinding(store: KernelPublicationContext, binding: PropertyBindingInstruction): boolean {
+  if (binding.bindingMode !== TemplateBindingMode.ToView && binding.bindingMode !== TemplateBindingMode.OneTime) return false;
+  const expression = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
+  return expression?.$kind === 'PrimitiveLiteral' && typeof expression.value === 'string';
+}
+
+/** RouteContext._locateRoute looks up the first id as written, nearest
+ * context first. An ambiguous or open local table is not a miss. Never
+ * take a leading slash or dot as path syntax in this slot. */
+function exactRouteIdentityContext(
+  state: RouteInstructionMaterializationState,
+  start: RouteContextModel,
+  id: string,
+): RouteContextModel | null {
+  const lookup = state.identityLookup;
+  if (lookup == null) return null;
+  let context: RouteContextModel | undefined = start;
+  while (context != null && context.root.identityHandle === start.root.identityHandle
+    && context.options?.identityHandle === start.options?.identityHandle) {
+    const key = context.routeConfigContext?.identityHandle;
+    const table = key == null ? null : state.routeConfigContextsByIdentity.get(key);
+    const owner = table?.config.identityHandle == null ? null : lookup.configs.get(table.config.identityHandle);
+    if (!table || !owner || lookup.conflicts.has(table.recognizer.identityHandle)
+      || !closedRouteTable(owner, table, lookup.configs)) return null;
+    const matches: RouteConfigModel[] = [];
+    for (const reference of table.childRoutes) {
+      const child = reference.identityHandle == null ? null : lookup.configs.get(reference.identityHandle);
+      if (child == null || child.component?.componentKind === RouteableComponentKind.Factory
+        || child.component?.componentKind === RouteableComponentKind.Promise) return null;
+      if (child.id === id) matches.push(child);
+    }
+    if (matches.length > 0) return selectLocalRouteId(matches, true) == null ? null : context;
+    context = context.parent?.identityHandle == null ? undefined : state.routeContextsByIdentity.get(context.parent.identityHandle);
+  }
+  // The deprecated prefix retry for an unmatched id is not a path fallback.
+  return null;
+}
+
 function closeRouterResourceInstruction(
   store: KernelPublicationContext,
   site: RouterResourceInstructionSite,
@@ -631,9 +691,6 @@ function closeRouterResourceInstruction(
     );
     return null;
   }
-  const property: string = site.kind === RouterResourceInstructionKind.Load
-    ? RouterLoadBindableName.Route
-    : RouterHrefBindableName.Value;
   const options = routerOptions.readRouterOptionsForReference(site.routeContext.options);
   if (options?.registrationProblem != null) {
     // Preserve the compiler's selected resource for explanation, but don't
@@ -646,14 +703,22 @@ function closeRouterResourceInstruction(
   if (site.kind === RouterResourceInstructionKind.Href && options?.useHref === false
     && interpretation?.disabledHrefLiteral) return null;
   const split = interpretation?.splitPathAndIdentity === true;
+  const pathPrimary = options?.activeProfile === FREEZE_PROFILE && site.kind === RouterResourceInstructionKind.Load;
+  const property: string = site.kind === RouterResourceInstructionKind.Href ? RouterHrefBindableName.Value
+    : pathPrimary && site.authoredSlot === 'primary' ? RouterLoadBindableName.Path : RouterLoadBindableName.Route;
   if (split) {
-    // Both RC literals lower to SetProperty(route). Only reuse that lowering for
-    // a proved static value; no claim about a new checker, binds or object inputs.
+    // Historical overlays reuse RC SetProperty(route). The full profile
+    // has its own path-primary definition. Do not feed its structured
+    // instructions or path + params through RC's eager component reader.
     const [handle] = site.instruction.bindingInstructionProductHandles;
     const binding = handle == null ? null : store.readProductDetail(TemplateProductDetails.Instruction, handle);
-    if (site.instruction.bindingInstructionProductHandles.length !== 1
-      || !(binding instanceof SetPropertyInstruction) || binding.targetProperty !== property) {
-      recordOpenSeam(store, site, 'The selected router requires separate target lowering for bound or compound inputs.',
+    const target = binding instanceof SetPropertyInstruction
+      || (pathPrimary && binding instanceof PropertyBindingInstruction && isLiteralStringBinding(store, binding))
+      ? binding.targetProperty : null;
+    if (site.instruction.bindingInstructionProductHandles.length !== 1 || target !== property) {
+      recordOpenSeam(store, site, pathPrimary
+        ? 'Only a single literal path or route id was checked here. Verify compound, structured or live load bindings separately.'
+        : 'The selected router requires separate target lowering for bound or compound inputs.',
         [OpenSeamReasonKind.RouterInstructionNeedsStaticValue], [], state.openSeams, state.openRecords);
       return null;
     }
@@ -684,15 +749,27 @@ function closeRouterResourceInstruction(
     }
   }
   let value: StaticRouterResourceValue | null;
+  let identityContext: RouteContextModel | undefined;
   if (site.kind === RouterResourceInstructionKind.Load) {
     const routeValue = staticRouterResourceValue(
       store,
       site,
-      RouterLoadBindableName.Route,
+      property,
       state.sourceValueEvaluator,
       state.resourceIndex,
     );
-    if (!split || site.authoredSlot === 'route') recordRouteParameterEndpointPlan(site, routeValue, state);
+    if (pathPrimary && site.authoredSlot === 'route' && routeValue.state === 'route-expression') {
+      identityContext = exactRouteIdentityContext(state, site.routeContext, routeValue.value) ?? undefined;
+      if (identityContext == null) {
+        recordRouteParameterEndpointPlan(site, null, state);
+        recordOpenSeam(store, site, 'No unique route id as written was established in this context or its ancestors.',
+          [OpenSeamReasonKind.RouterInstructionNeedsRouteContext], [], state.openSeams, state.openRecords);
+        return null;
+      }
+    }
+    if (!split || site.authoredSlot === 'route') {
+      recordRouteParameterEndpointPlan(identityContext ? { ...site, routeContext: identityContext } : site, routeValue, state);
+    }
     value = staticLoadRouterResourceValue(
       store,
       site,
@@ -734,6 +811,7 @@ function closeRouterResourceInstruction(
         kind: 'route-expression',
         site,
         value: value.value,
+        identityContext,
         hasDynamicParts: value.dynamicPartCount > 0,
         valueSourceAddressHandle: value.sourceAddressHandle,
         openSeamHandles,
@@ -853,6 +931,23 @@ function materializeInstructionTree(
   const location = options && rules && !(split && site.authoredSlot === 'route')
     ? routerLocationInput(closed.value, options.basePath, options.useUrlFragmentHash === true, rules.normalizedPaths)
     : closed.value;
+  if (options?.activeProfile === FREEZE_PROFILE && site.authoredSlot !== 'route') {
+    // createViewportInstructions keeps the page for a query/fragment on
+    // its own. It is not a request for the context's empty/default route.
+    const hash = options.useUrlFragmentHash;
+    const hasHashRoute = hash !== false && closed.value.includes('#');
+    const keepsPage = closed.value.startsWith('?') && !hasHashRoute
+      || closed.value.startsWith('#') && hash === false;
+    const path = normalizeRouterStringNavigationInstructionPrefix(location).routeExpressionInput.split(/[?#]/u, 1)[0]!;
+    if (keepsPage || (hasHashRoute && (hash == null || !closed.value.startsWith('#')))
+      || path.split('/').some(part => part === '.' || part === '..')) {
+      recordOpenSeam(store, site, keepsPage
+        ? 'A query or fragment alone keeps the displayed page. Its route requires the live navigation.'
+        : 'This path needs additional hash or dot-segment resolution before its route can be selected.',
+        [OpenSeamReasonKind.RouterInstructionNeedsRouteContext], [], openSeams, openRecords);
+      return null;
+    }
+  }
   const parsed = parseClosedRouteExpression(store, closed, routeContextsByIdentity, openSeams, openRecords, issues, issueRecords, split, location);
   if (parsed == null) {
     return null;
@@ -1322,7 +1417,9 @@ function parseClosedRouteExpression(
   location: string,
 ): RouterResourceExpression | null {
   try {
-    const normalized = normalizeRouteExpressionInput(closed, routeContextsByIdentity, location);
+    const normalized = closed.identityContext == null
+      ? normalizeRouteExpressionInput(closed, routeContextsByIdentity, location)
+      : { routeContext: closed.identityContext, value: closed.value };
     return {
       routeContext: normalized.routeContext,
       expression: split

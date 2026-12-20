@@ -10,6 +10,10 @@ You don't need a second installation or an `aurelia.project.json` file.
 
 [Choose upgrade checks for your app](rc-upgrades.md#choose-checks-for-your-app) · [Run the same example on all three RCs](rc-upgrades.md)
 
+For the [unreleased API freeze](freeze-upgrades.md), use a source build
+and compare with `freeze-5ca34bb1f0`. That's a full framework target,
+not either of the historical router snapshots.
+
 ## Which version is the app using?
 
 Look at **who imports the package**. In one Vite app we updated
@@ -109,7 +113,8 @@ miss a [change to a watch callback in the same component](rc-upgrades.md#what-ca
    **Open Source** to inspect the binding or **Back** to review another
    finding. Longer explanations have a **More** button.
 4. Make the hyphen edit and run the comparison again. Look for
-   `recipient-name` under **Unchanged behavior**. [Try changing the recipient](rc-upgrades.md#make-the-order-safe-to-move-in-either-direction)
+   `recipient-name` under **Unchanged behavior** in 0.6.0 or **Matching
+   rule observations** in the source build. [Try changing the recipient](rc-upgrades.md#make-the-order-safe-to-move-in-either-direction)
    before and after the upgrade.
 
 The review includes unsaved edits. It won't apply changes or put
@@ -283,7 +288,7 @@ or a different Vite config can also change the result without a warning.
 | What the source build reports | Next check |
 | --- | --- |
 | `matched` | Read all matching versions. Check whether the package and entry you care about are the ones your bundler selects. |
-| `conflict` | The selected entry matches published code but not the version on the package. Verify the lockfile, overrides and any linked package. |
+| `conflict` | The selected file matches a different build from the advertised version. Check the lockfile, overrides and any linked package. [The freeze also advertises RC.2](freeze-upgrades.md#if-you-have-the-frozen-build). |
 | `unrecognized` | No catalog match for the JavaScript at that entry. Check for a patch or preview. This doesn't identify a branch. |
 | `unavailable` or no entry evidence | The tool may lack a JavaScript entry or a reference for this version. An identical file in an older release doesn't verify this one. |
 
@@ -300,7 +305,34 @@ proof that a whole package is unchanged or that the browser ran those
 files. After replacing a package, **Recheck** in the source extension
 or start a fresh MCP review without old cursors.
 
+### When the build matches but TypeScript disagrees
+
+The JavaScript entries for `@aurelia/state` match between published
+RC.2 and the [API freeze](freeze-upgrades.md). The declarations for its
+binding renderers in `dist/types/state-templating.d.ts` differ.
+That difference alone doesn't mean dispatch or rendering changed.
+
+Even checking `dist/types/index.d.ts` isn't always enough. In
+`@aurelia/template-compiler` that file is identical on all three RCs and
+the freeze. Follow the re-export of `ITemplateCompiler`. With strict
+null checks, TypeScript lets you read `result.instructions.length`
+after `compile()` on the RCs. With the freeze declarations it reports
+that `instructions` may be missing (TS18048). For example,
+when there's no template to compile, the compiler can return the input
+unchanged. Check for instructions before using them.
+
+If a review flags a declaration, check the file behind the import in
+the affected project. Typecheck each install separately. Two copies with
+the same package name and version can share a TypeScript resolution even
+when their files differ. A comparison doesn't switch your type checker
+to the target declarations.
+
 ## When the package version hasn't changed
+
+Several different builds say `2.0.0-rc.2`. Check the revision before
+choosing a profile. [The API freeze](freeze-upgrades.md#if-you-have-the-frozen-build)
+is later than the development snapshot below. The profile named
+`master-af62886741` still means that earlier snapshot.
 
 The framework at `af62886741` still reports RC.2. Yet the same
 [review panel](../fixtures/release-versions/app/src/review-panel.html)
@@ -336,9 +368,11 @@ your existing exclusions and finding settings.
 }
 ```
 
-Now the development rules are active. Compare with **Installed packages**
-(`installed`) to see the difference in reverse. Remove `frameworkProfile`
-or set it to `"installed"` to return to automatic selection.
+Now the development rules are active. To check a proposed return to
+published RC.2, compare with `2.0.0-rc.2`. **Installed packages**
+(`installed`) reads what's installed now, not the version you had before
+an upgrade. Remove `frameworkProfile` or set it to `"installed"` to return
+to automatic selection.
 
 The profile refers to a fixed revision, not the tip of master. It changes
 analysis without installing packages, running the app, switching the Vite
@@ -366,7 +400,7 @@ Even if the [navigation inventory](router-migration.md) is empty, the
 upgrade can change when the import runs. With eager loading off, RC.2
 calls the factory when it sets up the route table. Both router snapshots
 defer the call until navigation or discovery. With `useEagerLoading: true`,
-look for the factory under **Unchanged behavior**.
+the two readings for the factory should agree.
 
 Selecting a router snapshot in **Review Framework Version** opens a
 read-only review. Inspect both views for the same app and revision:
@@ -392,8 +426,10 @@ rules for templates. If you set `frameworkProfile` to the router snapshot
 instead, all non-router rules come from installed packages.
 
 For release, master and `installed` targets, the review includes routing
-rules alongside other framework rules. Only router snapshots offer the
-separate navigation inventory.
+rules alongside other framework rules. The
+[API freeze](router-migration.md#comparing-with-the-api-freeze) also has
+a navigation inventory. Unlike the two router snapshots, its default
+review covers the whole framework.
 
 ## Maintaining the next profile
 
@@ -409,6 +445,9 @@ separate navigation inventory.
    catalog with `node scripts/framework-build-catalog.mjs --write`, then
    run the same command without `--write` to check it. Inspect new entry
    layouts, conditional exports and shared chunks before trusting a match.
+   Keep the [unreleased freeze](../scripts/framework-freeze.json) separate
+   from the published census. Check the [re-exported declarations](../scripts/framework-declarations.mjs)
+   as well as each package's entry point.
 3. Check both versions. Identify which packages implement the behavior in
    [release rules](../packages/semantic-runtime/src/framework/release-rules.ts).
    Keep lowering, registration and observation in the code that performs

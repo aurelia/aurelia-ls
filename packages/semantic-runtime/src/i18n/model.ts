@@ -28,7 +28,7 @@ export class I18nTranslationKey {
     readonly sourceAddressHandle: AddressHandle | null,
     /** Field-level provenance for source facts that matter to explanation or ambiguity. */
     readonly fieldProvenance: readonly FieldProvenance<I18nTranslationKeyField>[] = [],
-    /** A concrete catalog string contains tag-shaped text. Not a prediction of the selected runtime value. */
+    /** A concrete string contains a tag candidate or HTML character reference. Not a locale prediction. */
     readonly staticMarkup = false,
   ) {}
 }

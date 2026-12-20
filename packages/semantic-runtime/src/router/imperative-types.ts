@@ -53,17 +53,30 @@ export type ImperativeNavigationValue =
   | { readonly kind: 'array'; readonly items: readonly ImperativeNavigationValue[] }
   | { readonly kind: 'unknown'; readonly reason: string };
 
+/** Distinct public overload pairs. A boolean in the fourth slot alone
+ * does not establish support for the fifth lazy-resolution flag. */
+export type InstructionOverloads = 'third-true' | 'fourth-true' | 'independent-flags';
+
 /** A call-shape observation, never evidence for evaluating or editing a navigation. */
 export type ImperativeCallContract =
   | {
     readonly kind: 'tree';
     readonly third: 'omitted' | 'true' | 'path' | 'null-or-empty';
-    readonly fourth: boolean;
-    /** Position of the traversal flag in the resolved overload pair, independent of the installed JS entry. */
-    readonly declaredTraversal?: 3 | 4;
+    readonly fourth?: boolean;
+    readonly fifth?: boolean;
+    /** From the receiver's selected declaration, independent of the installed JS entry. */
+    readonly declaredOverloads?: InstructionOverloads;
   }
-  | { readonly kind: 'override'; readonly plan: 'none' | 'replace' | 'invoke-lifecycles' }
-  | { readonly kind: 'open'; readonly reason: string };
+  | {
+    readonly kind: 'load';
+    readonly plan?: 'none' | 'replace' | 'invoke-lifecycles';
+    /** A nonempty bag of literal application data, not its contents. */
+    readonly state?: true;
+    readonly historyStrategy?: 'push' | 'replace' | 'none';
+    /** How the options select a context, independent of destination proof. */
+    readonly context?: ImperativeNavigationInput['context'];
+  }
+  | { readonly kind: 'open'; readonly reason: string; readonly state?: boolean; readonly transition?: boolean };
 
 export interface ImperativeNavigationInput extends ImperativeOwner {
   readonly source: ImperativeNavigationSource;

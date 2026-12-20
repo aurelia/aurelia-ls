@@ -16,6 +16,9 @@ import { imperativeSources } from './imperative-owners.js';
 import { hasLexicalComponentThis } from './imperative-context.js';
 import type { ImperativeReceiver } from './imperative-types.js';
 
+type ServiceReceiver = ImperativeReceiver
+  | (Omit<ImperativeReceiver, 'receiver'> & { readonly receiver: 'IRouterEvents' });
+
 const receiverKeys = new Map<string, ImperativeReceiver['receiver']>([
   ['IRouter', 'IRouter'], ['Router', 'IRouter'], ['IContextRouter', 'IContextRouter'],
   ['IRouteContext', 'IRouteContext'], ['RouteContext', 'IRouteContext'],
@@ -25,12 +28,7 @@ const declarations = [...receiverKeys].map(([name, receiver]) => ({
   receiver, spec: frameworkDeclarationSourceSpec(new Set([name]), ['@aurelia/router'], ['/aurelia/packages/router/']),
 }));
 
-function fromKey(key: NavigationImport | null): ImperativeReceiver | null {
-  const receiver = key == null ? null : receiverKeys.get(key.name);
-  return receiver == null || key == null ? null : { receiver, routerManifest: key.manifest, reason: key.reason };
-}
-
-function open(receiver: ImperativeReceiver | null, reason: string): ImperativeReceiver | null {
+function open(receiver: ServiceReceiver | null, reason: string): ServiceReceiver | null {
   return receiver == null ? null : { ...receiver, reason: receiver.reason ?? reason };
 }
 
@@ -43,7 +41,7 @@ function inActivation(expression: ts.Expression): boolean {
     || (ts.isPropertyDeclaration(owner) && !(ts.getCombinedModifierFlags(owner) & ts.ModifierFlags.Static)));
 }
 
-function contract(key: ImperativeReceiver | null): ImperativeReceiver | null {
+function contract(key: ServiceReceiver | null): ServiceReceiver | null {
   if (key == null) return null;
   return key.receiver === 'IRouter' ? { ...key, contract: true }
     : open(key, 'The receiver is typed, but the caller supplies its routing context.');
@@ -109,22 +107,37 @@ function constructorAssignment(write: ts.Expression): ts.Expression | null {
  * never invoked. Keep the receiver's service evidence separate from placement,
  * registration and the router version used to interpret the call. */
 export function createImperativeReceiverReader(
+  app: AureliaAppWorldProjectEmission, signal?: AbortSignal, sources?: readonly ts.SourceFile[],
+): (receiver: ts.Expression) => ImperativeReceiver | null;
+/** Only the recovery observer needs the separate event service. Its
+ * subscribe() method must never be treated as a navigation operation. */
+export function createImperativeReceiverReader(
+  app: AureliaAppWorldProjectEmission, signal: AbortSignal | undefined, sources: readonly ts.SourceFile[], events: true,
+): (receiver: ts.Expression) => ServiceReceiver | null;
+export function createImperativeReceiverReader(
   app: AureliaAppWorldProjectEmission,
   signal?: AbortSignal,
   sources = imperativeSources(app),
-): (receiver: ts.Expression) => ImperativeReceiver | null {
+  events = false,
+): (receiver: ts.Expression) => ServiceReceiver | null {
   const admittedSources = new Set(sources);
   const imports = new NavigationImports(app.typeSystem, admittedSources);
   const roots = app.preTemplate.serviceRoots.sourceApiRoots;
   const dependencies = new Map<TypeSystemProject, DiClassDependencyProjectView>();
-  const cache = new WeakMap<ts.Expression, ImperativeReceiver | null>();
-  const lazy = new WeakSet<ImperativeReceiver>();
+  const cache = new WeakMap<ts.Expression, ServiceReceiver | null>();
+  const lazy = new WeakSet<ServiceReceiver>();
   const reading = new Set<ts.Declaration>();
   let writes: ReturnType<typeof receiverWrites> | undefined;
   const types = (node: ts.Node) => app.typeSystem.forSourceFile(node.getSourceFile().fileName);
   const sourcePath = (node: ts.Node) => app.project.sourceOwnership.admissionForHostPath(node.getSourceFile().fileName)?.path;
 
-  function resolved(key: ImperativeReceiver, callee: NavigationImport): ImperativeReceiver {
+  function fromKey(key: NavigationImport | null): ServiceReceiver | null {
+    if (!key) return null;
+    const receiver = events && key.name === 'IRouterEvents' ? key.name : receiverKeys.get(key.name);
+    return receiver == null ? null : { receiver, routerManifest: key.manifest, reason: key.reason };
+  }
+
+  function resolved(key: ServiceReceiver, callee: NavigationImport): ServiceReceiver {
     if (callee.reason != null) return open(key, callee.reason)!;
     if (callee.kernelManifest == null) return key;
     const result = { ...key, kernelManifest: callee.kernelManifest };
@@ -132,7 +145,7 @@ export function createImperativeReceiverReader(
     return result;
   }
 
-  function lookup(keyExpression: ts.Expression): ImperativeReceiver | null {
+  function lookup(keyExpression: ts.Expression): ServiceReceiver | null {
     const key = fromKey(imports.value(keyExpression));
     if (key != null) return key;
     if (!ts.isCallExpression(keyExpression) || keyExpression.arguments.length !== 1) return null;
@@ -147,7 +160,7 @@ export function createImperativeReceiverReader(
     return resolver == null ? null : open(wrapped, 'A resolver wrapper does not establish a direct router instance.');
   }
 
-  function callReceiver(call: ts.CallExpression): ImperativeReceiver | null {
+  function callReceiver(call: ts.CallExpression): ServiceReceiver | null {
     if (call.arguments.length === 0) {
       const factory = read(call.expression);
       if (factory == null || !lazy.has(factory)) return null;
@@ -180,7 +193,7 @@ export function createImperativeReceiverReader(
     return null;
   }
 
-  function parameterReceiver(parameter: ts.ParameterDeclaration): ImperativeReceiver | null {
+  function parameterReceiver(parameter: ts.ParameterDeclaration): ServiceReceiver | null {
     const declared = annotation(parameter);
     const parent = parameter.parent;
     if (ts.isConstructorDeclaration(parent)) {
@@ -216,19 +229,19 @@ export function createImperativeReceiverReader(
     return contract(declared);
   }
 
-  function annotation(node: ts.ParameterDeclaration | ts.PropertyDeclaration | ts.VariableDeclaration): ImperativeReceiver | null {
+  function annotation(node: ts.ParameterDeclaration | ts.PropertyDeclaration | ts.VariableDeclaration): ServiceReceiver | null {
     const type = node.type ?? ts.getJSDocType(node);
     return type == null ? null : fromKey(imports.type(type));
   }
 
-  function declarationReceiver(declaration: ts.Declaration): ImperativeReceiver | null {
+  function declarationReceiver(declaration: ts.Declaration): ServiceReceiver | null {
     if (reading.has(declaration) || reading.size >= DefaultStaticEvaluationGuardrails.maxExpressionDepth) return null;
     reading.add(declaration);
     try { return declarationValue(declaration); }
     finally { reading.delete(declaration); }
   }
 
-  function declarationValue(declaration: ts.Declaration): ImperativeReceiver | null {
+  function declarationValue(declaration: ts.Declaration): ServiceReceiver | null {
     const file = declaration.getSourceFile();
     if (!admittedSources.has(file)) return null;
     if (ts.isVariableDeclaration(declaration)) {
@@ -267,7 +280,7 @@ export function createImperativeReceiverReader(
     return result;
   }
 
-  function evidence(node: ts.Expression): ImperativeReceiver | null {
+  function evidence(node: ts.Expression): ServiceReceiver | null {
     if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isSatisfiesExpression(node)) {
       return read(node.expression);
     }
@@ -303,7 +316,7 @@ export function createImperativeReceiverReader(
     return result;
   }
 
-  function read(node: ts.Expression): ImperativeReceiver | null {
+  function read(node: ts.Expression): ServiceReceiver | null {
     if (cache.has(node)) return cache.get(node)!;
     cache.set(node, null);
     let result = evidence(node);

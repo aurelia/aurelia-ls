@@ -19,6 +19,8 @@ import { createTestServices } from "../../helpers/test-helpers.js";
 import { createVscodeApi, stubExtensionContext, type StubQuickPick } from "../../helpers/vscode-stub.js";
 
 const target = "redesign-2595-a46dfd2565";
+const freeze = "freeze-5ca34bb1f0";
+const frozenRevision = "5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d";
 const origin = "file:///repo/app/main.ts";
 const text = "this.router.load('reports')";
 const range = { start: { line: 0, character: 17 }, end: { line: 0, character: 26 } };
@@ -220,6 +222,93 @@ test.each([
   expect(h.getRouterMigrationSites).toHaveBeenCalledOnce();
   expect(h.getRouterMigration).not.toHaveBeenCalled();
   expect(h.pick).toHaveBeenCalledOnce();
+});
+
+function frozenReview(h: ReturnType<typeof harness>, self = false) {
+  const activeProfile = self ? freeze : "installed";
+  const label = "Aurelia 2 API freeze at 5ca34bb1f0 (unreleased)";
+  const initial: FrameworkReview = {
+    status: "review", projectKey: review.projectKey, projectRootUri: review.projectRootUri,
+    documentVersion: 1, configuration: review.configuration, activeKey: "active", evidenceKey: "one",
+    summary: "Active", changes: [], unchanged: [], proposed: null, coverage: "complete",
+    installed: { versions: ["2.0.0-rc.2"], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
+      preview: false, multipleCopies: [], summary: "Advertised RC.2" },
+    active: { profile: activeProfile, label: self ? label : "Installed packages", revision: self ? frozenRevision : null,
+      packages: [], rules: [], observations: [], summary: "" },
+    targets: [{ profile: "installed", label: "Installed packages" }, { profile: freeze, label }],
+  };
+  const full: FrameworkMigrationReview = {
+    ...initial, status: "assessment", scope: "framework", coverage: "complete", evidenceKey: "paired", areas: [], limitations: [],
+    counts: { changed: 0, unchanged: 0, gap: 1, unknown: 0 },
+    rows: [{ id: "gap", status: "gap", area: "templates", rule: "native-text", title: "Native text", source: null,
+      excerpt: null, before: null, after: null, why: "No usage", review: "Check bindings" }],
+    proposed: { profile: freeze, label, revision: frozenRevision, rules: [], summary: "" },
+  };
+  const identity = { activeProfile, target: freeze, targetRevision: frozenRevision, reviewKey: "frozen-review" } as const;
+  h.getFrameworkReport.mockImplementation(async request => request.compareTo == null ? initial : full);
+  h.getRouterMigrationSites.mockResolvedValue({ ...index, ...identity });
+  h.getRouterMigration.mockResolvedValue({ ...review, ...identity });
+  return { initial, full, identity };
+}
+
+test.each(["current", "self", "changed during handoff", "different revision"])(
+  "full freeze comparison stays read-only and carries exact app evidence into placement review: %s", async mode => {
+    const h = harness();
+    const { initial, full, identity } = frozenReview(h, mode === "self");
+    h.getRouterMigrationSites.mockImplementationOnce(async () => {
+      if (mode === "changed during handoff") h.getFrameworkReport.mockResolvedValue({ ...full, evidenceKey: "different" });
+      return { ...index, ...identity, ...(mode === "different revision" && { targetRevision: review.targetRevision }) };
+    });
+    h.pick.mockImplementationOnce(items => items.find(i => i.label === "Compare with " + full.proposed.label))
+      .mockImplementationOnce(items => items.find(i => i.label === "Review Router Sites"))
+      .mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("change"));
+    await h.recorded.commandHandlers.get(AureliaCommand.ReviewFramework)!({ action: "change", target });
+    expect(h.pick.mock.calls[1]?.[0].some(item => item.label === "Native text")).toBe(true);
+    expect(h.getFrameworkReport.mock.calls[1]![0]).toMatchObject({ compareTo: freeze, presentation: "migration" });
+    expect(h.getRouterMigrationSites.mock.calls[0]![0]).toEqual({ ...siteRequest, target: freeze });
+    if (mode === "current" || mode === "self") {
+      const [items, picker] = h.pick.mock.calls[3]!;
+      expect(picker?.title).toContain("API freeze 5ca34bb1f0 · read-only");
+      expect(items.some(i => i.action === "change")).toBe(false);
+      expect(items.filter(i => i.action === "placement")).toHaveLength(2);
+      expect(h.getRouterMigration.mock.calls[0]?.[0]).toMatchObject({ target: freeze, reviewKey: identity.reviewKey });
+      if (mode === "self") expect(initial.active.profile).toBe(freeze);
+    } else {
+      expect(h.getRouterMigration).not.toHaveBeenCalled();
+      expect(h.pick).toHaveBeenCalledTimes(2);
+      expect(h.message.mock.calls.at(-1)?.[0]).toContain("Project inputs changed");
+    }
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+    h.dispose();
+  },
+);
+
+test.each(["edit", "self", "rules"])("dedicated freeze command ignores target arguments: %s", async mode => {
+  const h = harness();
+  const { identity } = frozenReview(h, mode === "self");
+  if (mode === "rules") {
+    h.pick.mockImplementationOnce(pickAction("rules")).mockImplementationOnce(items => items.find(i => i.label === "Back to navigation sites"));
+  } else {
+    h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("change"));
+  }
+  await h.recorded.commandHandlers.get(AureliaCommand.ReviewFrozenRouterMigration)!({ target, uri: "file:///other" });
+  expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: freeze });
+  expect(h.pick.mock.calls[0]?.[1]?.title).toContain("API freeze 5ca34bb1f0");
+  if (mode === "rules") {
+    const items = h.pick.mock.calls[1]![0];
+    expect(items.some(i => i.label === "Native text")).toBe(true);
+    expect(items.some(i => i.label === "Back to navigation sites")).toBe(true);
+    expect(items.some(i => i.label === "Choose comparison")).toBe(false);
+    expect(h.getFrameworkReport.mock.calls[0]?.[0]).toMatchObject({ compareTo: freeze, presentation: "migration" });
+    expect(h.pick.mock.calls[2]?.[0][1]?.label).toBe("Review Framework Rules");
+  } else if (mode === "edit") {
+    expect(h.getRouterMigrationEdit.mock.calls[0]?.[0]).toMatchObject({ target: freeze, siteId: site.siteId, reviewKey: identity.reviewKey });
+    expect(h.pick.mock.calls[1]?.[0].find(i => i.action === "placement")?.outcomes).toContain("API freeze at 5ca34bb1f0");
+  } else {
+    expect(h.pick.mock.calls[1]?.[1]?.title).toContain("read-only");
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+  }
+  h.dispose();
 });
 
 test.each(["original", "corrected", "app changed", "profile changed", "stale selection"])(
@@ -613,7 +702,7 @@ test("compares active URLs by role across routers only when the evidence fits an
   const legacy = { ...after, previousHref: archive, previousAddress: { ...archive, component: "Further" } };
   const row = { ...entry, omissions: [], before: active, after, legacy };
   const render = (overrides: Partial<RouterMigrationEntry> = {}) =>
-    placementItem(vscode as unknown as VscodeApi, { ...row, ...overrides }, "a46dfd2565");
+    placementItem(vscode as unknown as VscodeApi, { ...row, ...overrides }, "a46dfd2565", target);
   const summary = render().comparison!;
   expect(summary).toContain("Active 2.0.0-rc.2 → #2595 a46dfd2565");
   expect(summary).toContain('Copied link "/reports": Report → Archive');
@@ -644,13 +733,13 @@ test("keeps historical href and written URL distinct, including unresolved desti
     after: { ...before, saved: link, previousHref: link, previousAddress: address },
     legacy: { ...before, saved: link, previousHref: link, previousAddress: null },
   };
-  const details = placementItem(api, row, "a46dfd2565").outcomes!;
+  const details = placementItem(api, row, "a46dfd2565", target).outcomes!;
   expect(details).toContain("Active uses the current source");
   expect(details).toMatch(/Open active href.*\/items\/42.*id="42"/u);
   expect(details).toMatch(/Open active written address.*\/items\/42@main.*id="42@main"/u);
   expect(details).toMatch(/Open active written address.*\/items\/42@main.*unresolved/u);
   expect(details.match(/Open active /gu)).toHaveLength(4);
-  expect(relatedSources(api, row).filter(item => item.label.includes("active "))
+  expect(relatedSources(api, row, target).filter(item => item.label.includes("active "))
     .map(item => [item.label, item.source.uri])).toEqual([
     ["#2595 · active href", placement.uri],
     ["#2595 · active written address", south.uri],

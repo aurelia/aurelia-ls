@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Compare an app with the API freeze
+
+**Aurelia: Review Framework Version** now offers the unreleased snapshot
+`5ca34bb1f0`. It covers the full framework, not just the two historical
+router proposals. **Review Router Sites** opens the same comparison
+read-only. Use **Aurelia: Review Router Migration to API Freeze** to check
+one proposed edit across its placements.
+
+The snapshot still reports RC.2. [Check which build your app uses](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#compare-with-the-api-freeze)
+before choosing an active profile. No command installs the snapshot.
+
 ### One link, two places to check
 
 Sales and Support share a template with this link. Each section has

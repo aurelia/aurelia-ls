@@ -60,6 +60,7 @@ export function navigationContext(
   receiver: ImperativeReceiver,
   owner: ImperativeOwner,
   readReceiver: ReadReceiver,
+  contractOnly = false,
 ): ContextProof {
   const local = receiver.receiver !== 'IRouter';
   const base: Context = receiver.context ?? (local ? 'owner' : 'root');
@@ -94,6 +95,10 @@ export function navigationContext(
     for (const property of options.properties) {
       if (isOptionAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
         const name = readPropertyName(property.name);
+        // A separate call-contract read has already validated these fields.
+        // It must not turn them into a supported URL, click or edit proof.
+        if (contractOnly && operation === 'load'
+          && (name === 'transitionPlan' || name === 'state' || name === 'historyStrategy')) continue;
         if (name === 'context' && explicit == null) {
           explicit = ts.isPropertyAssignment(property) ? property.initializer : property.name;
           continue;

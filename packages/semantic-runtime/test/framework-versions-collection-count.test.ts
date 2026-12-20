@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
@@ -49,11 +50,11 @@ test('review disappearing count reads, not every length/size or a listener retai
   const projectKey = runtime.workspace.projects[0]!.projectKey;
   try {
     const expected = ['rows.length', 'prices.size', 'selected.size', 'count.length', 'other.rows.length', 'total'].sort();
-    const check = (compareTo: '2.0.0-rc.0' | '2.0.0-rc.1' | '2.0.0-rc.2') => {
+    const check = (compareTo: '2.0.0-rc.0' | '2.0.0-rc.1' | '2.0.0-rc.2' | typeof FREEZE_PROFILE) => {
       const review = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo }));
       return review.rows.filter(row => row.rule === rule && row.source);
     };
-    for (const target of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const) {
+    for (const target of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', FREEZE_PROFILE] as const) {
       const sites = check(target);
       expect(sites.map(row => markup.slice(row.source!.start, row.source!.end)).sort()).toEqual(expected);
       expect(sites.every(row => row.status === (target === '2.0.0-rc.2' ? 'unchanged' : 'changed'))).toBe(true);

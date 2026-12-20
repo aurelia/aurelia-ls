@@ -1,3 +1,4 @@
+import { decodeHTML } from 'entities/decode';
 import type ts from 'typescript';
 import type { ConfigurationRecognitionProjectResult } from '../configuration/configuration-recognition-project-pass.js';
 import { normalizeConfigurationSourceFileName } from '../configuration/source-file-names.js';
@@ -23,7 +24,7 @@ import {
   type ConfigurationOptionContributionObservation,
   type ConfigurationSequenceObservation,
 } from '../configuration/configuration-observation.js';
-import { I18nTranslationKey } from './model.js';
+import type { I18nTranslationKey } from './model.js';
 import { I18nProductDetails } from './product-details.js';
 import {
   i18nTranslationKeyProductEmission,
@@ -302,7 +303,10 @@ function translationKeyPaths(
           key: prefix.join('.'), sourceNode,
           staticMarkup: value.kind === EvaluationValueKind.String
             && !value.value.includes('{{') && !value.value.includes('$t(')
-            && /<[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/iu.test(value.value),
+            && (/<[a-z][a-z0-9-]*(?:\s[^<>]*)?\/?>/iu.test(value.value)
+              // RC text passes through a div's innerHTML. A literal ampersand
+              // is not enough: only a recognized character reference decodes.
+              || (value.value.includes('&') && decodeHTML(value.value) !== value.value)),
         }];
   }
   if (value.mayHaveUnknownProperties) {

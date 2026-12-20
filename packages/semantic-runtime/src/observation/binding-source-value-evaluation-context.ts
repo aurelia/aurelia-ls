@@ -211,6 +211,10 @@ export class RuntimeBindingSourceValueEvaluationContext {
       && this.expressionResourcePlan != null;
   }
 
+  get keyedMethodReceiver(): boolean {
+    return this.expressionResourcePlan?.keyedMethodReceiver === true;
+  }
+
   /** Exact converter application selected for this binding-owned expression, if one was planned. */
   readValueConverterPlanEntry(
     expression: ValueConverterExpression,

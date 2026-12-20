@@ -12,6 +12,7 @@ import {
   templateCompletionReadsResourceScope,
   templateRouteExpressionPathSpanForCursor,
   TemplateCompletionCandidateKind,
+  TemplateCompletionDomainKind,
   TemplateCompletionSiteKind,
   templateCompletionQueryForCursor,
   type TemplateCompletionCandidate,
@@ -82,7 +83,8 @@ import {
 } from '../template/runtime-value-converter.js';
 import type { RuntimeControllerIssue } from '../template/runtime-controller-issue.js';
 import type { RuntimeRendererIssue } from '../template/runtime-renderer-issue.js';
-import { RefBindingInstruction } from '../template/instruction-ir.js';
+import { ListenerBindingInstruction, RefBindingInstruction } from '../template/instruction-ir.js';
+import { listenerModifierTokens } from '../template/runtime-event-modifier.js';
 import { RouterNavigationTargetKind, type RouterIssueModel } from '../router/model.js';
 import type { AttributeSyntax } from '../template/attribute-syntax.js';
 import {
@@ -3714,6 +3716,21 @@ function templateCompletionReplacementSource(
     throw new Error('Template completion candidates require an authored source cursor with an offset.');
   }
   const carrier = describeAddress(store, context.selection.sourceAddressHandle);
+  const domain = cursorContext.query.completionDomain;
+  if (domain?.domainKind === TemplateCompletionDomainKind.ListenerModifier) {
+    const instruction = store.productDetails.read(TemplateProductDetails.Instruction, domain.ownerProductHandle);
+    const source = sourceSpanAddressForAddress(store, domain.sourceAddressHandle);
+    const offset = locus.cursor.offset;
+    const token = source != null && instruction instanceof ListenerBindingInstruction && instruction.eventModifier != null
+      ? listenerModifierTokens(instruction.eventModifier, source).find(part => part.start <= offset && offset <= part.end)
+      : null;
+    return sourceReferenceForParserSpan(
+      locus.cursor.filePath,
+      new SourceSpan(token?.start ?? offset, token?.end ?? offset),
+      token == null ? 'completion-insertion' : 'completion-replacement',
+      carrier,
+    );
+  }
   if (cursorContext.activeExpressionSpan != null) {
     return sourceReferenceForParserSpan(
       locus.cursor.filePath,
