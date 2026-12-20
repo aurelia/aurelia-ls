@@ -261,18 +261,25 @@ describe("aureliaAot Vite preset", () => {
   });
 
   it("does not reinterpret a claimed artifact failure as compatible fallback", async () => {
+    const cause = new Error('broken emitted artifact');
     const preset = aureliaAot({ compilationMode: 'compatible', provider: { async openBuild() {
       return {
         templateDispositionFor: () => 'compiled' as const,
-        artifactFor: async () => { throw new Error('broken emitted artifact'); },
+        artifactFor: async () => { throw cause; },
       };
     } } });
     const loader = requiredPlugin(preset, 'aurelia-aot:artifacts');
     const context = pluginContext();
     await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
     await invoke(loader, 'buildStart', context);
+    const failure = {
+      code: 'AOT_VITE_ARTIFACT_FAILED', id: 'C:/app/app.html', cause,
+      message: expect.stringMatching(/app\.html.*broken emitted artifact/u),
+    };
+    await expect(invoke(loader, 'resolveId', context, './app.html?aurelia-aot', 'C:/app/main.ts', {}))
+      .rejects.toMatchObject(failure);
     await expect(invoke(loader, 'load', context, 'C:/app/app.html?aurelia-aot', {}))
-      .rejects.toMatchObject({ code: 'AOT_VITE_ARTIFACT_FAILED' });
+      .rejects.toMatchObject(failure);
   });
 
   it("claims a template bridge payload before its owning source transform", async () => {

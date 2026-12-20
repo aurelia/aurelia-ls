@@ -623,7 +623,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
         // A runtime <import> consumes a resource namespace. A decorator's template-value
         // bridge exports only template/default, even when it points at a compiled payload.
         // Check the relationship at resolution, including when Vite already loaded the child.
-        const child = await session.artifactFor({ sourcePath: resolved.id });
+        const child = await templateArtifact(session, resolved.id);
         if (child.payload != null && importer.endsWith(".$au.ts")) {
           throw new AotViteError("AOT_VITE_SESSION_CONTRACT",
             `A runtime template import requires a registerable HTML definition. '${resolved.id}' supplies only a template value. Import its component class instead.`,
@@ -651,20 +651,8 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
 
       const sourcePath = sourcePathFromAotTemplateId(id);
       if (server) checkDevelopmentTemplate(server, sourcePath);
-      let artifact;
       const session = await requireBuildSession(state, id);
-      try {
-        artifact = await session.artifactFor({ sourcePath });
-      } catch (cause) {
-        throw new AotViteError(
-          "AOT_VITE_ARTIFACT_FAILED",
-          `AOT artifact production failed for '${sourcePath}'.`,
-          sourcePath,
-          cause,
-        );
-      }
-
-      validateArtifact(artifact, sourcePath);
+      const artifact = await templateArtifact(session, sourcePath);
       await state.resourceImports.verify(session, sourcePath, id, server != null,
         specifier => this.resolve(specifier, id, { skipSelf: true }), artifact.code);
       if (artifact.payload != null) {
@@ -781,6 +769,24 @@ function createReceiptPlugin(
       }
     },
   };
+}
+
+// A bridge check can demand emission before load. Keep the same authored
+// location and underlying compiler refusal whichever hook asks first.
+async function templateArtifact(session: AotBuildSession, sourcePath: string): Promise<AotTemplateArtifact> {
+  let artifact: AotTemplateArtifact;
+  try {
+    artifact = await session.artifactFor({ sourcePath });
+  } catch (cause) {
+    throw new AotViteError(
+      "AOT_VITE_ARTIFACT_FAILED",
+      `AOT artifact production failed for '${sourcePath}'.`,
+      sourcePath,
+      cause,
+    );
+  }
+  validateArtifact(artifact, sourcePath);
+  return artifact;
 }
 
 async function assertRuntimeSource(session: AotBuildSession, sourcePath: string): Promise<void> {
