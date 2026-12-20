@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { EvaluationCompletionKind } from '../evaluation/completion.js';
-import type { StaticInvocationOccurrence } from '../evaluation/invocation.js';
+import { StaticConditionalExecution, type StaticEvaluationExecutionTopology } from '../evaluation/execution-topology.js';
+import { isStaticInvocationOccurrence, type StaticInvocationOccurrence } from '../evaluation/invocation.js';
 import { arrayIndexForPropertyKey } from '../evaluation/enumerable-own-properties.js';
 import { evaluationPropertyKeyString } from '../evaluation/operators.js';
 import type { EvaluatedProjectSource } from '../evaluation/project-evaluation.js';
@@ -143,6 +144,10 @@ export function staticDefinitionWrites() {
         // executed helper's position is that of its calling statement here.
         const writes = evaluation.writes;
         if (writes) {
+          for (const [argument, call] of writes.conditionalArguments) {
+            const header = headers.get(argument)?.owners.values().next().value;
+            if (header) return possibleCallReason(call, header);
+          }
           for (const [receiver, sites] of writes.byReceiver) {
             const header = headers.get(receiver);
             if (!header) continue;
@@ -156,16 +161,13 @@ export function staticDefinitionWrites() {
         // A host or external call may itself perform a write. Use its
         // evaluated arguments, not identifiers re-read after reassignment.
         // Modeled Aurelia register/app calls have their own effects.
-        for (const call of evaluation.invocations) {
+        for (const call of possibleInvocations(evaluation.executionTopology)) {
           if (call.completion.kind !== EvaluationCompletionKind.Normal
             || !opaque(call.callee.value) || !opaque(call.completion.value) || knownRead(call)) continue;
           const seen = new Set<EvaluationValue>();
           for (const { value } of call.argumentList.elements) {
             const header = exposedHeader(value, seen);
-            if (!header) continue;
-            const site = call.node.getSourceFile();
-            const { line, character } = site.getLineAndCharacterOfPosition(call.node.getStart(site));
-            return `A call at ${site.fileName}:${line + 1}:${character + 1} receives mutable metadata for '${header.declaration.name?.text ?? '(anonymous)'}.$au'. Its effects are unknown. Pass only the needed primitive values or use JIT.`;
+            if (header) return possibleCallReason(call.node, header);
           }
         }
 
@@ -200,6 +202,23 @@ export function staticDefinitionWrites() {
       }
     },
   };
+}
+
+// A joined ternary retains its calls in separate lanes. Neither lane is
+// guaranteed to execute, but either can invalidate the detached definition.
+function* possibleInvocations(topology: StaticEvaluationExecutionTopology): Generator<StaticInvocationOccurrence> {
+  for (const event of topology.events) {
+    if (event instanceof StaticConditionalExecution) {
+      yield* possibleInvocations(event.whenTrue);
+      yield* possibleInvocations(event.whenFalse);
+    } else if (isStaticInvocationOccurrence(event)) yield event;
+  }
+}
+
+function possibleCallReason(call: ts.CallExpression | ts.NewExpression, header: Header): string {
+  const site = call.getSourceFile();
+  const { line, character } = site.getLineAndCharacterOfPosition(call.getStart(site));
+  return `A call at ${site.fileName}:${line + 1}:${character + 1} may receive mutable metadata for '${header.declaration.name?.text ?? '(anonymous)'}.$au'. Its effects are unknown. Pass only the needed primitive values or use JIT.`;
 }
 
 function knownRead(call: StaticInvocationOccurrence): boolean {

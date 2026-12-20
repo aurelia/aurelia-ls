@@ -255,6 +255,8 @@ test('a host hook can change first use through the class, its header or a shared
   for (const [hook, view] of [
     ['window.patch(Badge);', shadow],
     ['window.patch(Badge.$au);', shadow],
+    ['if (window.patch) window.patch(Badge.$au);', shadow],
+    ['window.patch && window.patchNested({meta:Badge.$au});', shadow],
     ['window.patchNested({meta:Badge.$au});', shadow],
     ['const options={...Badge.$au}; window.swap(options.bindables);', expected(['other'], false)],
   ]) {

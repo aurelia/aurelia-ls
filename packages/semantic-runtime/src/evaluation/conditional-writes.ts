@@ -27,6 +27,7 @@ export function openConditionalWrites(
   environment: ModuleEnvironmentRecord,
   openProperty: (owner: EvaluationLocalPropertyCarrier, name: string | null, seams: readonly EvaluationOpenSeam[]) => void,
   pressure: (target: ts.Expression, subject: 'property' | 'collection') => readonly EvaluationOpenSeam[],
+  onArgument?: (call: ts.CallExpression, value: EvaluationValue) => void,
 ): void {
   // Arm-local references only: an assignment can redirect a later direct
   // write without assigning its value in the retained environment.
@@ -106,6 +107,49 @@ export function openConditionalWrites(
     }
   }
 
+  // A fresh object or array isn't itself shared. Its data slots may still
+  // expose an existing receiver. Spreading copies the slots, not the owner.
+  function argumentsOf(call: ts.CallExpression, aliases: Aliases): void {
+    if (!onArgument) return;
+    const callee = unwrapExpression(call.expression);
+    if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
+      const receiver = callee.expression.text;
+      if (!aliases.has(receiver) && !environment.readBinding(receiver)
+        && ((receiver === 'console' && ['debug', 'info', 'log', 'warn', 'error'].includes(callee.name.text))
+          || (receiver === 'Object' && callee.name.text === 'keys'))) return;
+    }
+    const exposed = new Set<EvaluationValue>();
+    function exposeSlots(value: EvaluationValue): void {
+      if (value.kind !== EvaluationValueKind.Array && value.kind !== EvaluationValueKind.Object) return;
+      for (const child of value.kind === EvaluationValueKind.Array ? value.elements : value.properties.values()) {
+        exposed.add(child.value);
+      }
+    }
+    function collect(expression: ts.Expression, spread = false): void {
+      const node = unwrapExpression(expression);
+      if (ts.isObjectLiteralExpression(node)) {
+        for (const prop of node.properties) {
+          if (ts.isPropertyAssignment(prop)) collect(prop.initializer);
+          else if (ts.isShorthandPropertyAssignment(prop)) collect(prop.name);
+          else if (ts.isSpreadAssignment(prop)) collect(prop.expression, true);
+        }
+      } else if (ts.isArrayLiteralExpression(node)) {
+        for (const element of node.elements) collect(element);
+      } else if (ts.isSpreadElement(node)) collect(node.expression, true);
+      else {
+        const value = receiverOf(node, aliases);
+        if (value && spread) exposeSlots(value);
+        else if (value) exposed.add(value);
+      }
+    }
+    for (const argument of call.arguments) collect(argument);
+    // Set iteration visits appended slots once, including cyclic inputs.
+    for (const value of exposed) {
+      onArgument(call, value);
+      exposeSlots(value);
+    }
+  }
+
   function walk(node: ts.Node, aliases: Aliases): void {
     if (ts.isBlock(node)) {
       const local = new Map(aliases);
@@ -153,7 +197,12 @@ export function openConditionalWrites(
       }
     }
     ts.forEachChild(node, child => walk(child, aliases));
-    if (ts.isCallExpression(node)) collectionWrite(node, aliases);
+    if (ts.isCallExpression(node)) {
+      collectionWrite(node, aliases);
+      // Capture the argument before a later statement can rebind its name.
+      // Neither run the call nor treat the possible escape as an actual write.
+      argumentsOf(node, aliases);
+    }
   }
   walk(branch, new Map());
 }

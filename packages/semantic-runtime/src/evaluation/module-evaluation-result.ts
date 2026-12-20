@@ -12,13 +12,16 @@ import { DefaultStaticEvaluationPolicy, type StaticEvaluationPolicy } from './po
 import { DefaultStaticEvaluationRuntimeHost } from './runtime-host.js';
 import type { EvaluationOpenSeam } from './seams.js';
 
-export interface StaticModuleWrite {
+export type StaticModuleEffect = {
   readonly receiver: symbol;
   readonly name: string | undefined;
   readonly target: ts.Expression | undefined;
   readonly statement: ts.Statement;
-  readonly ordinal: number;
-}
+} | {
+  /** Possible exposure, never a claim that the call ran or mutated its argument. */
+  readonly argument: symbol;
+  readonly call: ts.CallExpression;
+};
 
 /**
  * Last modeled writes during module execution. An initializer and a late
@@ -28,17 +31,25 @@ export interface StaticModuleWrite {
  */
 export class StaticModuleWrites {
   readonly byReceiver: ReadonlyMap<symbol, ReadonlyMap<string | undefined, ts.Statement>>;
+  readonly conditionalArguments: ReadonlyMap<symbol, ts.CallExpression>;
   private readonly targets = new WeakSet<ts.Expression>();
 
-  constructor(writes: readonly StaticModuleWrite[]) {
+  constructor(effects: readonly StaticModuleEffect[]) {
     const latest = new Map<symbol, Map<string | undefined, ts.Statement>>();
-    for (const { receiver, name, statement, target } of writes) {
+    const conditional = new Map<symbol, ts.CallExpression>();
+    for (const effect of effects) {
+      if ('argument' in effect) {
+        conditional.set(effect.argument, effect.call);
+        continue;
+      }
+      const { receiver, name, statement, target } = effect;
       const fields = latest.get(receiver);
       if (fields) fields.set(name, statement);
       else latest.set(receiver, new Map([[name, statement]]));
       if (target) this.targets.add(target);
     }
     this.byReceiver = latest;
+    this.conditionalArguments = conditional;
   }
 
   hasEvaluatedTarget(node: ts.Expression): boolean {
@@ -68,7 +79,7 @@ export class StaticModuleEvaluationResult {
     readonly policy: StaticEvaluationPolicy = DefaultStaticEvaluationPolicy,
     /** Runtime host used by follow-up expression reads against this module environment. */
     readonly runtimeHost: StaticEvaluationRuntimeHost = DefaultStaticEvaluationRuntimeHost,
-    /** Reached module writes; absence is not evidence that no other effect was possible. */
+    /** Reached writes and possible call arguments in unresolved branches. */
     readonly writes?: StaticModuleWrites,
   ) {
     this.invocationEvaluations = executionTopology.invocationEvaluations;

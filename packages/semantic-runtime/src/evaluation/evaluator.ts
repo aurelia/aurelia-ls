@@ -81,7 +81,7 @@ import {
   type StaticInvocationDispatch,
   type StaticInvocationEvaluation,
 } from './invocation.js';
-import { StaticModuleEvaluationResult, StaticModuleWrites, type StaticModuleWrite } from './module-evaluation-result.js';
+import { StaticModuleEvaluationResult, StaticModuleWrites, type StaticModuleEffect } from './module-evaluation-result.js';
 import { openConditionalWrites } from './conditional-writes.js';
 import {
   EvaluationBuiltinIterator,
@@ -564,7 +564,7 @@ export class StaticEvaluator {
   private mutationCount = 0;
   private localMutationCount = 0;
   private moduleStatement?: ts.Statement;
-  private readonly moduleWrites: StaticModuleWrite[] = [];
+  private readonly moduleEffects: StaticModuleEffect[] = [];
   private executionBudget = new StaticEvaluationExecutionBudget();
 
   constructor(
@@ -639,10 +639,10 @@ export class StaticEvaluator {
             break;
           }
         }
-        if (this.moduleWrites.length) writes = new StaticModuleWrites(this.moduleWrites);
+        if (this.moduleEffects.length) writes = new StaticModuleWrites(this.moduleEffects);
       } finally {
         this.moduleStatement = undefined;
-        this.moduleWrites.length = 0;
+        this.moduleEffects.length = 0;
       }
     }
 
@@ -1399,6 +1399,11 @@ export class StaticEvaluator {
         `An unresolved branch may change this ${subject}.`, target, moduleKey,
         [OpenSeamReasonKind.StaticEvaluationDynamicMutation]);
       return this.openSeamsSince(checkpoint);
+    }, (call, value) => {
+      if (this.moduleStatement && (value.kind === EvaluationValueKind.Array
+        || value.kind === EvaluationValueKind.Object || value.kind === EvaluationValueKind.Class)) {
+        this.moduleEffects.push({ call, argument: evaluationValueLineageToken(value) });
+      }
     });
   }
 
@@ -2782,15 +2787,7 @@ export class StaticEvaluator {
       unknown: (reason, node, currentModuleKey, seamKind) =>
         this.unknown(reason, node, currentModuleKey, seamKind),
       recordMutation: value => this.recordValueMutation(value, invocation),
-      checkpoint: () => ({
-        auditOpenSeamCount: this.auditOpenSeams.length,
-        openSeamCount: this.causalOpenSeams.length,
-        executionEventCount: this.executionEvents.length,
-        nextExecutionOrdinal: this.nextExecutionOrdinal,
-        statementCount: this.statementCount,
-        mutationCount: this.mutationCount,
-        localMutationCount: this.localMutationCount,
-      }),
+      checkpoint: () => this.pressureCheckpoint(),
       restore: (checkpoint) => {
         this.restoreEvaluationCheckpoint(checkpoint);
       },
@@ -3545,8 +3542,8 @@ export class StaticEvaluator {
     this.mutationCount++;
     if (this.moduleStatement && (value?.kind === EvaluationValueKind.Array
       || value?.kind === EvaluationValueKind.Object || value?.kind === EvaluationValueKind.Class)) {
-      this.moduleWrites.push({
-        receiver: evaluationValueLineageToken(value), target, name, statement: this.moduleStatement, ordinal: this.mutationCount,
+      this.moduleEffects.push({
+        receiver: evaluationValueLineageToken(value), target, name, statement: this.moduleStatement,
       });
     }
     if (value != null && this.options.mutationOwnership?.value(value)) this.localMutationCount++;
@@ -3761,6 +3758,7 @@ export class StaticEvaluator {
       nextExecutionOrdinal: this.nextExecutionOrdinal,
       statementCount: this.statementCount,
       mutationCount: this.mutationCount,
+      moduleEffectCount: this.moduleEffects.length,
       localMutationCount: this.localMutationCount,
     };
   }
@@ -3771,9 +3769,7 @@ export class StaticEvaluator {
     this.nextExecutionOrdinal = checkpoint.nextExecutionOrdinal;
     this.statementCount = checkpoint.statementCount;
     this.mutationCount = checkpoint.mutationCount;
-    while (this.moduleWrites.length && this.moduleWrites[this.moduleWrites.length - 1]!.ordinal > this.mutationCount) {
-      this.moduleWrites.pop();
-    }
+    if (checkpoint.moduleEffectCount != null) this.moduleEffects.splice(checkpoint.moduleEffectCount);
     this.localMutationCount = checkpoint.localMutationCount ?? 0;
   }
 

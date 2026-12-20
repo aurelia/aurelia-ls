@@ -103,5 +103,6 @@ export interface StaticIntrinsicEvaluationCheckpoint {
   readonly nextExecutionOrdinal: number;
   readonly statementCount: number;
   readonly mutationCount: number;
+  readonly moduleEffectCount?: number;
   readonly localMutationCount?: number;
 }

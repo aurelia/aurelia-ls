@@ -198,6 +198,38 @@ test('a selected leaf initializes its own list before import; another consumer c
   }
 }, 60_000);
 
+test('an optional metadata hook can still run before first use, but a skipped call cannot', async () => {
+  for (const statement of [
+    'if (window.patch) window.patch(Badge.$au);',
+    'if (window.patch) window.patch({ meta: Badge.$au });',
+    'const options = { ...Badge.$au }; if (window.patch) window.patch(options);',
+    'window.patch && window.patch(Badge.$au);',
+    'window.patch ? window.patch(Badge.$au) : undefined;',
+    'if (window.skip) console.log(0); else window.patch(Badge.$au);',
+    'function apply(value) { value.shadowOptions = {mode:"open"}; } if (window.patch) apply(Badge.$au);',
+    'let input = keys; if (window.patch) { const alias = input; window.patch(alias); } input = [];',
+  ]) {
+    const batch = await handoff(badge('', statement));
+    for (const resource of batch.resources) {
+      expect(resource.state, statement).toBe('open');
+      expect(resource.value).toBeNull();
+      expect(resource.reasons).toContainEqual(expect.objectContaining({
+        reasonKind: 'resource-input-open', summary: expect.stringMatching(/badge\.ts:.*mutable metadata.*Badge\.\$au/),
+      }));
+    }
+  }
+  for (const statement of [
+    'if (false) window.patch(Badge.$au);',
+    'if (true) console.log(0); else window.patch(Badge.$au);',
+    'if (window.patch) { const keys = ["other"]; window.patch(keys); }',
+    'if (window.patch) window.patch(Badge.$au.name, [...keys]);',
+    'if (window.verbose) console.log(Badge);',
+  ]) {
+    const batch = await handoff(badge('', statement));
+    expect(batch.resources.map(row => row.state), statement).toEqual(['exact', 'exact']);
+  }
+}, 60_000);
+
 test('unknown effects matter for the actual mutable operand, not names, copies or modeled reads', async () => {
   const clean = await handoff(badge("import { CustomElement as CE } from '@aurelia/runtime-html';",
     'Object.keys(Badge.$au); window.patch(Badge.$au.name, [...keys]); console.log(Badge); CE.getDefinition(Badge);'));
