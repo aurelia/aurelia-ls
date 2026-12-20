@@ -132,6 +132,7 @@ import {
 import {
   directDependencyDefinitions,
 } from './resource-scope-builder.js';
+import { checkEffectiveLocalAttributes } from './local-bindable-names.js';
 import {
   LocalTemplateDefinitionMaterializer,
 } from './local-template-definition-materializer.js';
@@ -1290,7 +1291,8 @@ export class TemplateCompilationProjectPass {
     );
     const localDefinitions = phases.measure(
       'local-template-definitions',
-      () => this.localTemplateDefinitions.materialize(localKey, definition, template),
+      () => this.localTemplateDefinitions.materialize(localKey, definition, template,
+        checkEffectiveLocalAttributes(definitionCompilerWorld.world.frameworkRules)),
     );
     const parentCompilerWorld = definitionCompilerWorld.world;
     const activeCompilerWorld = localDefinitions.definitions.length === 0

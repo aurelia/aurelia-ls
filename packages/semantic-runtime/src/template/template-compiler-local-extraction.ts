@@ -4,6 +4,7 @@ import { localKeyPart } from '../kernel/local-key.js';
 import type { TemplateCompilerFrameworkErrorCode } from './framework-error-code.js';
 import { TemplateCompilerFrameworkErrorCode as FrameworkError } from './framework-error-code.js';
 import { TemplateCompilerIssueKind } from './compiler-issue.js';
+import { LocalBindableNames } from './local-bindable-names.js';
 import { runtimeElementResourceName } from './runtime-dom-name.js';
 import {
   snapshotTemplateCompilerDescendantElements,
@@ -321,8 +322,9 @@ class TemplateCompilerLocalExtractionFrame {
     }
     const bindableElements = snapshotTemplateCompilerDescendantElements(content, isLocalBindableElement);
     const bindables: TemplateCompilerExtractedLocalBindable[] = [];
-    const properties = new Set<string>();
-    const attributes = new Set<string>();
+    const occupied = LocalBindableNames.forRules<TemplateCompilerAttributeOccurrence>(
+      this.request.hookBootstrap.compilerWorld?.frameworkRules,
+    );
     for (const [ordinal, bindable] of bindableElements.entries()) {
       if (bindable.parent !== content) {
         return this.refuse(
@@ -348,21 +350,17 @@ class TemplateCompilerLocalExtractionFrame {
       const propertyName = nameAttribute.value;
       const attributeAttribute = templateCompilerElementAttribute(bindable, 'attribute');
       const explicitAttributeName = attributeAttribute?.value ?? null;
-      if (
-        properties.has(propertyName)
-        || (explicitAttributeName != null && attributes.has(explicitAttributeName))
-      ) {
+      const duplicate = occupied.add(propertyName, explicitAttributeName, nameAttribute, attributeAttribute);
+      if (duplicate) {
         return this.refuse(
           TemplateCompilerIssueKind.LocalTemplateBindableDuplicate,
           FrameworkError.CompilerLocalElementBindableDuplicate,
-          `Template compilation error: Bindable property and attribute needs to be unique; found property: ${propertyName}, attribute: ${explicitAttributeName ?? '(none)'}.`,
-          bindable,
+          `Template compilation error: ${duplicate.message}`,
+          duplicate.second,
           `candidate:${declarationOrdinal}:bindable:${ordinal}:duplicate`,
           candidateCauses,
         );
       }
-      properties.add(propertyName);
-      if (explicitAttributeName != null) attributes.add(explicitAttributeName);
       const modeAttribute = templateCompilerElementAttribute(bindable, 'mode');
       const ignoredAttributes = bindable.readAttributes().filter((attribute) =>
         !allowedLocalBindableAttributes.has(attribute.name)

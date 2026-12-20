@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -67,7 +68,7 @@ describe('semantic app template compiler handoff pressure', () => {
       ).flatMap((row) => [
         row.handles?.compiledTemplateProductHandle,
         row.handles?.viewFactoryCompiledTemplateProductHandle,
-      ].filter((handle): handle is string => handle != null)));
+      ].filter(handle => handle != null)));
       expect(localDefinitions.every((definition) =>
         definition.sourceCompiledTemplate != null
         && controllerTemplateHandles.has(definition.sourceCompiledTemplate.productHandle)
@@ -513,9 +514,12 @@ describe('semantic app template compiler handoff pressure', () => {
       (source.compilation.compiledTemplate.instructions as TemplateInstruction[]).push(instruction);
 
       const batch = materializeSemanticAppTemplateCompilerHandoffs({ app });
-      const ambiguous = batch.resources.filter((resource) => resource.reasons.some((reason) =>
-        reason.reasonKind === 'template-controller-source-compiled-template-unavailable'
-      ));
+      const ambiguous = batch.resources.filter(resource => {
+        for (const reason of resource.reasons) {
+          if (reason.reasonKind === 'template-controller-source-compiled-template-unavailable') return true;
+        }
+        return false;
+      });
       expect(ambiguous).toHaveLength(1);
       expect(ambiguous[0]?.state).toBe(TemplateCompilerCompiledHandoffState.Ineligible);
       expect(requireExactHandoff(batch, 'static-projection-probe')).not.toBeNull();
@@ -582,9 +586,17 @@ describe('semantic app template compiler handoff pressure', () => {
       });
       const resource = batch.resources[0];
       expect(resource?.state).toBe(TemplateCompilerCompiledHandoffState.Ineligible);
+      const file = 'src/duplicate-local-bindable-attribute.html';
+      const html = readFileSync(path.join(pressureRoot, 'resource-registration-local-template-errors', file), 'utf8');
+      const start = html.lastIndexOf('public-value');
+      expect(start).toBeGreaterThan(html.indexOf('public-value'));
       expect(resource?.reasons).toEqual([expect.objectContaining({
         stage: 'context-family',
         reasonKind: 'root-site-run:local-template-bindable-duplicate',
+        frontierCause: expect.objectContaining({
+          frameworkErrorCode: 'AUR0712',
+          source: expect.objectContaining({ path: file, start, end: start + 'public-value'.length }),
+        }),
       })]);
     } finally {
       runtime.retireWorkspaceIncarnation();
@@ -683,5 +695,5 @@ function literalOf(value: TemplateCompilerCompiledHandoffInstructionValue): stri
 
 function accessScopeName(value: TemplateCompilerCompiledHandoffInstructionValue): string | null {
   if (!('from' in value) || value.from == null || typeof value.from !== 'object') return null;
-  return value.from.$kind === 'AccessScope' ? value.from.name : null;
+  return '$kind' in value.from && value.from.$kind === 'AccessScope' ? value.from.name : null;
 }
