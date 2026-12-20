@@ -106,6 +106,9 @@ export interface SemanticFrameworkPackage {
   readonly runtimeFile: string | null;
   /** Absent on type-only edges and packages outside the published catalog. */
   readonly build?: SemanticFrameworkBuild;
+  /** Missing or divergent reference declarations relative to this manifest.
+   * Neither the running JS nor proof of the checker's final symbol owner. */
+  readonly declarationIssues?: readonly string[];
   readonly status: 'resolved' | 'missing' | 'unknown' | 'unsupported' | 'mismatch';
 }
 

@@ -245,10 +245,27 @@ function toolingRule(id: RuleId): boolean {
   return owners === conventions || owners === vite;
 }
 
+// A changed declaration can invalidate a type claim without affecting the
+// runtime. Other rules in the same package keep their own evidence.
+// When an observer reads the actual overload or member shape it can
+// corroborate a site even in a locally rebuilt package. Keep drift visible
+// in the installation, not as a veto over this stronger, local proof.
+const shapeChecked = new Set([
+  'compat-computed-from-types', 'computed-decorator-types', 'computed-universal-types',
+  'element-define-types', 'watch-method-types', 'dialog-when-closed',
+  'validation-typed-rules', 'validation-email-deprecated',
+]);
+const declarationLeaves = new Map<string, readonly string[]>([
+  ['compiler-result-types', ['interfaces-template-compiler', 'template-compiler']],
+  ['portal-callback-types', ['resources/template-controllers/portal']],
+  ['compat-listener-types', ['compat-event']],
+  ['state-renderer-types', ['state-templating']],
+  ['i18n-renderer-types', ['t/translation-renderer']],
+  ['virtual-repeat-types', ['iterate-binding', 'virtual-repeat']],
+]);
+
 function declarationRule(id: RuleId): boolean {
-  return id === 'compat-computed-from-types' || id === 'computed-decorator-types' || id === 'computed-universal-types'
-    || id === 'element-define-types' || id === 'watch-method-types' || id === 'dialog-when-closed'
-    || id === 'validation-typed-rules' || id === 'validation-email-deprecated';
+  return shapeChecked.has(id) || declarationLeaves.has(id);
 }
 
 // Keep optional package gaps out of unrelated projects. An unresolved
@@ -343,6 +360,11 @@ function selectRule(
       ? row.role === 'other' || row.role === 'compiler' : row.role === role)
       && (row.kind !== 'type' || declarationRule(id)));
     const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
+    const leaves = declarationLeaves.get(id);
+    if (leaves && matched.some(row => row.declarationIssues?.some(file => file === 'dist/types/index.d.ts'
+      || leaves.some(stem => file === 'dist/types/' + stem + '.d.ts')))) {
+      return describeRule(id, undefined, effective, 'declarations differ from the advertised release; check the type owner');
+    }
     // At the implementing import only: an explicit PR build may advertise
     // a published version without implementing that release's behavior.
     const preview = matched.some(row => row.previewRequest);

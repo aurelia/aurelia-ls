@@ -1,17 +1,22 @@
 import path from 'node:path';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
-import { entryLayouts, frameworkBuilds } from './build-catalog.js';
+import { declarationBuilds, entryLayouts, frameworkBuilds } from './build-catalog.js';
 import { FREEZE_PROFILE, type SemanticFrameworkBuild, type SemanticFrameworkPackage, type SemanticFrameworkSelection } from './versions.js';
 
 type Entry = (typeof frameworkBuilds)[string];
-const byPackage = new Map<string, Map<string, Entry>>();
-for (const [file, entries] of Object.entries(frameworkBuilds)) {
-  const offset = file.indexOf('/dist/');
-  const name = file.slice(0, offset);
-  if (!byPackage.has(name)) byPackage.set(name, new Map());
-  byPackage.get(name)!.set(file.slice(offset + 1), entries);
+function indexByPackage(catalog: typeof frameworkBuilds) {
+  const index = new Map<string, Map<string, Entry>>();
+  for (const [file, entries] of Object.entries(catalog)) {
+    const offset = file.indexOf('/dist/');
+    const name = file.slice(0, offset);
+    if (!index.has(name)) index.set(name, new Map());
+    index.get(name)!.set(file.slice(offset + 1), entries);
+  }
+  return index;
 }
+const byPackage = indexByPackage(frameworkBuilds);
+const typesByPackage = indexByPackage(declarationBuilds);
 const noMatches: readonly string[] = Object.freeze([]);
 
 function unavailable(reason: string): SemanticFrameworkBuild {
@@ -90,6 +95,34 @@ function publishedEntryLayout(manifest: string | undefined, name: string, versio
   } catch {
     return false;
   }
+}
+
+/** Declaration contracts are independent of JS ownership. Never use a
+ * declaration import to promote a compiler or infer preview activation.
+ * Check only catalogued files in the exact resolved package. */
+export function frameworkDeclarationInspector(inputs: SemanticRuntimeInputReadScope) {
+  const inspected = new Map<string, readonly string[]>();
+  return (row: SemanticFrameworkPackage): SemanticFrameworkPackage => {
+    const { name, version, manifest, status } = row;
+    if (!name || !version || !manifest || status !== 'resolved') return row;
+    const entries = typesByPackage.get(name);
+    if (!entries) return row;
+    let issues = inspected.get(manifest);
+    if (!issues) {
+      const owner = path.dirname(manifest);
+      const found: string[] = [];
+      for (const [file, entriesByHash] of entries) {
+        if (!Object.values(entriesByHash).some(versions => versions.includes(version))) continue;
+        const candidate = path.join(owner, file);
+        const digest = path.normalize(inputs.host.realpath(candidate)) === candidate
+          ? inputs.readFileContentDigest(candidate) : undefined;
+        if (!digest || !entriesByHash[digest]?.includes(version)) found.push(file);
+      }
+      issues = Object.freeze(found);
+      inspected.set(manifest, issues);
+    }
+    return issues.length === 0 ? row : Object.freeze({ ...row, declarationIssues: issues });
+  };
 }
 
 /** A conditional export can select a different development file even when
