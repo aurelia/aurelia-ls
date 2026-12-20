@@ -5,7 +5,7 @@ import {
   ViewportRequestModel, resolvedRouteableComponentName, type RouteConfigModel,
 } from './model.js';
 import { routerInterpretation } from './interpretation.js';
-import { EagerRouteComponentKind, unresolvedRouteId } from './route-eager-path-generation.js';
+import { EagerRouteComponentKind, isLazyRoute, unresolvedRouteId } from './route-eager-path-generation.js';
 import { migrateRedirectPath } from './route-redirect-migration.js';
 import { joinRoutePath, type MigrationContexts, type Placement } from './migration-context.js';
 
@@ -55,11 +55,6 @@ function hasWrittenId(route: RouteConfigModel): boolean {
 
 function previewId(config: RouteConfigModel): string | null {
   return hasWrittenId(config) ? config.id : config.paths[0] ?? null;
-}
-
-function deferred(route: RouteConfigModel): boolean {
-  return route.component?.componentKind === RouteableComponentKind.Factory
-    || route.component?.componentKind === RouteableComponentKind.Promise;
 }
 
 function sourceForMatch(route: RouteConfigModel, match: Destination['match'], pattern: string, preview: boolean) {
@@ -136,7 +131,7 @@ export class NavigationResolver {
     path: string, parameters: Readonly<Record<string, string>>, viewport: string | null, preview: boolean,
     query = '',
   ): Attempt {
-    if (deferred(config)) return open('The route is lazy. Recheck after module discovery and after a cold start.');
+    if (isLazyRoute(config)) return open('The route is lazy. Recheck after module discovery and after a cold start.');
     if (config.routeKind === RouteConfigKind.Redirect) return open('A redirect must be followed in its owning route table.');
     const component = config.component?.localName;
     const name = resolvedRouteableComponentName(config.component);
@@ -235,7 +230,7 @@ export class NavigationResolver {
         ? child.component?.resolvedIdentityHandle === token
         : (preview ? previewId(child) : child.id) === token);
       if (matches.length === 0) {
-        if (component && scope.children.some(deferred)) return open('A lazy route could supply this component after discovery.');
+        if (component && scope.children.some(isLazyRoute)) return open('A lazy route could supply this component after discovery.');
         continue;
       }
       const written = matches.filter(hasWrittenId);
@@ -251,7 +246,7 @@ export class NavigationResolver {
       if (component && matches.length > 1) return open('This component has more than one local mount; check alias and parameter selection.');
       let best: Match | null = null;
       for (const route of candidates) {
-        if (deferred(route)) return open('The identity depends on a lazy component or module.');
+        if (isLazyRoute(route)) return open('The identity depends on a lazy component or module.');
         const result = this.index.generation.generate(scope.table, {
           component: { kind: EagerRouteComponentKind.RouteConfig, routeConfigIdentityHandle: route.identityHandle,
             localName: route.component?.localName ?? null },
@@ -343,7 +338,7 @@ export class NavigationResolver {
         return encoded && child.kind === 'match' ? { ...child, encodedResidue: true } : child;
       }
     }
-    if (scope.children.some(deferred)) return open('Lazy registration may change lookup; recheck after discovery.');
+    if (scope.children.some(isLazyRoute)) return open('Lazy registration may change lookup; recheck after discovery.');
     if (allowFallback && text && this.index.app.routeRuntimeTopology.isPage(scope.context, scope.owner)) {
       const rules = routerInterpretation(preview ? this.index.target ?? scope.options.activeProfile : scope.options.activeProfile);
       const start = `“${text}” starts at ${scope.label}, a page without child routes or a viewport.`;

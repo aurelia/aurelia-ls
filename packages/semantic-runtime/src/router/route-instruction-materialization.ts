@@ -72,7 +72,6 @@ import type { RuntimeRenderingEmission } from '../template/runtime-rendering-mat
 import type { TemplateCompilationProjectEmission } from '../template/template-compilation-project-pass.js';
 import {
   NavigationInstructionKind,
-  RouteableComponentKind,
   RouterIssueKind,
   RouterIssueModel,
   RouterIssuePhase,
@@ -93,7 +92,9 @@ import { routerInterpretation } from './interpretation.js';
 import {
   EagerRouteComponentKind,
   RouteEagerPathGenerationIndex,
+  isLazyRoute,
   selectLocalRouteId,
+  unresolvedRouteId,
   type EagerPathGenerationResult,
   type EagerPathGenerationInstruction,
   type EagerRouteParameterValue,
@@ -660,9 +661,12 @@ function exactRouteIdentityContext(
     const matches: RouteConfigModel[] = [];
     for (const reference of table.childRoutes) {
       const child = reference.identityHandle == null ? null : lookup.configs.get(reference.identityHandle);
-      if (child == null || child.component?.componentKind === RouteableComponentKind.Factory
-        || child.component?.componentKind === RouteableComponentKind.Promise) return null;
-      if (child.id === id) matches.push(child);
+      if (child == null || unresolvedRouteId(child)) return null;
+      if (child.id !== id) continue;
+      // A lazy sibling with a different parent-supplied id cannot
+      // compete. Resolving the lazy route itself still needs discovery.
+      if (isLazyRoute(child)) return null;
+      matches.push(child);
     }
     if (matches.length > 0) return selectLocalRouteId(matches, true) == null ? null : context;
     context = context.parent?.identityHandle == null ? undefined : state.routeContextsByIdentity.get(context.parent.identityHandle);

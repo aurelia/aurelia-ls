@@ -10,11 +10,15 @@ import {
 import type { RouteConfigContextMaterializationProjectResult } from './route-context-materialization.js';
 import type { RouteRecognizerMaterializationProjectResult } from './route-recognizer-materialization.js';
 
+export function isLazyRoute(route: RouteConfigModel): boolean {
+  return route.component?.componentKind === RouteableComponentKind.Factory
+    || route.component?.componentKind === RouteableComponentKind.Promise;
+}
+
 /** A parent's explicit id survives discovery. A path-derived id does
  * not exclude a second id supplied by a lazy component (#2556). */
 export function unresolvedRouteId(route: RouteConfigModel): boolean {
-  return route.idOrigin !== 'mount-id' && (route.component?.componentKind === RouteableComponentKind.Factory
-    || route.component?.componentKind === RouteableComponentKind.Promise);
+  return route.idOrigin !== 'mount-id' && isLazyRoute(route);
 }
 
 /** For one local spelling, explicit identities outrank derived ones only on split schemes. */

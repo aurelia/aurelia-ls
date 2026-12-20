@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { routerInterpretation } from '../src/router/interpretation.js';
-import { SEMANTIC_FRAMEWORK_TARGETS } from '../src/framework/versions.js';
+import { FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET, SEMANTIC_FRAMEWORK_TARGETS } from '../src/framework/versions.js';
 import { frameworkRules } from '../src/framework/release-rules.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import {
@@ -153,20 +153,44 @@ test('managed href and load adopted the deployment base in different releases', 
   }
 }, 90_000);
 
-test('master defers a path-backed factory but keeps RC link priority; proposal alone splits id and path', async () => {
+// Factory timing and id priority changed separately. A component can
+// supply a competing id unless its parent fixes a different one.
+test.each([
+  [rc0, 'installed', false, false],
+  [rc1, 'installed', false, false],
+  [rc2, 'installed', false, false],
+  [rc2, master, true, false],
+  [rc2, proposal, true, true],
+  [rc2, LATEST_ROUTER_MIGRATION_TARGET, true, true],
+  [rc2, FREEZE_PROFILE, true, true],
+] as const)('factory evidence and string priority: %s using %s', async (version, profile, deferred, split) => {
   const app = fixture();
-  app.save('app.ts', declarations.replace('routes:[', "routes:[{path:'later',component:()=>import('./later')},"));
-  app.save('later.ts', "throw new Error('never execute user code'); export class Later {}");
-  for (const profile of ['installed', master, proposal]) {
-    app.select(profile);
-    const { options, cursor, observations } = await app.open();
-    expect(options).toMatchObject({ installedRouterVersion: rc2, activeProfile: profile === 'installed' ? rc2 : profile });
-    const lazy = observations.filter(row => row.rule === 'router.lazy-factory');
-    expect(lazy).toHaveLength(1);
-    expect(lazy[0]?.message).toContain(profile === 'installed' ? 'during route table setup' : 'deferred until');
-    expect(cursor(0).selectedRouteTarget?.routeConfigId).toBe(profile === proposal ? 'report-list' : 'reports');
-    expect(cursor(1).selectedRouteTarget?.routeConfigId).toBe('reports');
-  }
+  app.install(version);
+  app.select(profile);
+  app.save('later.ts', `import { route } from '@aurelia/router';
+    import { customElement } from '@aurelia/runtime-html';
+    @route({id:'reports'})
+    @customElement({name:'later-view',template:'Later'}) export class Later {}`);
+  const source = (id: string) => declarations.replace('routes:[', `routes:[{${id}path:'later',component:()=>import('./later')},`);
+  app.save('app.ts', source(''));
+  const uncertain = await app.open();
+  expect(uncertain.options).toMatchObject({ installedRouterVersion: version, activeProfile: profile === 'installed' ? version : profile });
+  const lazy = uncertain.observations.filter(row => row.rule === 'router.lazy-factory');
+  expect(lazy).toHaveLength(1);
+  expect(lazy[0]?.message).toContain(deferred ? 'deferred until' : 'during route table setup');
+  const bare = uncertain.cursor(0).selectedRouteTarget;
+  if (split) expect(bare?.routeConfigId).toBe('report-list');
+  else expect(bare).toBeNull();
+  expect(uncertain.cursor(1).selectedRouteTarget).toBeNull();
+  const identity = uncertain.observations.find(row => row.rule === 'router.link' && row.start === links.indexOf('load="route:'));
+  expect(identity).toMatchObject({ state: 'unknown', value: expect.stringContaining('discovery') });
+
+  app.save('app.ts', source("id:'later',"));
+  const disjoint = await app.open();
+  expect(disjoint.cursor(0).selectedRouteTarget?.routeConfigId).toBe(split ? 'report-list' : 'reports');
+  expect(disjoint.cursor(1).selectedRouteTarget?.routeConfigId).toBe('reports');
+  const explicit = disjoint.observations.find(row => row.rule === 'router.link' && row.start === links.indexOf('load="route:'));
+  expect(explicit).toMatchObject({ state: 'known', value: expect.stringContaining('click Archive via id') });
 }, 90_000);
 
 test('persistent redesign is not master: explicit identity misses and @main data do not use RC fallback', async () => {
@@ -175,7 +199,10 @@ test('persistent redesign is not master: explicit identity misses and @main data
   app.save('app.ts', renamed);
   const missing = await app.open();
   expect(missing.cursor(1).selectedRouteTarget).toBeNull();
-  expect(missing.observations.find(row => row.rule === 'router.link' && row.start === links.indexOf('load="route:'))?.value).toContain('no generated href');
+  const failure = missing.observations.find(row => row.rule === 'router.link' && row.start === links.indexOf('load="route:'));
+  expect(failure?.state).toBe('known');
+  expect(failure?.value).toMatch(/no generated href; click not inferred/i);
+  expect(failure?.value).toContain('AUR3405');
   expect(missing.opened.emission.routeRecognition.readIssues()).toHaveLength(0);
   app.save('app.html', parameterLinks);
   const param = await app.open();
