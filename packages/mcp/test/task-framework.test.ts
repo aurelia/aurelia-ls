@@ -114,6 +114,32 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
   expect(frameworkTask(source, 'app', { workspaceRoot, page: call.arguments.page }).answer.result).toBe('invalid');
   expect(frameworkTask(source, 'app', { ...pin, packageName: 'other' }).text).toContain('No matching edges');
 
+  // One matching importer does not select a whole-stack interpretation.
+  const freeze = 'freeze-5ca34bb1f0';
+  const frozen = { ...edge, runtimeFile, version: '2.0.0-rc.2', build: {
+    state: 'conflict' as const, matches: [freeze], variantFiles: ['dist/cjs/index.cjs'], reason: 'Different build.',
+  } };
+  const shared = { ...conflict, build: { ...build, matches: ['2.0.0-rc.1', freeze] } };
+  const typeEdge = {
+    ...edge, kind: 'type' as const, runtimeFile: null, declarationIssues: ['dist/types/leaf.d.ts'],
+  };
+  const mixed = { runtime: { frameworkReport: () => ({ ...evidence, value: {
+    ...evidence.value, active: { ...selection, packages: [frozen, shared, { ...frozen, importer: filePath }, typeEdge] },
+  } }) } } as unknown as ManagedSemanticWorkspaceOperationContext;
+  for (const view of [undefined, 'packages'] as const) {
+    const report = frameworkTask(mixed, 'app', { workspaceRoot, view });
+    expect(report.answer.value).toMatchObject({
+      active: { profile: 'installed' }, installed: { conflicts: 2, freezeEntries: 1, sharedEntries: 1, declarationIssues: 1 },
+      totals: { runtimeEdges: 3, matchingEntries: 1 },
+      guidance: expect.stringContaining('File matches never select the freeze'),
+    });
+    expect(report.text).toContain('Other JS checked (relative to package.json): dist/cjs/index.cjs');
+    expect(report.text).toContain('dist/types/leaf.d.ts. Check the type selected at the importer, separately from JS.');
+    expect(report.text).toContain('Type only; not a runtime selection.');
+    expect(report.text).toContain('Build: matched [2.0.0-rc.1, ' + freeze + ']');
+    expect(report.text).toContain('frameworkProfile to "' + freeze + '"');
+  }
+
   // A match is still an observation about the analyzer's path. Do not
   // promote it to a claim about what Vite will actually load or run.
   function inspectAlias(marker: Pick<typeof edge, 'viteRemap' | 'viteAliasRisk'>) {

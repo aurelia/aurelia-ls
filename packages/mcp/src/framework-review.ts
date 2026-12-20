@@ -1,4 +1,5 @@
 import {
+  FREEZE_PROFILE,
   SEMANTIC_FRAMEWORK_TARGETS,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
@@ -27,6 +28,7 @@ interface FrameworkReviewPage extends SemanticFrameworkReport {
   readonly packageName?: string;
   readonly installed: ReturnType<typeof frameworkInstallation>;
   readonly nextCall?: { name: string; arguments: AureliaMcpProjectConfigurationsInput } | null;
+  readonly navigationCall?: { name: string; arguments: AureliaMcpProjectConfigurationsInput };
   readonly targets: readonly { readonly profile: SemanticFrameworkProfile; readonly label: string }[];
   readonly totals: {
     readonly changes: number;
@@ -56,7 +58,8 @@ function group<K extends string, T>(key: K, rows: readonly T[]) {
 // the suspect edges first, even when the project has thousands of sites.
 function priority(row: SemanticFrameworkPackage) {
   if (row.build?.state === 'unrecognized' || row.build?.state === 'conflict') return 0;
-  if (row.previewRequest || row.viteRemap || row.viteAliasRisk || row.status !== 'resolved' || row.build?.variantIssues?.length) return 1;
+  if (row.previewRequest || row.viteRemap || row.viteAliasRisk || row.status !== 'resolved'
+    || row.build?.variantIssues?.length || row.declarationIssues?.length) return 1;
   if (row.kind === 'type') return 4;
   return row.build?.state === 'matched' ? 3 : 2;
 }
@@ -73,6 +76,7 @@ function viteHint(command: SemanticFrameworkPackage['viteRemap'], kind: 'remap' 
 
 export function packageEvidence(row: SemanticFrameworkPackage, file: (path: string) => string = path => path) {
   const { build, runtimeFile, resolvedFile, manifest } = row;
+  const alternates = build?.variantFiles?.filter(name => !build.variantIssues?.includes(name));
   const status = [row.status, ...(row.linked ? ['linked'] : [])];
   // The issuer's reason names the affected files; don't repeat them or
   // turn a warning on an alternate entry into a selected-entry conflict.
@@ -82,20 +86,33 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
     `[${row.role}, ${row.kind}, ${row.mode ?? '?'}] ${file(row.importer)} → ${row.specifier} (${request})`
       + ` → ${row.name ?? '?'}@${row.version ?? '?'} [${status.join(', ')}] ${manifest ? file(manifest) : 'no manifest'}`,
     ...(resolvedFile ? ['  Resolved: ' + file(resolvedFile)] : []),
+    ...(row.declarationIssues?.length ? [
+      '  Declarations missing or different from the advertised release (relative to package.json): '
+        + row.declarationIssues.join(', ') + '. Check the type selected at the importer, separately from JS.',
+    ] : []),
     ...(row.kind === 'type' ? ['  Type only; not a runtime selection.'] : [
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
       ...viteHint(row.viteRemap, 'remap'),
       ...viteHint(row.viteAliasRisk, 'risk'),
       build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
+      ...(alternates?.length ? ['  Other JS checked (relative to package.json): ' + alternates.join(', ')] : []),
     ]),
   ];
 }
 
 function packageGuidance(totalRows: number) {
-  return (totalRows ? 'These are importer edges, not unique packages. A JS entry can match multiple releases. '
+  return (totalRows ? 'These are importer edges, not unique packages. Published and unreleased builds can share a JS entry. '
     : 'No matching edges observed. This does not establish that the package is absent. ')
     + 'Resolution and entry matches do not establish which modules actually run.';
+}
+
+export function freezeGuidance({ active, installed }: Pick<FrameworkReviewPage, 'active' | 'installed'>) {
+  if (active.profile !== FREEZE_PROFILE && !installed.freezeEntries) return '';
+  return ' JS conflicts are against advertised releases, not the chosen profile. '
+    + (active.profile === FREEZE_PROFILE
+      ? 'The freeze is explicit, not proof of the installed stack. Verify dependencies and build conditions separately.'
+      : `File matches never select the freeze. Verify dependencies and build conditions before setting frameworkProfile to "${FREEZE_PROFILE}" in aurelia.project.json (version 2).`);
 }
 
 export function entrySummary({ runtimeEdges, matchingEntries }: FrameworkReviewPage['totals']) {
@@ -164,6 +181,7 @@ export function pageFrameworkReport(
   const activeUnknownRules = unresolved(active.rules);
   const proposedUnknownRules = unresolved(proposed?.rules ?? []);
   const runtime = active.packages.filter(row => row.kind !== 'type');
+  const installed = frameworkInstallation(active);
   const evidence = evidenceRows(report, order);
   // Keep the first read small: both the text and the structured response
   // contain every selected site, not just a three-row preview.
@@ -191,16 +209,16 @@ export function pageFrameworkReport(
     value: {
       ...report,
       ...identity,
-      installed: frameworkInstallation(active),
+      installed,
       targets: filter ? [] : targets,
-      guidance: filter?.view === 'rules' ? 'Project rule settings, unresolved first. A setting is not a verdict on a site. '
+      guidance: (filter?.view === 'rules' ? 'Project rule settings, unresolved first. A setting is not a verdict on a site. '
         + 'Omit view to list targets, then use aurelia_migration with an explicit compareTo to inspect actual observations.'
         : filter?.view === 'packages' ? packageGuidance(page.totalRows) : (activeUnknownRules + proposedUnknownRules > 0
         ? 'Unknown rules can leave sites unobserved. Check package resolution at the importer before acting on one-sided evidence. '
         : 'Check the intended behavior at each changed site. Unobserved behavior is not verified. ')
         + 'After saving, repeat without page.cursor and run aurelia_diagnostic_overview with the same workspace and projectKey. '
         + 'Diagnostics use the active profile, never a proposal.'
-        + (proposed ? ' ' + comparisonScope : ''),
+        + (proposed ? ' ' + comparisonScope : '')) + freezeGuidance({ active, installed }),
       totals: {
         changes: changes.length,
         unchanged: unchanged.length,
@@ -261,6 +279,9 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
   if (proposed != null) {
     const revision = proposed.revision == null ? '' : ' at ' + proposed.revision;
     lines.push(`Proposed only: ${proposed.profile}${revision}. ${proposed.summary}`, value.guidance);
+  }
+  if (value.navigationCall) {
+    lines.push('Project navigation sites (separate inventory; do not add counts): ' + JSON.stringify(value.navigationCall));
   }
   if (first && value.targets.length) {
     lines.push('Available compareTo targets:');
