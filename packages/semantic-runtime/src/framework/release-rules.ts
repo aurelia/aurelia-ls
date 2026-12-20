@@ -17,6 +17,7 @@ const parser = '@aurelia/expression-parser';
 const html = '@aurelia/runtime-html';
 const runtime = '@aurelia/runtime';
 const conventions = ['@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
+const preprocess = ['@aurelia/plugin-conventions'];
 const router = ['@aurelia/router', '@aurelia/route-recognizer', html];
 const translation = ['@aurelia/i18n'];
 const kernel = ['@aurelia/kernel'];
@@ -83,6 +84,13 @@ const rules = {
   'repeat-object-reactivity': [[parser, runtime, html], 'Expose reactive repeat object properties (#2448).'],
   'conventions-static-au': [conventions, 'Recognize static $au metadata structurally (#2450).'],
   'conventions-export': [conventions, 'Require an exported class for in-file convention discovery (#2455).'],
+  'conventions-file-host': [preprocess, 'Supply file operations to the preprocessor explicitly (#2452).'],
+  'conventions-html-hook': [preprocess, 'Allow an HTML transform to return imports and a template expression (#2468).'],
+  'conventions-hmr-mode': [preprocess, 'Use the explicit isDev option for preprocessor hot updates (#2452).'],
+  'vite-environment-mode': [vite, 'Consult the Vite environment mode when config.mode is absent (#2466).'],
+  'vite-template-assets': [conventions, 'Process relative template asset URLs in Vite (#2468, #2473).'],
+  'array-literal-context': [[parser], 'Restrict array destructuring to iterator declarations (#2471).'],
+  'ancestor-missing-read': [[runtime], 'Handle absent named ancestor reads according to strictness (#2471).'],
   'linked-else': [[compiler, html], 'Continue a conditional chain through a linked else and if (#2453).'],
   'native-text': [[compiler, html], 'Bind interpolated native textarea and title content as text (#2563).'],
   'repeat-array-adjacent-of': [[parser], 'Assign array repeat locals even without spaces around of.'],
@@ -148,6 +156,13 @@ const rc0 = {
   'let-underscores': false,
   'conventions-static-au': false,
   'conventions-export': false,
+  'conventions-file-host': false,
+  'conventions-html-hook': false,
+  'conventions-hmr-mode': false,
+  'vite-environment-mode': false,
+  'vite-template-assets': false,
+  'array-literal-context': false,
+  'ancestor-missing-read': false,
   'repeat-object-pattern': false,
   'repeat-object-reactivity': false,
   'linked-else': false,
@@ -218,6 +233,13 @@ const rc2 = {
 const master = {
   ...rc2,
   'conventions-export': true,
+  'conventions-file-host': true,
+  'conventions-html-hook': true,
+  'conventions-hmr-mode': true,
+  'vite-environment-mode': true,
+  'vite-template-assets': true,
+  'array-literal-context': true,
+  'ancestor-missing-read': true,
   'linked-else': true,
   'native-text': true,
   'repeat-array-adjacent-of': true,
@@ -298,6 +320,11 @@ function declarationRule(id: RuleId): boolean {
 // request is still evidence of demand, even if its owner cannot be proved.
 function relevantRule(id: RuleId, packages: readonly SemanticFrameworkPackage[]): boolean {
   const [owners] = rules[id];
+  if (owners === preprocess) {
+    // Vite's own nested library is not a user call to preprocess().
+    return packages.some(row => row.role === 'other' && row.kind === 'value'
+      && (row.name === preprocess[0] || row.specifier === preprocess[0]));
+  }
   if (!plugins.has(owners) && owners !== kernel && !id.startsWith('vite-')) return true;
   return owners.some(name => packages.some(row => (row.kind !== 'type' || declarationRule(id))
     && (row.name === name || row.specifier === name)));
@@ -359,7 +386,7 @@ function selectRule(
 ): SemanticFrameworkRule {
   const [owners] = rules[id];
   const role = owners === router ? 'router' : toolingRule(id) ? 'tooling'
-    : plugins.has(owners) ? 'other'
+    : owners === preprocess || plugins.has(owners) ? 'other'
     : owners === kernel || owners === observation || declarationRule(id) ? 'service' : 'compiler';
   const effective = isRouterRedesignProfile(profile) && role !== 'router'
     ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
@@ -383,7 +410,7 @@ function selectRule(
     // app runtime. Neither a router-only dependency nor tooling proves one.
     const rows = packages.filter(row => (role === 'service'
       ? row.role === 'other' || row.role === 'compiler' : row.role === role)
-      && (row.kind !== 'type' || declarationRule(id)));
+      && (owners === preprocess ? row.kind === 'value' : row.kind !== 'type' || declarationRule(id)));
     const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
     const leaves = declarationLeaves.get(id);
     if (leaves && matched.some(row => row.declarationIssues?.some(file => file === 'dist/types/index.d.ts'
