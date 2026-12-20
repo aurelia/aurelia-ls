@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod/v4';
 import {
-  LATEST_ROUTER_MIGRATION_TARGET,
+  FREEZE_PROFILE,
   SEMANTIC_FRAMEWORK_TARGETS,
   SEMANTIC_ROUTER_MIGRATION_KINDS,
   SEMANTIC_ROUTER_MIGRATION_STATUSES,
@@ -110,19 +110,19 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         page },
       run('aurelia_framework', frameworkTask, validateFramework)),
     operation('aurelia_migration', 'Assess migration to a framework target',
-      'Compare current saved code under active rules and a target from aurelia_framework, not an earlier install. Use area=routing for release evidence. Only router snapshots have a separate navigation inventory. No writes.',
+      `Compare current saved code with a target from aurelia_framework, not an earlier install. For ${FREEZE_PROFILE}, compare rules first and follow navigationCall for links, calls and old addresses. No writes.`,
       { ...project, compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS])
-          .describe('Exact target, not a package range. Newer supported router snapshot (router only): ' + LATEST_ROUTER_MIGRATION_TARGET + '.'),
-        area: z.enum(SEMANTIC_MIGRATION_AREAS).optional().describe('Omit for all assessed areas. Router proposals cover routing only.'),
+          .describe(`Exact target, not a range. ${FREEZE_PROFILE} is the unreleased full framework, not RC.2 or either historical #2595 overlay.`),
+        area: z.enum(SEMANTIC_MIGRATION_AREAS).optional().describe('Omit for all assessed areas. Navigation and historical router snapshots cover routing only.'),
         view: z.enum(['rules', 'navigation']).optional()
-          .describe('Rules by default. Router proposals default to navigation sites; use rules there for route configuration changes.'),
+          .describe('Full targets default to rules. Use navigation explicitly for the freeze. Only the historical router snapshots default to navigation.'),
         filePath: file.optional().describe('Workspace-relative or absolute. Select authored sites here, not the files that mount them.'),
-        status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional().describe('Rule site or placement outcome. not-ours is router-only.'),
+        status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional().describe('Rule site or placement outcome. not-ours requires navigation.'),
         rowId: z.string().min(1).max(128).optional().describe('Inspect one returned rule finding or placement. Drop other filters.'),
         offset: z.number().int().nonnegative().optional().describe('Select sites containing this saved UTF-16 offset in filePath (end exclusive).'),
-        kind: z.enum(SEMANTIC_ROUTER_MIGRATION_KINDS).optional().describe('Router proposal: filter by operation family.'),
-        siteId: z.string().min(1).max(128).optional().describe('Router proposal: keep compareTo and projectKey, drop filters. Review across all mounts.'),
-        detail: z.literal('full').optional().describe('Router proposal: follow proofCall with siteId for full destinations and declarations.'),
+        kind: z.enum(SEMANTIC_ROUTER_MIGRATION_KINDS).optional().describe('Navigation: filter by operation family.'),
+        siteId: z.string().min(1).max(128).optional().describe('Navigation: keep view, compareTo and projectKey, drop filters. Review across all mounts.'),
+        detail: z.literal('full').optional().describe('Navigation: follow proofCall with siteId for full destinations and declarations.'),
         page },
       run('aurelia_migration', migrationTask, validateMigration)),
     ...guidanceTasks(),
