@@ -43,21 +43,26 @@ function propertyName(node: Member): string | null {
     : ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : null;
 }
 
-function fieldInitializer(node: ts.Expression, checker: ts.TypeChecker): ts.Expression | null {
+function memberSymbol(owner: TypeSystemProject, node: Member, name: string): ts.Symbol | null {
+  const receiver = owner.readProgramTypeAtLocation(node.expression);
+  return receiver && checkerPropertySymbol(owner.checker, receiver, name);
+}
+
+function fieldInitializer(node: ts.Expression, owner: TypeSystemProject): ts.Expression | null {
   const value = unwrapExpression(node);
   if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return null;
   const name = propertyName(value);
   if (!name) return null;
-  const decl = checkerPropertySymbol(checker, checker.getTypeAtLocation(value.expression), name)?.valueDeclaration;
+  const decl = memberSymbol(owner, value, name)?.valueDeclaration;
   return decl && ts.isPropertyDeclaration(decl) && decl.initializer ? unwrapExpression(decl.initializer) : null;
 }
 
-function objectCall(node: ts.Expression | null, method: string, checker: ts.TypeChecker): node is ts.CallExpression {
+function objectCall(node: ts.Expression | null, method: string, owner: TypeSystemProject): node is ts.CallExpression {
   if (!node || !ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)
     || node.expression.name.text !== method) return false;
   const object = node.expression.expression;
   if (!ts.isIdentifier(object) || object.text !== 'Object') return false;
-  const decl = checker.getSymbolAtLocation(object)?.valueDeclaration;
+  const decl = owner.readProgramSymbolAtLocation(object)?.valueDeclaration;
   return !!decl && isDefaultLibrarySourceFile(canonicalTypeSystemPath(decl.getSourceFile().fileName));
 }
 
@@ -68,25 +73,25 @@ const router = new Set(['@aurelia/router']);
 // invocation. A declared Record, a method name or a direct template read is
 // insufficient. Never evaluate an initializer to manufacture evidence.
 function dictionarySource(
-  initializer: ts.Expression, checker: ts.TypeChecker, selection: SemanticFrameworkSelection,
+  initializer: ts.Expression, owner: TypeSystemProject, selection: SemanticFrameworkSelection,
 ): string | null {
   let init = initializer;
-  if (objectCall(init, 'assign', checker)) {
+  if (objectCall(init, 'assign', owner)) {
     const [target, ...sources] = init.arguments;
     if (!target || sources.some(source => !ts.isObjectLiteralExpression(source)
       || readEffectiveObjectProperty(source, 'constructor') !== undefined)) return null;
     init = unwrapExpression(target);
   }
-  if (objectCall(init, 'create', checker) && init.arguments.length === 1
+  if (objectCall(init, 'create', owner) && init.arguments.length === 1
     && init.arguments[0]!.kind === ts.SyntaxKind.NullKeyword) return 'this null-prototype object';
 
   if (!ts.isCallExpression(initializer) || !ts.isPropertyAccessExpression(initializer.expression)
     || initializer.expression.name.text !== 'getRouteParameters') return null;
   const receiver = unwrapExpression(initializer.expression.expression);
-  const call = fieldInitializer(receiver, checker) ?? receiver;
-  if (!ts.isCallExpression(call) || checkerValueImportName(call.expression, checker, kernel) !== 'resolve'
-    || call.arguments.length !== 1 || checkerValueImportName(call.arguments[0]!, checker, router) !== 'IRouteContext') return null;
-  const decl = checker.getResolvedSignature(initializer)?.getDeclaration();
+  const call = fieldInitializer(receiver, owner) ?? receiver;
+  if (!ts.isCallExpression(call) || checkerValueImportName(call.expression, owner.checker, kernel) !== 'resolve'
+    || call.arguments.length !== 1 || checkerValueImportName(call.arguments[0]!, owner.checker, router) !== 'IRouteContext') return null;
+  const decl = owner.readProgramResolvedSignature(initializer)?.getDeclaration();
   if (!decl || (!ts.isMethodDeclaration(decl) && !ts.isMethodSignature(decl))) return null;
   const methodOwner = canonicalTypeSystemPath(decl.getSourceFile().fileName);
   const source = canonicalTypeSystemPath(call.getSourceFile().fileName);
@@ -123,7 +128,6 @@ export function proxyReadSites(
     const owner = typeSystem.forSourceFile(filePath);
     const file = owner.readProgramSourceFileForAddress(source);
     if (!file || file.isDeclarationFile) continue;
-    const { checker } = owner;
 
     function record(node: ts.Node, id: string, before: string, after: string) {
       const rule = selection.rules.find(candidate => candidate.id === id);
@@ -135,21 +139,22 @@ export function proxyReadSites(
     if (!field) continue;
     if (dep.methodName === field && ts.isCallExpression(node.parent) && node.parent.expression === node) {
       const change = arrayArguments(field, node.parent.arguments);
-      if (change && isRuntimeArrayInstanceType(checker, checker.getTypeAtLocation(node.expression))) {
+      const receiver = change && owner.readProgramTypeAtLocation(node.expression);
+      if (change && receiver && isRuntimeArrayInstanceType(owner.checker, receiver)) {
         const label = 'When proxy-observed, Array.' + field + ' ';
         record(node.parent, 'observed-array-arguments', label + change[0], label + change[1]);
       }
     } else if (dep.memberName === field) {
       if (recordKeys.has(field)
-        && checkerPropertySymbol(checker, checker.getTypeAtLocation(node.expression), field)?.declarations
+        && memberSymbol(owner, node, field)?.declarations
           ?.some(d => ts.isPropertyDeclaration(d) || ts.isPropertyAssignment(d) || ts.isPropertySignature(d))
-        && !objectCall(fieldInitializer(node.expression, checker), 'freeze', checker)) {
+        && !objectCall(fieldInitializer(node.expression, owner), 'freeze', owner)) {
         record(node, 'observed-record-keys',
           'An own ' + field + ' field can be hidden or skipped by proxy observation.',
           'Proxy observation preserves an own ' + field + ' field. Check observation separately for frozen or non-writable fields.');
       }
-      const init = fieldInitializer(node, checker);
-      const dictionary = init && dictionarySource(init, checker, selection);
+      const init = fieldInitializer(node, owner);
+      const dictionary = init && dictionarySource(init, owner, selection);
       if (dictionary) record(node, 'observed-null-prototype',
         'Wrapping ' + dictionary + ' for proxy observation can throw when it has no constructor.',
         'Proxy observation accepts ' + dictionary + ' without a constructor. This does not make a snapshot live.');
