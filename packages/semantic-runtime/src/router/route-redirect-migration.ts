@@ -54,7 +54,18 @@ export function migrateRedirectPath(
   path: string,
   redirectTo: string,
   parameters: ReadonlyMap<string, string | undefined>,
+  split = false,
 ): RouteRedirectMigrationResult {
+  if (split) {
+    // #2595 redirectPathOf operates on configured path patterns. A
+    // parameter migrates by name only where *both* positions are dynamic.
+    const original = path.split('/').filter(Boolean);
+    const segments = redirectTo.split('/').filter(Boolean).map((part, i) => {
+      const name = /^[:*]([^?{]+)/u.exec(part)?.[1];
+      return name != null && /^[:*]/u.test(original[i] ?? '') ? parameters.get(name) : part;
+    });
+    return { path: segments.filter(Boolean).join('/'), unsupported: null };
+  }
   const unsupported = redirectMigrationUnsupported(path, redirectTo);
   if (unsupported != null) {
     return {

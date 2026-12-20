@@ -1,7 +1,7 @@
 import type { IdentityHandle } from '../kernel/handles.js';
 import { routerInterpretation } from './interpretation.js';
 import {
-  RouteConfigKind,
+  RouteableComponentKind,
   type EndpointModel,
   type ParameterModel,
   type RouteConfigContextModel,
@@ -9,6 +9,13 @@ import {
 } from './model.js';
 import type { RouteConfigContextMaterializationProjectResult } from './route-context-materialization.js';
 import type { RouteRecognizerMaterializationProjectResult } from './route-recognizer-materialization.js';
+
+/** A parent's explicit id survives discovery. A path-derived id does
+ * not exclude a second id supplied by a lazy component (#2556). */
+export function unresolvedRouteId(route: RouteConfigModel): boolean {
+  return route.idOrigin !== 'mount-id' && (route.component?.componentKind === RouteableComponentKind.Factory
+    || route.component?.componentKind === RouteableComponentKind.Promise);
+}
 
 /** For one local spelling, explicit identities outrank derived ones only on split schemes. */
 export function selectLocalRouteId(matches: readonly RouteConfigModel[], split: boolean): RouteConfigModel | null {
@@ -206,6 +213,9 @@ export class RouteEagerPathGenerationIndex {
     parentRoutePath: string | null = null,
   ): EagerPathEndpointSelection {
     const componentName = componentLabel(component);
+    if (component.kind === EagerRouteComponentKind.String && this.childRouteConfigs(routeConfigContext).some(unresolvedRouteId)) {
+      return { kind: 'open', component: componentName, reason: 'A lazy component could change the matching route ids.' };
+    }
     const candidate = this.candidateFor(routeConfigContext, component);
     if (candidate == null) {
       return { kind: 'not-eager', component: componentName };

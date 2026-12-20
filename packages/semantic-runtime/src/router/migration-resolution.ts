@@ -5,7 +5,8 @@ import {
   ViewportRequestModel, resolvedRouteableComponentName, type RouteConfigModel,
 } from './model.js';
 import { routerInterpretation } from './interpretation.js';
-import { EagerRouteComponentKind } from './route-eager-path-generation.js';
+import { EagerRouteComponentKind, unresolvedRouteId } from './route-eager-path-generation.js';
+import { migrateRedirectPath } from './route-redirect-migration.js';
 import { joinRoutePath, type MigrationContexts, type Placement } from './migration-context.js';
 
 export interface Match {
@@ -23,12 +24,14 @@ export interface Match {
   readonly legacyPath: string;
   readonly query: string;
   readonly guarded?: boolean;
+  readonly implicit?: string;
+  readonly redirected?: boolean;
   /** An encoded parameter crossed a parent recognizer before final dispatch. */
   readonly encodedResidue?: boolean;
 }
 
 export interface Miss {
-  readonly kind: 'unknown' | 'no-path' | 'no-id' | 'ambiguous' | 'parameters' | 'invalid' | 'page-fallback';
+  readonly kind: 'unknown' | 'no-path' | 'no-id' | 'ambiguous' | 'parameters' | 'invalid' | 'page-fallback' | 'redirect-error';
   readonly page?: boolean;
   readonly reason: string;
 }
@@ -94,6 +97,33 @@ export class NavigationResolver {
     }
   }
 
+  private readonly tableProblems = new Map<Placement, Miss | null>();
+
+  /** String registration is part of constructing the containing route
+   * table, even when the requested navigation ends at its parent. A class
+   * visible to a template does not by itself register a string at the root. */
+  private registration(scope: Placement): Miss | null {
+    if (this.tableProblems.has(scope)) return this.tableProblems.get(scope)!;
+    const problem = this.checkRegistration(scope);
+    this.tableProblems.set(scope, problem);
+    return problem;
+  }
+
+  private checkRegistration(scope: Placement): Miss | null {
+    const { app } = this.index;
+    for (const route of scope.children) {
+      const component = route.component;
+      if (component?.componentKind !== RouteableComponentKind.CustomElementName) continue;
+      const name = component.localName;
+      const container = app.appWorld.diWorld.containers.find(row => row.productHandle === scope.options.container.productHandle);
+      const registered = name && container?.root.find('custom-element', name).resourceSlot?.resourceProductHandle;
+      if (!registered || registered !== component.resolvedProductHandle) {
+        return open(`Cannot confirm the string component “${name ?? ''}” in ${scope.label} at the router root. Check its definition and registration (AUR3552), not just template dependencies.`);
+      }
+    }
+    return null;
+  }
+
   guarded(match: Match): boolean {
     const identity = match.config.component?.resolvedIdentityHandle;
     const root = match.scope.options.appRoot.productHandle;
@@ -125,11 +155,38 @@ export class NavigationResolver {
     const placement = this.index.placement(scope);
     const anchor = this.index.source(config.sourceAddressHandle);
     const mount = placement && anchor ? JSON.stringify([placement.key, anchor]) : null;
-    return {
+    const pick: Match = {
       kind: 'match', scope, selected: scope, config, mount, declaration, path, legacyPath: legacyPath(pattern, path), query,
       destination: { component, id: preview ? previewId(config) : config.id, match, parameters,
         viewport: actual.name, declaration: this.index.source(declaration) },
     };
+    const child = this.child(pick);
+    return this.registration(scope) ?? (child && this.registration(child)) ?? pick;
+  }
+
+  /** A default viewport supplies '' even when no default attribute was
+   * written. An empty id can then select a non-empty path. Follow one
+   * ordinary, closed request at a time; don't assume an explicit default
+   * string, multiple outlets or eager registration use this same dispatch. */
+  finish(pick: Attempt, preview: boolean, depth = 0): Attempt {
+    if (pick.kind !== 'match') return pick;
+    const child = this.child({ ...pick, scope: pick.selected });
+    const [viewport] = child?.viewports ?? [];
+    if (!child || !viewport || child.viewports.length !== 1 || !child.closed || viewport.name !== 'default'
+      || viewport.fieldStates.some(field => field.field === 'default' && field.stateKind !== ViewportFieldStateKind.Defaulted)
+      || child.options.useEagerLoading || !child.children.some(route => route.id === '')) return pick;
+    if (depth > 16 || child.children.some(route => route.paths.includes(''))) {
+      return open('The default child can match both an empty id and an empty path. Check the full navigation.');
+    }
+    const implicit = this.identity(child, '', {}, null, preview, false, false);
+    if (implicit.kind !== 'match' || implicit.query || implicit.destination.viewport !== 'default') {
+      return open('Check the empty route id selected by the default viewport and any child parameters.');
+    }
+    return this.finish({
+      ...implicit, scope: pick.scope, implicit: pick.implicit ?? pick.destination.component,
+      path: joinRoutePath(pick.path, implicit.path), legacyPath: joinRoutePath(pick.legacyPath, implicit.legacyPath),
+      guarded: this.guarded(pick) || this.guarded(implicit),
+    }, preview, depth + 1);
   }
 
   implicitChild(match: Match): boolean {
@@ -139,7 +196,7 @@ export class NavigationResolver {
     return !child.closed || child.viewports.some(view => view.defaultComponent != null
       || view.fieldStates.some(field => field.field === 'default' && (field.stateKind === ViewportFieldStateKind.Open
         || field.stateKind === ViewportFieldStateKind.Referential)))
-      || child.children.some(config => config.paths.includes(''));
+      || child.children.some(config => config.paths.includes('') || config.id === '' || unresolvedRouteId(config));
   }
 
   child(match: Match): Placement | null {
@@ -167,11 +224,14 @@ export class NavigationResolver {
   ): Attempt {
     for (let scope: Placement | null = start; scope != null; scope = ancestors ? scope.parent : null) {
       if (!scope.closed) return open('An open or conflicting route table can change identity lookup.');
+      if (!component && scope.children.some(unresolvedRouteId)) {
+        return open(`A lazy component in ${scope.label} could change the winner for id “${token}”. Compare a fresh call before and after discovery, and rebind existing links.`);
+      }
       const matches = scope.children.filter(child => component
         ? child.component?.resolvedIdentityHandle === token
         : (preview ? previewId(child) : child.id) === token);
       if (matches.length === 0) {
-        if (scope.children.some(deferred)) return open('A lazy component could supply a nearer id after discovery.');
+        if (component && scope.children.some(deferred)) return open('A lazy route could supply this component after discovery.');
         continue;
       }
       const written = matches.filter(hasWrittenId);
@@ -250,6 +310,14 @@ export class NavigationResolver {
         && (preview || routerInterpretation(scope.options.activeProfile)?.fullResidueChildren === true))) {
         const params = Object.fromEntries(hit.parameters.flatMap(param =>
           param.isResidue || param.value == null ? [] : [[param.name, param.value]]));
+        if (route.routeKind === RouteConfigKind.Redirect && route.redirectTo != null && !hit.residue && !viewport) {
+          if (Object.values(params).some(value => !/^[\w-]+$/u.test(value))) return open('Check reserved characters in redirect parameters.');
+          const redirect = migrateRedirectPath(hit.endpoint.path, route.redirectTo, new Map(Object.entries(params)), preview);
+          if (redirect.unsupported) return { kind: 'redirect-error', reason: 'The original redirect expression contains unsupported instructions (AUR3502).' };
+          if (redirect.path == null) return open('The redirect needs runtime path resolution.');
+          const target = this.path(scope, redirect.path, null, preview, false, false, depth + 1);
+          return target.kind === 'match' ? { ...target, redirected: true } : open('Check redirect destination, cycles and missing targets (AUR3402).');
+        }
         let parentPath = hit.path;
         const rules = routerInterpretation(scope.options.activeProfile);
         const encoded = hit.residue?.includes('%');
@@ -314,7 +382,15 @@ export class NavigationResolver {
       const pick = this.select(scope, config, 'path', part.endpoint.path, part.path, params, null, false);
       if (pick.kind !== 'match') return pick;
       guarded ||= this.guarded(pick);
-      if (part === chain.at(-1)) return { ...pick, guarded, scope: root, path: text };
+      if (part === chain.at(-1)) {
+        const child = this.child(pick);
+        const rules = routerInterpretation(root.options.activeProfile);
+        if (rules?.fullResidueChildren && !rules.parentBoundary && child?.children.length
+          && child.viewports.some(view => view.defaultComponent == null)) {
+          return open('With eager loading, this router can throw a TypeError looking for a default below the cached parent. Check direct entry and an explicit child path.');
+        }
+        return { ...pick, guarded, scope: root, path: text };
+      }
       const nested = this.child(pick);
       if (!nested) return open('The eager match has no single child context.');
       scope = nested;

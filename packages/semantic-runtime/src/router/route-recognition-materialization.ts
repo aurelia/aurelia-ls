@@ -324,7 +324,7 @@ export class RouteRecognitionMaterializationProjectPass {
         )) return [];
       return this.noFallbackEmission(store, routeConfigContext, routeConfig, site.instruction, path, site.instructionIndexPath);
     }
-    const expanded = expandRedirectTargets(graph, recognizedRoutes, indexes.routeConfigsByIdentity);
+    const expanded = expandRedirectTargets(graph, recognizedRoutes, indexes.routeConfigsByIdentity, !!rules?.splitPathAndIdentity);
     const children = expanded.routes.flatMap((route, routeIndex) =>
       this.materializeResidueChildRecognitions(
         store, tree, indexes, routeContext, graph, site, route, routeIndex,
@@ -1206,12 +1206,13 @@ function expandRedirectTargets(
   graph: RecognizerGraph,
   routes: readonly RecognizedRouteDraft[],
   routeConfigsByIdentity: ReadonlyMap<RouteConfigModel['identityHandle'], RouteConfigModel>,
+  split: boolean,
 ): RedirectExpansionResult {
   const expanded: RecognizedRouteDraft[] = [];
   const issues: RedirectExpansionIssueDraft[] = [];
   for (const route of routes) {
     expanded.push(route);
-    const targets = redirectTargetsFor(graph, route, routeConfigsByIdentity, new Set(), 1);
+    const targets = redirectTargetsFor(graph, route, routeConfigsByIdentity, new Set(), 1, split);
     expanded.push(...targets.routes);
     issues.push(...targets.issues);
   }
@@ -1224,6 +1225,7 @@ function redirectTargetsFor(
   routeConfigsByIdentity: ReadonlyMap<RouteConfigModel['identityHandle'], RouteConfigModel>,
   seenRedirects: Set<string>,
   depth: number,
+  split: boolean,
 ): RedirectExpansionResult {
   const routeConfig = routeConfigForEndpoint(route.endpoint, graph, routeConfigsByIdentity);
   if (routeConfig?.routeKind !== RouteConfigKind.Redirect || routeConfig.redirectTo == null) {
@@ -1234,7 +1236,7 @@ function redirectTargetsFor(
   }
   seenRedirects.add(routeConfig.identityHandle);
   const configurableRoute = configurableRouteForEndpoint(route.endpoint, graph);
-  const redirectPath = migrateRedirectPath(configurableRoute?.path ?? route.path, routeConfig.redirectTo, route.parameters).path;
+  const redirectPath = migrateRedirectPath(configurableRoute?.path ?? route.path, routeConfig.redirectTo, route.parameters, split).path;
   if (redirectPath == null) {
     return emptyRedirectExpansion();
   }
@@ -1259,7 +1261,7 @@ function redirectTargetsFor(
   const issues: RedirectExpansionIssueDraft[] = [];
   for (const target of targets) {
     expanded.push(target);
-    const nested = redirectTargetsFor(graph, target, routeConfigsByIdentity, seenRedirects, depth + 1);
+    const nested = redirectTargetsFor(graph, target, routeConfigsByIdentity, seenRedirects, depth + 1, split);
     expanded.push(...nested.routes);
     issues.push(...nested.issues);
   }

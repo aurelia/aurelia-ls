@@ -1,3 +1,4 @@
+import { routerDeployment } from './deployment-base.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type { AppRoot, AppRootReference } from '../configuration/app-root.js';
 import type { ConfigurationKernelEmission } from '../configuration/configuration-kernel-emitter.js';
@@ -212,7 +213,7 @@ export class RouterOptionsMaterializationProjectPass {
       ?? seed.operation.admission.sourceAddressHandle
       ?? seed.operation.sourceAddressHandle;
     const options = routerOptionsModel(
-      store,
+      project, store,
       local,
       seed,
       draft,
@@ -290,7 +291,7 @@ export class RouterOptionsMaterializationProjectPass {
 }
 
 function routerOptionsModel(
-  store: KernelStoreReadView,
+  project: ProjectBootFrame, store: KernelStoreReadView,
   local: string,
   seed: RouterOptionsSeed,
   draft: RouterOptionsDraft,
@@ -324,6 +325,7 @@ function routerOptionsModel(
       || (field === 'useEagerLoading' && routerInterpretation(seed.activeProfile)?.eagerLoading === false)),
     seed.activeProfile,
     seed.registrationProblem,
+    routerDeployment(project, draft.basePath),
   );
 }
 

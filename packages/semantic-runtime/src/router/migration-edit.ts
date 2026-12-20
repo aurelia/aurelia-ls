@@ -128,6 +128,8 @@ function limitation({ row, input, before }: MigrationReview): string | null {
     return 'A change requires installed and active RC.2 rules at the effective router registration.';
   }
   if (before?.attempt.kind !== 'match' || !row.before?.address) return 'There is no successful original destination to preserve.';
+  if (before.attempt.redirected) return 'A redirect is not an explicit destination. Check the redirect and the final address.';
+  if (before.attempt.implicit) return 'This navigation includes a default child selected by empty id. Review its parent, guard and written URL together.';
   if (before.attempt.destination.match === 'fallback') return 'A fallback is not a proved author-selected route.';
   if (!row.registration || !input.placement || !input.ownerSource) return 'The source owner or registration is not anchored in this project.';
   if (input.value.kind === 'array') return 'Arrays have distinct dispatch and viewport ordering. Review the complete instruction.';
@@ -386,7 +388,7 @@ export function verifyMigrationChange(
   return {
     reason: freeze ? 'Keep the original navigation on RC.2 and freeze 5ca34bb1f0 in every assessed placement.'
       : 'Keep the original navigation on RC.2 and the corrected #2595 proposal in every assessed placement.',
-    preserves: ['The planned route, parameters and viewport at every placement.', 'New links and reloads resolve to the planned route under the checked rules.'],
+    preserves: ['The planned route, parameters and viewport at every placement.', 'New links and reloads resolve to the planned route for the checked base (project index.html or assumed / unless configured).'],
     tradeoffs: [...tradeoffs],
     manualChecks: [
       'Test activation, Back, old links and bookmarks on both builds with the deployed base and URL configuration.',

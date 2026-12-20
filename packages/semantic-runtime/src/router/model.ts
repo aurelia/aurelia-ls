@@ -9,6 +9,7 @@ import type {
 import type { FieldProvenance } from '../kernel/provenance.js';
 import type { ContainerReference } from '../di/container-reference.js';
 import type { AppRootReference } from '../configuration/app-root.js';
+import type { RouterDeployment } from './deployment-base.js';
 import type { RouterFrameworkErrorCode } from './framework-error-code.js';
 import type { RouteRecognizerRawErrorAuthority } from './framework-raw-error-authority.js';
 import type { OpenSeamReasonKind } from '../kernel/open-seam.js';
@@ -763,6 +764,7 @@ export class RouterOptionsModel {
     readonly activeProfile: SemanticFrameworkTarget | null = null,
     /** A selected package alone does not prove that the app can consume its services. */
     readonly registrationProblem: string | null = null,
+    readonly deployment: RouterDeployment = { basis: 'assumed', pathname: '/' },
   ) {}
 
   toReference(): RouterOptionsReference {

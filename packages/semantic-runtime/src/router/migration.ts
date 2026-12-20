@@ -214,6 +214,9 @@ function assess(
   const reason = reasonFor(input, before, after, changed);
   const manualChecks: string[] = [];
   if (open) manualChecks.push(reason);
+  if (input.options?.deployment.basis === 'index.html') {
+    manualChecks.push('URLs assume the base in the project index.html. Verify that this document is served for this app.');
+  }
   if (generator(input)) manualChecks.push('Check synchronous vs asynchronous return and failure. Resolve the generated value as its caller does before testing navigation and bookmarks.');
   if (input.customAttribute) manualChecks.push('Inspect the named attribute and its consumer. No anchor href is inferred.');
   if (input.compound) manualChecks.push('Retain every companion option, including context and active bindings, when reviewing the target.');

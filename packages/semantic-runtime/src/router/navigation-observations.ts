@@ -50,10 +50,9 @@ function destination(target: SemanticRouterMigrationDestination): string {
 function describe(input: MigrationInput, effect: Effect): Fact {
   const { outcome, attempt, uncertain } = effect;
   if (uncertain) return uncertain;
-  if (outcome.disposition === 'no-href') return { value: 'No matching route id; no generated href. Click not inferred.' };
   const rendered = outcome.href == null ? '' : 'href ' + outcome.href + '; ';
   if (attempt.kind !== 'match' || !outcome.destination) return {
-    value: (outcome.disposition === 'no-match' ? rendered : '') + outcome.summary,
+    value: (outcome.disposition === 'no-match' || attempt.kind === 'redirect-error' ? rendered : '') + outcome.summary,
   };
   const action = input.kind === 'template' ? 'click' : input.kind === 'guard' ? 'redirect' : 'load';
   const empty = attempt.scope !== attempt.selected && attempt.selected.owner.paths.includes('') ? 'empty parent and ' : '';

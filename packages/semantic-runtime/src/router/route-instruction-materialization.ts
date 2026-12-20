@@ -928,8 +928,13 @@ function materializeInstructionTree(
   const options = routerOptions.readRouterOptionsForReference(site.routeContext?.options ?? null);
   const rules = routerInterpretation(options?.activeProfile);
   const split = rules?.splitPathAndIdentity === true;
+  if (options?.deployment.basis === 'open' && !(split && site.authoredSlot === 'route')) {
+    recordOpenSeam(store, site, 'The deployment base needs the document URL.',
+      [OpenSeamReasonKind.RouterInstructionNeedsRouteContext], [], openSeams, openRecords);
+    return null;
+  }
   const location = options && rules && !(split && site.authoredSlot === 'route')
-    ? routerLocationInput(closed.value, options.basePath, options.useUrlFragmentHash === true, rules.normalizedPaths)
+    ? routerLocationInput(closed.value, options.deployment.pathname, options.useUrlFragmentHash === true, rules.normalizedPaths, split)
     : closed.value;
   if (options?.activeProfile === FREEZE_PROFILE && site.authoredSlot !== 'route') {
     // createViewportInstructions keeps the page for a query/fragment on

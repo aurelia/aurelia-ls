@@ -53,6 +53,7 @@ import {
   routeConfigIndex,
 } from './route-topology-index.js';
 import { ROUTE_RECOGNIZER_RESIDUE_PARAMETER } from './route-configurable-path.js';
+import { routerInterpretation } from './interpretation.js';
 import { redirectMigrationUnsupported } from './route-redirect-migration.js';
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { routerOpenSeamRecords, routerProductRecords } from './router-product-records.js';
@@ -330,8 +331,10 @@ class RouteTreeTransitionMaterializationFrame {
     const instructionTree = this.instructionTreeForRecognizedRouteGroup(routes);
     const updateRouteContext = this.updateRouteContextForInstructionTree(instructionTree);
     const updateRouteConfig = this.updateRouteConfigForRouteContext(updateRouteContext);
+    const options = this.routeConfigContexts.routerOptions.readRouterOptionsForReference(instructionTree.options);
+    const split = routerInterpretation(options?.activeProfile)?.splitPathAndIdentity === true;
     const seeds = routes.flatMap((recognizedRoute) => {
-      const seed = this.transitionRouteNodeSeed(recognizedRoute, routes);
+      const seed = this.transitionRouteNodeSeed(recognizedRoute, routes, split);
       return seed == null ? [] : [seed];
     });
     const resolvedSeeds = resolveTransitionRouteNodeSeeds(
@@ -435,6 +438,7 @@ class RouteTreeTransitionMaterializationFrame {
   private transitionRouteNodeSeed(
     recognizedRoute: RecognizedRouteModel,
     routeGroup: readonly RecognizedRouteModel[],
+    split: boolean,
   ): TransitionRouteNodeSeed | null {
     const endpoint = requiredByIdentity(
       this.endpointsByIdentity,
@@ -456,7 +460,7 @@ class RouteTreeTransitionMaterializationFrame {
     );
     if (routeConfigContext == null) {
       if (routeConfig.routeKind === RouteConfigKind.Redirect) {
-        const hasMigrationIssue = recordRedirectMigrationIssue(
+        const hasMigrationIssue = !split && recordRedirectMigrationIssue(
           this.store,
           recognizedRoute,
           configurableRoute,

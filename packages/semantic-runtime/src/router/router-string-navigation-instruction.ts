@@ -3,6 +3,27 @@ import {
   type ParsedRouteExpression,
 } from './route-expression-parser.js';
 
+/** #2590 changes two independent operations: where normalization
+ * stops at a delimiter and whether stripping runs to a fixed point.
+ * Hash mode keeps query-first precedence even on the split profiles. */
+export function normalizeBrowserPath(value: string, split: boolean, hash = false): string {
+  const query = hash || !split ? value.indexOf('?') : -1;
+  const end = query < 0 ? value.search(/[?#]/u) : query;
+  const path = end < 0 ? value : value.slice(0, end);
+  let length = path.length;
+  do {
+    if (path.endsWith('/', length)) length--;
+    else if (path.endsWith('/index.html', length)) length -= 11;
+    else break;
+  } while (split);
+  return path.slice(0, length) + value.slice(path.length);
+}
+
+/** BrowserLocationManager compares URL.pathname, not raw configuration. */
+export function deploymentPrefix(path: string, split: boolean): string {
+  return normalizeBrowserPath(path, split).replace(/\/$/u, '');
+}
+
 /**
  * BrowserLocationManager runs before RouteContext consumes string prefixes.
  * Before #2443 it removed any matching prefix, even the root slash in
@@ -10,18 +31,16 @@ import {
  * generators are not location strings and must not pass through here.
  */
 export function routerLocationInput(
-  value: string, basePath: string | null, hash: boolean, normalizedPaths: boolean,
+  value: string, basePath: string, hash: boolean, normalizedPaths: boolean, split: boolean,
 ): string {
-  const base = (basePath ?? '').replace(/\/$/u, '') || '/';
+  const base = deploymentPrefix(basePath, split) || '/';
   const absolute = value.startsWith('/');
   if (value.startsWith(base) && (!normalizedPaths || base === '/' || value.length === base.length
     || /[/?#]/u.test(value[base.length]!))) {
     value = value.slice(base.length);
   }
   if (hash && value.startsWith('#')) value = value.slice(1);
-  const end = value.search(/[?#]/u);
-  const path = end < 0 ? value : value.slice(0, end);
-  const text = path.replace(/\/(?:index\.html)?$/u, '') + value.slice(path.length);
+  const text = normalizeBrowserPath(value, split, hash);
   return normalizedPaths && absolute && !text.startsWith('/') ? '/' + text : text;
 }
 

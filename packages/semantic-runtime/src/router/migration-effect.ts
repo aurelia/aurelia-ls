@@ -7,7 +7,7 @@ import type { MigrationInput } from './migration-input.js';
 import { type NavigationResolver, open, type Attempt, type Match } from './migration-resolution.js';
 import { parseRouteExpression, RouteExpressionParseFailure } from './route-expression-parser.js';
 import {
-  normalizeRouterStringNavigationInstructionPrefix, routerLocationInput, RouterStringNavigationInstructionPrefixKind,
+  deploymentPrefix, normalizeBrowserPath, normalizeRouterStringNavigationInstructionPrefix, routerLocationInput, RouterStringNavigationInstructionPrefixKind,
 } from './router-string-navigation-instruction.js';
 
 export type Reading = 'active' | 'proposal' | 'legacy';
@@ -44,9 +44,9 @@ function prefixed(scope: Placement, raw: string) {
 }
 
 function location(scope: Placement, raw: string, preview = true) {
-  const { basePath, useUrlFragmentHash, activeProfile } = scope.options;
+  const { deployment, useUrlFragmentHash, activeProfile } = scope.options;
   const rules = preview ? null : routerInterpretation(activeProfile);
-  const normalized = routerLocationInput(raw, basePath, !!useUrlFragmentHash, rules?.normalizedPaths !== false);
+  const normalized = routerLocationInput(raw, deployment.pathname, !!useUrlFragmentHash, rules?.normalizedPaths !== false, preview);
   const result = prefixed(scope, normalized);
   // RC.0 looks at an absolute path only at dispatch, after rendering
   // the link relative to its owner. Older releases also leave excess
@@ -248,6 +248,9 @@ function scalar(
   let path = text;
   const { browserLegacy = false, fallback = true, queryParams } = options;
   const old = !preview || browserLegacy;
+  if (!preview && !scope.options.useUrlFragmentHash && /\/#.*\?/u.test(text)) {
+    return failed(scope, { kind: 'invalid', reason: 'The original URL parser leaves a trailing path separator before the fragment (AUR3500).' });
+  }
   const query = text.search(/[?#]/u);
   const tail = query < 0 ? '' : text.slice(query);
   const fragment = tail.indexOf('#');
@@ -399,9 +402,9 @@ function generate(resolver: NavigationResolver, input: MigrationInput, start: Pl
     { address: written, destination: null });
 }
 
-function address(scope: Placement, path: string, suffix: string): string | null {
+function address(scope: Placement, path: string, suffix: string, preview: boolean): string | null {
   if (scope.prefix == null) return null;
-  const base = (scope.options.basePath ?? '').replace(/\/$/u, '');
+  const base = deploymentPrefix(scope.options.deployment.pathname, preview);
   return base + (scope.options.useUrlFragmentHash ? '/#/' : '/') + joinRoutePath(scope.prefix, path) + suffix;
 }
 
@@ -413,13 +416,15 @@ function renderedHref(scope: Placement, path: string, suffix: string, input: Mig
     const includeBase = input.slot === 'href' ? rules.managedHrefBase : !hash || rules.hashLoadBase;
     if (!includeBase) return (hash ? '/#/' : '') + joinRoutePath(scope.prefix, path) + suffix;
   }
-  return address(scope, path, suffix);
+  return address(scope, path, suffix, preview);
 }
 
 function readAddress(resolver: NavigationResolver, root: Placement, value: string, preview: boolean, legacy: boolean): Match | 'no-path' | null {
-  const prefix = (root.options.basePath ?? '').replace(/\/$/u, '') + (root.options.useUrlFragmentHash ? '/#/' : '/');
+  const prefix = deploymentPrefix(root.options.deployment.pathname, preview) + (root.options.useUrlFragmentHash ? '/#/' : '/');
   if (!value.startsWith(prefix)) return null;
-  let raw = value.slice(prefix.length);
+  // getPath() already normalizes the route once on every version. RC
+  // then passes that application path back through its public load().
+  let raw = normalizeBrowserPath(value.slice(prefix.length), preview, root.options.useUrlFragmentHash === true);
   if (raw.split(/[?#]/u, 1)[0]!.split('/').some(part => part === '.' || part === '..')) return null;
   // On startup Router.load receives LocationManager.getPath(), not the
   // original address. With a non-root history base this result still has
@@ -433,6 +438,7 @@ function readAddress(resolver: NavigationResolver, root: Placement, value: strin
   try {
     let pick = scalar(resolver, root, raw, preview, null, { browserLegacy: legacy, fallback: !legacy }).attempt;
     if (legacy && pick.kind === 'no-path') pick = scalar(resolver, root, raw, true).attempt;
+    pick = resolver.finish(pick, preview);
     if (pick.kind === 'no-path') return 'no-path';
     return pick.kind === 'match' && !resolver.guarded(pick) && !resolver.implicitChild(pick) ? pick : null;
   } catch (error) {
@@ -504,7 +510,7 @@ function hasNamedAncestor(scope: Placement): boolean {
 export function writtenAddress(pick: Match, reading: Reading, suffix = '') {
   const viewport = pick.destination.viewport;
   const qualifier = reading === 'active' && viewport != null && viewport !== 'default' ? '@' + viewport : '';
-  return address(pick.scope, (reading === 'legacy' ? pick.legacyPath : pick.path) + qualifier, suffix);
+  return address(pick.scope, (reading === 'legacy' ? pick.legacyPath : pick.path) + qualifier, suffix, reading !== 'active');
 }
 
 function navigation(
@@ -513,12 +519,12 @@ function navigation(
 ): Effect {
   const preview = reading !== 'active';
   const legacy = reading === 'legacy';
-  const pick = plan.attempt;
+  const pick = resolver.finish(plan.attempt, preview);
   if (pick.kind === 'unknown') return unknown(pick.reason);
   const link = input.kind === 'template' && input.native !== 'non-anchor' && !input.customAttribute;
   const href = !link || plan.rendered == null ? null : renderedHref(plan.scope, plan.rendered, plan.suffix, input, preview);
   if (input.customAttribute) {
-    const output = plan.rendered == null ? null : address(plan.scope, plan.rendered, plan.suffix);
+    const output = plan.rendered == null ? null : address(plan.scope, plan.rendered, plan.suffix, preview);
     const reason = 'A custom output attribute is not a generated href. Check its value and consumer separately.';
     const summary = output == null ? reason : `Custom output: ${output}. ${reason}`;
     return { ...effect(pick, 'custom-attribute', summary), uncertain: reason };
@@ -560,7 +566,8 @@ function navigation(
   const verb = input.kind === 'guard' ? 'Redirect' : input.kind === 'template' ? 'Click' : 'Load';
   const summary = [
     href == null ? '' : `href ${href}.`,
-    `${verb} → ${label(pick.destination)} via ${pick.destination.match} in ${pick.selected.label}.`,
+    pick.implicit ? `${verb} → ${pick.implicit} then default child ${label(pick.destination)} by empty id.`
+      : `${verb} → ${label(pick.destination)} via ${pick.destination.match} in ${pick.selected.label}.`,
     written == null ? 'Address depends on the parent.' : `Address ${written}.`,
     reload == null ? '' : `Reload → ${label(reload)}.`,
     copied == null ? '' : `Copy → ${label(copied)}.`,
@@ -611,6 +618,7 @@ export function evaluate(
   }
   const syntax = resolver.index.entrySyntax(options);
   if (syntax.problem) return unknown(syntax.problem);
+  if (options.deployment.basis === 'open') return unknown('Verify the document base URL and the configured router base before comparing destinations.');
   if (syntax.legacy && reading === 'proposal') reading = 'legacy';
   // A framework comparison evaluates two independent, committed interpretations.
   // Only an inventory overlays the historical redesign on one active app.
@@ -675,6 +683,9 @@ export function evaluate(
     if (!entry) return generate(resolver, input, scope, reading);
     const plan = resolveInput(resolver, input, scope, reading);
     const result = { ...navigation(resolver, input, scope, reading, entry.enter, plan), ...entry };
+    if (syntax.late && reading === 'proposal' && options.activeProfile === FREEZE_PROFILE) {
+      result.outcome = { ...result.outcome, summary: result.outcome.summary + ' LegacyUrlSyntax was registered after app() created the router.' };
+    }
     if (syntax.legacy) {
       result.outcome = { ...result.outcome, summary: result.outcome.summary + ' LegacyUrlSyntax is registered for URL entry.' };
     }
