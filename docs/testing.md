@@ -81,12 +81,27 @@ which of those promises is missing.
 
 ## Give an application a history
 
-The [assignment-form regression](../packages/language-server/test/integration/diagnostics-workspace-history.test.ts)
-uses [Projects and Milestones](../fixtures/projects-and-milestones) as analyzer input. The
-[browser journey](../packages/aot-assurance/src/projects-and-milestones-browser.ts) uses the same application
-to test what happens after submitting an assignment. The former can detect a result attached to an old token.
-The latter can detect a missing project relationship even when the app says the assignment was saved.
-Keep those expectations independent.
+In [Projects and Milestones](../fixtures/projects-and-milestones), rename the
+assignment form's `title` field to `topic` and save **only the class**. A user
+can still type a title, submit the form and see “Assignment saved.” Open
+the project they chose. The assignment is there, but its title is empty.
+The input wrote to `title`; the submit handler read `topic`.
+
+The [assignment history](../scripts/application-histories/README.md) holds
+that moment long enough to ask three different questions:
+
+- The [editor](../packages/language-server/test/integration/diagnostics-workspace-history.test.ts)
+  has an unsaved repair. Does the error disappear at the repaired binding
+  while a separate problem in the draft stays put?
+- An [MCP client on the same workspace](../scripts/application-histories/editor-and-mcp.mjs)
+  can only see the saved files. Does it still identify the old binding?
+  Can it tell that its earlier rename plan is stale?
+- The [production watcher and a fresh JIT build](../packages/aot-assurance/test/assignment-history.mjs)
+  have to agree on what was actually submitted. Check the title in both
+  the list and the project, then follow the link to the detail view.
+
+Share the input changes, not the expected answers. The review form uses
+the same field name and should keep working throughout.
 
 1. **Establish the input.** State which app, package resolution and build conventions apply. Make a controlled
    change that must be detected in this exact file. A clean list or the existence of a project is insufficient.
