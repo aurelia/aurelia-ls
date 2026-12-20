@@ -467,7 +467,8 @@ export class AureliaAppWorldProjectEmission {
   /** Observations read only committed products. Normal editing and AOT need not enumerate sites. */
   get framework(): SemanticFrameworkSelection {
     const dir = this.project.workspaceRootDir;
-    const runtimeSites = collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store);
+    const runtimeSites = collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework,
+      this.runtimeEffects, this.store, this.evaluation);
     const hybridDefault = configuresHybridValidation(this.configuration, this.typeSystem);
     return {
       ...this.preTemplate.framework,

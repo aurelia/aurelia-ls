@@ -5,7 +5,7 @@ import { checkerLocalSymbol, checkerValueImportName } from '../type-system/check
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { AppFrameworkContexts } from './app-framework.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import type { SemanticFrameworkPackage, SemanticFrameworkSelection } from './versions.js';
+import { FREEZE_PROFILE, type SemanticFrameworkPackage, type SemanticFrameworkProfile, type SemanticFrameworkSelection } from './versions.js';
 
 type Service = '@aurelia/kernel' | '@aurelia/runtime';
 
@@ -98,14 +98,43 @@ function facadeDependencies(
 }
 
 export function hasRuntimeOwner(declaration: ts.ImportDeclaration, framework: SemanticFrameworkSelection): boolean {
+  return runtimeProviders(declaration, framework, implementationContradicted).length > 0;
+}
+
+/** A linked controller can import its own copy of batch. Equal release
+ * numbers do not make that copy's change records visible to the app. */
+export function sharesCompilerRuntime(
+  declaration: ts.ImportDeclaration, framework: SemanticFrameworkSelection, active: SemanticFrameworkProfile,
+): boolean {
+  function contradicted(edge: SemanticFrameworkPackage): boolean {
+    // Both sides of an explicit rollback read the same physical installation.
+    // The pinned freeze advertises RC.2; its exact selected entry can therefore
+    // conflict with the manifest without contradicting that active profile.
+    if (edge.viteAliasRisk || edge.viteRemap || edge.tsRemap || edge.previewRequest) return true;
+    return implementationContradicted(edge)
+      && !(active === FREEZE_PROFILE && edge.build?.state === 'conflict' && edge.build.matches.includes(active));
+  }
+  const providers = runtimeProviders(declaration, framework, contradicted);
+  const app = framework.packages.filter(edge => edge.role === 'compiler' && edge.kind !== 'type'
+    && edge.name === '@aurelia/runtime');
+  const entry = providers[0]?.runtimeFile;
+  return entry != null && app.length > 0 && [...providers, ...app].every(edge => edge.status === 'resolved'
+    && edge.runtimeFile != null && !contradicted(edge)
+    && canonicalTypeSystemPath(edge.runtimeFile) === canonicalTypeSystemPath(entry));
+}
+
+function runtimeProviders(
+  declaration: ts.ImportDeclaration, framework: SemanticFrameworkSelection,
+  contradicted: (edge: SemanticFrameworkPackage) => boolean,
+): readonly SemanticFrameworkPackage[] {
   const candidates = providerEdges(declaration, framework);
   const provider = candidates[0];
   if (!provider || candidates.length !== 1 || provider.name !== provider.specifier || provider.status !== 'resolved'
-    || provider.runtimeFile == null || implementationContradicted(provider)) return false;
-  if (provider.name === '@aurelia/runtime') return true;
+    || provider.runtimeFile == null || contradicted(provider)) return [];
+  if (provider.name === '@aurelia/runtime') return candidates;
   const dependencies = facadeDependencies(provider, '@aurelia/runtime', framework);
-  return dependencies.length > 0 && dependencies.every(edge => edge.name === edge.specifier
-    && !implementationContradicted(edge) && edge.status === 'resolved' && edge.version === provider.version);
+  return dependencies.every(edge => edge.name === edge.specifier
+    && !contradicted(edge) && edge.status === 'resolved' && edge.version === provider.version) ? dependencies : [];
 }
 
 /** Veto a *previously admitted* service use on contradictory import evidence.

@@ -4,12 +4,15 @@ import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { readImportedExportName, readSourceImportBindings } from '../evaluation/import-bindings.js';
+import { ResolvedEvaluationModuleSourceScope } from '../evaluation/package-origin.js';
+import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
-import { serviceProviderContradicted } from '../framework/service-provider.js';
+import { serviceProviderContradicted, sharesCompilerRuntime } from '../framework/service-provider.js';
 import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
 import { hasNestedIndexWitness } from '../framework/release-rules.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
+import { SourceFileRole } from '../kernel/address.js';
 import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { RuntimeHtmlShowResource } from '../resources/built-in-resources.js';
@@ -66,6 +69,26 @@ function watchToken(
 
 type BatchState = SemanticFrameworkObservation['state'];
 
+// A linked template and its controller can be compiled by the consumer
+// without making either an authored source of that app. Only admit the
+// dependency's batch witness, and only from the same evaluated JS/TS source.
+function* observationSources(project: ProjectBootFrame, typeSystem: TypeSystemProject, evaluation: StaticProjectEvaluationResult) {
+  for (const source of project.sourceFiles) {
+    const file = typeSystem.readProgramSourceFileByProjectPath(source.path);
+    if (file && !file.isDeclarationFile) yield { file, linked: false };
+  }
+  for (const { sourceFile, packageOrigin } of evaluation.readEvaluatedSources()) {
+    if (packageOrigin?.sourceScope !== ResolvedEvaluationModuleSourceScope.ExternalDependency
+      || packageOrigin.buildLinks.length) continue; // A declaration-to-source bridge isn't the runtime module.
+    const root = packageOrigin.packageInstance.physicalRootDir;
+    const fileName = path.resolve(root, packageOrigin.packageRelativePath);
+    if (project.sourceOwnership.admissionForHostPath(fileName)
+      || project.workspacePackageSource(root, fileName)?.role !== SourceFileRole.AppSource) continue;
+    const file = typeSystem.readProgramSourceFileByHostPath(fileName);
+    if (file && !file.isDeclarationFile && file.text === sourceFile.text) yield { file, linked: true };
+  }
+}
+
 /** Static API/declaration changes, not claims that an app executes the calls.
  * Read only the participating project and its captured framework evidence. */
 export function collectRcObservationSites(
@@ -74,6 +97,7 @@ export function collectRcObservationSites(
   framework: SemanticFrameworkSelection,
   effects: RuntimeEffectProjectResult,
   store: KernelStoreReadView & ProductDetailReadView,
+  evaluation: StaticProjectEvaluationResult,
 ): { rows: SemanticFrameworkObservation[]; nestedBatchWrites: NestedBatchWrites } {
   const rows: SemanticFrameworkObservation[] = [];
   const nestedBatchWrites = new Map<ts.Declaration, Map<ts.Declaration, BatchState>>();
@@ -92,14 +116,12 @@ export function collectRcObservationSites(
     }
     calls.set(source.sourceSpan.start, effect);
   }
-  for (const source of project.sourceFiles) {
-    const file = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    if (file == null || file.isDeclarationFile) continue;
+  for (const { file, linked } of observationSources(project, typeSystem, evaluation)) {
     const checker = typeSystem.forSourceFile(file.fileName).checker;
     const bindings = readSourceImportBindings(file, AURELIA_COMPUTED_DECORATOR_MODULES, apiNames, checker);
     if (bindings.locals.size === 0 && bindings.namespaces.size === 0) continue;
     const calls = watches.get(canonicalTypeSystemPath(file.fileName));
-    const standard = !project.compilerOptions.optionsForFile(file.fileName).experimentalDecorators;
+    const standard = !linked && !project.compilerOptions.optionsForFile(file.fileName).experimentalDecorators;
     const imports = new Map<ts.ImportDeclaration, boolean>();
     const batches = new Map<ts.ArrowFunction, BatchState>();
 
@@ -115,6 +137,14 @@ export function collectRcObservationSites(
       const rule = framework.rules.find(r => r.id === id);
       const declaration = observationImport(api, checker);
       if (rule == null || declaration == null) return;
+      if (linked) {
+        // The API call still belongs to the package's own report. The
+        // consumer can use it only to qualify a real template read.
+        if (!imports.has(declaration)) {
+          imports.set(declaration, sharesCompilerRuntime(declaration, framework, project.projectConfiguration.frameworkProfile));
+        }
+        return rule.state !== 'unknown' && imports.get(declaration) ? 'known' : 'unknown';
+      }
       if (id === 'queue-configuration' && (!ts.isStringLiteralLike(declaration.moduleSpecifier)
         || declaration.moduleSpecifier.text !== '@aurelia/runtime')) return;
       if (rule.basis !== 'explicit' && rule.state !== 'unknown' && open == null) {
@@ -223,11 +253,11 @@ export function collectRcObservationSites(
             batches.set(callback, state);
           }
         }
-        if (api != null && (ts.isCallExpression(node) ? queueFunctions.has(api) : api === 'TaskQueueAggregateError')) {
+        if (!linked && api != null && (ts.isCallExpression(node) ? queueFunctions.has(api) : api === 'TaskQueueAggregateError')) {
           record(node.expression, node.expression, 'queue-configuration',
             '@aurelia/runtime does not export ' + api + '.', '@aurelia/runtime exports ' + api + '.');
         }
-        if (ts.isCallExpression(node) && calls != null && node.arguments.length >= 3) {
+        if (!linked && ts.isCallExpression(node) && calls != null && node.arguments.length >= 3) {
           const effect = calls.get(node.getStart());
           if (effect != null) watchSite(node, effect);
         }
