@@ -16,7 +16,8 @@ export function declarationOwners(
 ): ReadonlyMap<string, DeclarationRule> {
   const groups = new Map<string, SemanticFrameworkPackage[]>();
   for (const edge of selection.packages) {
-    if (edge.name !== name || !edge.manifest || (edge.role !== 'compiler' && edge.role !== 'other')) continue;
+    if (edge.name !== name || !edge.manifest || (edge.role !== 'compiler' && edge.role !== 'other'
+      && !(edge.role === 'router' && name === '@aurelia/router'))) continue;
     const root = canonicalTypeSystemPath(path.dirname(edge.manifest));
     const edges = groups.get(root);
     if (edges) edges.push(edge);

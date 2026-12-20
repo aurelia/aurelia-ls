@@ -126,6 +126,12 @@ const rules = {
   'native-text': [[compiler, html], 'Bind interpolated native textarea and title content as text (#2563).'],
   'local-bindable-attributes': [[compiler], 'Reject duplicate effective attributes on local elements (#2621).'],
   'compiler-result-types': [[compiler], 'Reflect skipped compilation and flat host instructions in compiler declarations (#2620).'],
+  'property-binding-ast-types': [[html], 'Include CustomExpression in PropertyBinding.ast (#2475).'],
+  'attribute-link-target-types': [[html], 'Distinguish a present linkTarget from an omitted optional field (#2453).'],
+  'repeat-double-types': [[html], 'Account for retained private state on Repeat (#2461).'],
+  'recognizer-match-types': [['@aurelia/route-recognizer'], 'Return a list of recognized routes and pass a path to RecognizedRoute (#2355).'],
+  'viewport-component-types': [['@aurelia/router'], 'Export the NavigationInstructionType declaration used by instruction tags (#2620).'],
+  'symbol-predicate-types': [kernel, 'Narrow isSymbol to symbol instead of string (#2382).'],
   'plugin-instructions': [[compiler], 'Recognize numeric plugin instructions outside the core range (#2619).'],
   'repeat-array-adjacent-of': [[parser], 'Assign array repeat locals even without spaces around of.'],
   'constructor-terminator': [[parser], 'Accept a bare constructor before the end of an argument list.'],
@@ -243,6 +249,12 @@ const rc0 = {
   'native-text': false,
   'local-bindable-attributes': false,
   'compiler-result-types': false,
+  'property-binding-ast-types': false,
+  'attribute-link-target-types': false,
+  'repeat-double-types': false,
+  'recognizer-match-types': false,
+  'viewport-component-types': false,
+  'symbol-predicate-types': false,
   'plugin-instructions': false,
   'repeat-array-adjacent-of': false,
   'constructor-terminator': false,
@@ -266,6 +278,8 @@ const rc0 = {
 } satisfies Record<RuleId, boolean>;
 const rc1 = {
   ...rc0,
+  'recognizer-match-types': true,
+  'symbol-predicate-types': true,
   'vite-hmr-controllers': true,
   'compat-computed-from-types': true,
   'computed-decorator-types': true,
@@ -320,6 +334,9 @@ const rc2 = {
 };
 const master = {
   ...rc2,
+  'property-binding-ast-types': true,
+  'attribute-link-target-types': true,
+  'repeat-double-types': true,
   'validation-scope-guards': true,
   'watch-inheritance': true,
   'di-scoped-disposal': true,
@@ -408,6 +425,7 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
     'with-view-reattach': true,
     'local-bindable-attributes': true,
     'compiler-result-types': true,
+    'viewport-component-types': true,
     'plugin-instructions': true,
   },
   'redesign-2595': originalRedesign,
@@ -443,6 +461,8 @@ function toolingRule(id: RuleId): boolean {
 // corroborate a site even in a locally rebuilt package. Keep drift visible
 // in the installation, not as a veto over this stronger, local proof.
 const shapeChecked = new Set([
+  'property-binding-ast-types', 'attribute-link-target-types', 'repeat-double-types',
+  'recognizer-match-types', 'viewport-component-types', 'symbol-predicate-types',
   'observable-config-types',
   'compat-computed-from-types', 'computed-decorator-types', 'computed-universal-types',
   'element-define-types', 'watch-method-types', 'dialog-when-closed',
@@ -465,6 +485,10 @@ function declarationRule(id: RuleId): boolean {
 // request is still evidence of demand, even if its owner cannot be proved.
 function relevantRule(id: RuleId, packages: readonly SemanticFrameworkPackage[]): boolean {
   const [owners] = rules[id];
+  if (id === 'viewport-component-types' || id === 'recognizer-match-types') {
+    // Low-level callers, not the installation of a registered router.
+    return packages.some(row => row.kind !== 'dependency' && (row.name === owners[0] || row.specifier === owners[0]));
+  }
   if (owners === preprocess) {
     // Vite's own nested library is not a user call to preprocess().
     return packages.some(row => row.role === 'other' && row.kind === 'value'
@@ -584,7 +608,8 @@ function selectRule(
     // Framework services can come directly from a package API or via the
     // app runtime. Neither a router-only dependency nor tooling proves one.
     const rows = packages.filter(row => (role === 'service'
-      ? row.role === 'other' || row.role === 'compiler' : row.role === role)
+      ? row.role === 'other' || row.role === 'compiler' || (id === 'viewport-component-types' && row.role === 'router')
+      : row.role === role)
       && (owners === preprocess ? row.kind === 'value' : row.kind !== 'type' || declarationRule(id)));
     const matched = owners.flatMap(name => rows.filter(row => row.name === name || row.specifier === name));
     const leaves = declarationLeaves.get(id);

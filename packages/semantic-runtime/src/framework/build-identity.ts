@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import { declarationBuilds, entryLayouts, frameworkBuilds } from './build-catalog.js';
@@ -18,6 +19,41 @@ function indexByPackage(catalog: typeof frameworkBuilds) {
 const byPackage = indexByPackage(frameworkBuilds);
 const typesByPackage = indexByPackage(declarationBuilds);
 const noMatches: readonly string[] = Object.freeze([]);
+
+// Shape-checked consumers can use declarations absent from the published
+// digest ledger. When TS redirects a second package ID to the first tree,
+// compare just those physical leaves. Equality is not a version detector.
+const consumerLeaves = new Map([
+  ['@aurelia/runtime-html', ['binding/property-binding', 'resources/custom-attribute', 'resources/template-controllers/repeat']],
+  ['@aurelia/kernel', ['utilities']],
+  ['@aurelia/router', ['instructions']],
+  ['@aurelia/route-recognizer', ['index']],
+]);
+
+export function divergentConsumerDeclarations(
+  packages: readonly SemanticFrameworkPackage[],
+  inputs: SemanticRuntimeInputReadScope,
+): ReadonlySet<string> {
+  const groups = new Map<string, Set<string>>();
+  const different = new Set<string>();
+  for (const edge of packages) {
+    if (!edge.name || !edge.manifest || !edge.version || !consumerLeaves.has(edge.name)) continue;
+    const id = edge.name + '@' + edge.version;
+    const roots = groups.get(id) ?? new Set<string>();
+    roots.add(path.dirname(edge.manifest));
+    groups.set(id, roots);
+  }
+  for (const [id, roots] of groups) {
+    if (roots.size < 2) continue;
+    const name = id.slice(0, id.lastIndexOf('@'));
+    for (const stem of consumerLeaves.get(name)!) {
+      const files = [...roots].map(root => path.join(root, 'dist/types', stem + '.d.ts'));
+      const digests = new Set(files.map(file => inputs.readFileContentDigest(file)));
+      if (digests.size > 1) for (const file of files) different.add(canonicalTypeSystemPath(file));
+    }
+  }
+  return different;
+}
 
 function unavailable(reason: string): SemanticFrameworkBuild {
   return Object.freeze({ state: 'unavailable', matches: noMatches, reason });

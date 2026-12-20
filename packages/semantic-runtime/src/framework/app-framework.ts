@@ -22,6 +22,7 @@ import {
 
 export interface AppFrameworkContexts {
   readonly project: SemanticFrameworkSelection;
+  readonly divergentDeclarations?: ReadonlySet<string>;
   readonly packagesByRoot: ReadonlyMap<AppRoot, readonly SemanticFrameworkPackage[]>;
   readonly roots: ReadonlyMap<AppRoot, readonly SemanticFrameworkRule[]>;
 }
@@ -117,7 +118,8 @@ export function selectAppFramework(
   const all = annotate(graph.packages);
   const packages = roots.size === 0 ? all : Object.freeze(all.map(row =>
     row.role === 'compiler' && !selected.has(row) ? Object.freeze({ ...row, role: 'other' as const }) : row));
-  return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot };
+  return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot,
+    divergentDeclarations: graph.divergentDeclarations };
 }
 
 /** Use the router owner's per-registration identity and recognizer checks.
@@ -155,7 +157,7 @@ export function compilerTargetForRules(
 /** Check *before* front-door carry. Runtime carry alone is too late to retire stale instructions. */
 export function frameworkInputKey(contexts: AppFrameworkContexts): string {
   const { profile, revision, packages } = contexts.project;
-  return JSON.stringify([profile, revision, packages, ...Array.from(contexts.roots, ([root, rules]) => [
+  return JSON.stringify([profile, revision, packages, [...(contexts.divergentDeclarations ?? [])], ...Array.from(contexts.roots, ([root, rules]) => [
     root.productHandle, rules.map(row => row.state),
   ])]);
 }

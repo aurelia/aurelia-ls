@@ -4,7 +4,7 @@ import ts from 'typescript';
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { ProjectModuleResolutionOpeningKind, ProjectModuleResolver, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
-import { frameworkBuild, frameworkDeclarationInspector, frameworkEntryInspector } from './build-identity.js';
+import { divergentConsumerDeclarations, frameworkBuild, frameworkDeclarationInspector, frameworkEntryInspector } from './build-identity.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { isFrameworkPreviewRequest, publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
@@ -135,6 +135,7 @@ export class FrameworkPackageGraph {
   readonly packages: readonly SemanticFrameworkPackage[];
   readonly conventions: readonly SemanticFrameworkPackage[];
   readonly webpack: readonly SemanticFrameworkPackage[];
+  readonly divergentDeclarations: ReadonlySet<string>;
   // A file can import AND require the same specifier. Use the exact literal
   // referenced by the admitted value, not whichever spelling was seen last.
   private readonly imports = new Map<string, Map<number, SemanticFrameworkPackage>>();
@@ -301,6 +302,7 @@ export class FrameworkPackageGraph {
     }
     this.packages = Object.freeze([...rows.values()].sort((a, b) =>
       a.importer.localeCompare(b.importer) || a.specifier.localeCompare(b.specifier) || a.kind.localeCompare(b.kind)));
+    this.divergentDeclarations = divergentConsumerDeclarations(this.packages, inputs);
   }
 
   disagreesWithDedupe(edge: SemanticFrameworkPackage, root: string): boolean {

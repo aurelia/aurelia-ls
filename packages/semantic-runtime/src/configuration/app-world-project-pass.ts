@@ -10,6 +10,7 @@ import { collectEventModifierObservations } from '../template/event-modifier-obs
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLocalBindableObservations } from '../template/local-bindable-observations.js';
 import { collectCompilerApiSites } from '../observation/compiler-api-sites.js';
+import { collectDeclarationConsumerSites } from '../observation/declaration-consumer-sites.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
 import { collectHydrationSites, collectLifecycleSites, collectPortalCallbackTypeSites } from '../observation/lifecycle-sites.js';
@@ -477,6 +478,7 @@ export class AureliaAppWorldProjectEmission {
         ...collectObservableSites(this.typeSystem, this.preTemplate.framework),
         ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectCompilerApiSites(this.typeSystem, this.preTemplate.framework),
+        ...collectDeclarationConsumerSites(this.typeSystem, this.preTemplate.framework, this.appWorld.framework?.divergentDeclarations),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...runtimeSites.rows,
         ...collectPreprocessHostSites(this.typeSystem, this.preTemplate.framework, this.preTemplate.conventionToolingEvaluationGeneration),
