@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { CancellationToken, CodeAction, TextDocument, Uri } from "vscode";
 import type { Middleware } from "vscode-languageclient/node";
 import type * as LanguageClientProtocol from "vscode-languageclient/node";
@@ -15,6 +16,8 @@ import { AureliaCommand } from "./product-contract.js";
 import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage } from "./client-languages.js";
+import { sameDocumentUri } from "./core/uri-identity.js";
+import { unsynchronizedInput } from "./features/project-inputs.js";
 import type { VscodeApi } from "./vscode-api.js";
 import type { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
 import {
@@ -100,82 +103,62 @@ export function createMiddleware(
         )) return action;
         return next(action, token);
       }
-      const rawClient = client.client;
-      if (!rawClient) {
-        return next(action, token);
-      }
-      const sourceUri = templateCodeActionSourceUri(action);
-      const originatingIncarnation = client.currentIncarnation(rawClient, sourceUri ?? undefined);
-      if (originatingIncarnation == null) {
-        refuseCodeAction(vscode, logger, action.title, "the Aurelia workspace session changed");
-        return action;
-      }
-      // VS Code resolves a lazy action immediately before applying it. Own the
-      // raw request so document versions remain available until after the final
-      // asynchronous protocol conversion.
-      const resolved = await rawClient.sendRequest<LanguageClientProtocol.CodeAction>(
-        "codeAction/resolve",
-        rawClient.code2ProtocolConverter.asCodeActionSync(action),
-        token,
-      );
-      if (token.isCancellationRequested) {
-        return action;
-      }
-      if (client.currentIncarnation(rawClient, sourceUri ?? undefined) !== originatingIncarnation) {
-        refuseCodeAction(vscode, logger, action.title, "the Aurelia workspace session changed");
-        return action;
-      }
-      const converted = await rawClient.protocol2CodeConverter.asCodeAction(resolved, token);
-      if (token.isCancellationRequested) {
-        return action;
-      }
-      if (client.currentIncarnation(rawClient, sourceUri ?? undefined) !== originatingIncarnation) {
-        refuseCodeAction(vscode, logger, action.title, "the Aurelia workspace session changed");
-        return action;
-      }
-      const refusal = templateCodeActionResolveRefusalFromData(resolved.data);
-      if (refusal != null) {
-        refuseCodeAction(
-          vscode,
-          logger,
-          action.title,
-          refusal.reason,
-          templateCodeActionRefusalRecovery(refusal.kind),
-        );
-        return action;
-      }
-      if (resolved.edit == null || converted?.edit == null) {
-        refuseCodeAction(
-          vscode,
-          logger,
-          action.title,
-          "the action is no longer applicable",
-        );
-        return action;
-      }
+      // Never return an earlier edit or command on withdrawal. The SDK can
+      // resolve a held action again after its first resolution.
+      const inert = action.edit || action.command ? { ...action, edit: undefined, command: undefined } : action;
+      const refuse = (reason: string, recovery?: string) => {
+        if (!token.isCancellationRequested) refuseCodeAction(vscode, logger, action.title, reason, recovery);
+        return inert;
+      };
+      if (token.isCancellationRequested) return inert;
+      const raw = client.client;
+      const uri = templateCodeActionSourceUri(action);
+      const sessionChanged = "the Aurelia workspace session changed";
+      if (!raw || !uri) return refuse(sessionChanged);
+      const incarnation = client.currentIncarnation(raw, uri);
+      if (incarnation == null) return refuse(sessionChanged);
+      const belongs = (key: string) => client.currentIncarnation(raw, key) === incarnation;
+      const origin = vscode.workspace.textDocuments.find(open => !open.isClosed && sameDocumentUri(vscode, open.uri, uri));
+      const version = origin?.version;
+      const revision = inputRevision;
+      const check = () => {
+        if (token.isCancellationRequested) return false;
+        if (!belongs(uri)) throw new Error(sessionChanged);
+        if (!origin || origin.isClosed || origin.version !== version || !vscode.workspace.textDocuments.includes(origin)
+          || inputRevision !== revision) throw new Error("the source or project inputs changed");
+        const hidden = unsynchronizedInput(vscode, file => belongs(file.toString()));
+        if (hidden) throw new Error(hidden);
+        return true;
+      };
       try {
-        await assertWorkspaceEditTransactionCurrent(
-          vscode,
-          resolved.edit,
-          "editor documents changed",
-        );
+        if (!check()) return inert;
+        const request = raw.code2ProtocolConverter.asCodeActionSync(inert);
+        const resolve = () => raw.sendRequest<LanguageClientProtocol.CodeAction>("codeAction/resolve", request, token);
+        const resolved = await resolve();
+        if (!check()) return inert;
+        const refusal = templateCodeActionResolveRefusalFromData(resolved.data);
+        if (refusal) return refuse(refusal.reason, templateCodeActionRefusalRecovery(refusal.kind));
+        if (!resolved.edit || resolved.command) return refuse("the action is no longer applicable");
+        const converted = await raw.protocol2CodeConverter.asCodeAction(resolved, token);
+        if (!check()) return inert;
+        if (!converted?.edit || converted.command) return refuse("the action is no longer applicable");
+
+        // A closed base class or a registration can change without a file
+        // notification. Ask for the same action again after conversion, not
+        // just its still-identical target buffer. Never substitute a new edit.
+        const fresh = await resolve();
+        if (!check()) return inert;
+        if (fresh.command || !isDeepStrictEqual(fresh.data, resolved.data)
+          || !isDeepStrictEqual(fresh.edit, resolved.edit)) return refuse("the repair changed during review");
+        await assertWorkspaceEditTransactionCurrent(vscode, resolved.edit, "editor documents changed", converted.edit);
+        if (!check()) return inert;
+        for (const change of resolved.edit.documentChanges ?? []) {
+          if (!("textDocument" in change) || !belongs(change.textDocument.uri)) return refuse(sessionChanged);
+        }
+        return converted;
       } catch (error) {
-        refuseCodeAction(
-          vscode,
-          logger,
-          action.title,
-          error instanceof Error ? error.message : "editor documents changed",
-        );
-        return action;
+        return refuse(error instanceof Error ? error.message : "the current edit could not be verified");
       }
-      if (token.isCancellationRequested) {
-        return action;
-      }
-      if (client.currentIncarnation(rawClient, sourceUri ?? undefined) !== originatingIncarnation) {
-        refuseCodeAction(vscode, logger, action.title, "the Aurelia workspace session changed");
-        return action;
-      }
-      return converted;
     },
   };
 }

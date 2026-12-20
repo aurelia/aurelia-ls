@@ -45,21 +45,26 @@ function createHarness(options: {
   cancelAfterResolve?: boolean;
   retireAfterResolve?: boolean;
   workspaceUri?: string;
+  targetUri?: string;
 } = {}) {
   let currentIncarnation: number | null = 1;
-  const uri = "file:///app.ts";
+  const uri = options.targetUri ?? "file:///app.ts";
   const document = {
     languageId: "typescript",
     uri: new StubUri(uri),
     version: options.openDocumentVersion ?? 4,
     getText: () => "export class App {}\n",
   };
+  const source = { ...document, uri: new StubUri("file:///app.html"), languageId: "html" };
   const action = {
     title: "Declare member 'titel' on MyApp",
     data: {
       semanticRuntime: {
         resolve: {
           schema: "aurelia.template-code-action-resolve/1",
+          textDocument: { uri: source.uri.toString() },
+          actionIdentity: "declare-titel",
+          position: { line: 0, character: 3 },
         },
       },
     },
@@ -108,7 +113,9 @@ function createHarness(options: {
   };
   const convertedAction = {
     ...action,
-    edit: protocolResolvedAction.edit == null ? undefined : { converted: true },
+    edit: protocolResolvedAction.edit == null ? undefined : { entries: () =>
+      (resolvedEdit as { documentChanges: { textDocument: { uri: string }; edits: unknown[] }[] })
+        .documentChanges.map(row => [new StubUri(row.textDocument.uri), row.edits]) },
   };
   const rawClient = {
     sendRequest: vi.fn(async (
@@ -137,7 +144,8 @@ function createHarness(options: {
       parse: (value: string) => new StubUri(value),
     },
     workspace: {
-      textDocuments: [document],
+      textDocuments: [document, source],
+      asRelativePath: (uri: StubUri) => uri.path,
       workspaceFolders: [
         { name: "outer", index: 0, uri: new StubUri("file:///work") },
         ...(options.workspaceUri == null
@@ -156,11 +164,11 @@ function createHarness(options: {
     logger as never,
     {
       client: rawClient,
-      currentIncarnation: () => currentIncarnation,
+      currentIncarnation: (_client: unknown, uri?: string) => uri?.startsWith("file:///other/") ? null : currentIncarnation,
     } as never,
   );
   return {
-    action, convertedAction, logger, middleware, rawClient, showWarningMessage, vscode,
+    action, convertedAction, logger, middleware, rawClient, protocolResolvedAction, showWarningMessage, vscode, source, document,
     setIncarnation: (value: number | null) => { currentIncarnation = value; },
   };
 }
@@ -215,7 +223,7 @@ describe("code-action resolve middleware", () => {
       command: { title: "Explain", command: AureliaCommand.ExplainBindingUncertainty },
     };
     expect(await middleware.resolveCodeAction?.(withPlan, token, next)).toBe(convertedAction);
-    expect(rawClient.sendRequest).toHaveBeenCalledOnce();
+    expect(rawClient.sendRequest).toHaveBeenCalledTimes(2);
   });
 
   test("returns a current resolved action after protocol conversion and version validation", async () => {
@@ -239,6 +247,121 @@ describe("code-action resolve middleware", () => {
     expect(harness.rawClient.protocol2CodeConverter.asCodeAction).toHaveBeenCalled();
     expect(harness.showWarningMessage).not.toHaveBeenCalled();
   });
+
+  test.each(["dependency", "changed source", "closed file", "hidden script", "different session", "cancel", "different conversion", "retired"])(
+    "checks the action's actual inputs through conversion: %s", async change => {
+      const h = createHarness();
+      const token = { isCancellationRequested: false };
+      h.rawClient.protocol2CodeConverter.asCodeAction.mockImplementationOnce(async () => {
+        const doc = { ...h.document, uri: new StubUri("file:///base.ts") };
+        if (change === "dependency") await h.middleware.didChange!(
+          { document: doc, contentChanges: [{ text: "get titel() { return 42; }" }] } as never, vi.fn());
+        if (change === "changed source") h.source.version++;
+        if (change === "closed file") await h.middleware.workspace!.didChangeWatchedFile!(
+          { uri: doc.uri.toString(), type: 2 }, vi.fn());
+        if (change === "hidden script" || change === "different session") {
+          if (change === "different session") doc.uri = new StubUri("file:///other/base.ts");
+          h.vscode.workspace.textDocuments.push(Object.assign(doc, { languageId: "plaintext", isDirty: true }));
+        }
+        if (change === "cancel") token.isCancellationRequested = true;
+        if (change === "retired") h.setIncarnation(2);
+        if (change === "different conversion") h.convertedAction.edit!.entries = () => [];
+        return h.convertedAction;
+      });
+      const result = await h.middleware.resolveCodeAction!(h.action as never, token as never, vi.fn());
+      if (change === "different session") {
+        expect(result).toBe(h.convertedAction);
+        expect(h.showWarningMessage).not.toHaveBeenCalled();
+      } else {
+        expect(result?.edit).toBeUndefined();
+        expect(h.showWarningMessage).toHaveBeenCalledTimes(change === "cancel" ? 0 : 1);
+        if (change === "hidden script") expect(h.showWarningMessage.mock.calls[0]?.[0]).toContain("base.ts");
+      }
+    },
+  );
+
+  test("accepts an equivalent encoded source URI, not a raw URI-string comparison", async () => {
+    const h = createHarness();
+    h.source.uri = new StubUri("file:///%61pp.html");
+    const result = await h.middleware.resolveCodeAction!(h.action as never, { isCancellationRequested: false } as never, vi.fn());
+    expect(result).toBe(h.convertedAction);
+  });
+
+  test.each(["retire", "cancel", "hidden overlay", "version", "replace source"])(
+    "guards the final editor snapshot after both server answers: %s", async change => {
+      const h = createHarness();
+      const token = { isCancellationRequested: false };
+      h.document.getText = () => {
+        if (change === "retire") h.setIncarnation(null);
+        if (change === "cancel") token.isCancellationRequested = true;
+        if (change === "hidden overlay") h.vscode.workspace.textDocuments.push(Object.assign({ ...h.source },
+          { uri: new StubUri("file:///base.ts"), languageId: "plaintext", isDirty: true }));
+        if (change === "version") h.source.version++;
+        if (change === "replace source") h.vscode.workspace.textDocuments.splice(1, 1, { ...h.source });
+        return "export class App {}\n";
+      };
+      const result = await h.middleware.resolveCodeAction!(h.action as never, token as never, vi.fn());
+      expect(h.rawClient.sendRequest).toHaveBeenCalledTimes(2);
+      expect(result?.edit).toBeUndefined();
+      expect(h.showWarningMessage).toHaveBeenCalledTimes(change === "cancel" ? 0 : 1);
+    },
+  );
+
+  test.each(["changed", "refused", "retired", "cancel"])("reacquires the unedited dependency proof after conversion: %s", async change => {
+    const h = createHarness();
+    const token = { isCancellationRequested: false };
+    h.rawClient.sendRequest.mockResolvedValueOnce(h.protocolResolvedAction).mockImplementationOnce(async () => {
+      if (change === "retired") h.setIncarnation(2);
+      if (change === "cancel") token.isCancellationRequested = true;
+      if (change === "refused") return { ...h.protocolResolvedAction, edit: undefined };
+      if (change === "changed") return {
+        ...h.protocolResolvedAction,
+        edit: { ...h.protocolResolvedAction.edit, documentChanges: [] },
+      };
+      return h.protocolResolvedAction;
+    });
+    const result = await h.middleware.resolveCodeAction!(h.action as never, token as never, vi.fn());
+    expect(result?.edit).toBeUndefined();
+    expect(h.rawClient.sendRequest).toHaveBeenCalledTimes(2);
+    expect(h.showWarningMessage).toHaveBeenCalledTimes(change === "cancel" ? 0 : 1);
+  });
+
+  test("never returns a previously resolved edit or command when the client has retired", async () => {
+    const h = createHarness();
+    h.setIncarnation(null);
+    const previous = { ...h.action, edit: h.convertedAction.edit, command: { command: "old", title: "old" } };
+    const result = await h.middleware.resolveCodeAction!(previous as never, { isCancellationRequested: false } as never, vi.fn());
+    expect(result?.edit).toBeUndefined();
+    expect(result?.command).toBeUndefined();
+    expect(h.rawClient.sendRequest).not.toHaveBeenCalled();
+    expect(h.showWarningMessage).toHaveBeenCalledOnce();
+  });
+
+  test.each(["silent before request", "closed", "dirty plain text", "unknown target", "unavailable", "conversion", "conversion error"])(
+    "returns no edit and no unrelated command for %s", async outcome => {
+      const h = createHarness({ targetUri: outcome === "unknown target" ? "file:///other/app.ts" : undefined });
+      const next = vi.fn();
+      if (outcome === "closed") Object.assign(h.source, { isClosed: true });
+      if (outcome === "dirty plain text") h.vscode.workspace.textDocuments.push(Object.assign({ ...h.document }, {
+        uri: new StubUri("file:///base.ts"), languageId: "plaintext", isDirty: true,
+      }));
+      if (outcome === "conversion") h.rawClient.protocol2CodeConverter.asCodeAction.mockResolvedValueOnce({ ...h.action, edit: undefined });
+      if (outcome === "conversion error") h.rawClient.protocol2CodeConverter.asCodeAction.mockRejectedValueOnce(new Error("conversion failed"));
+      const middleware = outcome === "unavailable" ? createMiddleware(h.vscode as never, h.logger as never, {
+        client: undefined, currentIncarnation: () => null,
+      }) : h.middleware;
+      const value = await middleware.resolveCodeAction!(h.action as never,
+        { isCancellationRequested: outcome === "silent before request" } as never, next);
+      expect(value?.edit).toBeUndefined();
+      expect(value?.command).toBeUndefined();
+      expect(next).not.toHaveBeenCalled();
+      expect(h.showWarningMessage).toHaveBeenCalledTimes(outcome === "silent before request" ? 0 : 1);
+      if (outcome === "unknown target") expect(h.logger.warn).toHaveBeenCalledWith(expect.stringContaining("workspace session changed"));
+      if (outcome === "closed" || outcome === "dirty plain text" || outcome === "silent before request") {
+        expect(h.rawClient.sendRequest).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   test("leaves an action unapplied when its originating client retires before egress", async () => {
     const harness = createHarness({ retireAfterResolve: true });
