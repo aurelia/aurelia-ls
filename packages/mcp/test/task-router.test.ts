@@ -199,6 +199,8 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
       workspaceRoot, projectKey: next.projectKey, compareTo, area: 'routing', siteId: expect.any(String), page: { size: 8 },
     });
     const site = await task.invoke(request);
+    expect(site.structuredContent.value).toMatchObject({ summary: expect.stringMatching(/^Proposed · not applied\./) });
+    expect(site.content).toContainEqual({ type: 'text', text: expect.stringMatching(/Edited · target[^]*Saved · target/) });
     const review = {
       status: 'proposed', edit: { oldText: 'load="reports"', newText: 'load="route: reports"' },
       tradeoffs: expect.arrayContaining([expect.stringContaining('rendered href changes')]),

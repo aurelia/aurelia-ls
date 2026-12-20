@@ -99,7 +99,7 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
       ...viteHint(row.viteRemap, 'remap'),
       ...viteHint(row.viteAliasRisk, 'risk'),
-      freezeOnly ? `  Build vs published ${row.version}: ${build.reason}`
+      freezeOnly ? '  JS entry evidence: ' + build.reason
         : build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
       ...(alternates?.length ? ['  Other JS checked (relative to package.json): ' + alternates.join(', ')] : []),
