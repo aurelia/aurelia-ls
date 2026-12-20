@@ -558,8 +558,10 @@ even when you run it in an RC.0 app. Inspect the project's packages with
   exception. The server can retire inactive analysis for a workspace
   or one of its projects. A cursor can expire even if the files haven't
   changed. Restart the query instead of stitching older pages to newer
-  ones. A baseline compares reported findings; it doesn't keep an old
-  project or its cursors alive.
+  ones. If an expired `aurelia_check` page offers a `restartCall`, that
+  call starts at the beginning with the same selectors. It keeps `since`
+  for a comparison; it doesn't replace the baseline. A baseline compares
+  reported findings; it doesn't keep an old project or its cursors alive.
 - In the [router inventory](../../../docs/router-migration.md), placement
   counts are not site counts. Summary rows are grouped only within a page;
   related placements outside a filter or page are labeled separately and

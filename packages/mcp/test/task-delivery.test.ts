@@ -9,6 +9,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { expect, test } from 'vitest';
+import { declarations, routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
 import { cli, server } from './support/entries.js';
 
 const root = fileURLToPath(new URL('../../semantic-runtime/fixtures/pressure/aliased-bindable-surfaces/', import.meta.url));
@@ -138,6 +139,77 @@ test('the default server and CLI deliver the same selected facts and text', asyn
     expect(bad.text).toContain(find.name);
     expect(bad.text).not.toContain('aurelia_pattern_menu');
   } finally { await client.close(); }
+}, 120_000);
+
+test('an expired check page offers a fresh read of just that scope, never a continuation or a new baseline', async () => {
+  const app = routerReviewApp();
+  const client = new Client({ name: 'check-recovery', version: '1' });
+  const workspace = { workspaceRoot: app.root, excludedWorkspaceRoots: ['old'] };
+  const file = 'app.html';
+  const scope = { ...workspace, filePath: file, projectKey: 'warehouse' };
+  const markup = '<!-- 📦 -->\r\n<p>${missing} ${notHere} ${stock}</p>';
+  const request = { ...scope, page: { size: 1 } };
+  const check = (args: object) => ask(client, 'aurelia_check', { ...args });
+  type Call = { name: string; arguments: Record<string, unknown> };
+  async function verifyBothPages(first: Record<string, unknown>, next: Call, source: string, field: string) {
+    const tail = (await ask(client, next.name, next.arguments)).data;
+    const rows = [first, tail].flatMap(response => {
+      expect(response.value).toMatchObject({ result: 'answered', page: { totalRows: 2, returnedRows: 1 } });
+      return (response.value as { value: { rows: unknown[] } }).value.rows;
+    });
+    expect(tail.value).toMatchObject({ value: { nextCall: null } });
+    expect(rows).toHaveLength(2);
+    for (const token of [field, 'notHere']) {
+      const start = source.indexOf(token);
+      expect(rows).toContainEqual(expect.objectContaining({
+        source: expect.objectContaining({ path: file, start, end: start + token.length }),
+        summary: expect.stringContaining(token),
+      }));
+    }
+  }
+  async function recover(call: Call) {
+    const { data, text } = await ask(client, call.name, call.arguments);
+    expect(data.value).toMatchObject({
+      result: 'invalid', page: { returnedRows: 0, cursorProblem: { kind: 'stale' } },
+      value: { nextCall: null, restartCall: { name: 'aurelia_check' } },
+    });
+    const restart = (data.value as { value: { restartCall: Call } }).value.restartCall;
+    expect(data.value).not.toHaveProperty('value.rows');
+    expect(data.value).not.toHaveProperty('value.baselineId');
+    expect(restart.arguments).toEqual({ ...call.arguments, page: { size: 1 } });
+    expect(text).toContain('Restart call: ' + JSON.stringify(restart));
+    expect(text).not.toContain('Next call:');
+    return (await ask(client, restart.name, restart.arguments)).data;
+  }
+  try {
+    app.save('package.json', JSON.stringify({ name: 'warehouse', dependencies: { '@aurelia/runtime-html': '2.0.0-rc.2' } }));
+    app.save('app.ts', declarations.replace('class App {}', 'class App { stock = 5; }'));
+    app.save(file, markup);
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [server] }));
+    const baseline = (await check({ ...scope, view: 'baseline' })).data.value as { value: { baselineId: string } };
+    const since = baseline.value.baselineId;
+    expect(since).toBeTruthy();
+    const first = (await check(request)).data;
+    const next = firstPage(first);
+    // Another read of the same workspace need not invalidate a live page.
+    await ask(client, 'aurelia_framework', { ...workspace, projectKey: scope.projectKey, view: 'rules' });
+    await verifyBothPages(first, next, markup, 'missing');
+
+    // Same-size replacement changes an earlier finding. The caller must
+    // discard the prior pages even if the remaining finding hasn't moved.
+    const edited = markup.replace('missing', 'changed');
+    app.save(file, edited);
+    const fresh = await recover(next);
+    await verifyBothPages(fresh, firstPage(fresh), edited, 'changed');
+    const changed = firstPage((await check({ ...request, since })).data);
+    app.save(file, markup);
+    expect((await recover(changed)).value).toMatchObject({
+      result: 'answered', value: { comparison: 'reported', since, rows: [], totals: { unchanged: 2 } },
+    });
+    const malformed = await check({ ...request, page: { cursor: 'not-this-page' } });
+    expect(malformed.data.value).toMatchObject({ result: 'invalid' });
+    expect(malformed.data.value).not.toHaveProperty('value.restartCall');
+  } finally { await client.close(); app.dispose(); }
 }, 120_000);
 
 test('project tasks refuse ambiguous and foreign owners, and an old edit page cannot survive a save', async () => {

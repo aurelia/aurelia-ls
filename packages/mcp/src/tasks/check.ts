@@ -13,6 +13,7 @@ import {
   SemanticRuntimeAnswerCoverage as Coverage,
   SemanticRuntimeAnswerResult as Result,
   SemanticRuntimeAnswerSelection as Selection,
+  SemanticRuntimePageCursorProblemKind,
   type ManagedSemanticWorkspaceOperationContext as Context,
   type SemanticAppDiagnosticsResult,
   type SemanticAppDiagnosticSummaryResult,
@@ -20,6 +21,7 @@ import {
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
 import { sourceLocation } from '../edit-text.js';
+import { oneLine } from '../router-migration.js';
 import { findingChanges, type CheckedFinding } from './finding-changes.js';
 import { finishSourceTask } from './source.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
@@ -149,10 +151,23 @@ export function createCheckTask() {
     });
     const profiles = filePath && isSemanticBuildConfigurationFile(filePath)
       ? { buildCall: profileCall('build'), serveCall: profileCall('serve') } : null;
-    const finish = (answer: SemanticRuntimeAnswer<unknown>, value: object = {}, lines: string[] = []) =>
-      finishSourceTask('aurelia_check', input, projectKey, answer, { ...value, ...profiles },
+    const finish = (answer: SemanticRuntimeAnswer<unknown>, value: object = {}, lines: string[] = []) => {
+      if (answer.result === Result.Invalid && answer.page?.cursorProblem?.kind === SemanticRuntimePageCursorProblemKind.Stale) {
+        // A different retained analysis can retire a cursor even without a
+        // save. Do not mix generations, silently retry or replace a baseline.
+        const restartCall = { name: 'aurelia_check', arguments: {
+          ...selector, view, since, page: { size: page?.size },
+        } };
+        const summary = 'This check page expired. Discard earlier pages and start over on the current saved sources.';
+        return {
+          answer: { ...answer, summary, value: { restartCall, nextCall: null } },
+          text: summary + '\nRestart call: ' + oneLine(JSON.stringify(restartCall)),
+        };
+      }
+      return finishSourceTask('aurelia_check', input, projectKey, answer, { ...value, ...profiles },
         profiles ? ['Source diagnostics only. For the project’s saved Vite settings use aurelia_framework with view=build or serve.', ...lines] : lines,
         answer.result === Result.Answered ? `${projectKey} · ${scope} · row coverage: ${answer.coverage}` : undefined);
+    };
 
     if (view === 'summary') {
       const result = await context.runtime.answerAppQuery({ ...query, kind: Query.AppDiagnosticSummary }) as SemanticRuntimeAnswer<SemanticAppDiagnosticSummaryResult>;
