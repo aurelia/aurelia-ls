@@ -194,8 +194,8 @@ and app-builder pressure.
   and auto-accessor decorator forms. It preserves runtime `invalid_observable_decorator_usage` / `AUR0224` pressure in
   the observation source-issue lane without treating `@observable` as resource metadata.
 - `ast-track-decorator-contexts` captures a valid method `@astTrack` next to an invalid field decorator form. It
-  preserves runtime `ast_track_decorator_not_a_method` / `AUR0117` pressure in the observation source-issue lane without
-  making recommendable generators decorate non-method members.
+  checks that the observation source-issue lane can diagnose an invalid bare field decorator even when
+  runtime dispatch does not reach the mapped `AUR0117` check.
 - `checked-select-custom-matcher` captures `matcher.bind` on checked and select observers with object-valued
   `model.bind` options. It preserves the observer comparison handoff as value-channel facts and app-building
   `custom-matcher-comparison` policy across the exhaustive checked/select matrix. Migrated form app-pattern fixtures carry one

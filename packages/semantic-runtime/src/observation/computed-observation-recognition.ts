@@ -12,6 +12,7 @@ import {
   type SourceImportBindings,
 } from '../evaluation/import-bindings.js';
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { checkerValueImportName } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import {
   decoratedTargetName,
@@ -136,6 +137,7 @@ function computedMemberKind(
   return null;
 }
 
+const metadataModules = new Set(['aurelia', '@aurelia/runtime-html']);
 /** Standard decorators run bottom-up. On a getter the first authored
  * @computed writes its dependency metadata last, replacing the whole list.
  * Method decorators have their own contracts (including @astTrack). */
@@ -153,9 +155,22 @@ export function observationDecorators(
   });
   if (!ts.isGetAccessorDeclaration(node)) return decorators;
   const effective = decorators.find(row => row.computed != null);
-  // A redirected wrapper anywhere in the stack can invalidate the getter
-  // contract, even when its options would normally have been superseded.
-  return effective ? [{ ...effective, unverified: decorators.some(row => row.unverified) }] : [];
+  if (!effective) return [];
+  // A second getter decorator is a wrapper, not just another assignment
+  // to the method marker. The inner getter can read from the raw instance.
+  // Keep the outer explicit key list, but don't project a proxy through it.
+  const otherGetter = decorators.some(row => row !== effective && row.computed != null);
+  const wrapped = otherGetter && (effective.computed!.call?.arguments.length === 0
+    || readComputedDependency(effective.computed!, ComputedObservationMemberKind.Getter)
+      .dependencyMode === ComputedObservationDependencyMode.ProxyAutoTrack);
+  const unverified = wrapped || decorators.some(row => {
+    if (row.computed) return row.unverified;
+    // A framework bindable publishes metadata, not a replacement getter.
+    const value = unwrapExpression(row.decorator.expression);
+    const api = ts.isCallExpression(value) ? value.expression : value;
+    return checkerValueImportName(api, checker, metadataModules) !== 'bindable';
+  });
+  return [{ ...effective, unverified }];
 }
 
 export function readComputedDecorator(
@@ -190,6 +205,9 @@ export function computedGetterObservation(
 ): { dependency: ComputedDependencyRead; accessor: boolean; normalizedSelector?: boolean } {
   const dependency = readComputedDependency(decorator, ComputedObservationMemberKind.Getter);
   const config = decorator.call?.arguments[0];
+  if (config && ts.isObjectLiteralExpression(unwrapExpression(config)) && !closedObservationOptions(unwrapExpression(config))) {
+    return { dependency: computedDependencyRead(ComputedObservationDependencyMode.Open), accessor: false };
+  }
   const options = framework?.rules.find(rule => rule.id === 'computed-getter-options');
   if (framework && options && decorator.call && (config == null || configuredGetterSelector(decorator, dependency))) {
     // All three RCs install a non-tracking dependency for @computed().
@@ -200,9 +218,6 @@ export function computedGetterObservation(
     if (config == null) {
       return { dependency: computedDependencyRead(normalized
         ? ComputedObservationDependencyMode.ProxyAutoTrack : ComputedObservationDependencyMode.Open), accessor: false };
-    }
-    if (!closedObservationOptions(unwrapExpression(config))) {
-      return { dependency: computedDependencyRead(ComputedObservationDependencyMode.Open), accessor: false };
     }
     // Preserve the selector as source evidence even where observation can
     // fail. Only a normalized options object closes observer construction.
@@ -262,6 +277,11 @@ export function readComputedDependency(
     return computedDependencyRead(ComputedObservationDependencyMode.ProxyAutoTrack, []);
   }
   if (ts.isObjectLiteralExpression(first)) {
+    // The getter comparison still needs to know whether a selector or
+    // empty list was written even when overrides keep its state open.
+    if (memberKind === ComputedObservationMemberKind.Method && !closedObservationOptions(first)) {
+      return computedDependencyRead(ComputedObservationDependencyMode.Open);
+    }
     return readComputedObjectConfig(first);
   }
   if (ts.isFunctionExpression(first) || ts.isArrowFunction(first)) {

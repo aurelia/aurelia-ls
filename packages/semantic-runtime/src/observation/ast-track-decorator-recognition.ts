@@ -28,7 +28,7 @@ const AURELIA_AST_TRACK_DECORATOR_EXPORTS = new Set([
   'astTrack',
 ]);
 
-/** Source site for an @astTrack decorator form that the runtime decorator rejects with AUR0117. */
+/** An @astTrack on a non-method; some forms fail before the mapped check. */
 export class AstTrackDecoratorSite {
   readonly kind = 'ast-track-decorator-site' as const;
 
@@ -40,6 +40,7 @@ export class AstTrackDecoratorSite {
     readonly decoratorName: string,
     readonly targetKind: SourceDecoratorTargetKind,
     readonly targetName: string | null,
+    readonly reachesMethodCheck: boolean,
   ) {}
 }
 
@@ -54,7 +55,8 @@ export function readInvalidAstTrackDecoratorSites(
     return sourceFile == null
       ? []
       : readSourceFileInvalidAstTrackDecoratorSites(
-        source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker, framework,
+        source.path, source.addressHandle, sourceFile, typeSystem.forSourceFile(sourceFile.fileName).checker,
+        !project.compilerOptions.optionsForFile(sourceFile.fileName).experimentalDecorators, framework,
       );
   });
 }
@@ -64,6 +66,7 @@ function readSourceFileInvalidAstTrackDecoratorSites(
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
   checker: ts.TypeChecker,
+  standardDecorators: boolean,
   framework?: SemanticFrameworkSelection,
 ): readonly AstTrackDecoratorSite[] {
   const bindings = readSourceImportBindings(
@@ -89,6 +92,10 @@ function readSourceFileInvalidAstTrackDecoratorSites(
           decoratorName,
           targetKind,
           decoratedTargetName(node),
+          // A bare field receives undefined, an auto-accessor a descriptor
+          // object. Neither dispatches the (function, context) overload.
+          standardDecorators && (ts.isCallExpression(unwrapExpression(decorator.expression))
+            || targetKind === 'getter' || targetKind === 'setter' || targetKind === 'class'),
         ));
       }
     }

@@ -1,6 +1,6 @@
 import ts from 'typescript';
 import type { SemanticFrameworkSelection } from '../framework/versions.js';
-import { untrustedObservationImport } from './rc-observation-authority.js';
+import { closedObservationOptions, untrustedObservationImport } from './rc-observation-authority.js';
 
 import {
   readImportedExportName,
@@ -8,7 +8,7 @@ import {
   type SourceImportBindings,
 } from '../evaluation/import-bindings.js';
 import {
-  readPropertyName,
+  readEffectiveObjectProperty,
   unwrapExpression,
 } from '../evaluation/ts-syntax.js';
 import { ExpressionParser } from '../expression/expression-parser.js';
@@ -96,17 +96,23 @@ export function readTrackableMethodDependency(
     checker,
   );
   let dependency: ComputedDependencyRead | null = null;
+  let unknownWrapper = false;
   for (const decorator of ts.getDecorators(method) ?? []) {
     const recognized = readComputedTrackableDecorator(decorator, computedBindings)
       ?? readAstTrackDecoratorDependency(decorator, astTrackBindings);
-    if (recognized == null) continue;
+    if (recognized == null) {
+      unknownWrapper = true;
+      continue;
+    }
     const expr = unwrapExpression(decorator.expression);
     // Not the same as an undecorated method: don't infer ordinary proxy
     // dispatch or claim the author forgot a dependency decorator.
     if (veto?.(ts.isCallExpression(expr) ? expr.expression : expr, checker)) return 'unverified-provider';
-    dependency = recognized;
+    // Standard method decorators run bottom-up and replace the same
+    // marker. Even a superseded provider can still invalidate the stack.
+    dependency ??= recognized;
   }
-  return dependency;
+  return dependency && unknownWrapper ? computedDependencyRead(ComputedObservationDependencyMode.Open) : dependency;
 }
 
 interface TrackableDependencyKeyAccessEffects {
@@ -239,11 +245,15 @@ function readAstTrackCallArguments(
     return computedDependencyRead(ComputedObservationDependencyMode.ProxyAutoTrack);
   }
   if (ts.isObjectLiteralExpression(first)) {
-    const deps = readObjectPropertyInitializer(first, 'deps');
+    if (!closedObservationOptions(first)) return computedDependencyRead(ComputedObservationDependencyMode.Open);
+    const deps = readEffectiveObjectProperty(first, 'deps');
     return deps == null || isNullishDependencyConfigValue(unwrapExpression(deps))
       ? computedDependencyRead(ComputedObservationDependencyMode.ProxyAutoTrack)
       : readTrackableDependencyExpression(unwrapExpression(deps));
   }
+  // A leading function selects a single-dependency overload. Trailing
+  // arguments only participate when the first argument is a key.
+  if (ts.isFunctionExpression(first) || ts.isArrowFunction(first)) return readTrackableDependencyExpression(first);
   return readTrackableDependencyExpressions(args.map((arg) => unwrapExpression(arg)));
 }
 
@@ -305,16 +315,4 @@ function readTrackableDependencyExpressions(
     null,
     dependencyFunctions,
   );
-}
-
-function readObjectPropertyInitializer(
-  expression: ts.ObjectLiteralExpression,
-  name: string,
-): ts.Expression | null {
-  for (const property of expression.properties) {
-    if (ts.isPropertyAssignment(property) && readPropertyName(property.name) === name) {
-      return property.initializer;
-    }
-  }
-  return null;
 }

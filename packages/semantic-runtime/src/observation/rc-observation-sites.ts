@@ -151,13 +151,13 @@ export function collectRcObservationSites(
         record(decorator, api, 'computed-getter-options',
           'An observed @computed() getter can ignore subsequent changes to properties it reads.',
           'An observed @computed() getter automatically tracks its reads. This is not deps: [].',
-          unverified ? 'Verify the runtime imports of the computed decorators on this getter.' : undefined);
+          unverified ? 'Verify the decorators and runtime imports on this getter before relying on its dependency list.' : undefined);
         return;
       }
       const object = unwrapExpression(options);
       if (!ts.isObjectLiteralExpression(object)) return;
       const dependency = readComputedDependency(computed, ComputedObservationMemberKind.Getter);
-      const open = unverified ? 'Verify the runtime imports of the computed decorators on this getter.'
+      const open = unverified ? 'Verify the decorators and runtime imports on this getter before relying on its dependency list.'
         : closedObservationOptions(object) ? undefined : 'Check the effective computed options, including overrides.';
       if (configuredGetterSelector(computed, dependency)) {
         record(decorator, api, 'computed-getter-options',

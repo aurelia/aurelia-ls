@@ -24,7 +24,7 @@ test('publishes resources and bindables from the value bound at each decorator',
     "function scoped(computed: any, observable: any, astTrack: any) {",
     "  class Shadow { @computed() x=0; @observable() y(){} @astTrack z=0; }",
     "}",
-    "class Invalid { @computed() badField=0; @observable() badMethod(){} @astTrack badTrack=0; }",
+    "class Invalid { @computed() badField=0; @observable() badMethod(){} @astTrack badTrack=0; @astTrack() invalidFactory=0; }",
     "class InvalidStatic { static $au = {type:'elementTypeName',name:'fake-static'}; }",
     "@element({name:'app',template:'<real-child></real-child>',dependencies:[Real,Lookalike,InvalidStatic]})",
     "export class App {}",
@@ -51,6 +51,9 @@ test('publishes resources and bindables from the value bound at each decorator',
     const diagnostics = app.appDiagnostics({kind:'app-diagnostics',sourceFile:{filePath:'src/app.ts'},page:{size:100}});
     const invalid = diagnostics.value.rows.filter(row => ['AUR0117','AUR0224','AUR0228'].includes(row.frameworkErrorCode ?? ''));
     expect(invalid.map(row => row.frameworkErrorCode).sort()).toEqual(['AUR0117','AUR0224','AUR0228']);
+    const tracks = diagnostics.value.rows.filter(row => row.diagnosticKind === 'invalid-ast-track-decorator-usage');
+    expect(tracks.map(row => [overlay.readFile(path.join(root, 'src/app.ts'))!.slice(row.source!.start!, row.source!.end!),
+      row.frameworkErrorCode ?? null])).toEqual([['@astTrack', null], ['@astTrack()', 'AUR0117']]);
     const realClass = overlay.readFile(path.join(root,'src/app.ts'))!.indexOf('class Invalid {');
     expect(invalid.every(row => row.source != null && row.source.start! > realClass)).toBe(true);
   } finally {

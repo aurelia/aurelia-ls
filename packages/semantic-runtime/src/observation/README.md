@@ -13,7 +13,9 @@ static type surfaces rather than hydrated runtime values.
   This is an observation source-issue lane, not resource metadata: these decorators can appear on ordinary classes as
   well as Aurelia resources.
   `@astTrack` currently claims exact runtime `ast_track_decorator_not_a_method` (`AUR0117`) only for source-proved
-  non-method targets. `@computed(...)` currently claims exact runtime `computed_not_getter` (`AUR0228`) only for
+  non-method targets reaching the method check. A bare field or auto-accessor passes no target function;
+  report the invalid usage without assigning that framework code. `@computed(...)` currently claims exact
+  runtime `computed_not_getter` (`AUR0228`) only for
   source-proved call-form decorators on non-getter/non-method targets; bare `@computed` stays tied to the direct method
   overload until a framework source path proves otherwise. `@observable` currently claims exact runtime
   `invalid_observable_decorator_usage` (`AUR0224`) only for source-proved forms where the framework throws:

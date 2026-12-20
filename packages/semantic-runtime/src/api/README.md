@@ -1881,7 +1881,7 @@ DI world-construction issues. It currently includes duplicate source/static `$au
 `resolve(...)` context/key failures
 (`no_active_container_for_resolve` / `AUR0016`, `null_undefined_key` / `AUR0014`), and invalid `@inject`-family
 decorator targets (`invalid_inject_decorator_usage` / `AUR0022`). Observation issues expose source-backed runtime
-observation diagnostics such as invalid `@astTrack` non-method targets (`ast_track_decorator_not_a_method` / `AUR0117`)
+observation diagnostics such as invalid `@astTrack` non-method targets (`AUR0117` only if the method check runs)
 and invalid `@observable` decorator contexts (`invalid_observable_decorator_usage` / `AUR0224`) that are not resource
 metadata. `AppDiagnostics` aggregates configuration, DI, observation,
 evaluation, template, resource, router, and route-recognizer diagnostics by reading each owning diagnostic row set first, then applying the

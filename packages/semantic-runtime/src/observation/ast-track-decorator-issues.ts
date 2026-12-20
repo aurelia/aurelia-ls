@@ -83,7 +83,7 @@ export class AstTrackDecoratorIssueMaterializer {
       ObservationIssuePhase.AstTrackDecorator,
       ObservationIssueKind.InvalidAstTrackDecoratorUsage,
       astTrackDecoratorIssueMessage(site),
-      RuntimeObservationFrameworkErrorCode.InvalidAstTrackDecoratorUsage,
+      site.reachesMethodCheck ? RuntimeObservationFrameworkErrorCode.InvalidAstTrackDecoratorUsage : null,
       source.handle,
     );
     return new ObservationIssuePublication(publication.issue, [
