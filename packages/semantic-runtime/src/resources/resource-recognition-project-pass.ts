@@ -359,7 +359,7 @@ export class ResourceRecognitionProjectPass {
       return result;
     };
     const sources = evaluation.sources.map(source => recognize(source, contexts));
-    frameworkObservations.push(...viteVersionObservations(project.rootDir, conventionTransforms, evaluation, sources));
+    frameworkObservations.push(...viteVersionObservations(project, publication, conventionTransforms, evaluation, sources));
     const templatePackages = new Map<string, ResolvedEvaluationModuleOrigin>();
     const additional = [...packages.sources.values()].filter(source => !contexts.has(source.moduleKey));
     if (additional.length) {
