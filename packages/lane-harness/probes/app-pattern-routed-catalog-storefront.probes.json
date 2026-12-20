@@ -37,6 +37,7 @@
         "file": "src/routes/item-list-route.html",
         "anchor": "repeat.for=\"item of state.items.visibleItems\"",
         "at": "item",
+        "atOccurrence": 1,
         "newName": "entry",
         "verdict": "correct",
         "reason": "",
@@ -107,6 +108,7 @@
         "file": "src/routes/item-list-route.html",
         "anchor": "repeat.for=\"badge of state.items.badgeFilters\"",
         "at": "badge",
+        "atOccurrence": 1,
         "newName": "badgeOption",
         "verdict": "correct",
         "reason": "",
@@ -166,6 +168,7 @@
         "file": "src/routes/item-list-route.html",
         "anchor": "repeat.for=\"item of state.items.visibleItems\"",
         "at": "item",
+        "atOccurrence": 1,
         "verdict": "correct",
         "reason": "",
         "note": "FLIPPED wrong->correct 2026-07-07. References now returns the repeat-local declaration and binding-value usage. The same selectedScopeSlot/source-address fix used by rename is sufficient; no separate local-only reference collector was needed."
@@ -211,6 +214,7 @@
         "file": "src/routes/item-list-route.html",
         "anchor": "repeat.for=\"badge of state.items.badgeFilters\"",
         "at": "badge",
+        "atOccurrence": 1,
         "verdict": "correct",
         "reason": "",
         "note": "FLIPPED wrong->correct 2026-07-07. References now returns the repeat-local declaration plus both same-line local uses, with token-sized ranges."
@@ -294,6 +298,7 @@
         "file": "src/routes/item-list-route.html",
         "anchor": "repeat.for=\"item of state.items.visibleItems\"",
         "at": "item",
+        "atOccurrence": 1,
         "verdict": "correct",
         "reason": "",
         "note": "NEW 2026-07-07. Repeat-local declaration cursor. VERDICT (2026-07-07): F12 resolves through selectedScopeSlot and targets the local token itself, not repeat machinery."
@@ -413,6 +418,7 @@
         "file": "src/routes/item-list-route.html",
         "anchor": "repeat.for=\"item of state.items.visibleItems\"",
         "at": "item",
+        "atOccurrence": 1,
         "verdict": "correct",
         "reason": "",
         "note": "NEW 2026-07-07. Repeat-local declaration cursor. FLIPPED wrong->correct 2026-07-07: the handler originally called templateReferences with includeDeclaration=false, so the declaration token under the cursor was omitted. DocumentHighlight now includes declarations for template documents and returns the declaration plus value-side usage."
@@ -643,6 +649,7 @@
         "file": "src/routes/item-list-route.html",
         "anchor": "repeat.for=\"item of state.items.visibleItems\"",
         "at": "item",
+        "atOccurrence": 1,
         "verdict": "correct",
         "reason": "",
         "note": "Hover leads with the lexical `item: Item` identity and the proved `Repeat local.` role; repeat-controller and bindable machinery must be absent."
@@ -679,6 +686,7 @@
         "file": "src/routes/item-list-route.html",
         "anchor": "repeat.for=\"badge of state.items.badgeFilters\"",
         "at": "badge",
+        "atOccurrence": 1,
         "verdict": "correct",
         "reason": "",
         "note": "Hover leads with `badge: ItemBadge | \"all\"` and the proved `Repeat local.` role; repeat-controller and custom-attribute machinery must be absent."

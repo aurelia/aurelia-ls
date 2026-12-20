@@ -19,6 +19,7 @@ import {
   laneStartupTimeoutMs,
   requireCurrentLaneTransaction,
   requireMatchingRenameSelection,
+  resolveAnchorPosition,
   snapshotForProbe,
 } from "../scripts/run-lane.mjs";
 import { AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA, aureliaWorkspaceEditContentRevision } from "../../language-server/out/protocol.js";
@@ -34,6 +35,40 @@ afterEach(async () => {
 });
 
 describe("aggregate lane detection", () => {
+  test("requires an explicit literal choice in the file and inside the anchor", () => {
+    const probe = { id: "local", anchor: "filter(item => item.label)", at: "item" };
+    const file = [probe.anchor, probe.anchor].join("\n");
+    expect(() => resolveAnchorPosition(file, probe)).toThrow(/Specify occurrence/u);
+    expect(() => resolveAnchorPosition(file, { ...probe, occurrence: 2 })).toThrow(/Specify atOccurrence/u);
+    expect(() => resolveAnchorPosition(file, { ...probe, occurrence: 1, atOccurrence: 3 })).toThrow(/not found/u);
+    expect(() => resolveAnchorPosition(file, { ...probe, occurrence: 1, at: "" })).toThrow(/non-empty/u);
+    const selected = resolveAnchorPosition(file, { ...probe, occurrence: 2, atOccurrence: 2 });
+    expect(selected.offset).toBe(file.lastIndexOf("item"));
+    expect(selected.position).toEqual({ line: 1, character: 15 });
+  });
+
+  test("resolves each checked-in cursor to the reviewed probe position before any server runs", async () => {
+    const plan = await discoverLaneDetectionPlan();
+    let visited = 0;
+    for (const run of plan.runs) {
+      if (run.lane === "diagnostics") continue; // whole document, no cursor
+      const probes = JSON.parse(await readFile(run.probeFile, "utf8")).lanes[run.lane];
+      const golden = await readFile(run.snapshotPath, "utf8");
+      for (const probe of probes) {
+        const source = await readFile(join(run.fixtureRoot, probe.file), "utf8");
+        const actual = resolveAnchorPosition(source, probe);
+        const section = snapshotForProbe(golden, probes, probe.id);
+        const json = section.split("### Probe\n\n```json\n")[1]!.split("\n```")[0]!;
+        expect(JSON.parse(json), `${run.pairKey}/${probe.id}`).toMatchObject({
+          file: probe.file, occurrence: actual.anchorOccurrence, atOccurrence: actual.atOccurrence,
+          lspPosition: actual.position,
+        });
+        visited++;
+      }
+    }
+    expect(visited).toBeGreaterThan(0);
+  });
+
   test("requires identity continuity between a prepared subject and the actual rename edit", () => {
     const prepared = { selectionKey: "a".repeat(64) };
     const edit = { aureliaRename: { ...prepared } };

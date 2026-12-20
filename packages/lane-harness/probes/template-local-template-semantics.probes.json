@@ -96,6 +96,7 @@
         "file": "src/template-local-template-semantics-app.html",
         "anchor": "one-time-value.bind=\"oneTimeValue\"",
         "at": "one-time-value",
+        "occurrence": 1,
         "verdict": "correct",
         "reason": "Hover should show the exact one-time effective mode resolved from the local bindable default, then retain the generated-property mapping without repeating the equal default."
       },
@@ -104,6 +105,7 @@
         "file": "src/template-local-template-semantics-app.html",
         "anchor": "two-way-value.bind=\"twoWayValue\"",
         "at": "two-way-value",
+        "occurrence": 1,
         "verdict": "correct",
         "reason": "Hover should show the exact two-way effective mode resolved from the local bindable default and preserve its exact generated-property mapping."
       },

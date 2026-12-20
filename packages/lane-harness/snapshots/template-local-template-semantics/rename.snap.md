@@ -368,6 +368,14 @@ diff --git a/src/template-local-template-semantics-app.html b/src/template-local
 {
   "outcome": "result",
   "result": {
+    "aureliaRename": {
+      "preservedAliases": {
+        "examples": [
+          "one-time-value"
+        ],
+        "total": 2
+      }
+    },
     "documentChanges": [
       {
         "edits": [

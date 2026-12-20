@@ -54,6 +54,14 @@ This snapshot records observed language-server behavior. Operator verdicts live 
 {
   "outcome": "result",
   "result": {
+    "aureliaRename": {
+      "preservedAliases": {
+        "examples": [
+          "display-label"
+        ],
+        "total": 1
+      }
+    },
     "documentChanges": [
       {
         "edits": [

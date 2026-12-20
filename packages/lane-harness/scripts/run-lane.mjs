@@ -1829,9 +1829,9 @@ function compareValidationRecords(left, right) {
   );
 }
 
-function resolveAnchorPosition(text, probe) {
+export function resolveAnchorPosition(text, probe) {
   const anchorText = requiredString(probe.anchor, `${probe.id}.anchor`);
-  const anchorOccurrence = positiveInteger(probe.occurrence ?? 1, `${probe.id}.occurrence`);
+  const anchorOccurrence = literalOccurrence(text, anchorText, probe, "occurrence");
   const anchorOffset = nthIndexOf(text, anchorText, anchorOccurrence);
   if (anchorOffset === -1) {
     throw new HarnessError(
@@ -1839,8 +1839,8 @@ function resolveAnchorPosition(text, probe) {
     );
   }
 
-  const atText = probe.at ?? anchorText;
-  const atOccurrence = positiveInteger(probe.atOccurrence ?? 1, `${probe.id}.atOccurrence`);
+  const atText = requiredString(probe.at ?? anchorText, `${probe.id}.at`);
+  const atOccurrence = literalOccurrence(anchorText, atText, probe, "atOccurrence");
   const anchorSlice = text.slice(anchorOffset, anchorOffset + anchorText.length);
   const relativeAtOffset = nthIndexOf(anchorSlice, atText, atOccurrence);
   if (relativeAtOffset === -1) {
@@ -1861,6 +1861,14 @@ function resolveAnchorPosition(text, probe) {
     displayPosition: `${position.line + 1}:${position.character + 1}`,
     identifierAtCursor: identifierAtOffset(text, offset),
   };
+}
+
+function literalOccurrence(text, literal, probe, key) {
+  if (Object.hasOwn(probe, key)) return positiveInteger(probe[key], `${probe.id}.${key}`);
+  if (nthIndexOf(text, literal, 2) !== -1) {
+    throw new HarnessError(`Ambiguous ${JSON.stringify(literal)} in probe ${probe.id}. Specify ${key} explicitly.`);
+  }
+  return 1;
 }
 
 function requiredString(value, label) {
@@ -2433,6 +2441,13 @@ function normalizeWorkspaceEditForSnapshot(workspaceEdit) {
 
   if (workspaceEdit.changeAnnotations && typeof workspaceEdit.changeAnnotations === "object") {
     normalized.changeAnnotations = normalizeSnapshotValue(workspaceEdit.changeAnnotations);
+  }
+
+  // The concrete edits alone cannot establish that the server distinguished
+  // a deliberately preserved public alias from a missed reference.
+  const aliases = workspaceEdit.aureliaRename?.preservedAliases;
+  if (aliases != null && (aliases.total !== 0 || aliases.examples?.length !== 0)) {
+    normalized.aureliaRename = { preservedAliases: normalizeSnapshotValue(aliases) };
   }
 
   return normalized;

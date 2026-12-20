@@ -7,6 +7,7 @@
         "file": "src/runtime-expression-access-uses-app.html",
         "anchor": "filter(item => item.label)",
         "at": "item",
+        "atOccurrence": 1,
         "newName": "entry",
         "verdict": "correct",
         "reason": "Rename should update only the callback declaration and its own usage, preserving the independent map and repeat locals with the same spelling."

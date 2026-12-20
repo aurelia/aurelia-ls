@@ -21,6 +21,7 @@
         "file": "src/local-surrogate-invalid-attribute.html",
         "anchor": "id=\"forbidden-host-id\"",
         "at": "id",
+        "atOccurrence": 1,
         "verdict": "correct",
         "reason": "Removing an authored id may change application behavior; without explicit intent no automatic repair should be fabricated."
       },
