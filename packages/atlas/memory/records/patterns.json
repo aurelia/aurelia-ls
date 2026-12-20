@@ -15,7 +15,7 @@
       "summary": "Aurelia Patterns is the current public app-building guidance surface: compact menu/search plus example fetch by stable patternId and support.followUp semantic-runtime hints.",
       "rationale": "After PR35 and the June 2026 transfer packet, the old app-builder public algebra was rejected for AI callers because caller-authored domain models, policy axes, target catalogs, input-readiness, preflight, and SourcePlan lowering consumed too much context before returning useful code. The current product attractor is a compact pattern/example surface backed by curated docs/tests/corpus evidence and verified after adaptation through semantic-runtime diagnostics.",
       "guidance": [
-        "For public MCP app-building source guidance, start with `aurelia_pattern_menu` and then fetch a curated example with `aurelia_pattern_example` by stable `patternId`.",
+        "On the default MCP surface, call `aurelia_find_guidance` with `view: \"patterns\"` and then `aurelia_read_guidance` with the selected `patternId`. The separate `aurelia_pattern_menu` and `aurelia_pattern_example` names require the expert surface.",
         "Do not route new public pattern work through `aurelia_app_builder_catalog`, `aurelia_app_builder_query`, caller-authored domain models, policy menus, target catalogs, input-readiness, source-lowering preflight, or SourcePlan request envelopes.",
         "Pattern examples are opinionated curated bundles with assumptions, handoff notes, source files, optional stable official docs refs, and compact `support.followUp` hints; publication is the admission decision and no public status grammar is exposed.",
         "Verification is asynchronous: after a consuming agent adapts a pattern into a real app, use semantic-runtime diagnostics/app queries to inspect the adapted project rather than baking verification stamps or fixer wrappers into the pattern response.",
@@ -35,9 +35,21 @@
         },
         {
           "kind": "source",
+          "filePath": "packages/mcp/src/surface.ts",
+          "symbolName": "createAureliaToolSession",
+          "summary": "Selects tasks by default; expert mode is a separate surface."
+        },
+        {
+          "kind": "source",
+          "filePath": "packages/mcp/src/tasks/guidance.ts",
+          "symbolName": "guidanceTasks",
+          "summary": "Search and read offline documentation and curated examples on the default surface."
+        },
+        {
+          "kind": "source",
           "filePath": "packages/mcp/src/tools.ts",
-          "symbolName": "registerAureliaSemanticRuntimeTools",
-          "summary": "MCP registration point for `aurelia_pattern_menu`, `aurelia_pattern_example`, `aurelia_docs_search`, and `aurelia_docs_fetch`."
+          "symbolName": "aureliaToolOperations",
+          "summary": "Expert operations include `aurelia_pattern_menu`, `aurelia_pattern_example`, `aurelia_docs_search` and `aurelia_docs_fetch`."
         },
         {
           "kind": "source",
@@ -83,7 +95,7 @@
         {
           "kind": "script",
           "command": "pnpm --filter @aurelia-ls/mcp probe:stdio",
-          "summary": "End-to-end stdio probe that calls pattern menu/example and asserts retired app-builder tools/resources are absent."
+          "summary": "Expert stdio probe for pattern menu/example and retired app-builder tools/resources."
         },
         {
           "kind": "script",
@@ -94,10 +106,16 @@
           "kind": "script",
           "command": "pnpm --filter @aurelia-ls/mcp probe:release-tarball",
           "summary": "Release install probe that asserts the bundled docs manifest and pattern tools/resources are present."
+        },
+        {
+          "kind": "script",
+          "command": "pnpm --filter @aurelia-ls/mcp contract:patterns-semantic",
+          "summary": "Read every default Pattern through the actual task surface, then check templates and follow-up names."
         }
       ],
+      "liveChecks": [],
       "createdAt": "2026-06-15",
-      "updatedAt": "2026-11-21"
+      "updatedAt": "2026-12-20"
     }
   ]
 }
