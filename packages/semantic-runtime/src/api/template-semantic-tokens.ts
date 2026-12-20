@@ -1,4 +1,5 @@
 import type { KernelStore } from '../kernel/store.js';
+import { SourceSpanRole } from '../kernel/address.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type {
   AddressHandle,
@@ -109,7 +110,7 @@ function templateResourceSemanticTokenRows(
   rows.push(...dynamicInstructionSyntaxSemanticTokenRows(store, resource, handles));
   rows.push(...classificationSemanticTokenRows(store, resource, attributesByProduct, syntaxByProduct, compilerReachableAttributes, handles));
   rows.push(...multiBindingSegmentSemanticTokenRows(store, resource, syntaxByProduct, compilerReachableAttributes, handles));
-  rows.push(...expressionSemanticTokenRows(store, resource, handles));
+  rows.push(...expressionSemanticTokenRows(store, resource, rows, handles));
   rows.push(...localTemplateDefinitionSemanticTokenRows(store, resource, handles));
 
   return rows;
@@ -443,9 +444,11 @@ function classificationSemanticTokenRows(
 function expressionSemanticTokenRows(
   store: KernelStore,
   resource: TemplateResourceEmission,
+  syntaxRows: readonly SemanticTemplateSemanticTokenRow[],
   handles: boolean,
 ): readonly SemanticTemplateSemanticTokenRow[] {
   const rows: SemanticTemplateSemanticTokenRow[] = [];
+  let paintedTargets: Set<string> | undefined;
   const parses = resourceLocalAuthoredTemplateExpressionParses(store, resource);
   for (const parse of parses) {
     const parseSource = semanticExactSourceReference(describeAddress(store, parse.sourceAddressHandle));
@@ -457,6 +460,17 @@ function expressionSemanticTokenRows(
     const root = expressionRoot(parse.result);
     if (root == null) {
       continue;
+    }
+    // In `hint="tone.bind:;"` the compiler also reads `tone` as an
+    // expression. Keep its references and rename checks, but color the
+    // one authored token as a bindable. A plain DOM target may have no
+    // target token; in that case the inferred read is still useful.
+    if (parseSource?.role === SourceSpanRole.SyntheticAnchor
+      && (root.$kind === 'AccessScope' || root.$kind === 'AccessGlobal')) {
+      paintedTargets ??= new Set(syntaxRows.flatMap(row =>
+        row.source?.role === 'attribute-target' ? [tokenSpanKey(row.source)] : []));
+      const read = sourceForExpressionSpan(root.name.span, parseSource);
+      if (read && paintedTargets.has(tokenSpanKey(read))) continue;
     }
     collectExpressionTokens(
       root,
@@ -855,6 +869,10 @@ function tokenRow(
   };
 }
 
+function tokenSpanKey(source: SemanticSourceReference): string {
+  return `${source.path ?? ''}:${source.start}:${source.end}`;
+}
+
 function uniqueSemanticTokenRows(
   rows: readonly SemanticTemplateSemanticTokenRow[],
 ): readonly SemanticTemplateSemanticTokenRow[] {
@@ -866,9 +884,7 @@ function uniqueSemanticTokenRows(
       continue;
     }
     const key = [
-      source.path ?? '',
-      source.start,
-      source.end,
+      tokenSpanKey(source),
       row.tokenType,
       row.tokenModifiers.join(','),
     ].join(':');
