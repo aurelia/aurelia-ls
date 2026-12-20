@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { AureliaPluginOptions } from "@aurelia/vite-plugin";
 import type { Plugin, ResolvedConfig } from "vite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -71,6 +71,33 @@ describe("aureliaAot Vite preset", () => {
       [{ provider: {} }, /openBuild/],
     ] as const) {
       expect(() => aureliaAot({ provider: artifactProvider(), ...options } as never)).toThrow(expected);
+    }
+  });
+
+  it("treats only dedicated, in-project Vite output trees as generated inputs", async () => {
+    const root = resolve(tmpdir(), "application");
+    async function captured(options: object) {
+      const openBuild = vi.fn(async (_input: AotBuildRequest) => ({
+        artifactFor: async () => artifact("panel.html", "panel"),
+      }));
+      const preset = aureliaAot({ provider: { openBuild } });
+      await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "configResolved", undefined, resolvedConfig());
+      const context = pluginContext();
+      Object.assign(context.environment.config, { root });
+      Object.assign(context.environment.config.build, { outDir: "shipping", ...options });
+      await invoke(requiredPlugin(preset, "aurelia-aot:sources"), "buildStart", context);
+      return openBuild.mock.calls[0]![0];
+    }
+    expect((await captured({})).outputDirectories).toEqual([resolve(root, "shipping")]);
+    expect((await captured({ outDir: "src/generated" })).outputDirectories).toEqual([resolve(root, "src/generated")]);
+    const output = [{ dir: "client" }, { dir: resolve(root, "client") }, {}];
+    expect((await captured({ rolldownOptions: { output } })).outputDirectories)
+      .toEqual([resolve(root, "client"), resolve(root, "shipping")]);
+    for (const options of [
+      { outDir: "." }, { outDir: ".." }, { outDir: "../application-copy" }, { write: false },
+      { emptyOutDir: false }, { rolldownOptions: { output: { dir: "../another" } } },
+    ]) {
+      expect((await captured(options)).outputDirectories).toBeUndefined();
     }
   });
 

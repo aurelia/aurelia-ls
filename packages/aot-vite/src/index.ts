@@ -825,8 +825,29 @@ interface AotViteEnvironment {
     readonly consumer: "client" | "server";
     readonly build: {
       readonly sourcemap: boolean | "inline" | "hidden";
+      readonly outDir?: string;
+      readonly write?: boolean;
+      readonly emptyOutDir?: boolean | null;
+      readonly rolldownOptions?: ResolvedConfig["build"]["rolldownOptions"];
     };
   };
+}
+
+/** Mirror Vite's output.dir overrides and emptyOutDir default. In a shared
+ * destination even a script under the directory may be an authored input. */
+function dedicatedOutputDirectories(root: string, build: AotViteEnvironment["config"]["build"]): string[] {
+  const { outDir } = build;
+  if (build.write === false || build.emptyOutDir === false || !outDir) return [];
+  const output = build.rolldownOptions?.output;
+  const outputs = Array.isArray(output) ? output : [output];
+  const dirs = new Set(outputs.map(entry => path.resolve(root, entry?.dir || outDir)));
+  const children: string[] = [];
+  for (const dir of dirs) {
+    const local = path.relative(root, dir);
+    if (local && local !== ".." && !local.startsWith(".." + path.sep) && !path.isAbsolute(local)) children.push(dir);
+  }
+  // With mixed roots Vite disables automatic clearing for the entire build.
+  return build.emptyOutDir || children.length === dirs.size ? children : [];
 }
 
 function startBuildSession(
@@ -844,7 +865,9 @@ function startBuildSession(
     options, (id, message) => state.assetWarnings.push({ id, message }), state.watchFile,
   );
   const root = environment.config.root ?? resolved.root;
+  const outputDirectories = state.devIds ? [] : dedicatedOutputDirectories(root, environment.config.build);
   return state.sessionPromise = options.provider.openBuild({
+    ...(outputDirectories.length ? { outputDirectories } : {}),
     ...(state.devIds ? { development: true as const } : {}),
     ...(state.watchFile == null ? {} : { onWatchFile: state.watchFile }),
     ...(resolveTemplateAssets == null ? {} : { resolveTemplateAssets }),

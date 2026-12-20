@@ -61,6 +61,8 @@ export type AotTemplateAssetResolver = (
 }[];
 
 export interface AotBuildRequest {
+  /** Dedicated build outputs below the root, not authored project trees. */
+  readonly outputDirectories?: readonly string[];
   /** Request narrow live text evidence only while serving. */
   readonly development?: true;
   /** Register inputs even when the provider subsequently refuses compilation. Server side only. */

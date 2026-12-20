@@ -199,6 +199,15 @@ claims on each build, including after a failure. The watcher observes compiler
 inputs, convention companions, selected runtime styles and template assets.
 For missing targets not yet observable by Rolldown, it watches the closest
 parent and wakes the build via one private temporary file, removed on close.
+
+Keep the build's own output out of source discovery. For example, with
+`build.outDir: 'shipping'` the next build must not watch the last bundle
+and then report a stale input when Vite empties `shipping/`. The preset
+identifies dedicated output directories inside the app, including
+`rolldownOptions.output.dir` overrides. It doesn't treat a shared directory
+(`emptyOutDir: false`) as disposable. Don't author code in a directory Vite
+can empty. An explicit import can still make a generated file a dependency.
+
 An error is **not** a new output: the previous files may still exist on disk.
 Consume only completed builds. A receipt describes the graph and rendered
 output at the preset's output hook; it isn't a transaction over disk writes or

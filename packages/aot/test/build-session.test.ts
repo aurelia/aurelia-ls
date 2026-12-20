@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -7,6 +8,50 @@ import { SemanticAotArtifactProvider } from '../src/index.js';
 const options = { mode: 'development', environmentName: 'client', sourcemap: true };
 
 describe('repeated semantic AOT builds', () => {
+  it('does not watch a previous output as source but still follows an explicit import into that directory', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'aot-output-'));
+    const output = path.join(root, 'src', 'generated');
+    const helper = path.join(output, 'keys.ts');
+    const old = path.join(output, 'old.js');
+    const defs = path.join(root, 'src', 'flag.ts');
+    const provider = new SemanticAotArtifactProvider();
+    const open = () => provider.openBuild({ ...options, root, outputDirectories: [output] });
+    try {
+      await mkdir(output, { recursive: true });
+      const framework = path.resolve(import.meta.dirname, '../../../aurelia/packages');
+      await writeFile(path.join(root, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022',
+          paths: { aurelia: [path.join(framework, 'aurelia')] } }, include: ['src'],
+      }));
+      await writeFile(path.join(root, 'src', 'main.ts'), [
+        "import Aurelia, { customElement } from 'aurelia';",
+        "import { Flag } from './flag';",
+        "@customElement({ name: 'my-app', template: '<i flag></i>', dependencies: [Flag] }) class App {}",
+        "Aurelia.app(App).start();",
+      ].join('\n'));
+      const definition = "import {customAttribute} from 'aurelia'; @customAttribute(key) export class Flag {}";
+      await writeFile(defs, "const key = 'flag'; " + definition);
+      await writeFile(helper, "export const key='flag';");
+      await writeFile(old, 'export const unused = 1;');
+      const first = await open();
+      expect(first.watchFiles.map(p => path.normalize(p))).not.toContain(old);
+      await rm(old);
+      expect(first.isCurrent()).toBe(true);
+      first.close();
+
+      await writeFile(defs, "import {key} from './generated/keys'; " + definition);
+      const linked = await open();
+      expect(linked.watchFiles.map(p => path.normalize(p))).toContain(helper);
+      expect(linked.isCurrent()).toBe(true);
+      await writeFile(helper, "export const key='edit';");
+      expect(linked.isCurrent()).toBe(false);
+      expect(linked.staleCompilerInput()).toBeDefined();
+      linked.close();
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  }, 45_000);
+
   it('detaches file reads, including absent configuration, without invalidating the old output on edit', async () => {
     const workspace = await mkdtemp(path.resolve(import.meta.dirname, '../.aot-reload-'));
     try {

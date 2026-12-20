@@ -100,6 +100,8 @@ export type SemanticAotRuntimeConfigurationMode =
 export type SemanticAotCompilationMode = 'strict' | 'compatible' | 'hybrid';
 
 export interface SemanticAotBuildRequest {
+  /** Dedicated build outputs below the root, not authored project trees. */
+  readonly outputDirectories?: readonly string[];
   /** Opt in to server-side hot text proofs; a development mode string alone is not a request. */
   readonly development?: boolean;
   /** Register inputs even when the build is refused before a session can be returned. */
@@ -845,6 +847,7 @@ export class SemanticAotArtifactProvider {
     const runtime = await createSemanticRuntime({
       workspaceRoot: root,
       projectDiscovery: 'single-root',
+      excludedWorkspaceRoots: request.outputDirectories,
       storeKey,
     });
     let session: SemanticAotBuildSession;
