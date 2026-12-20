@@ -3,7 +3,7 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpath
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { digest, filesUnder, fixtureInputs } from '../release-hosts/install.mjs';
+import { digest, filesUnder, sha } from '../release-hosts/install.mjs';
 import { stageDispatchHistory } from './dispatch.mjs';
 
 const packages = fileURLToPath(new URL('../../aurelia/packages/', import.meta.url));
@@ -32,7 +32,9 @@ export function createDispatchWorld() {
       }
     }
     const app = stageDispatchHistory(parent);
-    return { ...app, dispose };
+    // Hash only the shared input set. A profile that adds another consumer,
+    // overlay or link must check those extra inputs separately.
+    return { ...app, inputs: Object.freeze(filesUnder(app.root, true)), dispose };
   } catch (error) {
     dispose();
     throw error;
@@ -60,6 +62,8 @@ export function observeDispatch(h) {
     'Incomplete dispatch input');
   return {
     provider, script, view, preserve: policy === 'true', project,
-    digest: digest(JSON.stringify([provider, fixtureInputs(h.root)])),
+    digest: digest(JSON.stringify([provider, Object.fromEntries(
+      h.inputs.map(file => [file, sha(path.join(h.root, file))]),
+    )])),
   };
 }
