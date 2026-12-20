@@ -162,7 +162,9 @@ test('invalid, foreign and stale cursors or identifiers cannot authorize site ad
     expect(ask(newer, selection)).toMatchObject({ result: 'invalid', value: { rows: [], manualChecks: [] } });
   }
   expect(ask(newer).result).toBe('answered');
-  expect(() => ask(inventory, { target: 'master-af62886741' as never })).toThrow(/redesign-2595/);
+  expect(() => ask(inventory, { target: 'master-af62886741' as never })).toThrow(
+    /redesign-2595, redesign-2595-a46dfd2565, freeze-5ca34bb1f0/,
+  );
   expect(() => ask(inventory, { page: { cursor: 'x'.repeat(513) } })).toThrow(RangeError);
 });
 
