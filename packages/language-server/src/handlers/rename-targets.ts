@@ -11,7 +11,7 @@ export async function editInputProblem(
   operation: SemanticRuntimeLspOperation,
   scope: { readonly origin: string } | { readonly projectKey: string },
 ): Promise<string | null> {
-  const inputs = ctx.competingEditInputs();
+  const inputs = ctx.competingSourceUris();
   if (!inputs.length) return null;
   const owners = "projectKey" in scope
     ? [scope] : (await operation.authoredSourceOwnership(scope.origin)).value.owners;

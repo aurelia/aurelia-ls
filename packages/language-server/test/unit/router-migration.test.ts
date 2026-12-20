@@ -26,7 +26,7 @@ test("conditional site checks re-prove every page, including source reachability
     let change = "";
     const operation = createTestOperation({
       documents: {
-        openDocument: () => ({ version: 1 }),
+        openDocument: (uri: string) => ({ uri, version: 1 }),
         lookupReadableDocument: (file: string) => {
           opened.push(file);
           const second = file.endsWith("south.ts");
@@ -112,7 +112,7 @@ test("page totals must count the selected unit, even on an empty page of a share
     };
     let rows = 2, sites = 1;
     const operation = createTestOperation({
-      documents: { openDocument: () => ({ version: 1 }) },
+      documents: { openDocument: (uri: string) => ({ uri, version: 1 }) },
       authoredSourceOwnership: () => ({ value: { owners: [project] } }),
       nativeProjectConfigurations: () => ({ value: { rows: [] } }),
       routerMigration: () => ({
@@ -165,7 +165,7 @@ test("only primary graph evidence authorizes a shared workspace module, never a 
     let revision = "same";
     const operation = createTestOperation({
       documents: {
-        openDocument: () => ({ version: 1 }),
+        openDocument: (uri: string) => ({ uri, version: 1 }),
         lookupReadableDocument: (uri: string) => {
           opened.push(uri);
           return new SourceDocument({ uri, languageId: "typescript", version: null, text: "row" });

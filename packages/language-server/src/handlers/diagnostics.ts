@@ -23,7 +23,7 @@ import {
   mapSemanticProjectConfigurationDiagnostics,
   mapSemanticRuntimeAppDiagnostics,
 } from "../mapping/lsp-types.js";
-import { runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
+import { matchesRequestedVersion, runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
 import { buildProfileDiagnostics } from "./build-profile.js";
 
 const DIAGNOSTIC_PRESENTATION_SCHEMA = "lsp-document-diagnostics/v3";
@@ -134,7 +134,7 @@ export async function handleActiveFileCheck(
     return { status: "unavailable" };
   }
   const document = operation.documents.openDocument(uri);
-  if (document == null || document.version !== documentVersion) return { status: "stale" };
+  if (document == null || !matchesRequestedVersion(ctx, params, document)) return { status: "stale" };
   const membership = await operation.authoredSourceOwnership(uri);
   if (membership.result !== SemanticRuntimeAnswerResult.Answered || !ctx.documentUris.sameDocument(membership.value.sourceFilePath, uri)) {
     return { status: "unavailable" };

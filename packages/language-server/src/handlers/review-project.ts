@@ -7,6 +7,7 @@ import type { ServerContext } from "../context.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 import { reviewLocations, type ReviewSpan } from "./review-locations.js";
+import { matchesRequestedVersion } from "./request-guard.js";
 
 /** A workspace may itself be a link. Project roots, discovery anchors and
  * shared modules must resolve directly under that workspace's physical root. */
@@ -38,7 +39,7 @@ export async function selectReviewProject(
   const origin = documentUris.authoredHostPath(params.uri);
   if (parsed.query || parsed.fragment || origin == null) return { status: "unowned" } as const;
   const document = operation.documents.openDocument(params.uri);
-  if (document == null || document.version !== params.documentVersion) return { status: "stale" } as const;
+  if (document == null || !matchesRequestedVersion(ctx, params, document)) return { status: "stale" } as const;
   const fromConfig = documentUris.hasHostFileName(params.uri, AURELIA_PROJECT_CONFIGURATION_FILE_NAME);
   const owners = fromConfig
     ? (await operation.nativeProjectConfigurations([params.uri])).value.rows

@@ -30,6 +30,19 @@ export type SemanticRuntimeDocumentAdmissionFailure =
   | "not-authored"
   | "ambiguous";
 
+/** A canonicalized request may name a sole equivalent presentation. It
+ * cannot borrow a different buffer's version while both are open. */
+export function matchesRequestedVersion(
+  ctx: ServerContext,
+  request: { readonly uri: string; readonly documentVersion: number },
+  document: { readonly uri: string; readonly version: number },
+): boolean {
+  if (document.version !== request.documentVersion) return false;
+  if (document.uri === request.uri) return true;
+  return ctx.documentUris.sameDocument(document.uri, request.uri)
+    && !ctx.competingSourceUris().some(uri => ctx.documentUris.sameDocument(uri, request.uri));
+}
+
 function semanticRuntimeCancellationProbe(
   token: CancellationToken | undefined,
 ): (() => boolean) | null {

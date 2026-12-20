@@ -66,6 +66,14 @@ test("one retained session never chooses an edit by presentation order, includin
     await connection.sendNotification("textDocument/didClose", { textDocument: { uri: other } });
     await expectLabelRename();
     expect((await resolve(action!)).edit).toBeDefined();
+    const otherScript = model.replace("app.ts", "%61pp.ts");
+    openDocument(connection, model, "typescript", script);
+    openDocument(connection, otherScript, "typescript", script.replace("label", "title"));
+    const selection = { uri: model, documentVersion: 1, position: positionAt(script, script.indexOf("label") + 1) };
+    const read = () => connection.sendRequest<RenameFromTsResponse>(AureliaProtocolRequest.RenameFromTypeScript, selection);
+    expect(await read()).toMatchObject({ status: "blocked", reason: "document-changed" });
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: otherScript } });
+    expect(await read()).toMatchObject({ status: "available", placeholder: "label" });
     expect(readFileSync(fileURLToPath(model), "utf8")).toBe(script);
     expect(readFileSync(fileURLToPath(source), "utf8")).toBe(html);
   } finally {

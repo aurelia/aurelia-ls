@@ -117,6 +117,7 @@ import {
   semanticSourceReferenceFilePath,
 } from "../mapping/source-locations.js";
 import {
+  matchesRequestedVersion,
   runSemanticRuntimeDocumentRequest,
   runSemanticRuntimeRequest,
   type SemanticRuntimeDocumentAdmissionFailure,
@@ -243,7 +244,7 @@ async function resolveExplanation<Raw, RawContender, Explanation, Contender, Ref
   if (document == null) {
     return refusedExplanation(fingerprint, null, feature.refusal("documentUnavailable"));
   }
-  if (document.version !== params.documentVersion) {
+  if (!matchesRequestedVersion(ctx, params, document)) {
     return refusedExplanation(fingerprint, document.version, feature.refusal("documentVersionMismatch"));
   }
 
@@ -752,8 +753,11 @@ export async function handleRenameFromTs(
   }
 
   const sourcePath = ctx.documentUris.authoredHostPath(params.uri);
-  if (params.documentVersion != null && operation.documents.openDocument(params.uri)?.version !== params.documentVersion) {
-    return renameFromTsBlocked("document-changed", "The source document changed. Retry the rename.");
+  if (params.documentVersion != null) {
+    const active = operation.documents.openDocument(params.uri);
+    if (!active || !matchesRequestedVersion(ctx, { uri: params.uri, documentVersion: params.documentVersion }, active)) {
+      return renameFromTsBlocked("document-changed", "The source document changed. Retry the rename.");
+    }
   }
   const doc = sourcePath == null ? null : operation.documents.ensureProgramDocument(params.uri);
   if (doc == null || sourcePath == null) {

@@ -57,7 +57,7 @@ export interface ServerContext {
    * through their operation-owned document facade instead of this lifecycle helper.
    */
   openWorkspaceDocument(uri: DocumentUri): SemanticRuntimeLspOpenDocumentMetadata | null;
-  competingEditInputs(): readonly DocumentUri[];
+  competingSourceUris(): readonly DocumentUri[];
   synchronizedInputs(document: TextDocument, fileName: string): SynchronizedSourceInputs;
   /** Read the current filesystem value without applying synchronized editor overlays. */
   readWorkspaceHostFile(filePath: string): string | undefined;
@@ -173,7 +173,7 @@ export function createServerContext(init: ServerContextInit): ServerContext {
 
     ownsDocument: (uri) => documentUris.ownsDocument(uri),
     openWorkspaceDocument,
-    competingEditInputs: () => sourceTextOverlay.competingEditInputs(),
+    competingSourceUris: () => sourceTextOverlay.competingSourceUris(),
     synchronizedInputs: (document, fileName) => sourceTextOverlay.synchronizedInputs(document, fileName),
     readWorkspaceHostFile: (filePath) => workspaceHost.readFile(filePath),
   };

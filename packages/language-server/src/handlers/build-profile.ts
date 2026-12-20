@@ -4,6 +4,7 @@ import type { BuildProfileParams, BuildProfileResponse, BuildProfileReview } fro
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { stableDigest } from "../utils/stable-digest.js";
 import { reviewLocations } from "./review-locations.js";
+import { matchesRequestedVersion } from "./request-guard.js";
 
 /** Project selection, both Vite defaults, and the source locations belong to one managed read. */
 export async function handleBuildProfile(
@@ -16,7 +17,7 @@ export async function handleBuildProfile(
   }
   if (!ctx.ownsDocument(params.uri)) return { status: "unowned" };
   const document = operation.documents.openDocument(params.uri);
-  if (document == null || document.version !== params.documentVersion) return { status: "stale" };
+  if (document == null || !matchesRequestedVersion(ctx, params, document)) return { status: "stale" };
   const { owners } = (await operation.authoredSourceOwnership(params.uri)).value;
   if (owners.length !== 1) return { status: owners.length === 0 ? "unowned" : "ambiguous" };
   const { projectKey, projectRootDir } = owners[0]!;

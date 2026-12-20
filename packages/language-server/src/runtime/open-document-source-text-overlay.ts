@@ -135,7 +135,7 @@ export class OpenDocumentSourceTextOverlay implements
    * can hide the only template use even when the plan has no edits there.
    * Report locators only; the current operation decides project membership.
    */
-  competingEditInputs(): readonly string[] {
+  competingSourceUris(): readonly string[] {
     const inputs = new Map<string, string>();
     const add = (input: string) => {
       const file = this.documentUris.authoredHostPath(input);

@@ -40,7 +40,7 @@ async function setup(alias = false) {
   documentUris.configure(fileUri(root, "."));
   const ctx = {
     documentUris, ownsDocument: (uri: string) => documentUris.ownsDocument(uri),
-    competingEditInputs: (): readonly string[] => [],
+    competingSourceUris: (): readonly string[] => [],
   } as ServerContext;
   const file = path.join(root, alias ? "via" : "views", "shared.html");
   const uri = documentUris.uriForHostPath(path.join(root, "entry.ts"));

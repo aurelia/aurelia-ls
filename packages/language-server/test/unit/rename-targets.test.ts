@@ -27,7 +27,7 @@ test("edits need one owner and a physical target in that app, not just a readabl
       }),
     });
     const check = (target: string, version: number | null = null) =>
-      renameTargetProblem({ documentUris, competingEditInputs: (): readonly string[] => competing } as ServerContext, operation, origin, {
+      renameTargetProblem({ documentUris, competingSourceUris: (): readonly string[] => competing } as ServerContext, operation, origin, {
         aureliaRename: { selectionKey: "selection", planKey: "proof", preservedAliases: null },
         aureliaWorkspaceEditTransaction: {
           schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,

@@ -32,7 +32,7 @@ test("framework locations require a unique app, physical project containment and
     let match = "matched";
     const operation = createTestOperation({
       documents: {
-        openDocument: () => ({ version: 7 }),
+        openDocument: (uri: string) => ({ uri, version: 7 }),
         lookupReadableDocument: (uri: string) => {
           opened.push(uri);
           return new SourceDocument({ uri, languageId: "html", version: null, text: "row" });
