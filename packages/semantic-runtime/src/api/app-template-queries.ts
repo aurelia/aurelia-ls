@@ -807,7 +807,13 @@ export class SemanticAppTemplateQueries {
     return templateRenameUnavailable(
       blocker.reason, blocker.summary, context.selectedMemberName, context.targetSource, activeSource,
       SemanticTemplateRenameStatus.NotAvailable, blocker.coverage,
-      { editBlocker: blocker.editBlocker, candidateRows: context.candidateRows, templateReferenceCount: context.templateUsageRows.length },
+      {
+        editBlocker: blocker.editBlocker, candidateRows: context.candidateRows,
+        templateReferenceCount: context.templateUsageRows.length,
+        typeScriptReferenceCount: typeScriptRenameReferenceCount(
+          this.emission.project, context.relatedMemberRead ?? null, [], context.selectedMemberName,
+        ),
+      },
     );
   }
 

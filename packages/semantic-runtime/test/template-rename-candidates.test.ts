@@ -35,19 +35,20 @@ describe('template rename candidates', () => {
       appRetention: 'retain-app',
     });
 
-    expect(answer.value.status).toBe('not-available');
-    expect(answer.value.reason).toBe('unresolved-candidates');
+    const plan = answer.value as SemanticTemplateRenameResult;
+    expect(plan.status).toBe('not-available');
+    expect(plan.reason).toBe('unresolved-candidates');
     expect(answer.coverage).toBe('open');
-    expect(answer.value.edits).toEqual([]);
-    expect(answer.value.candidateRows).toHaveLength(2);
-    expect(answer.value.candidateRows.map((row) => row.candidateReason))
+    expect(plan.edits).toEqual([]);
+    expect(plan.candidateRows).toHaveLength(2);
+    expect(plan.candidateRows.map((row) => row.candidateReason))
       .toEqual(['target-open', 'target-open']);
     const expectedStarts = [
       tokenStart(text, '${unknownValue.label}', 'label', 1),
       tokenStart(text, '${unknownValue.label}', 'label', 2),
     ];
-    expect(answer.value.candidateRows.map((row) => row.source?.start)).toEqual(expectedStarts);
-    for (const row of answer.value.candidateRows) {
+    expect(plan.candidateRows.map((row) => row.source?.start)).toEqual(expectedStarts);
+    for (const row of plan.candidateRows) {
       expect(row.source?.path?.replace(/\\/gu, '/')).toBe('src/read-expressions.html');
       expect(row.source?.end).toBe((row.source?.start ?? 0) + 'label'.length);
     }
@@ -79,13 +80,25 @@ describe('template rename candidates', () => {
       appRetention: 'retain-app',
     });
 
-    expect(answer.value.status).toBe('not-available');
-    expect(answer.value.reason).toBe('unresolved-candidates');
-    expect(answer.value.templateReferenceCount).toBe(0);
-    expect(answer.value.typeScriptReferenceCount).toBe(2);
-    expect(answer.value.edits).toEqual([]);
-    expect(answer.value.candidateRows).toHaveLength(2);
-    expect(answer.value.candidateRows.every((row) => row.candidateReason === 'target-open')).toBe(true);
+    const plan = answer.value as SemanticTemplateRenameResult;
+    expect(plan.status).toBe('not-available');
+    expect(plan.reason).toBe('unresolved-candidates');
+    expect(plan.templateReferenceCount).toBe(0);
+    expect(plan.typeScriptReferenceCount).toBe(2);
+    expect(plan.edits).toEqual([]);
+    // Both open reads remain. The two payload labels also supply the
+    // method's CorpusPair member, even where an unrelated count is invalid.
+    const markup = await readFile(path.join(root, 'src/read-expressions.html'), 'utf8');
+    expect(plan.candidateRows.map(row => row.source?.start)).toEqual([
+      tokenStart(markup, '${unknownValue.label}', 'label', 1),
+      tokenStart(markup, '${unknownValue.label}', 'label', 2),
+      tokenStart(markup, 'acceptPair({ label:', 'label', 1),
+      tokenStart(markup, 'acceptPair({ label:', 'label', 2),
+    ]);
+    expect(plan.candidateRows.map(row => markup.slice(row.source?.start ?? 0, row.source?.end ?? 0))).toEqual([
+      'label', 'label', 'label', 'label',
+    ]);
+    expect(plan.candidateRows.every((row) => row.candidateReason === 'target-open')).toBe(true);
   }, 60_000);
 
   test('does not promote a closed same-spelling state member into a root-member candidate', async () => {
@@ -107,11 +120,12 @@ describe('template rename candidates', () => {
       appRetention: 'retain-app',
     });
 
-    expect(answer.value.status).toBe('available');
+    const plan = answer.value as SemanticTemplateRenameResult;
+    expect(plan.status).toBe('available');
     expect(answer.coverage).toBe('complete');
-    expect(answer.value.candidateRows).toEqual([]);
+    expect(plan.candidateRows).toEqual([]);
     const stateOwnedStart = tokenStart(text, 'title & state', 'title');
-    expect(answer.value.edits.some((edit) =>
+    expect(plan.edits.some((edit) =>
       edit.source?.path?.replace(/\\/gu, '/') === 'src/app.html'
       && edit.source.start === stateOwnedStart
     )).toBe(false);
@@ -141,11 +155,12 @@ describe('template rename candidates', () => {
       appRetention: 'retain-app',
     });
 
-    expect(answer.value.status).toBe('available');
+    const plan = answer.value as SemanticTemplateRenameResult;
+    expect(plan.status).toBe('available');
     expect(answer.coverage).toBe('complete');
-    expect(answer.value.candidateRows).toEqual([]);
-    expect(answer.value.edits).toHaveLength(2);
-    expect(answer.value.edits.some((edit) =>
+    expect(plan.candidateRows).toEqual([]);
+    expect(plan.edits).toHaveLength(2);
+    expect(plan.edits.some((edit) =>
       edit.source?.path?.replace(/\\/gu, '/') === 'src/display-hint.ts'
     )).toBe(false);
   }, 60_000);
