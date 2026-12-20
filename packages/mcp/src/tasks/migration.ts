@@ -195,6 +195,7 @@ export function migrationTask(
   const seen = new Set<string>();
   for (const row of visible) {
     evidence.push(`[${row.status}]${renameNotice(row)} ${location(row)} · ${row.area}/${row.rule} · ${row.title}`);
+    if (row.impact) evidence.push('  Static comparison: ' + row.impact);
     if (row.rangeCounts) evidence.push('  Same range across the project: ' + totals(row.rangeCounts) + '.');
     if (row.before != null || row.after != null) {
       evidence.push(`  Active: ${row.before ?? 'unobserved'} → target: ${row.after ?? 'unobserved'}`);
