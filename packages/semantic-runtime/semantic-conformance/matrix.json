@@ -1780,11 +1780,27 @@
             {
               "name": "property rename",
               "query": { "kind": "template-rename", "options": { "newName": "headlineText" } },
-              "equals": { "value.status": "available" },
+              "coverage": "complete",
+              "equals": {
+                "selection": "exact",
+                "value.status": "available",
+                "value.reason": null,
+                "value.selectedMemberName": "labelText",
+                "value.placeholder": "labelText",
+                "value.candidateRows": [],
+                "value.edits.length": 2
+              },
               "rows": [
                 {
+                  "rowPath": "value",
+                  "sourceField": "targetSource",
+                  "fields": { "targetSource.role": "name", "targetSource.sourceFileRole": "app-source" },
+                  "source": { "sourceFile": "src/product-card.ts", "marker": "labelText = ''", "token": "labelText" }
+                },
+                {
                   "rowPath": "value.edits",
-                  "fields": { "editKind": "typescript-reference", "newText": "headlineText" },
+                  "count": 1,
+                  "fields": { "editKind": "typescript-reference", "source.sourceFileRole": "app-source", "newText": "headlineText" },
                   "source": { "sourceFile": "src/product-card.ts", "marker": "labelText = ''", "token": "labelText" },
                   "oldTextMatchesSource": true
                 }
@@ -1802,11 +1818,18 @@
             {
               "name": "property rename",
               "query": { "kind": "template-rename", "options": { "newName": "headlineText" } },
-              "equals": { "value.status": "available" },
+              "equals": { "value.status": "available", "value.edits.length": 2 },
               "rows": [
                 {
+                  "rowPath": "value",
+                  "sourceField": "activeSource",
+                  "fields": { "activeSource.role": "name", "activeSource.sourceFileRole": "template" },
+                  "source": { "sourceFile": "src/product-card.html", "marker": "${labelText}", "token": "labelText" }
+                },
+                {
                   "rowPath": "value.edits",
-                  "fields": { "editKind": "template-usage", "newText": "headlineText" },
+                  "count": 1,
+                  "fields": { "editKind": "template-usage", "source.sourceFileRole": "template", "source.role": "name", "newText": "headlineText" },
                   "source": { "sourceFile": "src/product-card.html", "marker": "${labelText}", "token": "labelText" },
                   "oldTextMatchesSource": true
                 }
@@ -1824,7 +1847,23 @@
             {
               "name": "property rename",
               "query": { "kind": "template-rename", "options": { "newName": "headlineText" } },
+              "equals": { "value.edits.length": 2, "value.preservedAliases.total": 1, "value.preservedAliases.rows.length": 1 },
               "rows": [
+                {
+                  "rowPath": "value.preservedAliases.rows",
+                  "fields": { "referenceKind": "bindable-attribute", "name": "display-label", "bindableAttributeSourceKind": "explicit-alias" },
+                  "source": { "sourceFile": "src/app.html", "marker": "display-label.bind=\"aliasLabel\"", "token": "display-label" }
+                },
+                {
+                  "rowPath": "value.preservedAliases.rows",
+                  "sourceField": "bindableAttributeSource",
+                  "source": { "sourceFile": "src/product-card.ts", "marker": "attribute: 'display-label'", "token": "display-label" }
+                },
+                {
+                  "rowPath": "value.preservedAliases.rows",
+                  "sourceField": "targetSource",
+                  "source": { "sourceFile": "src/product-card.ts", "marker": "labelText = ''", "token": "labelText" }
+                },
                 {
                   "rowPath": "value.edits",
                   "fields": { "oldText": "display-label" },
@@ -1844,10 +1883,12 @@
             {
               "name": "alias rename",
               "query": { "kind": "template-rename", "options": { "newName": "headline-label" } },
-              "equals": { "value.status": "available", "value.typeScriptReferenceCount": 0 },
+              "coverage": "complete",
+              "equals": { "selection": "exact", "value.status": "available", "value.edits.length": 2, "value.typeScriptReferenceCount": 0 },
               "rows": [
                 {
                   "rowPath": "value.edits",
+                  "count": 1,
                   "fields": { "editKind": "bindable-attribute-alias-declaration", "newText": "headline-label" },
                   "source": { "sourceFile": "src/product-card.ts", "marker": "'display-label'", "token": "display-label" },
                   "oldTextMatchesSource": true
@@ -1865,10 +1906,12 @@
             {
               "name": "alias rename",
               "query": { "kind": "template-rename", "options": { "newName": "headline-label" } },
-              "equals": { "value.status": "available" },
+              "coverage": "complete",
+              "equals": { "selection": "exact", "value.status": "available", "value.edits.length": 2 },
               "rows": [
                 {
                   "rowPath": "value.edits",
+                  "count": 1,
                   "fields": { "editKind": "bindable-attribute", "newText": "headline-label" },
                   "source": { "sourceFile": "src/app.html", "marker": "display-label.bind=\"aliasLabel\"", "token": "display-label" },
                   "oldTextMatchesSource": true
@@ -1886,10 +1929,12 @@
             {
               "name": "inline alias rename",
               "query": { "kind": "template-rename", "options": { "newName": "hint-label" } },
-              "equals": { "value.status": "available", "value.typeScriptReferenceCount": 0 },
+              "coverage": "complete",
+              "equals": { "selection": "exact", "value.status": "available", "value.edits.length": 2, "value.typeScriptReferenceCount": 0 },
               "rows": [
                 {
                   "rowPath": "value.edits",
+                  "count": 1,
                   "fields": { "editKind": "bindable-attribute-alias-declaration", "newText": "hint-label" },
                   "source": { "sourceFile": "src/display-hint.ts", "marker": "'display-label'", "token": "display-label" },
                   "oldTextMatchesSource": true
@@ -1907,10 +1952,12 @@
             {
               "name": "inline alias rename",
               "query": { "kind": "template-rename", "options": { "newName": "hint-label" } },
-              "equals": { "value.status": "available" },
+              "coverage": "complete",
+              "equals": { "selection": "exact", "value.status": "available", "value.edits.length": 2 },
               "rows": [
                 {
                   "rowPath": "value.edits",
+                  "count": 1,
                   "fields": { "editKind": "bindable-attribute", "newText": "hint-label" },
                   "source": { "sourceFile": "src/app.html", "marker": "display-hint=\"display-label.bind: aliasLabel", "token": "display-label" },
                   "oldTextMatchesSource": true

@@ -1,7 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isDeepStrictEqual } from 'node:util';
+import {
+  absoluteFixturePath,
+  assertQueryAnswer,
+  expect,
+  expectAnswer,
+  expectEqual,
+  expectOldTextMatchesSource,
+  relativeSourcePath,
+  sourceMatches,
+  spanForSpec,
+  spanLabel,
+  valueAtPath,
+} from './semantic-conformance-assertions.mjs';
 import {
   createSemanticRuntime,
   readSemanticAppQueryCatalog,
@@ -9,7 +21,6 @@ import {
 } from '../out/index.js';
 import {
   authoredMarkerSpan,
-  authoredSourceSpanForSpec,
 } from './semantic-conformance-source-locus.mjs';
 import {
   checkPresentationScope,
@@ -17,7 +28,6 @@ import {
   ConformanceEvidenceError,
   needsAllPages,
   validateQueryExpectation,
-  valuesAtPath,
 } from './semantic-conformance-expectations.mjs';
 import { parseConformanceArgs, selectAssertions } from './semantic-conformance-selection.mjs';
 
@@ -358,7 +368,7 @@ async function assertEditPlanOldText(assertion, failures, notes) {
     expectEqual(edit.oldText, assertion.expected.oldText, 'code-action oldText', failures);
     expectEqual(edit.newText, assertion.expected.newText, 'code-action newText', failures);
     expectEqual(relativeSourcePath(edit.source, context.fixtureRoot), assertion.expected.editSourceFile, 'code-action edit source file', failures);
-    expectOldTextMatchesSource(edit, context.fixtureRoot, failures);
+    expectOldTextMatchesSource(edit, context, failures);
   }
   notes.push(action == null ? 'no action' : `${action.edits.length} edit row(s)`);
 }
@@ -374,16 +384,7 @@ async function assertQueryExpectations(assertion, failures, notes) {
     const answer = await answerForExpectation(context, runtime, query, expectation);
     if (query.kind === SemanticAppQueryKind.AppDiagnostics) checkPresentationScope(answer, expectation);
     const label = expectation.name ?? query.kind;
-    expectAnswer(answer, expectation.results ?? ['answered'], label, failures);
-    if (expectation.coverage != null) {
-      expectEqual(answer.coverage, expectation.coverage, `${label} coverage`, failures);
-    }
-    for (const [pathExpression, expectedValue] of Object.entries(expectation.equals ?? {})) {
-      expectEqual(valueAtPath(answer, pathExpression), expectedValue, `${label} ${pathExpression}`, failures);
-    }
-    for (const rowExpectation of expectation.rows ?? []) {
-      assertRowsExpectation(answer, rowExpectation, context, label, failures, notes);
-    }
+    assertQueryAnswer(answer, expectation, context, label, failures, notes);
   }
 }
 
@@ -462,77 +463,6 @@ function semanticQueryKind(value) {
     throw new Error(`Unknown semantic app query kind '${value}'.`);
   }
   return value;
-}
-
-function assertRowsExpectation(answer, rowExpectation, context, label, failures, notes) {
-  const rows = valuesAtPath(answer, rowExpectation.rowPath ?? 'value.rows');
-  const matched = rows.filter((row) => rowMatchesExpectation(row, rowExpectation, context));
-  if (rowExpectation.count != null) {
-    expectEqual(matched.length, rowExpectation.count, `${label} ${rowExpectation.rowPath ?? 'value.rows'} match count`, failures);
-  }
-  if (rowExpectation.atLeast != null) {
-    expect(
-      matched.length >= rowExpectation.atLeast,
-      `${label} expected at least ${rowExpectation.atLeast} matching row(s), got ${matched.length}.`,
-      failures,
-    );
-  }
-  if (rowExpectation.absent === true) {
-    expectEqual(matched.length, 0, `${label} absent row count`, failures);
-  }
-  if (rowExpectation.count == null && rowExpectation.atLeast == null && rowExpectation.absent !== true) {
-    expect(matched.length > 0, `${label} expected a matching row for ${rowExpectationLabel(rowExpectation, context)}.`, failures);
-  }
-  if (rowExpectation.oldTextMatchesSource === true) {
-    for (const row of matched) {
-      expectOldTextMatchesSource(row, context.fixtureRoot, failures);
-    }
-  }
-  if (rowExpectation.note === true && matched.length > 0) {
-    notes.push(`${label}: ${matched.length} row(s) matched ${rowExpectationLabel(rowExpectation, context)}`);
-  }
-}
-
-function rowMatchesExpectation(row, rowExpectation, context) {
-  if (row == null) {
-    return false;
-  }
-  for (const [pathExpression, expectedValue] of Object.entries(rowExpectation.fields ?? {})) {
-    if (!isDeepStrictEqual(valueAtPath(row, pathExpression), expectedValue)) {
-      return false;
-    }
-  }
-  if (rowExpectation.source != null) {
-    const sourceField = rowExpectation.sourceField ?? 'source';
-    const source = valueAtPath(row, sourceField);
-    const span = spanForSpec(context.fixtureRoot, rowExpectation.source.sourceFile ?? context.relativeSourceFile, rowExpectation.source);
-    if (!sourceMatches(source, context.fixtureRoot, span)) {
-      return false;
-    }
-  }
-  if (rowExpectation.sourceText != null) {
-    const sourceField = rowExpectation.sourceField ?? 'source';
-    const source = valueAtPath(row, sourceField);
-    if (source == null || source.path == null || source.start == null || source.end == null) {
-      return false;
-    }
-    const sourcePath = path.isAbsolute(source.path) ? source.path : path.join(context.fixtureRoot, source.path);
-    if (sourceTextFor(sourcePath).slice(source.start, source.end) !== rowExpectation.sourceText) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function rowExpectationLabel(rowExpectation, context) {
-  const fields = Object.entries(rowExpectation.fields ?? {})
-    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-    .join(', ');
-  if (rowExpectation.source == null) {
-    return fields || '<any row>';
-  }
-  const span = spanForSpec(context.fixtureRoot, rowExpectation.source.sourceFile ?? context.relativeSourceFile, rowExpectation.source);
-  return [fields, spanLabel(span)].filter(Boolean).join(' at ');
 }
 
 function expandMatrixAssertions(value) {
@@ -656,11 +586,7 @@ function validateAssertionSourceLoci(assertion) {
     for (const [rowIndex, rowExpectation] of (expectation.rows ?? []).entries()) {
       if (rowExpectation.source != null) {
         validate(`expectations[${expectationIndex}].rows[${rowIndex}].source`, () => {
-          spanForSpec(
-            fixtureRoot,
-            rowExpectation.source.sourceFile ?? defaultSourceFile,
-            rowExpectation.source,
-          );
+          spanForSpec({ fixtureRoot, relativeSourceFile: defaultSourceFile, sourceTextFor }, rowExpectation.source);
         });
       }
     }
@@ -731,6 +657,7 @@ function contextForAssertion(assertion) {
     fixtureRoot,
     sourceFilePath,
     sourceText,
+    sourceTextFor,
     relativeSourceFile: assertion.sourceFile,
     cursor: assertion.cursor,
   };
@@ -761,26 +688,15 @@ function sourceTextFor(filePath) {
 }
 
 function tokenSpanForCursor(context) {
-  return spanForSpec(context.fixtureRoot, context.relativeSourceFile, context.cursor);
+  return spanForSpec(context, context.cursor);
 }
 
 function cursorForSpec(fixtureRoot, defaultSourceFile, spec) {
   const sourceFile = spec.sourceFile ?? defaultSourceFile;
   const sourceFilePath = absoluteFixturePath(fixtureRoot, sourceFile);
   const sourceText = sourceTextFor(sourceFilePath);
-  const span = spanForSpec(fixtureRoot, defaultSourceFile, spec);
+  const span = spanForSpec({ fixtureRoot, relativeSourceFile: defaultSourceFile, sourceTextFor }, spec);
   return cursorForSpan(sourceFilePath, sourceText, span);
-}
-
-function spanForSpec(fixtureRoot, defaultSourceFile, spec) {
-  const sourceFile = spec.sourceFile ?? defaultSourceFile;
-  const sourceFilePath = absoluteFixturePath(fixtureRoot, sourceFile);
-  const sourceText = sourceTextFor(sourceFilePath);
-  return authoredSourceSpanForSpec(sourceFile, sourceText, spec);
-}
-
-function absoluteFixturePath(fixtureRoot, sourceFile) {
-  return path.isAbsolute(sourceFile) ? sourceFile : path.join(fixtureRoot, sourceFile);
 }
 
 function spanForMarker(text, marker, sourcePath = null, occurrence = null) {
@@ -841,10 +757,6 @@ function validateCatalog(kind, expected, failures) {
   }
 }
 
-function expectAnswer(answer, allowedResults, label, failures) {
-  expect(allowedResults.includes(answer.result), `${label} result should be ${allowedResults.join('/')} but was ${answer.result}: ${answer.summary}`, failures);
-}
-
 function diagnosticRow(rows, expected) {
   return rows.find((row) =>
     row.diagnosticKind === expected.diagnosticKind
@@ -868,59 +780,6 @@ function findRowWithSource(rows, discriminatorKey, discriminatorValue, fixtureRo
 
 function expectSource(source, fixtureRoot, span, label, failures) {
   expect(sourceMatches(source, fixtureRoot, span), `${label} should be ${spanLabel(span)} but was ${sourceLabel(source, fixtureRoot)}.`, failures);
-}
-
-function sourceMatches(source, fixtureRoot, span) {
-  if (source == null || source.start !== span.start || source.end !== span.end) {
-    return false;
-  }
-  if (span.path == null) {
-    return true;
-  }
-  return relativeSourcePath(source, fixtureRoot) === span.path;
-}
-
-function relativeSourcePath(source, fixtureRoot) {
-  if (source?.path == null) {
-    return null;
-  }
-  const sourcePath = path.isAbsolute(source.path)
-    ? source.path
-    : path.join(fixtureRoot, source.path);
-  return path.relative(fixtureRoot, sourcePath).replace(/\\/g, '/');
-}
-
-function expectOldTextMatchesSource(edit, fixtureRoot, failures) {
-  if (edit.source?.path == null || edit.source.start == null || edit.source.end == null || edit.oldText == null) {
-    return;
-  }
-  const sourcePath = path.isAbsolute(edit.source.path) ? edit.source.path : path.join(fixtureRoot, edit.source.path);
-  const actual = sourceTextFor(sourcePath).slice(edit.source.start, edit.source.end);
-  expectEqual(actual, edit.oldText, `oldText validation for ${relativeSourcePath(edit.source, fixtureRoot)}@${edit.source.start}..${edit.source.end}`, failures);
-}
-
-function expectEqual(actual, expected, label, failures) {
-  expect(isDeepStrictEqual(actual, expected), `${label}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}.`, failures);
-}
-
-function valueAtPath(value, pathExpression) {
-  if (pathExpression == null || pathExpression === '') {
-    return value;
-  }
-  let current = value;
-  for (const segment of pathExpression.split('.')) {
-    if (current == null) {
-      return undefined;
-    }
-    current = current[segment];
-  }
-  return current;
-}
-
-function expect(condition, message, failures) {
-  if (!condition) {
-    failures.push(message);
-  }
 }
 
 function conformanceOutcomeFor(rawOutcome, knownGap) {
@@ -1023,10 +882,6 @@ function formatCounts(counts) {
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, count]) => `${key}=${count}`)
     .join(', ');
-}
-
-function spanLabel(span) {
-  return `${span.path ?? '<source>'}@${span.start}..${span.end}`;
 }
 
 function sourceLabel(source, fixtureRoot) {
