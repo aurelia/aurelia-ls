@@ -481,7 +481,7 @@ function jsonGlobalMemberCall(
         return runtimeOpen('JSON.parse(...) input depends on a runtime value.');
       }
       try {
-        return value(parsedJsonValue(JSON.parse(text.value), node));
+        return value(parsedJsonValue(JSON.parse(text.value) as JsonValue, node));
       } catch {
         return runtimeOpen('JSON.parse(...) throws for the statically known input.');
       }
@@ -879,7 +879,7 @@ function jsonData(root: EvaluationValue): unknown {
           || input.properties.size > remaining) return unknownHostValue;
         remaining -= input.properties.size;
         // Parsed JSON can have an ordinary data property named "__proto__".
-        const record: Record<string, unknown> = Object.create(null);
+        const record = Object.create(null) as Record<string, unknown>;
         for (const property of input.properties.values()) {
           if (property.state !== EvaluationObjectPropertyState.Closed
             || property.presence !== EvaluationObjectPropertyPresence.Present

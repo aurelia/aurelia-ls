@@ -870,7 +870,7 @@ function tokenRow(
 }
 
 function tokenSpanKey(source: SemanticSourceReference): string {
-  return `${source.path ?? ''}:${source.start}:${source.end}`;
+  return [source.path ?? '', source.start, source.end].join(':');
 }
 
 function uniqueSemanticTokenRows(

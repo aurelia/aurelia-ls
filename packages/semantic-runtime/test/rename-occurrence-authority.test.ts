@@ -58,7 +58,7 @@ test('a folded key still pressures rename through recovery and a disputed dotted
     expect(f.plan(script,'amount =','price').edits).toHaveLength(3);
     const broken = markup('click.trigger',expression.slice(0,-1));
     await f.change(view,broken);
-    for (const [file,marker] of [[script,'amount ='],[view,'amount}']]) {
+    for (const [file,marker] of [[script,'amount ='],[view,'amount}']] as const) {
       const plan = f.plan(file,marker,'price');
       expect(plan,plan.displayText).toMatchObject({reason:'unresolved-candidates',edits:[]});
       expect(plan.candidateRows.map(row=>row.source?.start)).toEqual([broken.indexOf("'amo'")]);
@@ -75,7 +75,7 @@ test('a folded key still pressures rename through recovery and a disputed dotted
     for (const key of ["'amo'+'unt'", "`amo${'unt'}`"]) {
       const listener = markup('click.trigger:left.stop','record($this['+key+'])');
       await f.change(view,listener);
-      for (const [file,marker] of [[script,'amount ='],[view,'amount}'],[view,key]]) {
+      for (const [file,marker] of [[script,'amount ='],[view,'amount}'],[view,key]] as const) {
         const plan = f.plan(file,marker,'price');
         expect(plan,key+' '+marker+': '+plan.displayText).toMatchObject({reason:'unresolved-candidates',editBlocker:'listener-target-unverified',edits:[]});
       }

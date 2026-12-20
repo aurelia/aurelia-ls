@@ -6,7 +6,6 @@ import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js
 import type { SourceSpan } from '../expression/source-span.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { RuntimeBindingExpressionAccessResolution } from '../runtime-expression/runtime-binding-expression-access-resolution.js';
-import { readTemplateExpressionParse } from '../template/expression-parse-product.js';
 import { resourceLocalAuthoredTemplateExpressionParses } from '../template/runtime-resource-ownership.js';
 import { checkerPropertySymbol, checkerSymbolValueType } from '../type-system/checker-node-helpers.js';
 import { checkerNumberIndexValueType } from '../type-system/checker-related-types.js';

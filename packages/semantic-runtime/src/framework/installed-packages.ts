@@ -271,7 +271,7 @@ export class FrameworkPackageGraph {
         // Inline type queries also participate in TS package-ID merging.
         // Retain each physical importer and its resolution-mode attribute;
         // a dynamic import() call is not a type query or an admission here.
-        if (/\bimport\s*[(\/]/u.test(sourceFile.text)) {
+        if (/\bimport\s*[(/]/u.test(sourceFile.text)) {
           const visitType = (node: ts.Node): void => {
             if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
               const literal = node.argument.literal;
