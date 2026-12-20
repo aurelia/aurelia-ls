@@ -760,7 +760,16 @@ function computedObserverOwnerType(
 ): ts.Type | null {
   const getter = typeSystem.readProgramNode(site.getter);
   const owner = getter?.parent ?? null;
-  return owner == null ? null : typeSystem.readProgramTypeAtLocation(owner);
+  if (owner == null) return null;
+  const type = typeSystem.readProgramTypeAtLocation(owner);
+  // A class expression is a constructor value. Its instance getter must
+  // join the same declaration identity as a read on new (class {...})().
+  const symbol = type?.getSymbol();
+  if (symbol && ts.isClassExpression(owner)
+    && !site.getter.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.StaticKeyword)) {
+    return typeSystem.checker.getDeclaredTypeOfSymbol(symbol);
+  }
+  return type;
 }
 
 function computedObserverMemberDeclarationIdentity(

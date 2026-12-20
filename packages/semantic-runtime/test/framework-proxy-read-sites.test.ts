@@ -24,6 +24,7 @@ export class App {
   xs = [1, 0, 1];
   @nowrap plain = [1, 0, 1];
   nested = new Nested();
+  inline = new class Child { xs = [1, 0, 1]; get index(){return this.xs.indexOf(1, 2);} }();
   record = {constructor: {name: 'new'}};
   readonly dictionary = Object.assign(Object.create(null), {id: 42});
   readonly params = resolve(IRouteContext).getRouteParameters();
@@ -50,13 +51,13 @@ export class App {
   get viaCall(){return this.calculate();}
   calculate(){return this.xs.lastIndexOf(1, 0);}
   @computed method(){return this.xs.includes(1, 1);}
-  @computed('xs') raw(){return this.xs.indexOf(1, 2);}
-  @computed noWrap(){return this.plain.indexOf(1, 2);}
+  @computed('xs') raw(){return this.xs.indexOf(1, 7);}
+  @computed noWrap(){return this.plain.indexOf(1, 8);}
   @computed notConnected(){return this.xs.indexOf(1, 3);}
   @computed argument(_:number){return true;}
 }`;
 
-const markup = '<output>${nested.index} ${id} ${routeId} ${fakeId} ${direct.id} ${explicit} ${bracket} ${field} ${fixed} '
+const markup = '<output>${nested.index} ${inline.index} ${id} ${routeId} ${fakeId} ${direct.id} ${explicit} ${bracket} ${field} ${fixed} '
   + '${stacked} ${defaultDepth} ${picked} ${lexical} ${newRows} ${viaCall} ${method()} ${raw()} ${noWrap()} ${argument(xs.indexOf(1, 4))}</output>'
   + '<button click.trigger="notConnected()"></button><input value.one-time="notConnected()">';
 
@@ -76,7 +77,7 @@ test.each(['installed', FREEZE_PROFILE] as const)('follow actual proxy reads, no
       const sites = (id: string) => observations.filter(row => row.rule === id && row.filePath === file);
       const positions = (id: string) => sites(id).map(row => code.slice(row.start, row.end)).sort();
       const modern = compareTo === FREEZE_PROFILE;
-      const arrays = ["this.xs['indexOf'](1, 1)", 'this.xs.indexOf(1, 1)', 'this.xs.lastIndexOf(1, 0)'];
+      const arrays = ["this.xs['indexOf'](1, 1)", 'this.xs.indexOf(1, 1)', 'this.xs.indexOf(1, 2)', 'this.xs.lastIndexOf(1, 0)'];
       arrays.push('this.groups.flat(2)', 'this.xs.find(function(this:{min:number},item){ return item >= this.min; }, {min:2})');
       if (compareTo !== '2.0.0-rc.0') arrays.push('this.xs.includes(1, 1)');
       expect(positions('observed-array-arguments')).toEqual(arrays.sort());
