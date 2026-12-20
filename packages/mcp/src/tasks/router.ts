@@ -16,7 +16,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { editReviewLines, oneLine, outcomeHeadline, outcomeLines, readRouterMigration } from '../router-migration.js';
+import { editReviewLines, oneLine, outcomeHeadline, outcomeLines, readRouterMigration, reviewSummary } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
 export interface RouterTaskInput extends TaskWorkspace {
@@ -122,7 +122,7 @@ export function routerTask(
   const historical = isRouterRedesignProfile(compareTo);
   const scopeLabel = historical ? 'Router-only preview (#2595), not GA or a full framework review.'
     : `Navigation inventory only: ${semanticFrameworkProfileLabel(compareTo)}. Use view=rules for the full framework comparison.`;
-  const summary = `${scopeLabel} ${advice == null ? '' : 'Status counts are by placement. '}${answer.summary}`;
+  const summary = reviewSummary(editReview, `${scopeLabel} ${advice == null ? '' : 'Status counts are by placement. '}${answer.summary}`);
   const report = { area: 'routing', view: 'navigation', ...inventory, summary };
   const { totals, selected, pageCounts, revision, targetRevision, activeProfile, manualChecks } = inventory;
   if (advice == null) {
@@ -183,9 +183,9 @@ export function routerTask(
       return value;
     }
     const same = after != null && legacy != null && JSON.stringify(after) === JSON.stringify(legacy);
-    const original = outcome('Before', before);
-    const proposed = outcome(same ? 'After + LegacyUrlSyntax' : 'After', after);
-    const fallback = same ? proposed : outcome('LegacyUrlSyntax', legacy);
+    const original = outcome('Saved · active', before);
+    const proposed = outcome(same ? 'Saved · target with or without LegacyUrlSyntax' : 'Saved · target', after);
+    const fallback = same ? proposed : outcome('Saved · target + LegacyUrlSyntax', legacy);
     if (!editReview && pageCounts.sites === 1) {
       for (const option of alternatives) {
         lines.push(`  Review ${JSON.stringify(option.value)}: ${option.preserves} ${option.tradeoff}`);
@@ -291,17 +291,23 @@ export function routerTask(
     scopeLabel,
     `${projectKey} · ${activeProfile} → ${compareTo} · coverage=${answer.coverage}`,
     ...(totals.sites === 0 ? ['No navigation sites observed. Verify registration and check route rules separately.'] : []),
-    ...editReviewLines(editReview, location),
-    ...(rulesCall ? ['Project rules (including route setup; do not add counts): ' + JSON.stringify(rulesCall)] : []),
     counts('Project', totals),
     counts('Selected', selected) + ` Page: ${count(pageCounts.rows, 'placement')} / ${count(pageCounts.sites, 'site')}.`,
-    'Workspace-relative paths @ UTF-16 start..end (exclusive). A site can span statuses and pages.',
-    guidance,
+    ...editReviewLines(editReview, location),
+  ];
+  const followUp = [
+    ...(rulesCall ? ['Project rules (including route setup; do not add counts): ' + JSON.stringify(rulesCall)] : []),
     ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
     ...(proofCall ? ['Proof call: ' + JSON.stringify(proofCall)] : []),
+    'Workspace-relative paths @ UTF-16 start..end (exclusive). A site can span statuses and pages.',
+    guidance,
     `Project: ${inventory.projectRoot} · target revision: ${targetRevision}`,
   ];
+  // Show the evidence before long JSON selectors on a populated page.
+  // On a totals-only page the caller needs the next action first.
+  if (sites.length) lines.push(...followUp);
+  else lines.unshift(...followUp);
   return {
     answer: { ...answer, summary, value: {
       ...report, guidance, rulesCall, nextCall, siteCall, proofCall, editReview: view, sites: wide ? withUnpaired(direct) : compact,

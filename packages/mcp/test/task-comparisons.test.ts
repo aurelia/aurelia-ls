@@ -207,6 +207,8 @@ test('a full freeze needs explicit navigation on every hop; project rules and si
       sites: [{ placements: [{ after: { lookup: expect.stringContaining('Matched by path') } }] }],
     });
     expect(inventory.text).toContain('Matched by path');
+    expect(inventory.text.indexOf('Matched by path')).toBeLessThan(inventory.text.indexOf('Site call: '));
+    expect(inventory.text).toContain('Saved · target');
     expect(inventory.text).toContain('unreleased');
     expect(inventory.text).not.toContain('#2595');
     for (const call of [inventory.value.nextCall, inventory.value.siteCall]) {
@@ -219,6 +221,7 @@ test('a full freeze needs explicit navigation on every hop; project rules and si
         const proof = await ask(focused.value.proofCall.arguments);
         expect(proof.value).toMatchObject({ view: 'navigation', targetRevision: revision, proofCall: null });
         expect(proof.value).toMatchObject({ editReview: { target: compareTo, targetRevision: revision } });
+        expect(proof.summary).toMatch(/^Proposed · not applied\.|^Change review \[refused\]/);
         expect(JSON.stringify(proof.value)).not.toContain('packageInputs');
       }
       expect((await ask({ ...call.arguments, compareTo: 'redesign-2595-a46dfd2565' })).result).toBe('invalid');
