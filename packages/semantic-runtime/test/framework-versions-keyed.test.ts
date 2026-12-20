@@ -31,11 +31,14 @@ import template from './app.html';
 class Model {
   name = 'item';
   @computed label() { return this.name; }
+  @computed outer(input: string) { return input; }
   title() { return this.name; }
 }
 @customElement({ name: 'app-root', template })
 export class App {
   model = new Model();
+  @computed inner() { return 'test'; }
+  get combined() { return this.model['outer'](this.inner()); }
   readonly action = 'title';
   unresolved: string = 'title';
   items = ['a', 'b'];
@@ -43,6 +46,37 @@ export class App {
   lookalike = { join() { return 'other'; } };
   pass(input: unknown) {}
 }`;
+
+test('check nested tracked arguments on the keyed reading, not every use of the method', async () => {
+  const sources = new MutableProjectSourceOverlay();
+  const key = "model['outer']";
+  const html = '<p>${' + key + '((inner()))} ${' + key + '("fixed")} ${combined}</p>'
+    + '<button click.trigger="' + key + '(inner())">Run</button>';
+  sources.write(file, html);
+  sources.write(path.join(root, 'src/app.ts'), code);
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: root, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(sources)),
+  });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    for (const toFreeze of [true, false]) {
+      sources.write(path.join(root, 'aurelia.project.json'),
+        JSON.stringify({ version: 2, frameworkProfile: toFreeze ? 'installed' : FREEZE_PROFILE }));
+      const { rows } = assessFrameworkMigration(runtime.frameworkReport({
+        projectKey, compareTo: toFreeze ? FREEZE_PROFILE : '2.0.0-rc.2',
+      }));
+      const sites = rows.filter(row => row.rule === 'keyed-method-receiver' && row.source);
+      expect(sites).toHaveLength(3);
+      const start = html.indexOf(key);
+      const warnings = sites.filter(row => row.before?.includes('AUR0209') || row.after?.includes('AUR0209'));
+      expect(warnings).toEqual([expect.objectContaining({
+        source: { filePath: file, start, end: start + key.length }, status: 'changed',
+        [toFreeze ? 'after' : 'before']: expect.stringContaining('both methods are tracked'),
+        [toFreeze ? 'before' : 'after']: expect.stringContaining('without its owning object'),
+      })]);
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
 
 test.each(['installed', FREEZE_PROFILE] as const)('keyed invocation, callback and observation in %s', async frameworkProfile => {
   const sources = new MutableProjectSourceOverlay();

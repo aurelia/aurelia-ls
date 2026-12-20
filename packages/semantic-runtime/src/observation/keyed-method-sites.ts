@@ -45,7 +45,7 @@ export function collectKeyedMethodSites(
       const occurrence = resolutions.find(row => row.detailHandle === use.resolutionHandle)?.occurrence;
       const access = occurrence?.expression;
       if (access?.$kind !== 'AccessKeyed') continue;
-      const invoked = calls.has(access);
+      const invoked = calls.get(access);
       if (!invoked && use.role !== RuntimeExpressionAccessRole.Read) continue; // new, tagged template
       const callable = use.targetLinks.length > 0 && use.targetLinks.every(link => {
         const handle = link.targetTypeMemberHandle;
@@ -61,6 +61,13 @@ export function collectKeyedMethodSites(
       const { start, end } = source.sourceSpan;
       const open = rule.state === 'unknown' || !callable || use.targetResolution === RuntimeExpressionAccessTargetResolution.Open;
       const receiver = rule.state === 'enabled';
+      // Entering method tracking can precede evaluation of the argument.
+      // A call inside a JS method body is a different operation. The syntax
+      // alone establishes neither decorator nor dispatch, so ask, don't diagnose.
+      const nested = receiver && !open && !(binding instanceof ListenerBinding) && invoked?.args.some(argument => {
+        const kind = unwrapExpressionAstNodeParens(argument).$kind;
+        return kind === 'CallScope' || kind === 'CallMember' || kind === 'CallFunction';
+      });
       rows.push({
         rule: rule.id, filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end,
         state: open ? 'unknown' : 'known',
@@ -68,7 +75,9 @@ export function collectKeyedMethodSites(
         message: rule.state === 'unknown' ? rule.explanation
           : open ? 'Check which function this key selects at runtime before relying on its receiver or tracking.'
           : invoked ? receiver
-            ? 'A keyed call passes its receiver as this. In tracked bindings, the same method and array tracking rules apply as for a named call.'
+            ? nested
+              ? 'The keyed call receives its owner as this. If both methods are tracked, check initial rendering for AUR0209. Compare calling the methods inside a JavaScript getter.'
+              : 'A keyed call passes its receiver as this. In tracked bindings, the same method and array tracking rules apply as for a named call.'
             : 'A keyed call invokes the function without its owning object or the method tracking of a named call.'
           : receiver ? 'This listener binds the keyed function to its owning object.'
             : 'This listener reads the keyed function without binding its owning object.',
