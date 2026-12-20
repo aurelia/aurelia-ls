@@ -19,6 +19,7 @@ import { TemplateProductDetails } from '../out/template/product-details.js';
 import {
   parsePressureRootCliOptions,
   pressureRootsForOptions,
+  splitCliList,
 } from './pressure-root-selection.mjs';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -1495,10 +1496,7 @@ function pressureProjectShapeFilter() {
     return null;
   }
   const supported = new Set(Object.values(SemanticProjectShapeKind));
-  const values = raw
-    .split(/[;,]/)
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+  const values = splitCliList(raw);
   for (const value of values) {
     if (!supported.has(value)) {
       throw new Error(`Unsupported cursor pressure project shape '${value}'.`);
@@ -1530,8 +1528,7 @@ function cursorPressureOutputMode() {
 }
 
 function integerEnv(name, fallback) {
-  const value = Number.parseInt(process.env[name] ?? '', 10);
-  return Number.isFinite(value) && value > 0 ? value : fallback;
+  return optionalPositiveIntegerEnv(name) ?? fallback;
 }
 
 function optionalPositiveIntegerEnv(name) {
@@ -1539,8 +1536,8 @@ function optionalPositiveIntegerEnv(name) {
   if (raw == null || raw.trim().length === 0) {
     return null;
   }
-  const value = Number.parseInt(raw, 10);
-  if (!Number.isFinite(value) || value <= 0) {
+  const value = Number(raw);
+  if (!/^\d+$/u.test(raw.trim()) || !Number.isSafeInteger(value) || value <= 0) {
     throw new Error(`Expected ${name} to be a positive integer when provided.`);
   }
   return value;

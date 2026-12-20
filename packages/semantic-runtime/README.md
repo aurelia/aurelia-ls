@@ -21,15 +21,33 @@ Run the aggregate app API pressure lane with:
 ```powershell
 pnpm --filter @aurelia-ls/semantic-runtime pressure:app-api
 pnpm --filter @aurelia-ls/semantic-runtime pressure:app-api -- --fixture typescript-project-diagnostics
-pnpm --filter @aurelia-ls/semantic-runtime pressure:app-api -- --fixture app-builder:task-form-validated-starter
+pnpm --filter @aurelia-ls/semantic-runtime pressure:app-api -- --fixture app-builder:application-assembly-projects-and-milestones --plan
 pnpm --filter @aurelia-ls/semantic-runtime pressure:app-api -- --root packages/semantic-runtime/fixtures/pressure
 pnpm --filter @aurelia-ls/semantic-runtime pressure:app-api -- --fixture pressure:app-builder-part-source-gallery --query binding-value-channel-summary --rows 20
+pnpm --filter @aurelia-ls/semantic-runtime pressure:app-api -- --fixture app-pattern-minimal-app --cursor src/app.html:1:10 --query "template-references,template-rename" --new-name description
 ```
 
 Use `--query`/`--queries` to focus a probe on one or more `SemanticAppQueryKind` values, including query families that
 are not part of the default aggregate set. `--rows` overrides the bounded page size for query families that page rows.
 Fixture names without a prefix resolve under `fixtures/pressure`; use `pressure:<name>` for an explicit pressure fixture,
-including current app-builder pressure fixtures.
+including current app-builder pressure fixtures. `app-builder:<name>` selects the separate generated collection.
+
+`--plan` lists the selected inputs and query shapes before any project opens. For a cursor query supply
+`--cursor <file:line:character>` relative to each selected root, using zero-based lines and UTF-16 columns.
+`--new-name` requests a rename plan rather than preparation; nothing is applied. For
+`resource-availability-explanation` supply the corresponding `--resource-key`. Zero rows still asks the
+query for totals; it is not evidence that there were no results.
+
+Read `requested`, `completed`, `attempted` and `answered` separately. A skipped input is not a tested app;
+the run fails if no app opens or any requested result disagrees with its expectation. An answered query
+can still have absent selection or open coverage. For a negative control, add
+`--expect-unsupported resource-availability-explanation` without a resource key, with the same cursor.
+That question must actually report unsupported and does not increase `answered`.
+
+To audit scope without running all fixture verifications, use `node scripts/verify-fixture-manifests.mjs --list-inputs`
+from this package. The manifest runner labels reopen, effect, control-use and generated checks separately.
+Pass `--report-inputs` to `contract-checker-value-access.mjs`, `contract-inquiry-continuations.mjs` or
+`contract-expression-context-usage.mjs` for the actual file paths visited, not just totals.
 
 Run route-scoped semantic contracts with:
 

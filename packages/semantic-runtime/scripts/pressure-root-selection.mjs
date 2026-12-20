@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { lstatSync } from 'node:fs';
 import { inputEntries, inputFiles } from './input-files.mjs';
 import path from 'node:path';
 
@@ -14,6 +14,9 @@ export function fixtureRootHasFiles(rootDir) {
 }
 
 export function parsePressureRootCliOptions(args, config) {
+  args = args.flatMap(arg => /^(--root|--fixture)=/u.test(arg)
+    ? [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]
+    : [arg]);
   const fixtureNames = [];
   const rootEntries = [];
   for (let index = 0; index < args.length; index += 1) {
@@ -49,20 +52,21 @@ export function pressureRootsForOptions(options, config) {
     ...options.rootEntries.flatMap((entry) => fixtureCollectionRootsFor(resolvePressureRootEntry(entry, config), config)),
     ...options.fixtureNames.flatMap((name) => fixtureRootsForName(name, config)),
   ];
-  if (cliRoots.length > 0) {
+  if (options.rootEntries.length || options.fixtureNames.length) {
     return uniqueSortedPaths(cliRoots);
   }
 
   const raw = config.envRootNames
     .map((name) => process.env[name])
-    .find((value) => value != null && value.trim().length > 0);
+    .find((value) => value != null);
   if (raw == null) {
-    return uniqueSortedPaths(config.defaultRoots);
+    const defaults = config.defaultRoots;
+    if (!defaults.length || defaults.some(root => !isFixture(root))) {
+      throw new Error(`Missing or empty default ${config.label} input.`);
+    }
+    return [...new Set(defaults.map(root => path.resolve(root)))];
   }
-  return uniqueSortedPaths(raw
-    .split(path.delimiter)
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0)
+  return uniqueSortedPaths(splitCliList(raw, path.delimiter)
     .flatMap((entry) => fixtureCollectionRootsFor(resolvePressureRootEntry(entry, config), config)));
 }
 
@@ -74,11 +78,10 @@ function requireCliValue(args, index, key) {
   return value;
 }
 
-function splitCliList(value) {
-  return value
-    .split(/[;,]/u)
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
+export function splitCliList(value, separator = /[;,]/u) {
+  const entries = value.split(separator).map((entry) => entry.trim());
+  if (entries.some(entry => !entry || !/[^;,\s]/u.test(entry))) throw new Error('Empty selection in pressure input.');
+  return entries;
 }
 
 function resolvePressureRootEntry(entry, config) {
@@ -86,8 +89,12 @@ function resolvePressureRootEntry(entry, config) {
 }
 
 function fixtureRootsForName(name, config) {
+  const leaf = name.slice(name.indexOf(':') + 1);
+  if (!leaf || leaf === '.' || leaf === '..' || /[\\/:]/.test(leaf)) {
+    throw new Error(`Expected a fixture name, not a path. Use --root <path>.`);
+  }
   const candidates = fixtureRootCandidatesForName(name, config);
-  const roots = candidates.filter((candidate) => existsSync(candidate) && fixtureRootHasFiles(candidate));
+  const roots = candidates.filter(isFixture);
   if (roots.length === 0) {
     throw new Error(`No ${config.label} fixture matched '${name}'. Use ${fixtureNameHelp(config)} or --root <path>.`);
   }
@@ -110,9 +117,16 @@ function fixtureRootCandidatesForName(name, config) {
 function fixtureCollectionRootsFor(root, config) {
   const collection = namedFixtureCollections(config).find((candidate) => samePath(root, candidate.rootDir));
   if (collection != null) {
-    return fixtureChildRoots(collection.rootDir);
+    const roots = fixtureChildRoots(collection.rootDir);
+    if (roots.length === 0) throw new Error(`No fixtures in ${collection.prefix} collection.`);
+    return roots;
   }
+  if (!isFixture(root)) throw new Error(`Missing, linked or empty ${config.label} root.`);
   return [root];
+}
+
+function isFixture(directory) {
+  return lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() && fixtureRootHasFiles(directory);
 }
 
 function namedFixtureCollections(config) {
@@ -129,6 +143,7 @@ function fixtureNameHelp(config) {
 }
 
 function uniqueSortedPaths(paths) {
+  if (!paths.length) throw new Error('No pressure inputs selected.');
   return [...new Set(paths.map((entry) => path.resolve(entry)))]
     .sort((left, right) => left.localeCompare(right));
 }

@@ -1,6 +1,5 @@
 import { hasNonZeroDetailDensity } from '../out/telemetry/kernel-density.js';
-import { existsSync } from 'node:fs';
-import { fixtureChildRoots } from './pressure-root-selection.mjs';
+import { parsePressureRootCliOptions, pressureRootsForOptions } from './pressure-root-selection.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -26,8 +25,20 @@ const workspaceRoot = path.resolve(packageRoot, '../..');
 const pressureFixtureRoot = path.join(workspaceRoot, 'packages/semantic-runtime/fixtures/pressure');
 const queryDefaultAnalysisDepth = 'query-default';
 
-const cliOptions = parseTelemetryCliOptions(process.argv.slice(2));
-const roots = telemetryRoots(cliOptions);
+const rootConfig = {
+  workspaceRoot, pressureFixtureRoot,
+  defaultRoots: [
+    'app-pattern-state-backed-form',
+    'app-pattern-routed-state-backed-form',
+    'mixed-form-surfaces',
+    'router-viewport-resolution-errors',
+  ].map(name => path.join(pressureFixtureRoot, name)),
+  envRootNames: ['SEMANTIC_RUNTIME_TELEMETRY_ROOTS'],
+  usageName: 'pnpm --filter @aurelia-ls/semantic-runtime profile:app-telemetry',
+  label: 'app telemetry',
+  fixtureHelp: 'Use --fixture pressure-name or pressure:<name> for focused app telemetry.',
+};
+const roots = pressureRootsForOptions(parsePressureRootCliOptions(process.argv.slice(2), rootConfig), rootConfig);
 const depths = telemetryDepths();
 const profiles = telemetryProfiles();
 const selectedQueryKinds = telemetryQueryKinds();
@@ -3114,113 +3125,6 @@ function answerContinuationRows(answer) {
   return rows;
 }
 
-function telemetryRoots(options) {
-  const cliRoots = [
-    ...options.roots,
-    ...options.fixtures.flatMap((fixture) => telemetryFixtureRoots(fixture)),
-  ];
-  if (cliRoots.length > 0) {
-    return uniqueResolvedRoots(cliRoots);
-  }
-  const raw = process.env.SEMANTIC_RUNTIME_TELEMETRY_ROOTS;
-  if (raw != null && raw.trim().length > 0) {
-    return uniqueResolvedRoots(raw.split(path.delimiter));
-  }
-  return [
-    path.join(pressureFixtureRoot, 'app-pattern-state-backed-form'),
-    path.join(pressureFixtureRoot, 'app-pattern-routed-state-backed-form'),
-    path.join(pressureFixtureRoot, 'mixed-form-surfaces'),
-    path.join(pressureFixtureRoot, 'router-viewport-resolution-errors'),
-  ].filter((root) => existsSync(root));
-}
-
-function parseTelemetryCliOptions(args) {
-  const options = {
-    roots: [],
-    fixtures: [],
-  };
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index];
-    if (arg === '--root') {
-      options.roots.push(requiredCliValue(args, index, '--root'));
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith('--root=')) {
-      options.roots.push(arg.slice('--root='.length));
-      continue;
-    }
-    if (arg === '--fixture') {
-      options.fixtures.push(requiredCliValue(args, index, '--fixture'));
-      index += 1;
-      continue;
-    }
-    if (arg.startsWith('--fixture=')) {
-      options.fixtures.push(arg.slice('--fixture='.length));
-      continue;
-    }
-    throw new Error(`Unsupported app telemetry argument '${arg}'. Use --fixture <name> or --root <path>.`);
-  }
-  return options;
-}
-
-function requiredCliValue(args, index, optionName) {
-  const value = args[index + 1];
-  if (value == null || value.startsWith('--')) {
-    throw new Error(`Missing value for ${optionName}.`);
-  }
-  return value;
-}
-
-function telemetryFixtureRoots(rawFixture) {
-  const separator = rawFixture.indexOf(':');
-  if (separator > 0) {
-    const lane = rawFixture.slice(0, separator);
-    const fixtureName = rawFixture.slice(separator + 1);
-    return [telemetryFixtureRoot(lane, fixtureName)];
-  }
-
-  const candidates = ['pressure']
-    .map((lane) => telemetryFixtureRoot(lane, rawFixture, false))
-    .filter((root) => root != null);
-  if (candidates.length === 0) {
-    throw new Error(`Unknown app telemetry fixture '${rawFixture}'.`);
-  }
-  return candidates;
-}
-
-function telemetryFixtureRoot(lane, fixtureName, failOnMissing = true) {
-  const baseRoot = lane === 'pressure'
-    ? pressureFixtureRoot
-    : null;
-  if (baseRoot == null) {
-    throw new Error(`Unsupported app telemetry fixture lane '${lane}'. Use pressure:<name>.`);
-  }
-  const root = path.join(baseRoot, fixtureName);
-  if (!existsSync(root)) {
-    if (failOnMissing) {
-      throw new Error(`Unknown ${lane} app telemetry fixture '${fixtureName}'.`);
-    }
-    return null;
-  }
-  return root;
-}
-
-function uniqueResolvedRoots(rawRoots) {
-  return [...new Set(rawRoots
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0)
-    .flatMap((entry) => expandFixtureCollection(path.isAbsolute(entry) ? path.resolve(entry) : path.resolve(workspaceRoot, entry)))
-  )].sort((left, right) => left.localeCompare(right));
-}
-
-function expandFixtureCollection(root) {
-  if (samePath(root, pressureFixtureRoot)) {
-    return fixtureChildRoots(pressureFixtureRoot);
-  }
-  return [root];
-}
-
 function telemetryRootLabel(root, index) {
   const resolvedRoot = path.resolve(root);
   if (isPathAtOrUnder(resolvedRoot, pressureFixtureRoot)) {
@@ -3240,10 +3144,6 @@ function fixtureRootName(resolvedRoot, fixtureRoot) {
 function isPathAtOrUnder(candidate, parent) {
   const relativePath = path.relative(parent, candidate);
   return relativePath === '' || (!relativePath.startsWith('..') && !path.isAbsolute(relativePath));
-}
-
-function samePath(left, right) {
-  return path.resolve(left) === path.resolve(right);
 }
 
 function telemetryDepths() {
