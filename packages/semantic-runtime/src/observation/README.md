@@ -793,9 +793,12 @@ Ordinary
 `AccessScope`, `AccessMember`, and `AccessKeyed` reads become `binding-observed-dependencies` rows. Collection method
 calls such as `map(...)` become collection-read rows only when TypeChecker receiver facts can still be a runtime array,
 mirroring the framework `isArray(instance)` branch while staying open/permissive for weakly typed receivers. The
-decision is made from the `CallMember` owner site through the expression member-owner projector, so contextual argument
+decision for a named method is made from the `CallMember` owner site through the expression member-owner projector, so contextual argument
 types and arrow callback-local scopes are preserved: `items.map(item => item.name.includes(filter))` observes the outer
 array `map(...)` collection read without promoting the callback-local string `includes(...)` call to a collection read.
+With `keyed-method-receiver` (#2472), `items['map'](...)` remains a `CallFunction` over an `AccessKeyed`.
+The keyed property read is retained; a literal method key and checker-backed array can also admit the named
+collection and synchronous callback policies. A bare function value does not supply a receiver.
 Arrow callback reads such as `items.map(item => item.name)` surface ordinary expression-read rows for the callback-local
 member and collection-read rows for the array call. Nested callback expressions inherit outer callback locals, so
 `items.map(item => item.tags.map(tag => item.name + tag.length))` does not add a bogus bare `item` scope dependency,

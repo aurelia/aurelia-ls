@@ -10,6 +10,7 @@ import type {
   ExpressionAstNode,
 } from '../expression/ast.js';
 import { AureliaArrayCallbackParameterShape, aureliaArrayMethodSemanticsFor } from '../expression/array-method-semantics.js';
+import { literalKeyedMethod } from './keyed-call.js';
 import {
   AuthoredScopePathKind,
   expressionHasOptionalChain,
@@ -32,15 +33,18 @@ import type {
 export type RuntimeTemplateArrayMethodPolicy = (
   expression: CallMemberExpression,
   rootExpression: ExpressionAstNode,
+  keyed?: boolean,
 ) => boolean;
 
 export interface RuntimeTemplateAccessUseCollectionRequest {
   readonly expression: ExpressionAstNode;
+  readonly keyedMethodReceiver?: boolean;
   readonly canUseRuntimeArrayMethod?: RuntimeTemplateArrayMethodPolicy | null;
   readonly rootRole?: RuntimeExpressionAccessRole;
 }
 
 interface AccessCollectionContext {
+  readonly keyedMethodReceiver: boolean;
   readonly callbackLocalDeclarations: ReadonlyMap<string, BindingIdentifier>;
   readonly callbackScopeDepth: number;
   readonly qualifiers: readonly RuntimeExpressionExecutionQualifierDraft[];
@@ -66,6 +70,7 @@ export function collectRuntimeTemplateAccessUseDrafts(
     coverage: RuntimeExpressionAccessCoverage.Complete,
     coverageReason: null,
     rootExpression: request.expression,
+    keyedMethodReceiver: request.keyedMethodReceiver === true,
     canUseRuntimeArrayMethod: request.canUseRuntimeArrayMethod ?? null,
   }, request.rootRole ?? RuntimeExpressionAccessRole.Read);
   return rows;
@@ -229,8 +234,14 @@ function collectAccessUses(
     case 'CallMember':
       collectCallMemberAccessUses(expression, rows, context);
       return;
-    case 'CallFunction':
+    case 'CallFunction': {
       collectAccessUses(expression.func, rows, context, RuntimeExpressionAccessRole.Call);
+      const method = context.keyedMethodReceiver && context.canUseRuntimeArrayMethod != null
+        ? literalKeyedMethod(expression) : null;
+      if (method) {
+        collectMemberArguments(method, rows, context, true);
+        return;
+      }
       expression.args.forEach((arg) => collectCallArgument(
         arg,
         rows,
@@ -238,6 +249,7 @@ function collectAccessUses(
         null,
       ));
       return;
+    }
     case 'CallGlobal':
       addAccess(rows, expression, context, RuntimeExpressionAccessRole.Call, RuntimeExpressionAccessForm.Global, {
         scopeLookupAncestor: null,
@@ -298,9 +310,18 @@ function collectCallMemberAccessUses(
     RuntimeExpressionAccessForm.MemberCall,
   );
 
+  collectMemberArguments(expression, rows, context);
+}
+
+function collectMemberArguments(
+  expression: CallMemberExpression,
+  rows: RuntimeExpressionAccessDraft[],
+  context: AccessCollectionContext,
+  keyed = false,
+): void {
   const semantics = aureliaArrayMethodSemanticsFor(expression.name.name);
   const canUseRuntimeArrayMethod = semantics?.callbackParameterShape != null
-    && (context.canUseRuntimeArrayMethod?.(expression, context.rootExpression) ?? true);
+    && (context.canUseRuntimeArrayMethod?.(expression, context.rootExpression, keyed) ?? !keyed);
 
   const optional = expression.optionalMember || expression.optionalCall;
   const argumentContext = canUseRuntimeArrayMethod ? optionalContext(context, optional, expression)

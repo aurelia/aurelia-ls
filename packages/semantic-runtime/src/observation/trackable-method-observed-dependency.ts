@@ -48,6 +48,7 @@ import {
   sourceObservedAccessEffectsForTrackableDependencyKey,
 } from './trackable-method-dependency-recognition.js';
 import type { RuntimeTemplateArrayMethodPolicy } from '../runtime-expression/template-access-use-collector.js';
+import { literalKeyedMethod } from '../runtime-expression/keyed-call.js';
 import type { RuntimeSourceObservedAccessSeedEffectDraft } from '../runtime-expression/source-observed-access-effect.js';
 
 export interface RuntimeTrackableMethodObservedDependencyRequest {
@@ -57,6 +58,7 @@ export interface RuntimeTrackableMethodObservedDependencyRequest {
   readonly publication: KernelPublicationContext;
   readonly evaluator: CheckerExpressionTypeEvaluator;
   readonly canUseRuntimeArrayMethod: RuntimeTemplateArrayMethodPolicy | null;
+  readonly keyedMethodReceiver?: boolean;
   readonly observationImportVeto?: ObservationImportVeto;
 }
 
@@ -107,14 +109,18 @@ class RuntimeTrackableMethodObservedDependencyCollector {
         expression.args.forEach((arg) => this.visit(arg));
         return;
       case 'CallMember':
-        this.recordCallMember(expression);
-        this.visit(expression.object);
-        expression.args.forEach((arg) => this.visitCallMemberArgument(expression, arg));
+        this.visitMemberCall(expression, false);
         return;
-      case 'CallFunction':
+      case 'CallFunction': {
+        const method = this.request.keyedMethodReceiver ? literalKeyedMethod(expression) : null;
+        if (method) {
+          this.visitMemberCall(method, true);
+          return;
+        }
         this.visit(expression.func);
         expression.args.forEach((arg) => this.visit(arg));
         return;
+      }
       case 'AccessMember':
       case 'AccessKeyed':
         this.visit(expression.object);
@@ -202,23 +208,7 @@ class RuntimeTrackableMethodObservedDependencyCollector {
     this.recordTrackableMember(ownerType, expression.name.name, expression);
   }
 
-  private visitCallMemberArgument(
-    call: CallMemberExpression,
-    argument: ExpressionAstNode,
-  ): void {
-    const semantics = aureliaArrayMethodSemanticsFor(call.name.name);
-    const synchronous = argument.$kind === 'ArrowFunction'
-      && semantics?.callbackParameterShape != null
-      && (this.request.canUseRuntimeArrayMethod?.(
-        call,
-        this.request.checkerContext.expression,
-      ) ?? true);
-    this.visit(synchronous && argument.$kind === 'ArrowFunction'
-      ? argument.body
-      : argument);
-  }
-
-  private recordCallMember(expression: CallMemberExpression): void {
+  private visitMemberCall(expression: CallMemberExpression, keyed: boolean): void {
     const ownerEvaluation = this.request.evaluator.evaluate(this.request.checkerContext.child(
       expression.object,
       `trackable-owner:${expression.span.start}`,
@@ -226,38 +216,21 @@ class RuntimeTrackableMethodObservedDependencyCollector {
     const ownerType = ownerEvaluation.kind === CheckerExpressionTypeEvaluationResultKind.Type
       ? ownerEvaluation.typeShape
       : null;
-    this.recordCallableMember(ownerType, expression);
-  }
-
-  private recordCallableMember(
-    ownerType: CheckerTypeShape | null,
-    expression: CallMemberExpression,
-  ): void {
-    const member = ownerType == null
-      ? null
-      : readOrProjectCheckerTypeMembersInProjection(
-        this.request.evaluator.projector,
-        ownerType,
-        ownerType.productHandle ?? `${this.request.checkerContext.localKey}:trackable-method-owner`,
-      ).find((candidate) => candidate.name === expression.name.name) ?? null;
-    if (member == null) {
-      return;
-    }
-    const trackableDependency = trackableDependenciesForMember(
-      this.request.store,
-      this.request.publication,
-      member,
-      this.request.observationImportVeto,
-    );
-    if (trackableDependency != null) {
-      this.add(trackableDependency, expression, expression.name.name);
-    }
+    this.recordTrackableMember(ownerType, expression.name.name, expression);
+    this.visit(expression.object);
+    const semantics = aureliaArrayMethodSemanticsFor(expression.name.name);
+    expression.args.forEach((arg, index) => {
+      const synchronous = arg.$kind === 'ArrowFunction' && (!keyed || index === 0)
+        && semantics?.callbackParameterShape != null
+        && (this.request.canUseRuntimeArrayMethod?.(expression, this.request.checkerContext.expression, keyed) ?? !keyed);
+      this.visit(synchronous ? arg.body : arg);
+    });
   }
 
   private recordTrackableMember(
     ownerType: CheckerTypeShape | null,
     methodName: string,
-    invocation: CallScopeExpression,
+    invocation: CallScopeExpression | CallMemberExpression,
   ): void {
     const member = ownerType == null
       ? null

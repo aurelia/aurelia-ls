@@ -5,6 +5,7 @@ import {
 } from '../expression/expression-source-name.js';
 import {
   checkerTypeMayBeRuntimeArrayInstance,
+  isRuntimeArrayInstanceType,
 } from '../type-system/checker-collection-types.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
 import {
@@ -381,6 +382,7 @@ export class RuntimeExpressionAccessMaterializer {
             expression: accessContext.expression,
             rootRole: accessContext.rootRole,
             canUseRuntimeArrayMethod,
+            keyedMethodReceiver: input.expressionResourcePlan.keyedMethodReceiver,
           });
           if (drafts.length > 0 && accessContext.expressionProductHandle == null) {
             throw new Error(
@@ -476,6 +478,7 @@ export class RuntimeExpressionAccessMaterializer {
               drafts,
               publications,
               canUseRuntimeArrayMethod,
+              input.expressionResourcePlan.keyedMethodReceiver,
             ));
             if (
               input.typeSystem != null
@@ -828,6 +831,7 @@ export class RuntimeExpressionAccessMaterializer {
       publication: this.publication,
       evaluator,
       canUseRuntimeArrayMethod,
+      keyedMethodReceiver: input.expressionResourcePlan.keyedMethodReceiver,
       observationImportVeto: input.observationImportVeto,
     });
     for (const [methodIndex, method] of methods.entries()) {
@@ -921,6 +925,7 @@ export class RuntimeExpressionAccessMaterializer {
     drafts: readonly RuntimeExpressionAccessDraft[],
     publications: readonly RuntimeExpressionAccessPublication[],
     canUseRuntimeArrayMethod: RuntimeTemplateArrayMethodPolicy | null,
+    keyedMethodReceiver: boolean,
   ): readonly RuntimeBindingObservationEffectDraft[] {
     const publicationByDraft = new Map(
       publications.map((publication) => [publication.draft, publication]),
@@ -929,6 +934,7 @@ export class RuntimeExpressionAccessMaterializer {
       drafts,
       canUseRuntimeArrayMethod,
       accessContext.expression,
+      keyedMethodReceiver,
     ).flatMap(({ accessUse, dependency }) => {
       const publication = publicationByDraft.get(accessUse) ?? null;
       if (publication?.detail.tracking !== RuntimeExpressionAccessTracking.Connectable) {
@@ -990,7 +996,7 @@ export class RuntimeExpressionAccessMaterializer {
     evaluator: CheckerExpressionTypeEvaluator,
     checkerContext: CheckerExpressionTypeEvaluationContext,
   ): RuntimeTemplateArrayMethodPolicy {
-    return (expression, rootExpression) => {
+    return (expression, rootExpression, keyed) => {
       const ownerType = evaluator.evaluateMemberOwnerAtOffset(
         checkerContext.child(
           rootExpression,
@@ -1002,12 +1008,13 @@ export class RuntimeExpressionAccessMaterializer {
         ? ownerType.typeReference
         : ownerType.partialTypeReference;
       if (typeReference == null) {
-        return true;
+        return !keyed;
       }
       const carrier = readCheckerTypeShape(this.publication, typeReference)?.carrier ?? null;
       return carrier == null
-        ? true
-        : checkerTypeMayBeRuntimeArrayInstance(carrier.checker, carrier.type);
+        ? !keyed
+        : keyed ? isRuntimeArrayInstanceType(carrier.checker, carrier.type)
+          : checkerTypeMayBeRuntimeArrayInstance(carrier.checker, carrier.type);
     };
   }
 
