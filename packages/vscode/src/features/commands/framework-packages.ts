@@ -11,8 +11,11 @@ export function advertised({ versions }: Installation): string {
 }
 
 export function importWarnings(info: Installation, packages: readonly Edge[]): string {
+  const [first, ...rest] = info.differentFromFreeze ?? [];
   return [
+    first && `Differs from freeze: ${first}${rest.length ? ` +${rest.length}` : ""}`,
     info.freezeEntries && `${info.freezeEntries} JS file${info.freezeEntries === 1 ? "" : "s"} match${info.freezeEntries === 1 ? "es" : ""} only freeze`,
+    info.declarationIssues && `Check ${info.declarationIssues} type file${info.declarationIssues === 1 ? "" : "s"} vs release`,
     info.remapped?.length && "Vite may redirect imports",
     packages.some(edge => edge.viteAliasRisk) && "Check possible Vite alias",
     info.conflicts && (info.freezeEntries
@@ -41,7 +44,7 @@ function implementation({ kind, build }: Edge): string {
     case "matched":
       return build.matches.length > 1 ? `Selected JS shared by ${build.matches.join(", ")}` : "Selected JS matches";
     case "conflict": return build.matches.length === 1 && build.matches[0] === freeze
-      ? "Selected JS matches only the API freeze · conflicts with manifest"
+      ? "Selected JS matches only the API freeze · not the published release"
       : `JS conflicts with manifest · matches ${build.matches.join(", ")}`;
     case "unrecognized": return "JS not recognized";
     default: return "JS not verified";
@@ -57,6 +60,9 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const basis = implementation(edge);
   const includesFreeze = edge.build?.matches.includes(freeze);
   const variants = edge.build?.variantIssues;
+  const different = edge.freezeDifferences;
+  const declarations = edge.declarationIssues;
+  const checkTypes = declarations?.length ? `Check types vs published release: ${declarations.join(", ")}` : undefined;
   const parts = edge.importer.split(/[\\/]/u);
   const lastPackage = parts.lastIndexOf("node_modules");
   const from = lastPackage >= 0 ? parts.slice(lastPackage + 1).join("/")
@@ -65,15 +71,20 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const alias = edge.viteRemap && `Vite alias (${command(edge.viteRemap)})`;
   const possible = edge.viteAliasRisk && `Possible Vite alias (${command(edge.viteAliasRisk)})`;
   const qualifiers = [
+    different?.length && "Differs from freeze",
     alias, possible,
+    checkTypes && "Declaration mismatch",
     edge.previewRequest && "PR request", variants?.length && "Check other entries", edge.status !== "resolved" && edge.status,
     edge.linked && "linked", edge.mode, edge.role, edge.kind,
   ].filter(Boolean).join(" · ");
   const lines = [
+    different?.length && `Missing or different from ${freeze}: ${different.join(", ")}. Verify the files used by this app.`,
     alias && `${alias} may redirect this import. The analyzer doesn't follow that alias. Check which file Vite actually loads.`,
     possible && `${possible}: the analyzer cannot tell whether the pattern matches this import. Check which file Vite actually loads.`,
     `Manifest: ${edge.name ?? "name unavailable"} · ${declared} · ${edge.status}`,
     `Requested: ${request}`,
+    checkTypes,
+    checkTypes && "These declarations are missing or differ from the advertised release. This can be expected for an unreleased build. Check the types your project resolves separately from the JavaScript it runs.",
     basis,
     includesFreeze && `${freeze} is an unreleased reference. This file does not identify the entire installation.`,
     edge.build?.reason,
@@ -87,13 +98,16 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   ];
   return {
     label: `${label} · ${declared}`, description: qualifiers,
-    detail: [(alias || possible) && "Check Vite resolution", basis, variants?.length && `Check ${variants.join(", ")}`, `from ${from}`]
+    detail: [different?.length && `vs freeze: ${different.join(", ")}`,
+      (alias || possible) && "Check Vite resolution", basis, variants?.length && `Check ${variants.join(", ")}`,
+      checkTypes, `from ${from}`]
       .filter(Boolean).join(" · "),
     explanation: lines.filter(Boolean).join("\n\n"),
   };
 }
 
 export function needsReview(edge: Edge): boolean {
+  if (edge.freezeDifferences?.length || edge.declarationIssues?.length) return true;
   return edge.kind !== "type" && (edge.status !== "resolved" || !!edge.previewRequest || !!edge.viteRemap || !!edge.viteAliasRisk || edge.linked || !!edge.build?.variantIssues?.length
     || edge.build?.state !== "matched");
 }

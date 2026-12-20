@@ -16,6 +16,7 @@ import {
 const rc = "2.0.0-rc.2";
 const target = "redesign-2595";
 const newer = "redesign-2595-a46dfd2565";
+const freeze = "freeze-5ca34bb1f0";
 const html = '<!-- 🌿 --><a load="reports">duplicate</a>\r\n' + links;
 const script = declarations
   .replace("@route({routes:[", `@customElement({name:'gate-page',template:'Gate'}) export class Gate { canLoad() { return 'reports'; } }
@@ -246,6 +247,69 @@ test("discovers trusted sibling anchors and binds a multi-page site index to the
     rmSync(root, { recursive: true, force: true });
   }
 }, 180_000);
+
+test("replaying a freeze edit requires both the full target and all current package inputs", async () => {
+  const root = createFixture(Object.fromEntries(fixture("one", script)));
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const uri = fileUri(root, "one/src/app.html");
+  const settings = fileUri(root, "one/aurelia.project.json");
+  async function capture(pin: typeof freeze | typeof newer) {
+    const inventory = await connection.sendRequest<RouterMigrationResponse>(AureliaProtocolRequest.RouterMigration, {
+      uri, documentVersion: 1, target: pin, page: { size: 50 },
+    });
+    if (inventory.status !== "review") throw new Error(inventory.status);
+    const rows = inventory.rows.filter(row => row.text === 'load="reports"');
+    expect(rows).toHaveLength(2);
+    expect(inventory.target).toBe(pin);
+    return {
+      uri, documentVersion: 1, target: pin,
+      siteId: rows[0]!.siteId, revision: inventory.revision, reviewKey: inventory.reviewKey,
+    };
+  }
+  const change = (params: RouterMigrationEditParams) =>
+    connection.sendRequest<RouterMigrationEditResponse>(AureliaProtocolRequest.RouterMigrationEdit, params);
+  try {
+    await initialize(connection, child, getStderr, root, { projectRootHintUris: [fileUri(root, "one")] });
+    openDocument(connection, uri, "html", html);
+    const before = await capture(newer);
+    const request = await capture(freeze);
+    expect(request.reviewKey).not.toBe(before.reviewKey);
+    expect(await change({ ...before, target: freeze })).toEqual({ status: "stale" });
+    expect(await change({ ...request, target: newer })).toEqual({ status: "stale" });
+    const proposal = await change(request);
+    if (proposal.status !== "proposed") throw new Error(JSON.stringify(proposal));
+    expect(proposal.targetRevision).toBe("5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d");
+    expect(proposal).toMatchObject({
+      target: freeze, newText: 'load="route: reports"',
+      placements: [{ after: { destination: { component: "Report" } }, editedAfter: { destination: { component: "Archive" } } }],
+    });
+    const sibling = path.join(root, "one/node_modules/@aurelia/router/dist/esm/index.dev.mjs");
+    expect(proposal.packageInputs?.map(file => path.normalize(file))).toContain(sibling);
+    const prior = await change(before);
+    if (prior.status !== "proposed") throw new Error(JSON.stringify(prior));
+    expect(prior.newText).toBe(proposal.newText);
+    expect(prior.proposalId).not.toBe(proposal.proposalId);
+    expect(await change({ ...request, planKey: prior.planKey })).toEqual({ status: "stale" });
+    const replay = { ...request, planKey: proposal.planKey };
+    expect(await change(replay)).toEqual(proposal);
+    const contents = readFileSync(sibling);
+    writeFileSync(sibling, Buffer.concat([contents, Buffer.from("\n/* replaced */")]));
+    expect(await change(replay)).toEqual({ status: "stale" });
+    expect((await change(await capture(freeze))).status).toBe("refused");
+    writeFileSync(sibling, contents);
+    expect((await change(await capture(freeze))).status).toBe("proposed");
+    openDocument(connection, settings, "jsonc", JSON.stringify({ version: 2, frameworkProfile: freeze }));
+    expect(await change(replay)).toEqual({ status: "stale" });
+    expect((await change(await capture(freeze))).status).toBe("refused");
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: settings } });
+    expect((await change(await capture(freeze))).status).toBe("proposed");
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120_000);
 
 test("proposes only a selected router site and rechecks untouched inputs before authorizing that exact edit", async () => {
   const root = createFixture(Object.fromEntries([...fixture("one", script), ...fixture("two", alternate)]));

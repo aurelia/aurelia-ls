@@ -30,6 +30,7 @@ import {
 } from "./helpers/lsp-harness.js";
 
 const corrected = "redesign-2595-a46dfd2565";
+const freeze = "freeze-5ca34bb1f0";
 
 test("Worker polls shared cancellation for migration and preserves independent router hover settings", async () => {
   const app = routerReviewApp();
@@ -226,8 +227,22 @@ test("the corrected proposal is hover-only until an active project profile chang
     await inspect(1, "id", "Archive");
     expect(await problems()).toEqual([]);
 
+    configuration["aurelia.routerComparison"] = freeze;
+    const frozen = await hover();
+    expect(frozen).toContain("5ca34bb1f0");
+    expect(frozen).not.toContain("a46dfd2565");
+    expect(frozen).toContain("Archive");
+    expect(frozen).toContain("Report");
+    expect(await inspect(0, "id", "Archive")).toEqual(original);
+    expect(await problems()).toEqual([]);
+
     configuration["aurelia.routerComparison"] = "off";
-    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: corrected }), 2);
+    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: freeze }), 2);
+    expect(await inspect(0, "path", "Report")).not.toContain("report-list");
+    expect(await inspect(1, "id", "Archive")).not.toContain("archive");
+    changeDocument(connection, settings, config, 3);
+    expect(await inspect(0, "id", "Archive")).toEqual(original);
+    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: corrected }), 4);
     expect(await inspect(0, "path", "Report")).not.toContain("report-list");
     expect(await inspect(1, "id", "Archive")).not.toContain("archive");
     expect(readFileSync(path.join(app.root, "aurelia.project.json"), "utf8")).toBe(config);

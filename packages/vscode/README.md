@@ -383,6 +383,17 @@ a patch, link, preview request or stale install. A match concerns that entry,
 not the entire package or the file your build runs. A type-only import doesn't
 establish a runtime version.
 
+**Check types vs published release** names declaration files that are missing or differ from
+the advertised release, even when the JavaScript matches. An unchanged
+`index.d.ts` can re-export a different type from another file. Check which
+copy TypeScript resolves. Differences from published RC.2 can be expected
+in the frozen build; they don't establish which code runs.
+
+**Differs from freeze** uses a separate reference. For example, restoring
+the published RC.2 declaration can clear a difference from RC.2 while
+introducing a difference from the freeze. Inspect the named import rather
+than treating a lower count as progress. Neither check certifies a build.
+
 **Unchanged** and **not verified for rename** can describe the same binding.
 Both readings assign it the same name, but the dev server could load a
 different compiler. Check [the compiler your app loads](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
