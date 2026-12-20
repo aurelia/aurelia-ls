@@ -211,6 +211,10 @@ test('a review notes conditional drift without replacing active rules or claimin
   expect(inspected.packages[0]?.build?.variantIssues).toEqual([
     'package.json', 'dist/cjs/index.cjs', 'dist/cjs/index.dev.cjs', 'dist/esm/index.dev.mjs',
   ]);
+  expect(inspected.packages[0]?.build?.reason).toContain('different from ' + one + ': package.json');
+  const frozen = { ...selected, version: two, build: probe(compiler, two, FREEZE_PROFILE) };
+  const reviewed = frameworkBuildReview(scope)(selectFramework(FREEZE_PROFILE, [frozen]));
+  expect(reviewed.packages[0]?.build?.reason).toContain('different from ' + FREEZE_PROFILE + ': package.json');
   expect(inspected.rules).toBe(current.rules);
   expect(frameworkInstallation(inspected)).toMatchObject({ variantIssues: 4, sharedEntries: 1, conflicts: 0 });
   expect(frameworkSelectionIsOpen({ ...inspected, rules: [] })).toBe(true);

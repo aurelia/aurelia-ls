@@ -57,6 +57,7 @@ const declarationMethods = new Set(['satisfies', 'on', 'ensure', 'ensureObject',
 const bodyMethods = new Set(['post', 'put', 'patch', 'delete', 'fetch', 'buildRequest']);
 const fetchModule = new Set(['@aurelia/fetch-client']);
 const dialogModule = new Set(['@aurelia/dialog']);
+const validationModule = new Set(['@aurelia/validation']);
 
 // For Request inputs buildRequest ignores init. Do not infer the effective
 // Content-Type from a type name, an opaque options object or explicit headers.
@@ -220,6 +221,7 @@ export function collectPluginSites(
   if (packages.length === 0 && !typeImports) return rows;
   const hasFetch = packages.some(edge => edge.name === '@aurelia/fetch-client' && edge.kind !== 'type');
   const hasController = packages.some(edge => edge.name === '@aurelia/validation-html' && edge.kind !== 'type');
+  const hasValidation = packages.some(edge => edge.name === '@aurelia/validation' && edge.kind !== 'type');
   function owns(node: ts.Node, name: string, typeOnly = false): boolean {
     const declaration = canonicalTypeSystemPath(node.getSourceFile().fileName);
     return packages.some(edge => edge.name === name && edge.manifest != null && (typeOnly || edge.kind !== 'type')
@@ -255,6 +257,7 @@ export function collectPluginSites(
       const member = ts.isPropertyAccessExpression(target) ? target.name
         : ts.isStringLiteralLike(target.argumentExpression) ? target.argumentExpression : null;
       if (member == null || !(declarationMethods.has(member.text) || (hasController && member.text === 'validate')
+        || (hasValidation && (member.text === 'serialize' || member.text === 'deserialize'))
         || (hasFetch && (member.text === 'withRetry' || bodyMethods.has(member.text))))) return;
       const receiver = owner.readProgramTypeAtLocation(target.expression);
       if (receiver == null || owner.checker.getNonNullableType(receiver).isUnionOrIntersection()) return;
@@ -265,6 +268,20 @@ export function collectPluginSites(
       if (!ts.isClassDeclaration(parent) && !ts.isInterfaceDeclaration(parent)) return;
       const api = parent.name?.text;
       const location = { filePath, start: member.getStart(), end: member.end };
+      if (member.text === 'serialize' || member.text === 'deserialize') {
+        // This is the validation codec's field policy, not proof the input
+        // contains a guard or that a different process will round-trip it.
+        const writing = member.text === 'serialize';
+        if (api !== (writing ? 'Serializer' : 'Deserializer') || call.arguments.length === 0
+          || !owns(method, '@aurelia/validation')
+          || !isImportedValue(target.expression, owner, validationModule, api)) return;
+        rows.push(observation(location, framework.rules, 'validation-scope-guards',
+          writing ? 'The validation writer omits optional call and ancestor guards on named scope expressions.'
+            : 'The validation reader ignores optional call and ancestor guards on named scope expressions.',
+          writing ? 'The validation writer includes optional call and ancestor guards when present on named scope expressions.'
+            : 'The validation reader forwards stored guards to the expression parser. It cannot restore missing fields.'));
+        return;
+      }
       if (member.text === 'validate') {
         if ((api === 'ValidationController' || api === 'IValidationController') && call.arguments.length === 0
           && owns(method, '@aurelia/validation-html')) {

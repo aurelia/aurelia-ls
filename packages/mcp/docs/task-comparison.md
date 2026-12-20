@@ -455,7 +455,11 @@ package and rule views below.
   `aurelia_migration`, use `view: "rules"` and `area: "routing"` for routing
   results. If a parent changes how a shared link resolves, the same source
   range can have separate rows with a `placement`. Keep the returned
-  placement with its result. Don't pair rows by label.
+  placement with its result. Don't pair rows by label. A reported
+  `impact` summarizes a static comparison at that placement, not a
+  successful navigation. To inspect one link on the freeze target,
+  add its `source.filePath` as `filePath` and `source.start` as `offset`
+  to the project `navigationCall` arguments. Review all matching placements.
 - **Before editing**, compare `selectedCounts` with the project `counts`.
   A row's `rangeCounts`, when present, includes other readings of that
   exact range even if a filter hid them. Follow `rangeCall` when offered,

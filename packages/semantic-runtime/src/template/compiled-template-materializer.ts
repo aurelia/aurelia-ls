@@ -1674,7 +1674,7 @@ class CompiledTemplateInstructionTraversal {
       const attributeField = this.attributeForElement(bindable, 'attribute');
       const duplicate = occupied.add(propertyAttribute.value, attributeField?.value ?? null, propertyAttribute, attributeField);
       if (duplicate) {
-        const first = duplicate.first.valueAddressHandle ?? duplicate.first.sourceAddressHandle;
+        const first = duplicate.first?.valueAddressHandle ?? duplicate.first?.sourceAddressHandle;
         this.assemblyState.addCompilerIssue(
           `local-bindable-duplicate:${bindable.productHandle}`,
           bindable.identityHandle,

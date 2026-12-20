@@ -100,7 +100,7 @@ test('distinguishes an occupied local bindable from an absent name in the same g
       // Another local-chip in a different template owns this attribute, not this one.
       const peer = rename('secondary-label', start);
       expect(peer.status).toBe('available');
-      expect(peer.edits.map(edit => edit.source.path)).toEqual(['src/local-templates-app.html', 'src/local-templates-app.html']);
+      expect(peer.edits.map(edit => edit.source?.path)).toEqual(['src/local-templates-app.html', 'src/local-templates-app.html']);
     }
   } finally {
     runtime.retireWorkspaceIncarnation();

@@ -168,7 +168,8 @@ export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, s
       ...row,
       build: Object.freeze({
         ...build, ...result,
-        reason: !issues ? build.reason : build.reason + ' Entry settings or other files differ or are missing: ' + issues.join(', ')
+        reason: !issues ? build.reason : build.reason + ' Entry settings or other files missing or different from '
+          + reference + ': ' + issues.join(', ')
           + '. Check the files selected by the build and dev server.',
       }),
     });

@@ -78,6 +78,8 @@ test('active freeze binds path as the primary, rejects path plus route, and reso
     expect(rows.map(row => row.status)).toEqual(['unchanged', 'unchanged', 'unchanged', 'unknown', 'unchanged', 'unknown']);
     expect(rows[3]?.reason).toContain('one path or route');
     expect(runtime.routerMigrationEdit({ projectKey, target, revision, siteId: rows[0]!.siteId }).value.status).toBe('refused');
+    const older = runtime.routerMigration({ projectKey, target: LATEST_ROUTER_MIGRATION_TARGET }).value;
+    expect(older.rows[0]).toMatchObject({ status: 'unknown', reason: expect.stringContaining('historical router-only') });
     const reverse = runtime.frameworkReport({ projectKey, compareTo: rc2 }).value;
     expect(reverse.active.profile).toBe(target);
     expect(reverse.active.observations.some(row => row.rule === 'router.link' && row.value.includes('/items/42'))).toBe(true);
@@ -108,7 +110,10 @@ test('a miss on a page with no outlet cancels on the freeze rather than trying t
       expect(row.after?.summary).toContain('AUR3401');
       expect(row.after?.destination).toBeNull();
     }
-    expect(rows.find(row => row.text === 'load="../reports"')?.after?.address).toBe('/reports');
+    expect(rows.find(row => row.text === 'load="../reports"')?.after).toMatchObject({
+      address: '/reports', lookup: expect.stringContaining('starts at App / (path from App /members)'),
+    });
+    expect(local.find(row => row.kind === 'imperative')?.after?.lookup).toContain('explicit context');
     const ancestor = rows.find(row => row.text === 'load="route: reports"')!.after;
     expect(ancestor?.address).toBe('/archive');
     expect(ancestor?.lookup).toContain('App /members');

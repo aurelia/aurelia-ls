@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
 
-import { SemanticAppQueryKind } from '../src/api/contracts.js';
+import { SemanticAppQueryKind, type SemanticBindingTargetAccessResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
@@ -98,8 +98,9 @@ test.each(['installed', FREEZE_PROFILE] as const)('configured selectors retain s
     const app = await runtime.openApp({
       analysisDepth: 'binding-observation', applicationEntrypointPolicy: 'aggregate-independent-graphs',
     });
-    const target = app.ask({ kind: SemanticAppQueryKind.BindingTargetAccesses, detail: 'handles', page: { size: 200 } })
-      .value.rows.filter(row => row.targetType === 'FunctionComputedObserverTarget' && row.targetProperty === 'functionDependency');
+    const { rows } = app.ask({ kind: SemanticAppQueryKind.BindingTargetAccesses, detail: 'handles', page: { size: 200 } })
+      .value as SemanticBindingTargetAccessResult;
+    const target = rows.filter(row => row.targetType === 'FunctionComputedObserverTarget' && row.targetProperty === 'functionDependency');
     expect(target).toHaveLength(1);
     if (frameworkProfile === FREEZE_PROFILE) {
       expect(target[0]).toMatchObject({

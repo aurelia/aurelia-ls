@@ -225,6 +225,10 @@ test('a full freeze needs explicit navigation on every hop; project rules and si
     }
     const rules = await ask(inventory.value.rulesCall.arguments);
     expect(rules.value).toMatchObject({ view: 'rules', target: { revision } });
+    const here = await ask({ ...scope, filePath: 'app.html', offset: 10, area: 'routing' });
+    const impact = 'Click: Archive → Report · same href';
+    expect(here.value).toMatchObject({ rows: [expect.objectContaining({ status: 'changed', impact })] });
+    expect(here.text).toContain('Static comparison: ' + impact);
     await expect(ask({ ...scope, siteId: inventory.value.siteCall.arguments.siteId })).rejects.toThrow(/view=navigation/);
     await expect(ask({ ...scope, view: 'navigation', area: 'templates' })).rejects.toThrow(/routing only/);
     app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: compareTo }));

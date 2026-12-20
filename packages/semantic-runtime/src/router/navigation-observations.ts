@@ -166,7 +166,7 @@ export function navigationObservations(
         if (edge.opening || edge.name !== '@aurelia/router' || !edge.manifest) continue;
         for (const registration of imports.get(canonicalTypeSystemPath(edge.manifest)) ?? []) {
           const available = routerInterpretation(registration.activeProfile)?.contextRouter;
-          if (app.framework.profile === 'installed' && available != null && contextExport(
+          if (app.preTemplate.framework.profile === 'installed' && available != null && contextExport(
             types, statement.moduleSpecifier, edge.manifest, statement.importClause?.isTypeOnly === true || binding.isTypeOnly,
           ) !== available) {
             record('router.context', imperativeSource(name), registration,
@@ -201,7 +201,7 @@ export function navigationObservations(
       if (call && (call.callContract || call.receiver === 'IContextRouter')) {
         const problem = provider ?? imperativeServiceProblem(app, call, registration, null);
         const reason = problem ?? (input.contract ? 'Verify the caller supplies the registered service.' : null);
-        const contracts = imperativeContractObservations(call, registration, app.framework.profile === 'installed', placement);
+        const contracts = imperativeContractObservations(call, registration, app.preTemplate.framework.profile === 'installed', placement);
         for (const { rule, result } of contracts) record(rule, source, registration, reason ?? result, placement);
         if (call.operation === 'createViewportInstructions' && contracts.length) continue;
         if (call.receiver === 'IContextRouter' && !contracts.some(contract => contract.rule === 'router.context')) {
