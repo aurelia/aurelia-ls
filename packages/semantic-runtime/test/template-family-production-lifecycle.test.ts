@@ -960,9 +960,7 @@ describe('production template-family lifecycle', () => {
     const baseline = await runtime.openApp({ analysisDepth: 'binding-observation' });
     const baselineItemList = requireNamedCompilation(baseline.emission, 'item-list-route');
     const baselineItemDetail = requireNamedCompilation(baseline.emission, 'item-detail-route');
-    const itemCardDefinitionHandle = baseline.emission.resourceIndex.entries.find((entry) =>
-      entry.definition.name === 'item-card'
-    )?.definition.productHandle ?? null;
+    const itemCardDefinitionHandle = requireCustomElementDefinition(baseline.emission, 'item-card').productHandle;
     expect(itemCardDefinitionHandle).not.toBeNull();
     if (itemCardDefinitionHandle == null) {
       throw new Error('Expected the item-card resource definition.');
@@ -1496,7 +1494,8 @@ function requireCustomElementDefinition(
   emission: AureliaAppWorldProjectEmission,
   name: string,
 ): CustomElementDefinition {
-  const definition = emission.resourceIndex.entries.find((entry) => entry.definition.name === name)
+  const definition = emission.resourceIndex.entries.find((entry) =>
+    entry.definition instanceof CustomElementDefinition && entry.definition.name === name)
     ?.definition ?? null;
   if (!(definition instanceof CustomElementDefinition)) {
     throw new Error(`Expected custom-element definition ${name}.`);

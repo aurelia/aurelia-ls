@@ -480,9 +480,8 @@ describe('static evaluation branch state', () => {
       ts.ScriptKind.TS,
     );
     const declaration = source.statements[0];
-    expect(ts.isClassDeclaration(declaration)).toBe(true);
-    if (!ts.isClassDeclaration(declaration)) {
-      return;
+    if (!declaration || !ts.isClassDeclaration(declaration)) {
+      throw new Error('Expected the Box class in the cyclic instance fixture.');
     }
     const environment = new ModuleEnvironmentRecord(source.fileName, null);
     const classValue = new EvaluationClassValue(declaration, environment, declaration);
