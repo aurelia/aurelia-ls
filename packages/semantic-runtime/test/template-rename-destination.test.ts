@@ -75,7 +75,7 @@ test('distinguishes an occupied local bindable from an absent name in the same g
   const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/resource-registration-local-templates');
   const file = path.join(workspaceRoot, 'src/local-templates-app.html');
   const original = readFileSync(file, 'utf8');
-  const authored = original.replace('<bindable name="label"', '<bindable name="taken"></bindable><bindable name="label"');
+  const authored = original.replace('<bindable name="label"', '<bindable name="unitPrice"></bindable><bindable name="label"');
   const runtime = await createSemanticRuntime({
     workspaceRoot,
     projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
@@ -88,13 +88,20 @@ test('distinguishes an occupied local bindable from an absent name in the same g
     const marker = 'label"></local-icon>';
     const offset = authored.indexOf(marker);
     expect(offset).toBeGreaterThan(0);
-    const rename = (newName: string) => app.ask({
+    const rename = (newName: string, start = offset) => app.ask({
       kind: SemanticAppQueryKind.TemplateRename,
-      cursor: { filePath: file, offset, line: 0, character: 0 },
+      cursor: { filePath: file, offset: start, line: 0, character: 0 },
       newName,
     }).value as SemanticTemplateRenameResult;
-    expect(rename('taken')).toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
+    expect(rename('unitPrice')).toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
     expect(rename('caption')).toMatchObject({ status: 'available' });
+    for (const start of [authored.indexOf('public-label'), authored.indexOf('public-label.bind')]) {
+      expect(rename('unit-price', start)).toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
+      // Another local-chip in a different template owns this attribute, not this one.
+      const peer = rename('secondary-label', start);
+      expect(peer.status).toBe('available');
+      expect(peer.edits.map(edit => edit.source.path)).toEqual(['src/local-templates-app.html', 'src/local-templates-app.html']);
+    }
   } finally {
     runtime.retireWorkspaceIncarnation();
   }
