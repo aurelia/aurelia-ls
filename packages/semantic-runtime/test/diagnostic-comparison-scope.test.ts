@@ -65,12 +65,20 @@ test('changing policy or admitted files can remove findings without changing the
     const answer = await runtime.answerAppQuery({
       projectKey: 'a', kind: 'app-diagnostics', inquiryProfile: 'mcp-orientation', appRetention: 'retain-app',
     });
-    expect(answer.coverage).toBe('complete');
+    // The unclosed spread prevents registration and app discovery. Filtering
+    // out its finding cannot make the inline template checked.
+    expect(answer.coverage).toBe('open');
+    expect(answer.diagnosticOmissions).toEqual(['unresolved-registration']);
     return answer.value as SemanticAppDiagnosticsResult;
   });
   try {
     const first = await check();
     const baseline = first.comparisonScopeRevision;
+    const start = main.indexOf('...localRegistrations');
+    const end = start + '...localRegistrations'.length;
+    expect(first.templateScope).toMatchObject({
+      appResources: 0, blockedStartup: { path: 'a/main.ts', start, end },
+    });
     expect(first.rows.some(row => row.diagnosticKind === rule)).toBe(true);
     expect(first.rows.some(row => row.diagnosticKind === 'TS2322')).toBe(true);
     save('b/another.ts', 'export const unrelated = 1;');
@@ -78,11 +86,15 @@ test('changing policy or admitted files can remove findings without changing the
     save('a/main.ts', '\n\n' + main);
     save('a/aurelia.project.json', JSON.stringify(policy, null, 2));
     save('a/tsconfig.json', JSON.stringify(config, null, 2));
-    expect((await check()).comparisonScopeRevision).toBe(baseline);
+    const shifted = await check();
+    expect(shifted.comparisonScopeRevision).toBe(baseline);
+    expect(shifted.templateScope).toEqual({
+      ...first.templateScope, blockedStartup: { path: 'a/main.ts', start: start + 2, end: end + 2 },
+    });
 
     const changed = async () => {
       const current = await check();
-      expect(current.templateScope).toEqual(first.templateScope);
+      expect(current.templateScope).toEqual(shifted.templateScope);
       expect(current.typeScript).toEqual(first.typeScript);
       expect(current.comparisonScopeRevision).not.toBe(baseline);
       return current.rows;
