@@ -5,6 +5,8 @@ export interface SemanticFrameworkInstallation {
   /** Advertised versions on non-type edges; these do not select an app-wide release. */
   readonly versions: readonly string[];
   readonly unresolved: number;
+  /** Unresolved declaration-only demands, never service registrations. */
+  readonly unresolvedTypes?: number;
   readonly linked: boolean;
   readonly preview: boolean;
   readonly multipleCopies: readonly string[];
@@ -40,7 +42,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const risks = new Set<string>();
   const variants = new Set<string>();
   const declarations = new Set<string>();
-  let unresolved = 0, unverified = 0, conflicts = 0;
+  let unresolved = 0, unresolvedTypes = 0, unverified = 0, conflicts = 0;
   let linked = false, preview = false;
   for (const edge of packages) {
     if (edge.name && edge.freezeDifferences?.length) different.add(edge.name);
@@ -48,7 +50,10 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
       const owner = canonicalTypeSystemPath(edge.manifest);
       for (const file of edge.declarationIssues) declarations.add(JSON.stringify([owner, file]));
     }
-    if (edge.kind === 'type') continue;
+    if (edge.kind === 'type') {
+      if (edge.status !== 'resolved') ++unresolvedTypes;
+      continue;
+    }
     if (edge.status !== 'resolved') ++unresolved;
     linked ||= edge.linked;
     preview ||= edge.previewRequest === true;
@@ -81,6 +86,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(multipleCopies.length ? ['Multiple copies of ' + multipleCopies.join(', ') + '.'] : []),
     ...(preview ? ['A dependency requests a preview build.'] : []),
     ...(unresolved ? ['Unresolved package references: ' + unresolved + '.'] : []),
+    ...(unresolvedTypes ? ['Unresolved type-only references: ' + unresolvedTypes + '.'] : []),
     ...(frozen.size ? ['Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + frozen.size
       + '. The label alone cannot identify this preview.'] : []),
     ...(different.size ? ['Files missing or different from the API freeze in ' + differentFromFreeze.join(', ') + '.'] : []),
@@ -94,6 +100,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(unverified ? ['Unverified implementation references: ' + unverified + '.'] : []),
   ].join(' ');
   return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts,
+    ...(unresolvedTypes ? { unresolvedTypes } : {}),
     ...(different.size ? { differentFromFreeze } : {}),
     ...(declarations.size ? { declarationIssues: declarations.size } : {}),
     ...(frozen.size ? { freezeEntries: frozen.size } : {}), sharedEntries: shared.size, remapped, variantIssues: variants.size, summary };

@@ -6,6 +6,55 @@ import { expect, test } from 'vitest';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 
+test('inline compiler types keep both physical owners before and after a checker redirect', async () => {
+  const workspaceRoot = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'au-inline-types-'));
+  const put = (file: string, value: string | object) => {
+    const target = path.join(workspaceRoot, file);
+    mkdirSync(path.dirname(target), { recursive: true });
+    writeFileSync(target, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  put('package.json', { name: 'review', private: true, type: 'module' });
+  put('tsconfig.json', { compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', types: [] }, include: ['src'] });
+  const name = '@aurelia/template-compiler';
+  const direct = `import type { ITemplateCompiler as Engine } from '${name}';`;
+  const inline = `type Engine = import /* owner */ ('${name}').ITemplateCompiler;`;
+  const call = 'declare const e: Engine; export const crash = () => e.compile({}, null!).instructions.length;';
+  const entry = (dir: string) => 'src/' + dir + '/index.ts';
+  const leaf = (dir: string, file: string) => 'src/' + dir + '/node_modules/' + name + '/dist/types/' + file + '.d.ts';
+  const contents = (file: string) => readFileSync(
+    path.resolve(import.meta.dirname, '../../../aurelia/packages/template-compiler/dist/types', file + '.d.ts'), 'utf8');
+  for (const dir of ['a', 'b']) {
+    put('src/' + dir + '/node_modules/' + name + '/package.json', { name, version: '2.0.0-rc.2', types: 'dist/types/index.d.ts' });
+    for (const file of ['index', 'interfaces-template-compiler', 'template-compiler', 'instructions']) put(leaf(dir, file), contents(file));
+    put(entry(dir), (dir === 'a' ? direct : inline) + call);
+  }
+  const runtime = await createSemanticRuntime({ workspaceRoot, projectDiscovery: 'single-root' });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const inspect = () => {
+      const report = runtime.frameworkReport({ projectKey, compareTo: 'freeze-5ca34bb1f0' });
+      const edges = report.value.active.packages.filter(edge => edge.name === name);
+      expect(edges.map(edge => edge.kind)).toEqual(['type', 'type']);
+      expect(edges.every(edge => !edge.build)).toBe(true);
+      expect(new Set(edges.map(edge => edge.manifest)).size).toBe(2);
+      return assessFrameworkMigration(report).rows.filter(row => row.source && row.rule === 'compiler-result-types')
+        .map(row => row.status);
+    };
+    expect(inspect()).toEqual(['changed', 'changed']);
+    const original = contents('interfaces-template-compiler');
+    put(leaf('b', 'interfaces-template-compiler'), original.replace('): ICompiledElementComponentDefinition', '): IElementComponentDefinition'));
+    expect(inspect()).toEqual(['unknown', 'unknown']);
+    put(entry('a'), inline + call);
+    put(entry('b'), direct + call);
+    expect(inspect()).toEqual(['unknown', 'unknown']);
+    put(leaf('b', 'interfaces-template-compiler'), original);
+    expect(inspect()).toEqual(['changed', 'changed']);
+    put(entry('a'), `type Engine = import('${name}', { with: { 'resolution-mode': 'require' } }).ITemplateCompiler;` + call);
+    expect(runtime.frameworkReport({ projectKey }).value.active.packages.find(edge =>
+      edge.name === name && edge.importer.endsWith(path.normalize(entry('a'))))?.mode).toBe('require');
+  } finally { runtime.retireWorkspaceIncarnation(); rmSync(workspaceRoot, { recursive: true, force: true }); }
+}, 90_000);
+
 test('compiler results follow the selected method and compiled type, including type-only re-exports', async () => {
   const workspaceRoot = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'au-compiler-results-'));
   const put = (file: string, value: string | object) => {

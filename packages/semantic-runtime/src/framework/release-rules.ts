@@ -701,14 +701,16 @@ function summarize(
 ): SemanticFrameworkSelection {
   const unknown = selected.filter(row => row.state === 'unknown').length;
   const label = semanticFrameworkProfileLabel(profile);
-  const { versions, preview, multipleCopies, conflicts, unverified, freezeEntries } = frameworkInstallation({ packages });
+  const { versions, preview, multipleCopies, conflicts, unverified, freezeEntries, unresolvedTypes } = frameworkInstallation({ packages });
   const installed = versions.length > 1 ? 'Mixed installed versions' : versions.length === 0
     ? 'No established installed version' : (preview || conflicts || unverified ? 'Advertised version ' : 'Installed ') + versions[0];
   return Object.freeze({
     profile, label, revision: frameworkRevision(profile), packages, rules: Object.freeze(selected),
     observations: Object.freeze([]),
     summary: label + '. ' + installed + '; ' + unknown + ' of ' + selected.length + ' rules unresolved.'
-      + (packages.some(row => row.viteRemap) ? ' Vite aliases may redirect imports. Check the build and dev server.' : '')
+      + (unresolvedTypes ? ' Unresolved type-only references: ' + unresolvedTypes + '.' : '')
+      + (packages.some(row => row.viteRemap) ? ' Vite aliases or deduplication may redirect imports. Check the build and dev server.' : '')
+      + (packages.some(row => row.tsRemap) ? ' TypeScript and bare JavaScript package resolution disagree.' : '')
       + (preview ? ' A dependency requests a PR build. Check the actual revision; the manifest version may describe an older release.' : '')
       + (freezeEntries ? ' Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + freezeEntries + '.' : '')
       + (conflicts ? ' Some implementations differ from the advertised release. Check the owning importers.' : '')

@@ -93,7 +93,7 @@ export function frameworkSelectionIsOpen(selection: SemanticFrameworkSelection):
   return selection.observations.some(observation => observation.state === 'unknown')
     || selection.rules.some(rule => rule.state === 'unknown')
     || selection.packages.some(edge => edge.declarationIssues?.length || edge.freezeDifferences?.length)
-    || selection.packages.some(edge => edge.kind !== 'type' && (edge.status !== 'resolved' || edge.previewRequest || edge.viteRemap || edge.viteAliasRisk
+    || selection.packages.some(edge => edge.status !== 'resolved' || edge.kind !== 'type' && (edge.previewRequest || edge.viteRemap || edge.viteAliasRisk
       || edge.build?.state === 'unavailable'
       || edge.build?.state === 'unrecognized' || edge.build?.state === 'conflict' || edge.build?.variantIssues?.length));
 }

@@ -150,6 +150,20 @@ function edge(name: string, importer: string, actual = one): SemanticFrameworkPa
   };
 }
 
+test('a missing declaration-only import leaves even an explicit reading open without inventing a runtime', () => {
+  const missing: SemanticFrameworkPackage = {
+    ...edge(compiler, 'library.ts'), name: null, version: null, kind: 'type', status: 'missing',
+    manifest: null, runtimeFile: null, build: undefined,
+  };
+  const reading = selectFramework('master-af62886741', [missing]);
+  expect(frameworkSelectionIsOpen(reading)).toBe(true);
+  expect(frameworkInstallation(reading)).toMatchObject({
+    versions: [], unresolved: 0, unresolvedTypes: 1, unverified: 0, conflicts: 0,
+  });
+  expect(reading.summary).toContain('Unresolved type-only references: 1');
+  expect(frameworkSelectionIsOpen(selectFramework('master-af62886741', []))).toBe(false);
+});
+
 test('the selected compiler and its own kernel must agree with the advertised build', () => {
   const current = edge(compiler, 'runtime-html');
   const rule = (...packages: SemanticFrameworkPackage[]) =>

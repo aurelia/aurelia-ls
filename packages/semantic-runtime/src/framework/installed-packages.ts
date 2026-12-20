@@ -106,9 +106,11 @@ function facadeTypeExports(
   const parent = source.parent;
   const imports = ts.isImportDeclaration(parent) ? parent.importClause?.namedBindings
     : ts.isExportDeclaration(parent) ? parent.exportClause : null;
+  let qualifier = ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent) ? parent.parent.qualifier : undefined;
+  while (qualifier && ts.isQualifiedName(qualifier)) qualifier = qualifier.left;
   const names = imports && (ts.isNamedImports(imports) || ts.isNamedExports(imports))
     ? new Set(imports.elements.filter(item => row.kind === 'type' || item.isTypeOnly)
-      .map(item => (item.propertyName ?? item.name).text)) : null;
+      .map(item => (item.propertyName ?? item.name).text)) : qualifier ? new Set([qualifier.text]) : null;
   if (row.kind !== 'type' && !names?.size) return [];
   const entry = owner.readProgramSourceFileByHostPath(row.resolvedFile);
   if (!entry) return [];
@@ -255,6 +257,21 @@ export class FrameworkPackageGraph {
               }
             }
           }
+        }
+        // Inline type queries also participate in TS package-ID merging.
+        // Retain each physical importer and its resolution-mode attribute;
+        // a dynamic import() call is not a type query or an admission here.
+        if (/\bimport\s*[(\/]/u.test(sourceFile.text)) {
+          const visitType = (node: ts.Node): void => {
+            if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
+              const literal = node.argument.literal;
+              if (ts.isStringLiteralLike(literal) && !literal.text.startsWith('.') && !literal.text.startsWith('node:')) {
+                add(literal, typeSystem.readImportPackageEdge(literal), 'type');
+              }
+            }
+            ts.forEachChild(node, visitType);
+          };
+          ts.forEachChild(sourceFile, visitType);
         }
         if (roots.size > 0) this.imports.set(key, roots);
       }
