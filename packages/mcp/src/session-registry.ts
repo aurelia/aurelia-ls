@@ -124,6 +124,10 @@ export class SemanticRuntimeSessionRegistry {
         typeSystemDependencyCacheClearPolicy: requestedPolicy,
       }));
 
+      // A failure is an unknown remaining count, not an empty graph. A
+      // successful clear can also predate reconciliation of the latest save.
+      const failedSessions = sessions.filter(row => row.runtimeState === 'failed').length;
+      const pendingReconciliations = sessions.filter(row => row.operationOutcome?.status === 'reconciliation-pending').length;
       const disposedCachedApps = sessions.reduce(
         (total, session) => total + (session.analysisCacheClear?.value.disposedCachedApps ?? 0),
         0,
@@ -143,6 +147,8 @@ export class SemanticRuntimeSessionRegistry {
       const valueWithoutDisplayText: Omit<SemanticRuntimeSessionRegistryClearResult, 'displayText'> = {
         totalSessions: this.sessions.size,
         matchingSessions: sessions.length,
+        failedSessions,
+        pendingReconciliations,
         typeSystemDependencyCacheClearPolicy: requestedPolicy,
         disposedCachedApps,
         disposedKernelRecords,
@@ -153,8 +159,11 @@ export class SemanticRuntimeSessionRegistry {
         process,
         sessions,
         summary:
-          `Cleared session-local analysis retention for ${sessions.length} managed semantic workspace session(s), `
-          + `disposing ${disposedCachedApps} cached app epoch(s) and ${disposedKernelRecords} app-epoch kernel record(s). `
+          (failedSessions
+            ? `${failedSessions} of ${sessions.length} session clears failed. Counts exclude failed sessions. `
+            : `Cleared session-local analysis retention for ${sessions.length} managed semantic workspace session(s). `)
+          + `Disposed ${disposedCachedApps} cached app epoch(s) and ${disposedKernelRecords} app-epoch kernel record(s). `
+          + (pendingReconciliations ? `${pendingReconciliations} session(s) pending source reconciliation. ` : '')
           + processClearSummary(process),
       };
       const result = {
@@ -377,6 +386,10 @@ export interface SemanticRuntimeSessionRegistryProcessClear {
 export interface SemanticRuntimeSessionRegistryClearResult {
   readonly totalSessions: number;
   readonly matchingSessions: number;
+  /** Failed sessions are not counted in the disposal or retention totals below. */
+  readonly failedSessions: number;
+  /** Clear succeeded, but the next read needs to reconcile a changed workspace. */
+  readonly pendingReconciliations: number;
   readonly typeSystemDependencyCacheClearPolicy: NonNullable<SemanticRuntimeAnalysisCacheClearRequest['typeSystemDependencyCacheClearPolicy']>;
   readonly disposedCachedApps: number;
   readonly disposedKernelRecords: number;
@@ -534,14 +547,15 @@ function semanticRuntimeSessionRegistryClearDisplayText(
   value: Omit<SemanticRuntimeSessionRegistryClearResult, 'displayText'>,
 ): string {
   const lines = [
-    `MCP analysis retention clear: ${value.matchingSessions} matching managed session(s) out of ${value.totalSessions}; `
-    + `disposed ${value.disposedCachedApps} cached app epoch(s) and ${value.disposedKernelRecords} app-epoch kernel record(s).`,
-    `Remaining in selected sessions: ${value.remainingCachedApps} app epoch(s), `
+    `MCP analysis retention clear: ${value.matchingSessions} matching managed session(s) out of ${value.totalSessions}.`,
+    value.summary,
+    `Remaining in ${value.failedSessions ? 'successful sessions only' : 'selected sessions'}: ${value.remainingCachedApps} app epoch(s), `
     + `${value.retainedWorkspaceKernelRecords} workspace kernel record(s).`,
     'Workspace kernel records retain managed boot/source-discovery state; they are not cached app epochs.',
-    processClearSummary(value.process),
   ];
-  lines.push('Next: continue using workspace/app tools; managed source-world reconciliation handles source and configuration edits automatically.');
+  lines.push(value.failedSessions
+    ? 'Next: inspect the failed session rows and recheck retention with aurelia_analysis_cache_overview.'
+    : 'Next: continue using workspace/app tools; managed source-world reconciliation handles source and configuration edits automatically.');
   return lines.join('\n');
 }
 

@@ -420,6 +420,12 @@ describe('managed MCP workspace operations', () => {
       projectDetachedAureliaMcpResponse,
     );
     expect(retried.value.sessions[0]?.runtimeState).toBe('failed');
+    expect(retried.value).toMatchObject({ failedSessions: 1, pendingReconciliations: 0 });
+    expect(retried.value.summary).toContain('1 of 2 session clears failed');
+    const reply = projectAureliaMcpToolResult(retried);
+    expect(reply.content[0]).toMatchObject({ type: 'text', text: expect.stringContaining('1 of 2 session clears failed') });
+    expect(retried.value.displayText).toContain('Remaining in successful sessions only');
+    expect(retried.value.displayText).not.toContain('Remaining in selected sessions: 0');
     expect(secondClear.mock.calls[0]?.[0]).toEqual({});
     expect(retried.value.process).toMatchObject({
       authority: 'semantic-runtime-process',
@@ -428,6 +434,20 @@ describe('managed MCP workspace operations', () => {
     const afterRetried = await adapter.analysisCacheOverview({}, projectDetachedAureliaMcpResponse);
     expect(afterRetried.value.process.typeSystemDependencyCache.clearOperations)
       .toBe(after.value.process.typeSystemDependencyCache.clearOperations + 1);
+    // The failed session may recover. A change since the preceding read
+    // also means this clear is not a report about a freshly opened graph.
+    await writeFile(path.join(workspaceRoot, 'src', 'late.ts'), 'export const late = true;');
+    const completed = await adapter.clearAnalysisCache({}, projectDetachedAureliaMcpResponse);
+    expect(completed.value.sessions.map(row => row.runtimeState)).toEqual(['ready', 'ready']);
+    expect(completed.value.sessions.map(row => row.operationOutcome?.status))
+      .toEqual(['reconciliation-pending', 'reconciliation-pending']);
+    expect(completed.value).toMatchObject({ failedSessions: 0, pendingReconciliations: 2 });
+    expect(completed.value.displayText).toContain('2 session(s) pending source reconciliation');
+    expect(completed.value.summary).not.toContain('failed');
+    const fresh = await adapter.analysisCacheOverview({}, projectDetachedAureliaMcpResponse);
+    expect(fresh.value.sessions.map(row => row.runtimeState)).toEqual(['ready', 'ready']);
+    const current = await adapter.clearAnalysisCache({}, projectDetachedAureliaMcpResponse);
+    expect(current.value.displayText).not.toContain('pending source reconciliation');
   });
 
   it('drains shared work before clear and disposal and rejects admission after disposal begins', async () => {
