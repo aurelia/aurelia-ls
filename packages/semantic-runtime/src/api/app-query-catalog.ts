@@ -21,7 +21,7 @@ import {
   COMPLETE_COLLECTION_ANSWER_OPTIONS,
 } from './answer-helpers.js';
 import { isFrameworkRegistrationCapability } from '../registration/framework-registration-manifest.js';
-import { isRouterRedesignProfile } from '../framework/versions.js';
+import { isRouterMigrationTarget } from '../framework/versions.js';
 
 const observedDependencyRowLocusKinds = [
   SemanticObservedDependencyLocusKind.Project,
@@ -287,7 +287,7 @@ export function unsupportedSemanticAppQuerySelectorFields(
   const row = semanticAppQueryCatalogRow(query.kind);
   const unsupportedFields: string[] = [];
   if (query.routerComparison != null && (query.kind !== SemanticAppQueryKind.TemplateCursorInfo
-    || !isRouterRedesignProfile(query.routerComparison))) unsupportedFields.push('routerComparison');
+    || !isRouterMigrationTarget(query.routerComparison))) unsupportedFields.push('routerComparison');
   if (query.page != null && !row.supportsPaging) {
     unsupportedFields.push('page');
   }

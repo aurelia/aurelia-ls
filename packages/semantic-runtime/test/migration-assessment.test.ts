@@ -15,7 +15,7 @@ import { assessFrameworkMigration, SEMANTIC_MIGRATION_AREAS } from '../src/api/m
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { selectFramework } from '../src/framework/release-rules.js';
 import {
-  SEMANTIC_FRAMEWORK_TARGETS, SEMANTIC_ROUTER_MIGRATION_TARGETS,
+  FREEZE_PROFILE, isRouterMigrationTarget, isRouterRedesignProfile, SEMANTIC_FRAMEWORK_TARGETS, SEMANTIC_ROUTER_MIGRATION_TARGETS,
   type SemanticFrameworkObservation, type SemanticFrameworkProfile, type SemanticFrameworkSelection,
 } from '../src/framework/versions.js';
 import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
@@ -233,6 +233,21 @@ test('pins and the answer basis scope row ids; projection does not transfer an e
   } })).toThrow(/unpaged/);
 });
 
+test('the frozen preview compares the full stack and permits navigation review without changing the historical overlays', () => {
+  const freeze = selectFramework(FREEZE_PROFILE, []);
+  expect(freeze.revision).toBe('5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d');
+  expect(isRouterMigrationTarget(FREEZE_PROFILE)).toBe(true);
+  expect(isRouterRedesignProfile(FREEZE_PROFILE)).toBe(false);
+  expect(SEMANTIC_ROUTER_MIGRATION_TARGETS.filter(isRouterRedesignProfile)).toEqual([
+    'redesign-2595', 'redesign-2595-a46dfd2565',
+  ]);
+  expect(isRouterMigrationTarget(master)).toBe(false);
+  expect(isRouterMigrationTarget('master')).toBe(false);
+  for (const id of ['router.link', 'router.disabled-href-literal', 'linked-else']) {
+    expect(freeze.rules.find(row => row.id === id)).toMatchObject({ state: 'enabled', basis: 'explicit' });
+  }
+});
+
 test('router-only comparisons keep only router rule sites and gaps, never inherited compiler findings', () => {
   const link = { ...at(2, 'archive'), rule: 'router.link' };
   const active = { ...selectFramework(one, []), observations: [link, at(2, 'orderId')] };
@@ -242,7 +257,7 @@ test('router-only comparisons keep only router rule sites and gaps, never inheri
     ] };
     const assessment = assessFrameworkMigration(comparison(active, proposed));
     expect(assessment.target.revision).toBe(proposed.revision);
-    if (SEMANTIC_ROUTER_MIGRATION_TARGETS.some(pin => pin === target)) {
+    if (isRouterRedesignProfile(target)) {
       expect(assessment).toMatchObject({ scope: 'router-only', coverage: 'open', target: { profile: target } });
       expect(assessment.areas).toEqual([{ area: 'routing', counts: assessment.counts }]);
       expect(assessment.rows.every(row => row.rule.startsWith('router.'))).toBe(true);
@@ -316,7 +331,7 @@ test('no navigation sites can coexist with changed factory timing and convention
   try {
     const projectKey = runtime.workspace.projects[0]!.projectKey;
     const ids = new Set<string>();
-    for (const target of SEMANTIC_ROUTER_MIGRATION_TARGETS) {
+    for (const target of SEMANTIC_ROUTER_MIGRATION_TARGETS.filter(isRouterRedesignProfile)) {
       const inventory = runtime.routerMigrationSites({ projectKey, target }).value;
       expect(inventory.totals.sites).toBe(0);
       const answer = runtime.frameworkReport({ projectKey, compareTo: target });
