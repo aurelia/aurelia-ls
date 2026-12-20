@@ -161,6 +161,37 @@ describe('importer-scoped package edges', () => {
     )).toEqual([]);
   });
 
+  test.each([ts.ModuleResolutionKind.Bundler, ts.ModuleResolutionKind.NodeNext])(
+    'two paths entries cannot corroborate one another (resolution=%s)', moduleResolution => {
+      const root = temporaryRoot();
+      const nested = path.join(root, 'src/node_modules', runtimeHtml);
+      const mapped = path.join(root, 'node_modules', runtimeHtml);
+      install(mapped, runtimeHtml, rc2);
+      const importer = path.join(root, 'src/app.ts');
+      write(importer, 'export {};');
+      const options = {
+        moduleResolution,
+        module: moduleResolution === ts.ModuleResolutionKind.Bundler ? ts.ModuleKind.ESNext : ts.ModuleKind.NodeNext,
+        paths: { [runtimeHtml]: ['index.d.ts', 'index.js'].map(file => path.join(mapped, file)) },
+      };
+      function contrast() {
+        const { resolver, generation } = capture(root, options);
+        const edge = resolver.resolvePackageEdge(importer, runtimeHtml, ts.ModuleKind.ESNext);
+        expect(edge).toMatchObject({ resolvedFile: path.join(mapped, 'index.d.ts'), runtimeFile: path.join(mapped, 'index.js') });
+        return { generation, disagrees: resolver.disagreesWithBareImport(edge) };
+      }
+      const initial = contrast();
+      expect(initial.disagrees).toBe(false);
+      install(nested, runtimeHtml, rc1);
+      expect(initial.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+      const changed = contrast();
+      expect(changed.disagrees).toBe(true);
+      unlinkSync(path.join(nested, 'index.js'));
+      expect(changed.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+      expect(contrast().disagrees).toBe(false);
+    },
+  );
+
   test('honors a paths target with an unrelated owner instead of retrying the named package', () => {
     const root = temporaryRoot();
     write(path.join(root, 'package.json'), { name: 'project', dependencies: { [runtimeHtml]: rc2 } });

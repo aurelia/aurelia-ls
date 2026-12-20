@@ -14,7 +14,7 @@ export interface SemanticFrameworkInstallation {
   readonly differentFromFreeze?: readonly string[];
   /** Distinct selected runtime paths shared with another reference build. */
   readonly sharedEntries?: number;
-  /** Resolved package names a configured Vite alias can redirect. */
+  /** Requested package names a configured Vite alias or dedupe can redirect. */
   readonly remapped?: readonly string[];
   /** Counts refer to importer edges, not unique files or rules. */
   readonly unverified: number;
@@ -36,6 +36,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const frozen = new Set<string>();
   const different = new Set<string>();
   const aliases = new Set<string>();
+  const mapped = new Set<string>();
   const risks = new Set<string>();
   const variants = new Set<string>();
   const declarations = new Set<string>();
@@ -52,6 +53,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     linked ||= edge.linked;
     preview ||= edge.previewRequest === true;
     if (edge.viteRemap) aliases.add(edge.specifier);
+    if (edge.tsRemap) mapped.add(edge.specifier);
     if (edge.viteAliasRisk) risks.add(edge.specifier);
     if (edge.status === 'mismatch') continue;
     if (edge.version != null) versions.add(edge.version);
@@ -84,6 +86,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(different.size ? ['Files missing or different from the API freeze in ' + differentFromFreeze.join(', ') + '.'] : []),
     ...(conflicts ? [(frozen.size ? 'Imports differing from the advertised release: ' : 'Implementation conflicts: ') + conflicts + '.'] : []),
     ...(remapped.length ? ['Vite may redirect ' + remapped.join(', ') + '.'] : []),
+    ...(mapped.size ? ['TypeScript and bare JavaScript resolution disagree for ' + [...mapped].sort().join(', ') + '.'] : []),
     ...(risks.size ? ['Unverified Vite alias match for ' + [...risks].sort().join(', ') + '.'] : []),
     ...(shared.size ? ['Selected JS entries shared across builds: ' + shared.size + '.'] : []),
     ...(declarations.size ? ['Declarations missing or different from the advertised release: ' + declarations.size + '.'] : []),

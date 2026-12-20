@@ -607,7 +607,7 @@ function selectRule(
     // the import that selected it. Never borrow remaps from another root.
     const selectors = role === 'compiler' ? rows.filter(row => row.name === 'aurelia' || row.name === html) : [];
     const contradicted = selectors.find(row => changed(row) || row.status === 'mismatch' || row.previewRequest);
-    const remapped = [...matched, ...kernels, ...selectors].find(row => row.viteRemap);
+    const remapped = [...matched, ...kernels, ...selectors].find(row => row.viteRemap || row.tsRemap);
     const versions = new Set(matched.map(row => row.version));
     const version = matched[0]?.version;
     const complete = owners.every(name => matched.some(row => row.name === name))
@@ -616,7 +616,8 @@ function selectRule(
     if (!preview && !conflict && !contradicted && !alteredKernel && !remapped && complete && versions.size === 1 && version != null) {
       enabled = published.get(version)?.[id];
     }
-    basis = remapped ? 'Vite can redirect ' + remapped.specifier + '; verify the build and dev server'
+    basis = remapped?.tsRemap ? 'TypeScript and bare JavaScript resolution disagree for ' + remapped.specifier + '; check the runtime import'
+      : remapped ? 'Vite can redirect ' + remapped.specifier + '; verify the build and dev server'
       : preview ? 'preview dependency requested; the advertised version does not establish release behavior'
       : conflict ? 'implementation does not match the advertised release; verify the installed build'
       : contradicted ? 'the selected ' + contradicted.name + ' entry does not verify the implementation chain'

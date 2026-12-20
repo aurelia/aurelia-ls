@@ -62,6 +62,28 @@ async function fixture() {
   };
 }
 
+test('dedupe changes only commands whose root lookup selects another owner', async () => {
+  const app = await fixture();
+  try {
+    const text = `export default ({command}) => ({resolve:{dedupe:command==='serve'?['${html}']:['unrelated']}});`;
+    app.overlay.write(app.config, text);
+    expect(app.edges().filter(row => row.viteRemap)).toEqual([]);
+    for (const file of ['index.d.ts', 'index.js', 'package.json']) {
+      const relative = 'node_modules/' + html + '/' + file;
+      app.write('src/' + relative, readFileSync(path.join(app.root, relative), 'utf8'));
+    }
+    const read = () => app.runtime.frameworkReport({ projectKey: app.projectKey }).value.active;
+    const selected = read();
+    expect(selected.packages.filter(row => row.viteRemap)).toMatchObject([{ name: html, viteRemap: 'serve' }]);
+    expect(selected.rules.find(rule => rule.id === 'let-underscores')).toMatchObject({ state: 'unknown' });
+    expect(selected.observations.find(row => row.rule === 'let-underscores')).toMatchObject({ state: 'unknown' });
+    app.overlay.write(app.config, text.replace(html, html + '-extra'));
+    expect(read().rules.find(rule => rule.id === 'let-underscores')?.state).toBe('enabled');
+    app.overlay.write(app.config, text.replace("command==='serve'", "command==='build'"));
+    expect(app.edges().filter(row => row.viteRemap)).toMatchObject([{ name: html, viteRemap: 'build' }]);
+  } finally { app.close(); }
+}, 90_000);
+
 test('the actual command and alias site survive from the exported preset to the implementing import', async () => {
   const app = await fixture();
   try {

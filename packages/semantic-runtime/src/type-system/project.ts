@@ -729,6 +729,13 @@ export class TypeSystemProject {
     return this.moduleResolver.resolveImplementationPackageEdge(importer, specifier, mode);
   }
 
+  disagreesWithBareImport(
+    edge: Pick<ProjectPackageEdge, 'importer' | 'specifier' | 'mode' | 'runtimeFile'>,
+    dedupeRoot?: string,
+  ): boolean {
+    return this.moduleResolver.disagreesWithBareImport(edge, dedupeRoot);
+  }
+
   /** Resolve a package export visible from the project-root module context into its canonical symbol. */
   readProgramExportedSymbol(
     moduleSpecifier: string,

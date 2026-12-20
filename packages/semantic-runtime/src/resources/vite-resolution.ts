@@ -19,6 +19,8 @@ export interface ViteRemap {
   readonly match: 'package' | 'exact' | 'prefix' | 'longer' | 'possible-prefix';
   readonly ignoreCase: boolean;
   readonly identity: boolean;
+  /** Vite resolves a listed package from the configured root, not its importer. */
+  readonly dedupeRoot?: string;
 }
 
 function member(object: EvaluationObjectValue, key: string): EvaluationValue | null {
@@ -72,6 +74,25 @@ export function viteRemaps(config: EvaluationObjectValue, root: string, command:
   });
   const resolve = member(config, 'resolve');
   if (resolve?.kind !== EvaluationValueKind.Object) return { entries, unresolved };
+  const dedupe = member(resolve, 'dedupe');
+  const dedupeSite = resolve.properties.get('dedupe')?.node;
+  if (dedupeSite && dedupe?.kind !== EvaluationValueKind.Undefined && dedupe?.kind !== EvaluationValueKind.Null) {
+    const names = new Set<string>();
+    let open = dedupe?.kind !== EvaluationValueKind.Array || !dedupe.hasExactElementPositions;
+    if (dedupe?.kind === EvaluationValueKind.Array) {
+      for (const { value } of dedupe.elements) {
+        if (value.kind === EvaluationValueKind.String) names.add(value.value);
+        else open = true;
+      }
+    }
+    // Unknown lists need a contrast only when root resolution could
+    // actually change the current import. They aren't an alias match.
+    if (open) names.add('');
+    for (const find of names) entries.push({
+      command, source: at(dedupeSite), find, match: find ? 'package' : 'prefix',
+      ignoreCase: false, identity: false, dedupeRoot: root,
+    });
+  }
   const site = resolve.properties.get('alias')?.node;
   const aliases = member(resolve, 'alias');
 
@@ -141,9 +162,16 @@ function matches(rule: ViteRemap, id: string): boolean {
   return rule.match !== 'exact' && name.startsWith(find);
 }
 
-export function viteRemapFor(rules: readonly ViteRemap[], specifier: string) {
-  const build = rules.find(rule => rule.command !== 'serve' && matches(rule, specifier));
-  const serve = rules.find(rule => rule.command !== 'build' && matches(rule, specifier));
+export function viteRemapFor(
+  rules: readonly ViteRemap[], specifier: string, divergent?: (root: string) => boolean,
+) {
+  function winner(command: 'build' | 'serve') {
+    const applies = (rule: ViteRemap) => (rule.command === command || rule.command === 'both') && matches(rule, specifier);
+    const alias = rules.find(rule => !rule.dedupeRoot && applies(rule));
+    if (alias && !alias.identity && alias.match !== 'possible-prefix') return alias;
+    return rules.find(rule => rule.dedupeRoot && applies(rule) && divergent?.(rule.dedupeRoot)) ?? alias;
+  }
+  const build = winner('build'), serve = winner('serve');
   const command = (possible: boolean): Command | undefined => {
     const applies = (entry?: ViteRemap) => entry && !entry.identity && (entry.match === 'possible-prefix') === possible;
     const building = applies(build), serving = applies(serve);
@@ -167,7 +195,7 @@ export function viteRemapDiagnostics(
   const { entries, unresolved } = viteRemaps(config, root, command);
   const affected = new Map<ViteRemap, string[]>();
   if (entries.length) for (const name of publishedNames) {
-    const winner = entries.find(rule => matches(rule, name));
+    const winner = entries.find(rule => !rule.dedupeRoot && matches(rule, name));
     if (!winner || winner.identity || winner.match === 'possible-prefix') continue;
     const names = affected.get(winner) ?? [];
     names.push(name);

@@ -33,7 +33,7 @@ function annotateImports(graph: FrameworkPackageGraph, remaps: readonly ViteRema
   if (remaps.length) {
     for (const edge of graph.packages) {
       if (edge.kind === 'type' || edge.role === 'tooling') continue;
-      const alias = viteRemapFor(remaps, edge.specifier);
+      const alias = viteRemapFor(remaps, edge.specifier, root => graph.disagreesWithDedupe(edge, root));
       if (alias) mapped.set(edge, Object.freeze({ ...edge, ...alias }));
     }
   }

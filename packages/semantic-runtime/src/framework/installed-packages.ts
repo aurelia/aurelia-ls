@@ -137,7 +137,7 @@ export class FrameworkPackageGraph {
   private readonly children = new Map<SemanticFrameworkPackage, readonly SemanticFrameworkPackage[]>();
 
   constructor(
-    typeSystem: TypeSystemProject,
+    private readonly typeSystem: TypeSystemProject,
     app: StaticProjectEvaluationResult,
     tooling: StaticProjectEvaluationResult,
     inputs: SemanticRuntimeInputReadScope,
@@ -155,7 +155,13 @@ export class FrameworkPackageGraph {
       const key = JSON.stringify([owner.configFilePath, edge.importer, edge.specifier, edge.mode, kind, role]);
       const prior = rows.get(key);
       if (prior != null) return prior;
-      const selectedRow = declarations(packageRow(edge, role, kind, inputs));
+      const evidence = declarations(packageRow(edge, role, kind, inputs));
+      // TS can select both the declaration and its supposed JS witness
+      // through the same paths mapping. Keep both facts without promoting
+      // a checker-only choice to an installed runtime decision.
+      const selectedRow = kind === 'value' && evidence.status === 'resolved' && owner.disagreesWithBareImport(edge)
+        ? Object.freeze({ ...evidence, status: 'unknown' as const, tsRemap: true as const })
+        : evidence;
       // A spelling decision can change which source a template read edits.
       // Keep that decision current when *only* a conditional entry changes.
       const spellingOwner = role === 'compiler' && (edge.name === '@aurelia/template-compiler'
@@ -259,6 +265,10 @@ export class FrameworkPackageGraph {
     this.conventions = first != null && selected.every(rows => sameConventionProvider(first, rows)) ? first : [];
     this.packages = Object.freeze([...rows.values()].sort((a, b) =>
       a.importer.localeCompare(b.importer) || a.specifier.localeCompare(b.specifier) || a.kind.localeCompare(b.kind)));
+  }
+
+  disagreesWithDedupe(edge: SemanticFrameworkPackage, root: string): boolean {
+    return this.typeSystem.forSourceFile(edge.importer).disagreesWithBareImport(edge, root);
   }
 
   private at(specifier: ts.StringLiteralLike): SemanticFrameworkPackage | undefined {
