@@ -77,6 +77,37 @@ test('empty binding diagnostics select only the authored target, including at EO
   } finally { app.dispose(); }
 });
 
+test('nested implicit values use their own decoded target, not the next segment or inline escape', async () => {
+  const app = routerReviewApp();
+  const script = [
+    "import {Aurelia, StandardConfiguration, customElement,customAttribute,bindable} from '@aurelia/runtime-html';",
+    "@customAttribute('hint') class Hint { @bindable tone = ''; @bindable otherText = ''; }",
+    "const template = '<div hint=\"tone.bind:; other-text.bind: theme\"></div>"
+      + '<div hint="tone.bind: tone; other-text.bind:"></div>'
+      + '<input aria-label.bind=""><input newer\\u002dname.bind="">'
+      + "<span>Never edit me 😀</span>';",
+    "@customElement({ name: 'my-app', template, dependencies:[Hint] }) export class App {",
+    "tone='x'; theme='y'; ariaLabel='z';",
+    "}",
+    "new Aurelia().register(StandardConfiguration).app({component:App,host:document.body}).start();",
+  ].join('\n');
+  app.save('app.ts', script);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const answer = await runtime.answerAppQuery({
+      kind: SemanticAppQueryKind.TemplateDiagnostics, sourceFile: { filePath: 'app.ts' },
+    });
+    const missing = (answer.value as SemanticTemplateDiagnosticsResult).rows
+      .filter(row => row.diagnosticKind === 'missing-expression-member');
+    expect(missing.map(row => [row.source!.path, row.source!.start, row.selectedMemberName,
+      script.slice(row.source!.start!, row.source!.end!)]))
+      .toEqual([
+        ['app.ts', script.lastIndexOf('other-text'), 'otherText', 'other-text'],
+        ['app.ts', script.indexOf('newer'), 'newerName', 'newer\\u002dname'],
+      ]);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+});
+
 test('keyed reads warn at the literal only for a closed missing property', async () => {
   const markup = [
     '<p>${user["nmae"]} ${user[\'nmae\'].length} ${user?.["nmae"]} ${user["nm&#97;e"]}</p>',
