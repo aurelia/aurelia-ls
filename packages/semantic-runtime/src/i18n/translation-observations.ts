@@ -49,7 +49,7 @@ export function collectI18nObservations(
       start: source.sourceSpan.start, end: source.sourceSpan.end,
       state: known ? 'known' : 'unknown',
       value: !known ? 'unknown' : state === 'enabled' ? 'literal-text' : 'parsed-html',
-      message: `The “${entry.key}” catalog entry contains tag-like text (${examples}). `
+      message: `The “${entry.key}” catalog entry contains tag-like text or an HTML character reference (${examples}). `
         + (!known ? 'Check which @aurelia/i18n handles this text target.'
           : state === 'enabled' ? 'If selected, the translation is written as literal text. Check the displayed wording.'
             : 'If selected, the translation is parsed as HTML even for this text target.'),

@@ -1,5 +1,6 @@
 import process from 'node:process';
 import {
+  FREEZE_PROFILE,
   semanticAppQueryCatalogRow,
   SemanticAppQueryKind,
   type ManagedSemanticWorkspaceOperationContext,
@@ -21,7 +22,7 @@ import {
   type SemanticRuntimeSessionRegistryClearResult,
   type SemanticRuntimeSessionRegistryOverview,
 } from './session-registry.js';
-import { pageFrameworkReport, type AureliaMcpFrameworkReview } from './framework-review.js';
+import { isFrameworkReviewPage, pageFrameworkReport, type AureliaMcpFrameworkReview } from './framework-review.js';
 import { expertBatch, expertCatalog, expertQuery, expertWorkspace } from './query-guidance.js';
 import {
   projectRouterMigration,
@@ -140,12 +141,18 @@ export class AureliaMcpSemanticRuntimeAdapter {
               projectKey, compareTo, inquiryProfile: 'mcp-orientation',
             }), snapshot.page, MCP_PAGE_POLICY, view === 'packages' ? { view, packageName } : 'review');
             const page = result.page;
-            if (!page?.nextCursor) return result;
-            const nextCall = {
+            if (!page || !isFrameworkReviewPage(result.value)) return result;
+            const navigationCall = compareTo === FREEZE_PROFILE && !page.cursor ? {
+              name: aureliaMcpToolNames.projectConfigurations,
+              arguments: { ...snapshot, view: 'router-migration' as const, page: { size: 0 } },
+            } : null;
+            const nextCall = page.nextCursor ? {
               name: aureliaMcpToolNames.projectConfigurations,
               arguments: { ...snapshot, page: { size: page.size || 10, cursor: page.nextCursor } },
-            };
-            return { ...result, value: { ...result.value, nextCall } };
+            } : null;
+            if (!nextCall && !navigationCall) return result;
+            return { ...result, value: { ...result.value, ...(nextCall ? { nextCall } : {}),
+              ...(navigationCall ? { navigationCall } : {}) } };
           },
           project,
         );

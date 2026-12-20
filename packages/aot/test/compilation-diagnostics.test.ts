@@ -160,14 +160,27 @@ describe('causal build diagnostics', () => {
 
   it.each([
     ['containerless: true', ''],
+    ['containerless: false', ' containerless'],
     ['containerless: false', ' containerless if.bind="message"'],
-  ])('does not silently certify lost opaque children: %s', async (fields, usage) => {
-    const html = `<pc-panel-0${usage}><span>opaque \${message}</span></pc-panel-0>`;
-    const { view, build } = await application(html, [`${fields}, processContent: () => false`]);
-    await expect(build()).rejects.toMatchObject({
-      code: 'AOT_ARTIFACT_UNSUPPORTED_VALUE', sourcePath: view, start: 1, end: 11,
-      message: expect.stringMatching(/processContent returned false.*containerless.*discard/u),
-    });
+  ])('compiles host bindings but removes uncompiled children with the host: %s%s', async (fields, usage) => {
+    const child = '<span au-slot="value" data-label="Status">${unread}</span>';
+    const html = `<pc-panel-0${usage} title.bind="message">${child}</pc-panel-0>`;
+    const { view, build } = await application(html, [
+      `${fields}, bindables: ["title", "label"], processContent: node => {
+        node.setAttribute("label", node.firstElementChild.getAttribute("data-label"));
+        return false;
+      }`,
+    ]);
+    const session = await build();
+    const { payload } = await session.artifactFor({ sourcePath: view });
+    const patch = await session.virtualModuleFor({ specifier: payload!.payloadSpecifier });
+    expect(session.evidence().compilation.fallbackScope).toBe('none');
+    expect(patch?.code).toContain('pc-panel-0');
+    expect(patch?.code).toContain('"to": "title"');
+    expect(patch?.code).toContain('"to": "label"');
+    expect(patch?.code).toContain('Status');
+    expect(patch?.code).not.toContain('"span"');
+    expect(patch?.code).not.toContain('unread');
   });
 
   it('keeps empty, formatting-only, consumed, projected and ordinary opaque child cases compiled', async () => {

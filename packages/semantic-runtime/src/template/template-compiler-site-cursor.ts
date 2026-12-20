@@ -1275,21 +1275,8 @@ class TemplateCompilerRootSiteCursor {
       === TemplateCompilerHydrateElementProjectionState.PendingExtraction;
 
     if (processContent?.returnedFalse === true && element.readChildren().length > 0) {
-      // Returning false skips projection, but the framework still replaces a containerless host.
-      // Do not certify loss of remaining content as an exact compilation. Inspect the *post-hook*
-      // children before both ordinary placement and any template-controller transition.
-      if (hydrateElementDraft?.containerless.effective === true
-        && hydrateElementDraft.projection.postProcessChildren.some(child => !(child instanceof TemplateCompilerCommentOccurrence)
-          && (!(child instanceof TemplateCompilerTextOccurrence) || /[^\t\n\f\r ]/u.test(child.text)))) {
-        this.stop(
-          TemplateCompilerSiteCursorFrontierKind.AfterAttributesBeforeContainerless,
-          element, null, null, successor,
-          `processContent returned false for containerless '${lookupName}'. Replacing the host would discard `
-            + 'its uncompiled children. Keep the host, consume the children in the hook, or allow projection.',
-          authoredElement?.tagNameAddressHandle ?? elementDefinition?.processContent?.addressHandle,
-        );
-        return null;
-      }
+      // False suppresses child compilation and projection, not host placement. Uncompiled children
+      // stay with the host, including when containerless replacement removes it inside a controller.
       this.excludeSubtree(element, element, TemplateCompilerSiteSpendDisposition.ProcessContentSuppressed, element.readChildren());
       if (this.frontier != null) return null;
     }

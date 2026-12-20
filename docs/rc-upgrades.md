@@ -15,6 +15,10 @@ Here’s the same app, with matching Aurelia packages at each release:
 
 [Run this example](#run-the-shipping-screen) or [choose checks for your app](#choose-checks-for-your-app).
 
+Comparing with the **unreleased** [Aurelia 2 API freeze](freeze-upgrades.md)?
+Its packages also say RC.2. Use the separate comparison target in a
+source build of the tools.
+
 ## Which change are you making?
 
 For a direct RC.0 → RC.2 upgrade, [compare those releases](framework-versions.md#compare-before-you-upgrade).
@@ -421,6 +425,10 @@ Close the cart, push a third item onto the same array, then reopen it.
 All three releases show **3**. Now remove that item. You see two rows.
 RC.0 and RC.1 show **2**. RC.2 still shows **3**. Remove another and
 all three show **1**.
+
+On the [API freeze](freeze-upgrades.md#what-else-should-i-try), the count
+went back to **2** on the first removal. A direct RC.0 → freeze comparison
+would miss the RC.2 regression.
 
 The missed update takes the count back to its value before the cart
 closed. You can also see it with `Map.size` and `Set.size`. A header

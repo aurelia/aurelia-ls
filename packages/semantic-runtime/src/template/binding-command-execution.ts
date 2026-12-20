@@ -166,6 +166,7 @@ export interface BindingCommandSyntax {
   readonly parts: readonly string[];
   readonly patternParts: readonly {
     readonly partIndex: number;
+    readonly executionPartIndex: number;
     readonly sourceAddressHandle: AddressHandle;
   }[];
   readonly sourceAddressHandle: AddressHandle | null;

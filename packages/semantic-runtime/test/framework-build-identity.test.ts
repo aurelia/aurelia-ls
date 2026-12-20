@@ -99,16 +99,26 @@ test('check the owning declaration leaves independently of the identical facade 
   const preview = freeze.packages[compiler]!.files;
   expect(pinned[entry]).toBe(preview[entry]);
   expect(pinned[leaf]).not.toBe(preview[leaf]);
-  function inspect(files: Record<string, string>) {
+  function inspect(files: Record<string, string>, target = false) {
     const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost());
     const inputs = authority.capture({ projectKey: 'app', rootDir: root }).createReadScope('types');
     vi.spyOn(inputs, 'readFileContentDigest').mockImplementation(candidate => {
       const file = path.relative(path.dirname(pkg.manifest!), candidate).split(path.sep).join('/');
       return Buffer.from(files[file]!, 'hex').toString('base64url');
     });
-    return frameworkDeclarationInspector(inputs)(pkg);
+    const selected = frameworkDeclarationInspector(inputs)(pkg);
+    if (!target) return selected;
+    const review = frameworkBuildReview(inputs);
+    const selection = selectFramework(FREEZE_PROFILE, [selected]);
+    expect(review(selection, false).packages[0]?.freezeDifferences).toBeUndefined();
+    return review(selection).packages[0]!;
   }
   expect(inspect(pinned).declarationIssues).toBeUndefined();
+  expect(inspect(preview, true).freezeDifferences).toBeUndefined();
+  const partialRollback = inspect({ ...preview, [leaf]: pinned[leaf]! }, true);
+  expect(partialRollback.declarationIssues).not.toContain(leaf);
+  expect(partialRollback.freezeDifferences).toEqual([leaf]);
+  expect(frameworkInstallation({ packages: [partialRollback] }).differentFromFreeze).toEqual([compiler]);
   const changed = inspect({ ...pinned, [leaf]: preview[leaf]! });
   expect(changed.declarationIssues).toEqual([leaf]);
   const active = selectFramework('installed', [changed, { ...changed, importer: 'other' }]);

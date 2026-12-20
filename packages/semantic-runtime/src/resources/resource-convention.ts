@@ -87,6 +87,10 @@ export function readConventionalTemplateAdmission(
   }
   if (!matchesConventionElement(context, classNode.name)) return null;
   if (context.conventionStaticAu === 'disabled' && hasIncidentalAuText(classNode)) return null;
+  if (context.conventionExport !== 'unknown') {
+    const selected = competingPair(context, matchingElements(context));
+    if (selected !== undefined && selected !== classNode) return null;
+  }
   return conventionTemplatePair(context);
 }
 
@@ -94,6 +98,25 @@ function matchesConventionElement(context: ResourceRecognitionContext, name: ts.
   const convention = readResourceNameConvention(name.text);
   return convention?.resourceKind === ResourceDefinitionKind.CustomElement
     && isConventionResourceNameCompatible(convention.name, conventionalResourceNameForFilePath(context.moduleKey));
+}
+
+function concreteClasses(file: ts.SourceFile): ts.ClassDeclaration[] {
+  return file.statements.filter(ts.isClassDeclaration).filter(declaration =>
+    !ts.getModifiers(declaration)?.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword));
+}
+
+function matchingElements(context: ResourceRecognitionContext, classes = concreteClasses(context.sourceFile)) {
+  return classes.filter(declaration => declaration.name != null && matchesConventionElement(context, declaration.name));
+}
+
+// preprocessResource collects a single implicitElement in statement order.
+// The last eligible class wins. Limit this proof to plain competing classes:
+// decorators and $au rewrites can independently change the transform.
+// undefined = not this case; null = no eligible export and the transform rejects.
+function competingPair(context: ResourceRecognitionContext, owners: readonly ts.ClassDeclaration[]): ts.ClassDeclaration | null | undefined {
+  if (owners.length < 2 || context.conventionExport === 'unknown'
+    || owners.some(owner => ts.getDecorators(owner)?.length || owner.getFullText().includes('$au'))) return undefined;
+  return owners.findLast(owner => conventionProcessesClass(context, owner)) ?? null;
 }
 
 /**
@@ -197,23 +220,54 @@ export function conventionVersionObservations(
 ): SemanticFrameworkObservation[] {
   const { conventionExport, conventionStaticAu, sourceFile } = context;
   if (conventionExport === 'unknown' && conventionStaticAu === 'unknown') return [];
-  const classes = sourceFile.statements.filter(ts.isClassDeclaration).filter(declaration =>
-    !ts.getModifiers(declaration)?.some(modifier => modifier.kind === ts.SyntaxKind.DeclareKeyword));
-  const owners = classes.filter(declaration => declaration.name != null && matchesConventionElement(context, declaration.name));
-  const owner = owners[0];
-  if (owners.length !== 1 || owner?.name == null) return [];
-  const incidental = conventionStaticAu !== 'unknown' && hasIncidentalAuText(owner);
+  const classes = concreteClasses(sourceFile);
+  const owners = matchingElements(context, classes);
   const privateClasses = conventionExport === 'unknown' ? [] : classes.filter(declaration => !isExportedClass(declaration));
+  const selected = competingPair(context, owners);
+  const owner = selected === undefined ? owners[0] : selected;
+  const incidental = owner && conventionStaticAu !== 'unknown' && hasIncidentalAuText(owner);
   if (!incidental && !privateClasses.length) return [];
-  const pair = conventionTemplatePair(context);
-  if (pair == null || !context.pairedConventionEvidence(pair).length) return [];
   const filePath = path.resolve(context.projectRootDir ?? '', sourceFile.fileName);
   const rows: SemanticFrameworkObservation[] = [];
   const observe = (rule: 'conventions-export' | 'conventions-static-au', at: ts.Identifier, value: string, message: string) =>
     rows.push({ rule, filePath, start: at.getStart(sourceFile), end: at.end, state: 'known', value, message });
 
+  const pair = owners.length === 0 ? null : conventionTemplatePair(context);
+  if (pair == null) {
+    // A non-element suffix can synthesize a decorator even if this file
+    // has no paired component. Do not equate that with app registration.
+    if (!context.conventionTransformEvidenceHandles.length) return [];
+    for (const peer of privateClasses) {
+      if (!peer.name || ts.getDecorators(peer)?.length || readStaticAuInitializer(peer) != null) continue;
+      const name = peer.name.text;
+      const convention = readResourceNameConvention(name);
+      if (!convention || convention.resourceKind === ResourceDefinitionKind.CustomElement) continue;
+      const found = definitions.some(definition => definition.target.localName === name);
+      if (context.exportedClassesOnly && !found) {
+        observe('conventions-export', peer.name, 'not-decorated',
+          `The transform does not decorate private ${peer.name.text} by convention.`);
+      } else if (!context.exportedClassesOnly && found) {
+        observe('conventions-export', peer.name, 'decorated',
+          `The transform decorates private ${peer.name.text} as "${convention.name}". This does not establish registration.`);
+      }
+    }
+    return rows;
+  }
+  if (!context.pairedConventionEvidence(pair).length) return [];
+  if (owners.length > 1) {
+    if (selected === undefined) return [];
+    const anchor = owners.findLast(candidate => !isExportedClass(candidate))?.name;
+    if (anchor && selected?.name) {
+      observe('conventions-export', anchor, 'paired:' + selected.name.text,
+        `Of the matching classes, ${selected.name.text} is the last eligible to receive ${path.basename(pair.path)}.`);
+    } else if (anchor) {
+      observe('conventions-export', anchor, 'missing-export',
+        `The transform rejects this module because none of the matching classes is exported.`);
+    }
+  }
+  if (!owner?.name) return rows;
   const name = owner.name.text;
-  if (privateClasses.includes(owner)) {
+  if (owners.length === 1 && privateClasses.includes(owner)) {
     if (context.exportedClassesOnly) {
       observe('conventions-export', owner.name, 'missing-export',
         `The conventions transform rejects the private paired component ${name}. Export ${name} from this file.`);
