@@ -8,7 +8,7 @@ import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
 import { checkFrozenPackage, freezeOverrides, freezeProfile, freezeReference, readFreeze } from './release-versions-freeze.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
-import { checkComparison, checkDirections, checkMutableWatch } from './release-versions-compare.mjs';
+import { checkComparison, checkDirections, checkMutableWatch, checkOwners } from './release-versions-compare.mjs';
 
 const versions = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'];
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -268,13 +268,88 @@ test('the first-stop prediction must distinguish the stale screen even when both
   const source = { filePath: 'shift.html', start: 5, end: 13 };
   const site = value => ({ observations: [{ ...source, rule, state: 'known', value }] });
   const report = { active: site('disabled'), proposed: site('enabled') };
-  const assessment = { rows: [{ rule, source, status: 'changed', before: 'old', after: 'new' }] };
+  const assessment = { coverage: 'open', rows: [{
+    rule, source, status: 'changed',
+    before: 'Index 0: a restored item can be missed.',
+    after: 'Index 0: the first listener refreshes on subscription.',
+  }] };
   const stale = { stop: 'South', manifest: ['North', 'South'] };
   const fresh = { ...stale, stop: 'North' };
   const compare = (from, to) => checkComparison(rule, source, report, assessment, from, to);
   assert.equal(compare(stale, fresh).status, 'changed');
   assert.throws(() => compare(fresh, stale), /array-index-resubscribe/);
   assert.throws(() => compare(stale, stale), /array-index-resubscribe/);
+  assert.throws(() => compare({ ...stale, stop: null }, fresh), /array-index-resubscribe/);
+  assessment.rows[0].before = assessment.rows[0].after;
+  assert.throws(() => compare(stale, fresh), /array-index-resubscribe/);
+});
+
+test('a different key, local or write cannot stand in for the dispatch repeat on either side', () => {
+  const rule = 'repeat-object-reactivity';
+  const file = new URL('../fixtures/release-versions/dispatch/vendor/shift/shift.html', import.meta.url);
+  const pattern = '{ destination: depot } of trips';
+  const start = readFileSync(file, 'utf8').indexOf(pattern);
+  assert.ok(start >= 0);
+  const source = { filePath: file.pathname, start, end: start + pattern.length };
+  const trips = [{ destination: 'North' }, { destination: 'South' }];
+  const outer = {
+    value: 'no-row-locals', review: 'No row locals are created.',
+    payload: { fallback: 'West', trips },
+  };
+  const local = {
+    value: '["destination → depot"]', review: 'Projects destination → depot into reactive row locals. Assignment does not write back.',
+    payload: { fallback: 'Central', trips },
+  };
+  const site = reading => ({ observations: [{ ...source, rule, state: 'known', value: reading.value }] });
+  const compare = (left, right, coverage = 'open') => checkComparison(
+    rule, source, { active: site(left), proposed: site(right) },
+    { coverage, rows: [{
+      rule, source, status: left === right ? 'unchanged' : 'changed', before: left.review, after: right.review,
+    }] }, left, right);
+  const forward = compare(outer, local);
+  assert.deepEqual(forward.owners, ['@aurelia/expression-parser', '@aurelia/runtime', '@aurelia/runtime-html']);
+  assert.deepEqual(compare(local, outer).active, forward.proposed);
+  assert.equal(compare(local, local).status, 'unchanged');
+  assert.equal(compare(outer, outer).status, 'unchanged');
+  assert.throws(() => compare(local, local, 'complete'), /Overstated dispatch coverage/);
+  for (const wrong of [
+    { value: '["driver → depot"]', review: local.review.replace('destination', 'driver') },
+    { value: '["destination → driver"]', review: local.review.replace('depot', 'driver') },
+    { value: 'nullish-item:possible', review: 'Filter nullish items.' },
+    { review: local.review.replace('does not write back', 'writes back') },
+    { review: outer.review },
+    { payload: { fallback: 'Central', trips: [trips[0], { destination: 'West' }] } },
+  ]) {
+    const broken = { ...local, ...wrong };
+    // Even the self control has the same fault. No cross-pair equality test can catch it.
+    for (const [from, to] of [[outer, broken], [broken, outer], [broken, broken]]) {
+      assert.throws(() => compare(from, to), /repeat-object-reactivity/);
+    }
+  }
+});
+
+test('one verified compiler edge cannot vouch for a missing parser or a second runtime', () => {
+  const rule = 'repeat-object-reactivity';
+  const parent = tmpdir();
+  const version = versions[2];
+  const edge = name => ({
+    name, kind: 'dependency', version, status: 'resolved',
+    runtimeFile: path.join(parent, 'node_modules', name, 'dist/esm/index.mjs'),
+    build: { state: 'matched', matches: [version] },
+  });
+  const runtime = edge('@aurelia/runtime');
+  const parser = edge('@aurelia/expression-parser');
+  const other = [runtime, edge('@aurelia/runtime-html'), edge('@aurelia/template-compiler')];
+  const check = entries => checkOwners(rule, entries, { version }, parent);
+  checkOwners('observation-watch-immediate', [runtime], { version }, parent);
+  assert.throws(() => checkOwners('observation-watch-immediate', other.slice(1), { version }, parent), /Missing dispatch dependency/);
+  check([...other, parser, runtime]);
+  assert.throws(() => check([...other, { ...parser, kind: 'type' }]), /Missing dispatch dependency/);
+  assert.throws(() => check([...other, parser, { ...runtime, runtimeFile: 'other/index.mjs' }]), /@aurelia\/runtime/);
+  const preview = [...other, parser].map(input => ({ ...input, build: { state: 'conflict', matches: [freezeProfile] } }));
+  checkOwners(rule, preview, { version, profile: freezeProfile }, parent);
+  preview[0].build.matches = [version];
+  assert.throws(() => checkOwners(rule, preview, { version, profile: freezeProfile }, parent), /@aurelia\/runtime/);
 });
 
 test('a count-preserving reversal, wrong location or missing self observation cannot certify a native site', () => {
@@ -284,11 +359,18 @@ test('a count-preserving reversal, wrong location or missing self observation ca
   const proposed = { observations: [{ ...source, rule, value: 'enabled', state: 'known' }] };
   const before = { edited: { badge: 'Driver saved' } };
   const after = { edited: { badge: 'Driver changed' } };
-  const row = { rule, source, status: 'changed', before: 'old', after: 'new' };
+  const row = {
+    rule, source, status: 'changed',
+    before: 'Watch does not subscribe until run().',
+    after: 'Watch subscribes at creation but skips the initial callback.',
+  };
   const compare = (left, right, result = row) => checkComparison(
-    rule, source, { active: left, proposed: right }, { rows: [result] }, before, after);
+    rule, source, { active: left, proposed: right }, { coverage: 'open', rows: [result] }, before, after);
   assert.equal(compare(active, proposed).status, 'changed');
   assert.throws(() => compare(proposed, active), /observation-watch-immediate/);
+  assert.throws(() => compare(active, proposed, { ...row, before: row.after, after: row.before }), /observation-watch-immediate/);
+  assert.throws(() => compare(active, proposed, { ...row, ...source, source: null }), /observation-watch-immediate/);
+  assert.throws(() => compare(active, proposed, { ...row, source: { ...source, filePath: 'other/index.js' } }), /observation-watch-immediate/);
   assert.throws(() => compare(active, proposed, { ...row, source: { ...source, end: 101 } }), /observation-watch-immediate/);
   const absent = { observations: [] };
   assert.throws(() => checkComparison(rule, source, { active: absent, proposed: absent },
@@ -296,23 +378,47 @@ test('a count-preserving reversal, wrong location or missing self observation ca
 });
 
 test('a plausible change can still describe a different target than the one installed', () => {
-  const pairs = ['a', 'b'].flatMap(from => ['a', 'b'].map(to => ({
-    from, to, watch: { active: from, proposed: to }, repeat: { active: from, proposed: to },
-  })));
-  const native = pairs.map(({ from, to }) => ({ from, to }));
+  const pairs = ['a', 'b'].flatMap(from => ['a', 'b'].map(to => {
+    const status = from === to ? 'unchanged' : 'changed';
+    return { from, to, watch: { active: from, proposed: to, status }, repeat: { active: from, proposed: to, status } };
+  }));
+  const native = pairs.map(({ from, to }) => ({
+    from, to, changed: from === to ? [] : ['dispatch.original.edited.badge', 'dispatch.original.payload'],
+  }));
   checkDirections(pairs, native);
   assert.throws(() => checkDirections(pairs.slice(1), native), /Missing or unexpected comparison/);
+  pairs[1].repeat.status = 'unchanged';
+  assert.throws(() => checkDirections(pairs, native), /dispatch\.original\.payload/);
+  pairs[1].repeat.status = 'changed';
   pairs[1].repeat.proposed = 'other';
   assert.throws(() => checkDirections(pairs, native), /inconsistent target repeat/);
+});
+
+test('a same-label freeze must still explain the independently observed first stop', () => {
+  const keys = [versions[2], freezeProfile];
+  const native = keys.flatMap(from => keys.map(to => ({
+    from, to, changed: from === to ? [] : ['stops.itinerary.states'],
+  })));
+  const match = { active: 'same', proposed: 'same', status: 'unchanged' };
+  const pairs = native.map(({ from, to }) => ({
+    from, to, watch: match, repeat: match,
+    firstStop: { active: from, proposed: to, status: from === to ? 'unchanged' : 'changed' },
+  }));
+  checkDirections(pairs, native);
+  pairs[2].firstStop = match;
+  assert.throws(() => checkDirections(pairs, native), /stops\.itinerary\.states/);
+  delete pairs[2].firstStop;
+  assert.throws(() => checkDirections(pairs, native), /Missing firstStop evidence/);
 });
 
 test('a writable watch reference needs evidence of uncertainty on both sides, not silence or a match', () => {
   const rule = 'observation-watch-immediate';
   const source = { filePath: 'index.js', start: 5, end: 100 };
   const open = { observations: [{ ...source, rule, state: 'unknown' }] };
-  const assessment = { rows: [{ rule, source, status: 'unknown' }] };
+  const assessment = { coverage: 'open', rows: [{ rule, source, status: 'unknown' }] };
   const report = { active: open, proposed: open, changes: [], unchanged: [] };
   assert.equal(checkMutableWatch(source, report, assessment).status, 'unknown');
+  assert.throws(() => checkMutableWatch(source, report, { ...assessment, coverage: 'complete' }), /Mutable watch coverage/);
   const known = { observations: [{ ...source, rule, state: 'known' }] };
   assert.throws(() => checkMutableWatch(source, { ...report, active: known }, assessment), /Mutable watch/);
   assert.throws(() => checkMutableWatch(source, { ...report, proposed: { observations: [] } }, assessment), /Expected one/);

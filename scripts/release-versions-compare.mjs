@@ -15,30 +15,54 @@ import { versionPackages } from './release-workspace.mjs';
 const watch = 'observation-watch-immediate';
 const repeat = 'repeat-object-reactivity';
 const index = 'array-index-resubscribe';
+const runtimeOwner = '@aurelia/runtime';
+const compiler = '@aurelia/template-compiler';
 const sites = {
-  [watch]: { project: '@dispatch/shift', file: 'vendor/shift/index.js', owner: '@aurelia/runtime', effect: 'driver badge' },
-  [repeat]: { project: 'dispatch-counter', file: 'vendor/shift/shift.html', owner: '@aurelia/template-compiler', effect: 'submitted fallback' },
-  [index]: { project: 'dispatch-counter', file: 'vendor/shift/shift.html', owner: '@aurelia/runtime', effect: 'first stop after reversing again' },
+  [watch]: { project: '@dispatch/shift', file: 'vendor/shift/index.js', owners: [runtimeOwner], effect: 'driver badge' },
+  [repeat]: {
+    project: 'dispatch-counter', file: 'vendor/shift/shift.html', effect: 'submitted fallback',
+    owners: ['@aurelia/expression-parser', runtimeOwner, '@aurelia/runtime-html'],
+  },
+  [index]: { project: 'dispatch-counter', file: 'vendor/shift/shift.html', owners: [runtimeOwner], effect: 'first stop after reversing again' },
 };
+const browserOwners = new Set([compiler, ...Object.values(sites).flatMap(site => site.owners)]);
 
-// Match each side separately, not just "one changed row". In particular a
-// reversed explanation could predict the same *number* of changes both ways.
-function checkReading(rule, observation, native) {
+// The linked editor has three separate consumers. Anchor each interpretation
+// to the corresponding browser result, including the distinction the reader
+// must see. Self-consistency alone accepts a reversed explanation everywhere.
+function checkReading(rule, observation, review, native) {
   assert.equal(observation.state, 'known', rule);
-  assert.ok(observation.value, rule);
   if (rule === watch) {
-    assert.equal(observation.value, native.edited.badge === 'Driver changed' ? 'enabled' : 'disabled', rule);
-    return native.edited.badge;
+    const { badge } = native.edited;
+    assert.ok(badge === 'Driver changed' || badge === 'Driver saved', rule);
+    const subscribed = badge === 'Driver changed';
+    assert.equal(observation.value, subscribed ? 'enabled' : 'disabled', rule);
+    assert.match(review, subscribed ? /subscribes at creation.*skips the initial callback/i : /does not subscribe until run\(\)/i, rule);
+    return badge;
   }
   if (rule === index) {
-    assert.equal(observation.value, native.stop === native.manifest[0] ? 'enabled' : 'disabled', rule);
+    assert.deepEqual(native.manifest, ['North', 'South'], rule);
+    assert.ok(native.manifest.includes(native.stop), rule);
+    const fresh = native.stop === native.manifest[0];
+    assert.equal(observation.value, fresh ? 'enabled' : 'disabled', rule);
+    assert.match(review, fresh ? /index 0:.*refreshes.*on subscription/i : /index 0:.*restored item can be missed/i, rule);
     return native.stop;
   }
   assert.equal(rule, repeat);
-  assert.equal(observation.value === 'no-row-locals', native.payload.fallback === 'West', rule);
-  // A reactive local is not a two-way reference to the original object.
-  assert.equal(native.payload.trips[1].destination, 'South');
-  return native.payload.fallback;
+  // The actual sourceSite is { destination: depot } of trips. In neither
+  // case does writing depot alias the destination on the second trip.
+  const { fallback, trips } = native.payload;
+  assert.deepEqual(trips, [{ destination: 'North' }, { destination: 'South' }], rule);
+  if (fallback === 'West') {
+    assert.equal(observation.value, 'no-row-locals', rule);
+    assert.match(review, /no row locals/i, rule);
+  } else {
+    assert.equal(fallback, 'Central', rule);
+    assert.equal(observation.value, '["destination → depot"]', rule);
+    assert.match(review, /destination → depot\b.*reactive row locals/i, rule);
+    assert.match(review, /does not write back/i, rule);
+  }
+  return fallback;
 }
 
 function sourceSite(root, rule) {
@@ -57,7 +81,7 @@ function one(rows, rule, source) {
   const sites = rows.filter(row => row.rule === rule);
   assert.equal(sites.length, 1, 'Expected one ' + rule + ' site');
   const row = sites[0];
-  const { filePath, start, end } = row.source ?? row;
+  const { filePath, start, end } = 'source' in row ? row.source ?? {} : row;
   assert.deepEqual({ filePath, start, end }, source, rule);
   return row;
 }
@@ -65,13 +89,15 @@ function one(rows, rule, source) {
 export function checkComparison(rule, source, report, assessment, from, to) {
   const before = one(report.active.observations, rule, source);
   const after = one(report.proposed.observations, rule, source);
-  const actual = checkReading(rule, before, from);
-  const expected = checkReading(rule, after, to);
+  const row = one(assessment.rows, rule, source);
+  const actual = checkReading(rule, before, row.before, from);
+  const expected = checkReading(rule, after, row.after, to);
   const changed = actual !== expected;
   assert.equal(before.value !== after.value, changed, rule);
-  const row = one(assessment.rows, rule, source);
   assert.equal(row.status, changed ? 'changed' : 'unchanged', rule);
-  assert.ok(row.before && row.after, 'An actionable reading is missing');
+  // These dispatch projects have unresolved registrations on installed
+  // releases, or an explicit freeze over conflicting RC.2 labels.
+  assert.equal(assessment.coverage, 'open', 'Overstated dispatch coverage');
   return {
     rule, ...sites[rule], start: source.start, end: source.end, status: row.status, coverage: assessment.coverage,
     active: { value: before.value, review: row.before, observed: actual },
@@ -87,23 +113,44 @@ export function checkMutableWatch(source, report, assessment) {
   }
   const row = one(assessment.rows, watch, source);
   assert.equal(row.status, 'unknown');
+  assert.equal(assessment.coverage, 'open', 'Mutable watch coverage');
   assert.ok(![...report.changes, ...report.unchanged].some(site => site.rule === watch));
   return { status: row.status, active: row.before, proposed: row.after };
 }
 
-// Explanations may be normalized for the author. A proposal must describe
-// the same thing the installed target says, without pinning English strings.
+// In addition to checkReading's independent expectations, proposals must
+// agree with the installed target, including when both readings are equal.
 export function checkDirections(pairs, nativePairs) {
   const keys = rows => rows.map(({ from, to }) => [from, to]);
   assert.ok(nativePairs.length, 'Empty native comparison set');
   assert.deepEqual(keys(pairs), keys(nativePairs), 'Missing or unexpected comparison');
   const self = new Map(pairs.filter(p => p.from === p.to).map(p => [p.from, p]));
-  const fields = self.has(freezeProfile) ? ['watch', 'repeat', 'firstStop'] : ['watch', 'repeat'];
-  for (const pair of pairs) {
-    for (const key of fields) {
+  const fields = { watch: 'dispatch.original.edited.badge', repeat: 'dispatch.original.payload' };
+  if (self.has(freezeProfile)) fields.firstStop = 'stops.itinerary.states';
+  for (const [i, pair] of pairs.entries()) {
+    for (const [key, effect] of Object.entries(fields)) {
       assert.ok(pair[key]?.active && pair[key].proposed, 'Missing ' + key + ' evidence');
+      assert.equal(pair[key].status, nativePairs[i].changed.includes(effect) ? 'changed' : 'unchanged', effect);
       assert.deepEqual(pair[key].active, self.get(pair.from)?.[key].active, 'Inconsistent installed ' + key);
       assert.deepEqual(pair[key].proposed, self.get(pair.to)?.[key].active, 'Reversed or inconsistent target ' + key);
+    }
+  }
+}
+
+// Check every importer, not just the first row with a matching package name.
+// The compiler is a build sentinel, not the owner of the repeat projection.
+export function checkOwners(rule, packages, endpoint, parent) {
+  const names = rule === repeat ? [...sites[rule].owners, compiler] : sites[rule].owners;
+  for (const name of names) {
+    const edges = packages.filter(row => row.name === name && row.kind !== 'type');
+    assert.ok(edges.length, 'Missing dispatch dependency: ' + name);
+    for (const edge of edges) {
+      assert.equal(edge.status, 'resolved', name);
+      assert.equal(edge.version, endpoint.version, name);
+      assert.equal(edge.runtimeFile, path.join(parent, 'node_modules', name, 'dist/esm/index.mjs'), name);
+      assert.equal(edge.build?.state, endpoint.profile ? 'conflict' : 'matched', name);
+      if (endpoint.profile) assert.deepEqual(edge.build.matches, [freezeProfile], name);
+      else assert.ok(edge.build.matches.includes(endpoint.version), name);
     }
   }
 }
@@ -125,7 +172,7 @@ function copyInputs(parent, app, plan, label, proof) {
     const dir = path.join(parent, 'node_modules', name);
     cpSync(source, dir, { recursive: true });
     checkVersionPackage(plan, label, dir, record);
-    if (['@aurelia/runtime', '@aurelia/runtime-html', '@aurelia/template-compiler'].includes(name)) {
+    if (browserOwners.has(name)) {
       assert.ok(proof.closure.includes(id + '/dist/esm/index.mjs'), 'Missing browser owner: ' + name);
     }
   }
@@ -243,7 +290,7 @@ async function compareEndpoint(endpoint, inputs, sr) {
     sameSources(history.linked);
     runtime = await sr.createSemanticRuntime({ workspaceRoot: app.root, projectDiscovery: 'project-markers' });
     function review(rule, target) {
-      const { project: projectKey, owner: name } = sites[rule];
+      const { project: projectKey } = sites[rule];
       const answer = runtime.frameworkReport({ projectKey, compareTo: targetKey(target) });
       assert.equal(answer.result, 'answered');
       const report = answer.value;
@@ -251,19 +298,21 @@ async function compareEndpoint(endpoint, inputs, sr) {
       assert.equal(report.active.profile, endpoint.profile ?? 'installed');
       assert.equal(report.proposed?.profile, targetKey(target));
       const assessment = sr.assessFrameworkMigration(answer);
+      assert.equal(assessment.projectKey, projectKey);
+      assert.equal(assessment.scope, 'framework');
+      assert.equal(assessment.active.profile, report.active.profile);
+      assert.equal(assessment.active.revision, endpoint.profile ? endpoint.revision : null);
+      assert.equal(assessment.target.profile, targetKey(target));
+      assert.equal(assessment.target.revision, target.revision);
       assert.deepEqual(assessment.installed.versions, [version]);
       assert.equal(assessment.installed.unverified, 0);
-      const owner = report.active.packages.find(row => row.name === name && row.kind !== 'type');
+      checkOwners(rule, report.active.packages, endpoint, parent);
       if (endpoint.profile) {
         assert.ok(assessment.installed.conflicts > 0 && assessment.installed.freezeEntries > 0);
         assert.deepEqual(assessment.installed.differentFromFreeze ?? [], [], 'Unexpectedly mixed frozen installation');
-        assert.equal(owner?.build?.state, 'conflict', name);
-        assert.deepEqual(owner.build.matches, [freezeProfile]);
       } else {
         assert.equal(assessment.installed.conflicts, 0);
-        assert.equal(owner?.build?.state, 'matched', name);
       }
-      assert.equal(owner.runtimeFile, path.join(parent, 'node_modules', name, 'dist/esm/index.mjs'));
       return { report, assessment };
     }
     function join(rule, target) {
