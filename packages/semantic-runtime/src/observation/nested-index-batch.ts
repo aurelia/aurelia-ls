@@ -16,6 +16,12 @@ function ownMember(node: ts.Expression, checker: ts.TypeChecker): ts.Declaration
   return declarations?.length === 1 ? declarations[0]! : null;
 }
 
+// Stop at an unconditional exit. Return expressions run, but nothing
+// lexically following them can establish either side of the handoff.
+function exits(statement: ts.Statement): boolean {
+  return ts.isReturnStatement(statement) || ts.isThrowStatement(statement);
+}
+
 // Collect candidate mutations in straight-line code. Inspect one direct
 // method on this, not aliases, deferred callbacks or arbitrary call graphs.
 // The template owner must separately establish a real array receiver.
@@ -44,10 +50,8 @@ function receivers(statements: readonly ts.Statement[], checker: ts.TypeChecker,
         if (declaration.initializer) inspect(declaration.initializer);
       }
     }
-    if (ts.isReturnStatement(statement)) {
-      if (statement.expression) inspect(statement.expression);
-      break;
-    }
+    if (ts.isReturnStatement(statement) && statement.expression) inspect(statement.expression);
+    if (exits(statement)) break;
   }
   return result;
 }
@@ -66,13 +70,21 @@ export function collectBatchOpenings(
   const statements = outer.body.statements;
   const index = statements.indexOf(call.parent);
   if (index <= 0 || index === statements.length - 1) return;
-  const before = new Set(receivers(statements.slice(0, index), checker));
+  const preceding = statements.slice(0, index);
+  if (preceding.some(exits)) return;
+  const before = new Set(receivers(preceding, checker));
   if (!before.size) return;
   const changed = receivers(statements.slice(index + 1), checker).filter(field => before.has(field));
   if (!changed.length) return;
-  const openings = ts.isBlock(inner.body)
-    ? inner.body.statements.filter(ts.isExpressionStatement).map(statement => statement.expression)
-    : [inner.body];
+  const openings: ts.Expression[] = [];
+  if (ts.isBlock(inner.body)) {
+    for (const statement of inner.body.statements) {
+      if ((ts.isExpressionStatement(statement) || ts.isReturnStatement(statement)) && statement.expression) {
+        openings.push(statement.expression);
+      }
+      if (exits(statement)) break;
+    }
+  } else openings.push(inner.body);
   for (const expression of openings) {
     const assignment = unwrapExpression(expression);
     if (!ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken
