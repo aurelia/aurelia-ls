@@ -1189,6 +1189,22 @@ function indexKindForKeyType(typeShape: CheckerTypeShape): ts.IndexKind | null {
   return null;
 }
 
+// A numeric index signature by itself is insufficient: mixed unions can
+// still name a property through one of their other alternatives.
+export function exclusivelyNumericKey(type: ts.Type): boolean {
+  return type.isUnion()
+    ? type.types.length > 0 && type.types.every(exclusivelyNumericKey)
+    : (type.flags & (ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral)) !== 0;
+}
+
+/** Whether the computed key can denote either side of a member rename. */
+export function keyedAccessMayNameMember(key: CheckerTypeShape | null, oldName: string, newName: string): boolean {
+  if (!key) return true;
+  if (key.carrier && exclusivelyNumericKey(key.carrier.type)) return false;
+  const keys = finitePropertyKeysForKeyType(key);
+  return keys.length === 0 || keys.includes(oldName) || keys.includes(newName);
+}
+
 function finitePropertyKeysForKeyType(typeShape: CheckerTypeShape): readonly string[] {
   const carrierType = typeShape.carrier?.type ?? null;
   if (carrierType == null) {

@@ -12,7 +12,9 @@ import type { ProductHandle } from '../kernel/handles.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import { resourceLocalRuntimeBindingExpressionAccessResolutions } from '../template/runtime-resource-ownership.js';
 import { runtimeScopeNamedLookup, RuntimeScopeNamedLookupStatus } from '../template/runtime-scope-named-lookup.js';
-import { CheckerTypeShapeAccess, CheckerTypeShapeMemberValueAccessKind, readCheckerTypeShapeByProductHandle } from '../type-system/checker-type-shape-access.js';
+import {
+  CheckerTypeShapeAccess, CheckerTypeShapeMemberValueAccessKind, keyedAccessMayNameMember, readCheckerTypeShapeByProductHandle,
+} from '../type-system/checker-type-shape-access.js';
 import { literalPropertyKeyForExpression } from '../type-system/expression-access-target.js';
 import { checkerTypeMemberSourceAddressHandle } from '../type-system/checker-type-member-source.js';
 import { TypeSystemHotDetails } from '../type-system/product-details.js';
@@ -83,12 +85,14 @@ export function templateRenameDestinationConflict(
       if (node.$kind !== 'AccessScope' && node.$kind !== 'CallScope' && node.$kind !== 'AccessMember'
         && node.$kind !== 'CallMember' && node.$kind !== 'AccessKeyed') continue;
       const name = node.$kind === 'AccessKeyed' ? literalPropertyKeyForExpression(node.key) : node.name.name;
-      if (name !== oldName && name !== newName) continue;
+      if (name == null) {
+        if (!keyedAccessMayNameMember(readCheckerTypeShapeByProductHandle(store, resolution.keyTypeProductHandle), oldName, newName)) continue;
+      } else if (name !== oldName && name !== newName) continue;
       const source = semanticExactSourceReference(describeAddress(store,
         resolution.nameSourceAddressHandle ?? resolution.sourceAddressHandle));
       if (source?.path == null || source.start == null) continue;
       const edited = name === oldName && isChanged(source);
-      if (!edited && name !== newName) continue;
+      if (!edited && name != null && name !== newName) continue;
 
       if (node.$kind === 'AccessMember' || node.$kind === 'CallMember' || node.$kind === 'AccessKeyed') {
         // An untouched lookup such as item['discount'] ?? 0 can change even
@@ -99,13 +103,15 @@ export function templateRenameDestinationConflict(
           if (owner) {
             const previous = typeAccess.memberValueAccess(owner, oldName, `rename-source:${owner.productHandle}:${oldName}`);
             if (previous.member && isChanged(describeAddress(store, previous.memberSourceAddressHandle))) {
-              return `Renaming '${oldName}' to '${newName}' would capture the existing lookup at ${source.label}.`;
+              return name == null
+                ? `Cannot prove the computed key at ${source.label} stays independent of '${oldName}' and '${newName}'. Narrow the key before renaming.`
+                : `Renaming '${oldName}' to '${newName}' would capture the existing lookup at ${source.label}.`;
             }
           }
           continue;
         }
-        if (edited && !isAureliaExpressionIdentifierName(newName)) return `'${newName}' cannot be used as a member name at ${source.label}.`;
-        if (edited && resolution.targetLinks.some(link => {
+        if (!isAureliaExpressionIdentifierName(newName)) return `'${newName}' cannot be used as a member name at ${source.label}.`;
+        if (resolution.targetLinks.some(link => {
           const member = link.targetTypeMemberHandle == null ? null : store.hotDetails.read(TypeSystemHotDetails.TypeMember, link.targetTypeMemberHandle);
           const owner = member == null ? null : typeAccess.resolveReference(member.ownerType);
           return owner != null && typeAccess.memberValueAccess(owner, newName, `rename-destination:${owner.productHandle}:${newName}`).member != null;

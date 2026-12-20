@@ -91,6 +91,7 @@ function bindingAccessResolutionReferences(
       resolution.bindingIdentityHandle,
       resolution.scopeProductHandle,
       resolution.receiverTypeProductHandle,
+      resolution.keyTypeProductHandle,
       ...resolution.targetLinks.flatMap((target) => [
         target.authorityProductHandle,
         target.targetIdentityHandle,
@@ -103,6 +104,7 @@ function bindingAccessResolutionReferences(
         resolution.occurrence.detailHandle,
       ),
       kernelProductDetailReference(TypeSystemDetailDescriptors.TypeShape, resolution.receiverTypeProductHandle),
+      kernelProductDetailReference(TypeSystemDetailDescriptors.TypeShape, resolution.keyTypeProductHandle),
       ...resolution.targetLinks.flatMap((target) => [
         kernelHotDetailReference(
           TypeSystemHotDetailDescriptors.TypeMember,

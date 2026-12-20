@@ -410,14 +410,13 @@ export class CheckerExpressionTypeEvaluator {
     if (ownerShape == null) {
       return CheckerExpressionAccessTargetResolution.open();
     }
-    const lookup = expression.$kind === 'AccessKeyed'
+    return expression.$kind === 'AccessKeyed'
       ? this.access.resolveKeyedTarget(expression, targetContext, ownerShape)
       : this.access.resolveMemberTarget(
           ownerShape,
           expression.name.name,
           `${targetContext.projectionLocalKey()}:access-target:member:${localKeyPart(expression.name.name)}`,
-        );
-    return new CheckerExpressionAccessTargetResolution(lookup.kind, lookup.targets, ownerShape.productHandle);
+        ).onReceiver(ownerShape);
   }
 
   memberValueAccessForReference(

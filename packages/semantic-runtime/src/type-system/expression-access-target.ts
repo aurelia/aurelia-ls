@@ -56,7 +56,13 @@ export class CheckerExpressionAccessTargetResolution {
     readonly targets: readonly CheckerExpressionAccessTarget[],
     /** A receiver can be known even when no declaration supplies this key. */
     readonly receiverTypeProductHandle: ProductHandle | null = null,
+    /** Independent of target closure: one missing alternative can open an entire keyed lookup. */
+    readonly keyTypeProductHandle: ProductHandle | null = null,
   ) {}
+
+  onReceiver(receiver: CheckerTypeShape, key?: CheckerTypeShape): CheckerExpressionAccessTargetResolution {
+    return new CheckerExpressionAccessTargetResolution(this.kind, this.targets, receiver.productHandle, key?.productHandle);
+  }
 
   static exact(target: CheckerExpressionAccessTarget): CheckerExpressionAccessTargetResolution {
     return new CheckerExpressionAccessTargetResolution(

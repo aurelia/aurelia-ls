@@ -40,6 +40,7 @@ export class RuntimeCheckerAccessTargetProjection {
     readonly resolution: RuntimeExpressionAccessTargetResolution,
     readonly links: readonly RuntimeExpressionAccessTargetLink[],
     readonly receiverTypeProductHandle: ProductHandle | null = null,
+    readonly keyTypeProductHandle: ProductHandle | null = null,
   ) {}
 }
 
@@ -50,6 +51,7 @@ export function runtimeCheckerAccessTargetProjection(
     target.kind,
     target.targets,
     target.receiverTypeProductHandle,
+    target.keyTypeProductHandle,
   );
 }
 

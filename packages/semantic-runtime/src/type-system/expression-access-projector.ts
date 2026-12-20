@@ -340,12 +340,12 @@ export class CheckerExpressionAccessProjector {
       const owner = ownerType.carrier;
       if (target.kind !== CheckerExpressionAccessTargetResolutionKind.Missing || !owner
         || !/^(?:0|[1-9][0-9]*)$/u.test(literalKey)
-        || !checkerNumberIndexValueType(owner.checker, owner.type)) return target;
-      return this.indexedTarget(ownerType);
+        || !checkerNumberIndexValueType(owner.checker, owner.type)) return target.onReceiver(ownerType);
+      return this.indexedTarget(ownerType).onReceiver(ownerType);
     }
     const key = this.host.evaluateNode(context.child(expression.key, 'access-target-key'));
     if (key.kind === CheckerExpressionTypeEvaluationResultKind.Open) {
-      return CheckerExpressionAccessTargetResolution.open();
+      return CheckerExpressionAccessTargetResolution.open().onReceiver(ownerType);
     }
     const finite = this.typeAccess.finiteKeyedMemberValueAccesses(
       ownerType,
@@ -357,9 +357,9 @@ export class CheckerExpressionAccessProjector {
         const resolution = this.targetResolutionForMemberAccess(ownerType, access);
         return resolution.targets;
       });
-      return targets.length === finite.length
+      return (targets.length === finite.length
         ? CheckerExpressionAccessTargetResolution.finite(targets)
-        : CheckerExpressionAccessTargetResolution.open();
+        : CheckerExpressionAccessTargetResolution.open()).onReceiver(ownerType, key.typeShape);
     }
     const indexedValue = this.typeAccess.indexedValueReferenceForKeyType(ownerType, key.typeShape);
     const indexSignatureValue = indexedValue == null
@@ -371,9 +371,9 @@ export class CheckerExpressionAccessProjector {
         )
       : null;
     if (indexedValue != null || indexSignatureValue != null) {
-      return this.indexedTarget(ownerType);
+      return this.indexedTarget(ownerType).onReceiver(ownerType, key.typeShape);
     }
-    return CheckerExpressionAccessTargetResolution.missing();
+    return CheckerExpressionAccessTargetResolution.missing().onReceiver(ownerType, key.typeShape);
   }
 
   private indexedTarget(ownerType: CheckerTypeShape): CheckerExpressionAccessTargetResolution {

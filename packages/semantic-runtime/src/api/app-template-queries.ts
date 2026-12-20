@@ -10,7 +10,7 @@ import { controllerRenameConflict } from './controller-rename-conflict.js';
 import { letAccessMayParticipate, letDeclarationRename, uncertainLetAtCursor, uncertainLetDestination } from './let-authority.js';
 import { conditionalListenerReceiver, listenerRiskMessage, uncertainListenerAtCursor, uncertainListenerMember } from './listener-authority.js';
 import { uncertainLetAccess, uncertainLetMessage, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
-import { CheckerTypeShapeAccess } from '../type-system/checker-type-shape-access.js';
+import { CheckerTypeShapeAccess, exclusivelyNumericKey } from '../type-system/checker-type-shape-access.js';
 import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { bindingContextSlotTargetTypeSourceMember } from '../configuration/binding-scope-slot-projector.js';
@@ -965,6 +965,16 @@ export class SemanticAppTemplateQueries {
     const scriptOnly = context.templateUsageRows.length === 0 && callbackFamilyReads.length === 0 && !effects.participates;
     if (scriptOnly && !(query.retainDormantListeners && conditionalListenerReceiver(this.store, this.emission, placeholder,
       source => context.observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target))))) {
+      // No current reads of the old name doesn't mean a native edit is safe:
+      // a previously absent member can become the target of an untouched read.
+      if (newName != null) {
+        const conflict = templateRenameDestinationConflict(
+          this.store, this.emission, placeholder, newName, context.targetSource, [],
+        );
+        if (conflict) return templateRenameUnavailable(
+          SemanticTemplateRenameUnavailableReason.NameConflict, conflict, placeholder, context.targetSource, context.activeSource,
+        );
+      }
       return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.NoAureliaReferences,
         `No proven Aurelia references participate in the TypeScript symbol family for ${placeholder}.`,
@@ -4609,14 +4619,6 @@ function isProvenNumericScopeKey(store: KernelStore, key: RuntimeBindingExpressi
     : store.readProductDetail(TypeSystemProductDetails.TypeShape, slot.targetType.productHandle);
   const keyType = slotType?.carrier?.type ?? bindingContextSlotTargetTypeSourceMember(store, slot)?.carrier?.valueType;
   return keyType != null && exclusivelyNumericKey(keyType);
-}
-
-// Index projection can select a numeric signature after skipping unclassified alternatives.
-// An edit needs every alternative, not just a signature capable of answering the lookup.
-function exclusivelyNumericKey(type: ts.Type): boolean {
-  return type.isUnion()
-    ? type.types.length > 0 && type.types.every(exclusivelyNumericKey)
-    : (type.flags & (ts.TypeFlags.Number | ts.TypeFlags.NumberLiteral)) !== 0;
 }
 
 function runtimeBindingExpressionReferenceHandle(site: TemplateRuntimeExpressionAccessSite): AddressHandle | null {

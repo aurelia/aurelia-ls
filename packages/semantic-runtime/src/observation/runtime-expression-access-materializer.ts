@@ -440,6 +440,7 @@ export class RuntimeExpressionAccessMaterializer {
               targetResolution: target.resolution,
               targetLinks: target.links,
               receiverTypeProductHandle: target.receiverTypeProductHandle,
+              keyTypeProductHandle: target.keyTypeProductHandle,
             });
             accessResolutions.push(resolution);
             return resolution;
@@ -1355,6 +1356,7 @@ export class RuntimeExpressionAccessMaterializer {
     readonly resolution: RuntimeExpressionAccessTargetResolution;
     readonly links: readonly RuntimeExpressionAccessTargetLink[];
     readonly receiverTypeProductHandle?: ProductHandle | null;
+    readonly keyTypeProductHandle?: ProductHandle | null;
   } {
     if (lexicalTargetSourceAddressHandle != null) {
       return {

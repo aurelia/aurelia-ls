@@ -568,6 +568,25 @@ test('a member rename cannot turn an untouched fallback into a read or a call on
   } finally { f.dispose(); }
 }, 90_000);
 
+test('a computed fallback retains the receiver and the set of possible keys independently', async () => {
+  const markup = '<p>${title} / ${$this[field] ?? "untitled"}</p>';
+  const f = await fixture(markup, "title = 'Post'; field: 'topic' | 'note' = 'topic'; note = 'Note';");
+  try {
+    for (const [file, marker] of [[script, 'title ='], [view, 'title}']] as const) {
+      expect(f.plan(file, marker, 'topic')).toMatchObject({ status: 'not-available', edits: [] });
+      expect(f.plan(file, marker, 'headline').edits.map(e => e.oldText)).toEqual(['title', 'title']);
+    }
+    await f.change(script, f.model.replace("'topic' | 'note'", 'string'));
+    expect(f.plan(view, 'title}', 'topic')).toMatchObject({ status: 'not-available', edits: [] });
+    await f.change(script, f.model.replace("'topic' | 'note' = 'topic'", 'number = 1'));
+    expect(f.plan(view, 'title}', 'topic').edits).toHaveLength(2);
+    await f.change(script, f.model);
+    await f.change(view, markup.replace('${title} / ', ''));
+    expect(f.plan(script, 'title =', 'topic')).toMatchObject({ reason: 'name-conflict', edits: [] });
+    expect(f.plan(script, 'title =', 'headline')).toMatchObject({ reason: 'no-aurelia-references', edits: [] });
+  } finally { f.dispose(); }
+}, 90_000);
+
 test('the runtime controller write is not a free member destination on a component', async () => {
   const f = await fixture('<p>${amount} ${row.total}</p>', 'amount = 42; row = { total: 3 };');
   try {

@@ -114,6 +114,7 @@ export interface RuntimeBindingExpressionAccessResolutionPublicationInput {
   readonly targetResolution: RuntimeExpressionAccessTargetResolution;
   readonly targetLinks: readonly RuntimeExpressionAccessTargetLink[];
   readonly receiverTypeProductHandle?: ProductHandle | null;
+  readonly keyTypeProductHandle?: ProductHandle | null;
 }
 
 /** Publish one binding-context target interpretation independently from runtime operation reachability. */
@@ -134,6 +135,7 @@ export function publishRuntimeBindingExpressionAccessResolution(
     input.targetResolution,
     input.targetLinks,
     input.receiverTypeProductHandle ?? null,
+    input.keyTypeProductHandle ?? null,
   );
 }
 
