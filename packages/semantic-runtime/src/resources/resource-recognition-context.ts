@@ -44,6 +44,7 @@ export class ResourceRecognitionContextIndex {
 /** Inputs shared by resource recognizers for one evaluated source module. */
 export class ResourceRecognitionContext {
   private named?: readonly ResourceRecognitionObservation[];
+  private namedByDeclaration?: Map<number, ResourceRecognitionObservation[]>;
   private subclasses?: Map<ts.ClassLikeDeclarationBase, ts.ClassDeclaration[]>;
   readonly frameworkObservations: SemanticFrameworkObservation[] = [];
   readonly watchInheritance: SemanticFrameworkRule['state'];
@@ -111,6 +112,22 @@ export class ResourceRecognitionContext {
    * is materialized. Share the same recognizer output in either visit order. */
   readNamedResources(): readonly ResourceRecognitionObservation[] {
     return this.named ??= new NamedResourceRecognizer().recognize(this);
+  }
+
+  /** Group only declarations from this source. Checker and evaluator nodes
+   * can be different parses of the same captured file. */
+  resourceDeclarations(owner: ts.ClassLikeDeclarationBase): readonly ResourceRecognitionObservation[] {
+    if (!this.namedByDeclaration) {
+      this.namedByDeclaration = new Map();
+      for (const candidate of this.readNamedResources()) {
+        const declaration = candidate.definition?.target?.declarationNode;
+        if (!declaration || declaration.getSourceFile().fileName !== this.sourceFile.fileName) continue;
+        const list = this.namedByDeclaration.get(declaration.pos);
+        if (list) list.push(candidate);
+        else this.namedByDeclaration.set(declaration.pos, [candidate]);
+      }
+    }
+    return this.namedByDeclaration.get(owner.pos) ?? [];
   }
 
   /** Only module-level classes with a direct base provide an unconditional

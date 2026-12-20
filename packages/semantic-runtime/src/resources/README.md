@@ -232,7 +232,17 @@ those handles plus the AST-bearing observations and emits `resource.definition` 
 aliases, simple static bindables, inherited bindable metadata, template-controller flags, capture/template shape, and
 thin resource definitions. Bindable convergence mirrors the framework's `Bindable.getAll(Type)` rule: decorator
 metadata walks the class prototype chain from base to derived, while `Type.bindables` behaves like a static property
-lookup and therefore uses the nearest static `bindables` member in the constructor chain. Other resource fields should
+lookup and therefore uses the nearest static `bindables` member in the constructor chain.
+
+The explicit freeze profile isolates inherited metadata (#2612, #2577). A declared base input is not the same
+as an extra input on a shallow copy of that type's definition. For legacy shared metadata, only earlier direct
+siblings with a proved declaration order in one module can supply an accidental input. A contribution from such
+a sibling is not edit authority. A shared key must not be renamed for just one of several independent declarations.
+Controller content observers are keyed by field, not by selector: a derived `@slotted` can replace an inherited
+`@children` on the same field. Query validation follows the selected hook back to its declaring source. Watch
+decorators are instead additive, and the legacy first-construction dependency remains open.
+
+Other resource fields should
 not inherit unless the framework source shows the same exception. Inherited bindable decorators and inherited static
 `bindables` entries must use the source-local recognition context for the class or member that declared them, not the
 subclass context currently being converged. Bindable definitions preserve exact source addresses for authored metadata
