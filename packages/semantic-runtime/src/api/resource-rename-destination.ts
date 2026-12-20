@@ -3,22 +3,74 @@ import type { ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { registrationResourceKindFor, ResourceDefinitionKind, runtimeResourceKeyForKind } from '../resources/resource-kind.js';
 import type { TemplateResourceScope } from '../template/compiler-world.js';
+import { readVisibleTemplateResourceDefinition } from '../template/compiler-resource-lookup.js';
 import { expressionResourceOccurrences } from '../template/expression-resource-occurrence.js';
 import { runtimeAcceptedBindingExpressionAstForParse } from '../template/expression-parse-projection.js';
 import { isHtmlVoidElement } from '../template/html-elements.js';
 import { htmlElementAttributeOwnersByElementProduct } from '../template/html-ir.js';
-import { runtimeAttributeName, runtimeElementLookupName } from '../template/runtime-dom-name.js';
+import { HydrateElementInstruction } from '../template/instruction-ir.js';
+import { isRuntimeLetElement, runtimeAttributeName, runtimeElementLookupName } from '../template/runtime-dom-name.js';
+import { resourceLocalCompilerReachableHtmlAttributeProductHandles } from '../template/runtime-resource-ownership.js';
 import { isTemplateSpecialAttributeName, TemplateSpecialAttributeName } from '../template/special-attribute-source.js';
 import { resourceLocalEffectiveTemplateExpressionParses } from '../template/template-expression-selection.js';
 import { globalDeclaredType } from '../type-system/dom-node-type.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { describeAddress } from './source-reference.js';
 
+interface RenameTarget {
+  readonly resourceKind: ResourceDefinitionKind | `${ResourceDefinitionKind}`;
+  readonly selectedName: string;
+  readonly definitionProductHandle: ProductHandle | null;
+}
+
+/** Check the selected attribute tokens, not other aliases of the same
+ * definition. The source-side check also runs during preparation. */
+export function attributeRenameUseConflict(
+  store: KernelStore, emission: AureliaAppWorldProjectEmission, target: RenameTarget, destination: string | null,
+): { implicit: boolean; message: string } | null {
+  if (registrationResourceKindFor(target.resourceKind) !== ResourceDefinitionKind.CustomAttribute
+    || target.definitionProductHandle == null) return null;
+  for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
+    const { compilation } = resource;
+    const uses = compilation.attributeClassification.classifications.filter(classification =>
+      classification.resource?.definitionProductHandle === target.definitionProductHandle);
+    if (!uses.length) continue;
+    const syntaxes = new Map(compilation.attributeSyntax.syntaxes.map(syntax => [syntax.productHandle, syntax]));
+    const reachable = resourceLocalCompilerReachableHtmlAttributeProductHandles(resource);
+    for (const use of uses) {
+      const syntax = syntaxes.get(use.syntaxProductHandle);
+      if (!syntax?.attribute.productHandle || !reachable.has(syntax.attribute.productHandle)
+        || syntax.target !== target.selectedName) continue;
+      const where = describeAddress(store, syntax.targetSourceAddressHandle)?.label ?? syntax.rawName;
+      // Bind commands infer their source from the attribute target before
+      // selecting the primary bindable. Plain presence has no such command.
+      if (syntax.command && syntax.rawValue === '') return {
+        implicit: true,
+        message: `An implicit source at ${where} can change when '${target.selectedName}' moves. Supply an explicit binding value first.`,
+      };
+      if (!destination || !use.ownerNode.productHandle) continue;
+      // An element input wins before the compiler consults the custom
+      // attribute registry, including a public alias of a different field.
+      for (const instruction of compilation.compiledTemplate.instructions) {
+        if (!(instruction instanceof HydrateElementInstruction)
+          || instruction.node.productHandle !== use.ownerNode.productHandle) continue;
+        const element = readVisibleTemplateResourceDefinition(store, instruction.resource);
+        if (element?.type === ResourceDefinitionKind.CustomElement
+          && compilation.compilerWorld.resourceResolver.bindables(element).attr(destination)) {
+          return { implicit: false,
+            message: `The bindable '${destination}' on '${element.name}' would take precedence over the custom attribute at ${where}.` };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 /** Replacing a registration can capture a site absent from the rename rows.
  * Check the selected key, including aliases, in each consuming compiler scope. */
 export function resourceRenameDestinationConflict(
   store: KernelStore, emission: AureliaAppWorldProjectEmission,
-  target: { resourceKind: ResourceDefinitionKind | `${ResourceDefinitionKind}`; selectedName: string; definitionProductHandle: ProductHandle | null },
+  target: RenameTarget,
   destination: string,
 ): string | null {
   if (target.selectedName === destination) return null;
@@ -77,6 +129,9 @@ export function resourceRenameDestinationConflict(
         const asElement = owner.attributes.find(attr =>
           runtimeAttributeName(attr.rawName, owner.namespace) === String(TemplateSpecialAttributeName.AsElement));
         const lookup = runtimeElementLookupName(owner.tagName, owner.namespace, asElement?.value ?? null);
+        if (winsSource && lookup === target.selectedName && !asElement && isRuntimeLetElement(destination, owner.namespace)) {
+          return `Aurelia compiles <${destination}> as a let declaration before custom element lookup.`;
+        }
         if (lookup === destination) {
           const handle = asElement?.valueAddressHandle ?? owner.element.tagNameAddressHandle;
           return captures(describeAddress(store, handle)?.label ?? owner.tagName);

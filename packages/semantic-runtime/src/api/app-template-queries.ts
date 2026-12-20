@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
-import { resourceRenameDestinationConflict } from './resource-rename-destination.js';
+import { attributeRenameUseConflict, resourceRenameDestinationConflict } from './resource-rename-destination.js';
 import { incompleteExpressionReads } from './incomplete-expression-reads.js';
 import { templateStructuralKeys } from './template-structural-keys.js';
 import { notificationRename } from './notification-rename.js';
@@ -527,8 +527,13 @@ export class SemanticAppTemplateQueries {
         SemanticTemplateRenameStatus.InvalidName,
       );
     }
-    if (context.resource && newName != null) {
-      const conflict = resourceRenameDestinationConflict(this.store, this.emission, context.resource, newName);
+    if (context.resource) {
+      const use = attributeRenameUseConflict(this.store, this.emission, context.resource, newName);
+      if (use) return templateRenameUnavailable(
+        use.implicit ? SemanticTemplateRenameUnavailableReason.SourceNotEditable : SemanticTemplateRenameUnavailableReason.NameConflict,
+        use.message, placeholder, context.targetSource, activeSource,
+      );
+      const conflict = newName && resourceRenameDestinationConflict(this.store, this.emission, context.resource, newName);
       if (conflict) return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.NameConflict, conflict, placeholder, context.targetSource, activeSource,
       );

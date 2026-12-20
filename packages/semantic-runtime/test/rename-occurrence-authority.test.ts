@@ -10,6 +10,45 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = path.join(root, 'src/app.html');
 const script = path.join(root, 'src/app.ts');
 
+test('a resource target cannot retarget an inferred source or turn into an element bindable', async () => {
+  const ordinary = '<div order-flag></div><div order-flag.bind="orderFlag"></div>';
+  const bare = ordinary.replace('="orderFlag"', '');
+  const alias = '<div order-hint></div><div order-hint.bind></div>';
+  const panel = '<panel-card order-flag.bind="orderFlag"></panel-card>';
+  const f = await fixture(ordinary, 'orderFlag = true; orderHint = true; shipFlag = false;',
+    `import {customAttribute,bindable} from 'aurelia';
+@customAttribute({name:'order-flag',aliases:['order-hint']}) class Flag { @bindable value = false; }
+@customElement({name:'panel-card',template:'Panel'}) class Panel { @bindable enabled = false; @bindable({attribute:'public-state'}) state = false; }`);
+  try {
+    await f.change(script,f.model.replace('  template,','  template, dependencies:[Flag,Panel],'));
+    for (const html of [bare,bare.replace('.bind>', '.bind="">'),bare.replace('.bind>', '.two-way>')]) {
+      await f.change(view,html);
+      for (const dest of [undefined,'ship-flag']) {
+        const r = f.plan(view,'order-flag>',dest);
+        expect(r,html+': '+r.displayText).toMatchObject({status:'not-available',edits:[]});
+        expect(r.displayText).toMatch(/implicit.*app\.html/i);
+      }
+    }
+    await f.change(view,ordinary+alias);
+    const safe = f.plan(view,'order-flag>','ship-flag');
+    expect(safe,safe.displayText).toMatchObject({status:'available'});
+    expect(safe.edits.map(e=>e.oldText)).toEqual(['order-flag','order-flag','order-flag']);
+    expect(f.plan(view,'order-hint>','ship-flag')).toMatchObject({status:'not-available',edits:[]});
+    expect(f.plan(view,'order-flag>','enabled').edits).toHaveLength(3);
+    await f.change(view,ordinary+panel);
+    for (const dest of ['enabled','public-state']) {
+      const r = f.plan(view,'order-flag>',dest);
+      expect(r,r.displayText).toMatchObject({reason:'name-conflict',edits:[]});
+      expect(r.displayText).toMatch(/bindable/i);
+    }
+    expect(f.plan(view,'order-flag>','state').edits).toHaveLength(4);
+    expect(f.plan(view,'panel-card','let')).toMatchObject({reason:'name-conflict',edits:[]});
+    expect(f.plan(view,'panel-card','letter-card').edits).toHaveLength(3);
+    await f.change(view,ordinary);
+    expect(f.plan(view,'order-flag>','enabled').edits).toHaveLength(3);
+  } finally { f.dispose(); }
+}, 90_000);
+
 test('effective children and slotted hooks keep their concrete callback even across inheritance', async () => {
   const viewText = '<i>Child</i><b>${items.length} ${badges.length} ${count}</b>';
   const f = await fixture(viewText, `count = 0;
