@@ -1542,6 +1542,7 @@ function retainAureliaImport(
   source: ts.SourceFile,
   entry: EvaluationImportEntry,
 ): void {
+  if (entry.localName == null) throw new Error('Expected an import with a local binding.');
   const value = aureliaExternalEvaluationValueResolver.resolveImportValue(source.fileName, entry);
   if (value != null) {
     values.set(entry.localName, new EvaluationValueEvidence(value, []));
