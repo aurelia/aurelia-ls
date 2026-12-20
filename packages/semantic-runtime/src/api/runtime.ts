@@ -591,6 +591,7 @@ interface SemanticAppOpenPlan {
 interface SemanticAppCachePreflight {
   readonly plan: SemanticAppOpenPlan;
   readonly cachedApp: SemanticApp | null;
+  readonly usingWiderGraph: boolean;
 }
 
 interface SemanticRuntimeQueryClaimInput {
@@ -1956,9 +1957,9 @@ export class SemanticRuntime {
         inquiryProfile,
         queryKind: canonicalRequest.kind,
         queryKey: semanticRuntimeRoutedAppQueryKey(canonicalRequest, plan),
-        responsePolicyKey: routedPagePolicyReuseKey(
+        responsePolicyKey: routedAnswerReuseKey(
           catalogRow.supportsPaging ? request.pagePolicy : null,
-          cachedBefore,
+          cachePreflight,
           [canonicalRequest],
         ),
         locusKey: semanticAppQueryLocusKey(plan.project.projectKey, canonicalRequest),
@@ -2294,7 +2295,7 @@ export class SemanticRuntime {
         inquiryProfile,
         queryKind: 'app-query-batch',
         queryKey: semanticRuntimeRoutedAppQueryBatchKey({ ...request, queries: canonicalQueries }, plan),
-        responsePolicyKey: routedPagePolicyReuseKey(request.pagePolicy, cachedBefore, canonicalQueries),
+        responsePolicyKey: routedAnswerReuseKey(request.pagePolicy, cachePreflight, canonicalQueries),
         locusKey: semanticRuntimeRoutedAppQueryBatchLocusKey(plan.project.projectKey, canonicalQueries),
         epochKeys: semanticRuntimeRoutedAppQueryBatchEpochKeys(
           this.workspace.workspaceKey,
@@ -3028,9 +3029,10 @@ export class SemanticRuntime {
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
   ): SemanticAppCachePreflight {
+    const cachedApp = this.readCachedApp(plan, validationScope);
     return Object.freeze({
-      plan,
-      cachedApp: this.readCachedApp(plan, validationScope),
+      plan, cachedApp,
+      usingWiderGraph: cachedApp != null && this.appsByCacheKey.get(appCacheKey(plan)) !== cachedApp,
     });
   }
 
@@ -7394,18 +7396,21 @@ function canonicalizeRuntimeAppQueryRequest(
 }
 
 // A detached runtime claim can outlive its app even with an unchanged source
-// proof. Its direct or nested cursors, unlike its facts, belong to one run.
-function routedPagePolicyReuseKey(
+// proof. Direct or nested cursors and handles belong to one run. A wider
+// graph can also expose facts beyond the requested depth or selection:
+// never replay those against the nominal graph (or vice versa).
+function routedAnswerReuseKey(
   policy: SemanticRuntimePagePolicy | null | undefined,
-  cached: SemanticApp | null,
+  preflight: SemanticAppCachePreflight,
   queries: readonly SemanticAppQuery[],
 ): string {
   const key = semanticRuntimePagePolicyReuseKey(policy);
-  if (!queries.some(query => query.kind === SemanticAppQueryKind.AppOverview
+  if (!preflight.usingWiderGraph && !queries.some(query => query.detail === SemanticRuntimeDetail.Handles
+    || query.kind === SemanticAppQueryKind.AppOverview
     || semanticAppQueryCatalogRow(query.kind).supportsPaging)) {
     return key;
   }
-  const owner = cached?.analysisGenerationReference;
+  const owner = preflight.cachedApp?.analysisGenerationReference;
   return JSON.stringify([key, owner?.computationId, owner?.runSequence]);
 }
 

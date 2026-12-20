@@ -155,6 +155,9 @@ the reads that selected its retained value.
 The answer boundary can also veto retained-answer reuse when materialization is itself the requested side effect. A
 `retain-app` routed query with no compatible cached app must reopen the app world even if a small previous answer DTO is
 available in the claim graph.
+A request answered by a compatible wider graph is tied to that graph's generation. Even a non-paged
+summary can contain observations from a deeper analysis than the request requires. A portable input
+receipt alone cannot make that summary describe a later shallower app over identical bytes.
 Locus and invalidation are intentionally separate. A cursor answer may have an exact `cursor:*` locus, but its validity
 depends on broader epoch keys such as the containing `source:*` and `project:*` keys. `SemanticApp.ask(...)` assigns
 those keys before entering the graph, and long-lived adapters can call `SemanticApp.disposeQueryClaimsForSourceEpoch(...)`
