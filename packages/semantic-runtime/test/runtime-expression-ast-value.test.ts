@@ -372,7 +372,7 @@ describe('runtime expression AST value projection', () => {
     const nestedObject = new ForOfStatement(
       span,
       new ObjectBindingPattern(span, [
-        new ObjectBindingPatternProperty('value', new ArrayBindingPattern(span, [item])),
+        new ObjectBindingPatternProperty('value', new ArrayBindingPattern(span, [item]), span),
       ]),
       iterable,
       -1,

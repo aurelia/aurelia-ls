@@ -313,7 +313,7 @@ export class CompletedInputBindingPatternCorridor {
       // {Math} declares Math, while {id: Math} is a global expression.
       if (keyTok.type === TokenType.Identifier) {
         const span = this.state.spanFromToken(keyTok);
-        return new ObjectBindingPatternProperty(key, new BindingIdentifier(span, new Identifier(span, String(key))));
+        return new ObjectBindingPatternProperty(key, new BindingIdentifier(span, new Identifier(span, String(key))), span);
       }
       if (keyTok.type === TokenType.StringLiteral || keyTok.type === TokenType.NumericLiteral) {
         return this.state.failures.error(

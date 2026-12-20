@@ -27,7 +27,7 @@ export function* templateStructuralKeys(
       const { declaration, iterable } = parse.result.ast;
       if (declaration.$kind !== 'ObjectBindingPattern') continue;
       for (const { key, keySpan, value } of declaration.properties) {
-        if (key !== name || !keySpan) continue;
+        if (key !== name) continue;
         const carrier = describeAddress(store, parse.sourceAddressHandle);
         if (!carrier?.path) continue;
         const source = sourceReferenceForParserSpan(carrier.path, keySpan, 'repeat-key', carrier);

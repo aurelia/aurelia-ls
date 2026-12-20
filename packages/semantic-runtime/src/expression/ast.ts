@@ -555,7 +555,7 @@ export class ObjectBindingPatternProperty {
     readonly key: string | number,
     readonly value: BindingPattern,
     /** Authored row key. In shorthand its token also declares the local. */
-    readonly keySpan?: SourceSpan,
+    readonly keySpan: SourceSpan,
   ) {}
 }
 

@@ -2013,7 +2013,7 @@ export class SemanticAppTemplateQueries {
       const role = key.kind === 'row' ? 'repeat row' : 'argument';
       referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
         coverage: SemanticRuntimeAnswerCoverage.Open,
-        summary: `A ${role} key at ${key.source.label} may depend on '${selectedMemberName}'. A TypeScript-only rename could disconnect it.` };
+        summary: `The ${role} key at ${key.source.label} may depend on '${selectedMemberName}'. A TypeScript-only rename could disconnect it.` };
       candidateRows.push({
         referenceKind: SemanticTemplateReferenceKind.TemplateUsage, name: selectedMemberName,
         definitionName: key.definitionName, bindingKind: null, dependencyKinds: [],
