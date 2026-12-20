@@ -1,11 +1,16 @@
 import path from 'node:path';
 import ts from 'typescript';
 
+import type { ProjectBootFrame } from '../boot/frames.js';
+import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { closedStaticValueMemberValue, readStaticValueProperty } from '../evaluation/property-access.js';
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { EvaluationUndefined, EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import { SourceFileRole } from '../kernel/address.js';
+import { sourceFileAddressForAddress } from '../kernel/source-address.js';
+import type { KernelStoreReadView } from '../kernel/store.js';
+import { templateAssetObservations } from './vite-template-assets.js';
 import { CustomElementTemplateModuleRole } from './custom-element-definition.js';
 import { ResourceCarrierKind, ResourceDefinitionKind } from './resource-kind.js';
 import type { ResourceRecognitionSourceResult } from './resource-recognition-project-pass.js';
@@ -53,13 +58,15 @@ export function viteHtmlRequest(plugin: ConventionPluginEvaluation, config: Sele
 /** Describe the official preset's hooks at the selected invocation, not the
  * bundler's eventual output or the behavior of another plugin further down the chain. */
 export function viteVersionObservations(
-  projectRoot: string,
+  project: ProjectBootFrame,
+  store: KernelStoreReadView,
   transforms: ResourceConventionTransformAdmissionIndex,
   evaluation: StaticProjectEvaluationResult,
   sources: readonly ResourceRecognitionSourceResult[],
 ): SemanticFrameworkObservation[] {
   const rows: SemanticFrameworkObservation[] = [];
   if (transforms.vite.length === 0 || !transforms.rules.length) return rows;
+  const projectRoot = project.rootDir;
   const enabled = (id: string) => {
     const state = transforms.rules.find(rule => rule.id === id)?.state;
     return state === 'enabled' ? true : state === 'disabled' ? false : null;
@@ -77,24 +84,32 @@ export function viteVersionObservations(
     const { plugin, config, command, scriptFilter } = preset;
     const phase = command == null ? 'Vite' : 'Vite ' + command;
     const { production, custom, modeSite } = viteHtmlRequest(plugin, config);
-    // The alias hook sees config.mode *before* resolved build defaults.
-    // With no explicit mode even a default production build can add the
-    // development condition. The HTML hook below sees configResolved instead.
+    // The alias hook runs before configResolved. Its fallback to env.mode
+    // and the scope of the requested development imports are separate facts.
     const dev = option(plugin, 'useDev');
     const useDev = dev?.kind === EvaluationValueKind.Null ? undefined : flag(dev);
     const devRule = 'vite-dev-resolution';
     const scoped = enabled(devRule);
     const devSite = site(plugin, 'useDev');
+    const omitted = production === undefined && useDev === undefined;
+    const byEnvironment = enabled('vite-environment-mode');
     const active = useDev === undefined ? production === null ? null : !production : useDev;
-    const devLabel = production === undefined && useDev === undefined ? phase + ' with mode omitted' : phase;
+    const devLabel = omitted ? phase + ' with mode omitted' : phase;
+    if (omitted && command !== 'serve') {
+      emit('vite-environment-mode', modeSite, byEnvironment == null ? null : byEnvironment ? 'environment' : 'config-only',
+        byEnvironment == null ? 'Check whether the alias hook reads the Vite invocation mode.'
+          : byEnvironment ? 'With mode omitted the plugin uses Vite’s invocation mode. A default production build no longer requests development imports; --mode staging still does.'
+            : 'With mode omitted the plugin requests development imports even in a default production build.');
+    }
     if (active == null || scoped == null) {
       emit(devRule, devSite, null, devLabel + ': cannot establish how this plugin resolves development imports.');
     } else if (!active) {
       emit(devRule, devSite, 'inactive', devLabel + ': this plugin does not request development imports.');
     } else {
+      const label = omitted ? devLabel + ', when development imports are selected' : devLabel;
       emit(devRule, devSite, scoped ? 'aurelia-only' : 'global-condition', scoped
-        ? devLabel + ': requests /development for bare Aurelia imports without changing global conditions.'
-        : devLabel + ': requests the development export condition for all packages.');
+        ? label + ': requests /development for bare Aurelia imports without changing global conditions.'
+        : label + ': requests the development export condition for all packages.');
     }
 
     const { pre, transform, source } = viteDecoratorRequest(plugin);
@@ -132,9 +147,7 @@ export function viteVersionObservations(
     if (preset.conventions && scriptFilter != null && !mayReject) {
       if (paired.length > 0) {
         observeConventionDecorators(projectRoot, paired, plugin, phase, transform, enabled('vite-convention-decorators'), emit);
-        if (command !== 'build') {
-          observeHotUpdates(preset, paired[0]!, enabled('vite-hmr-controllers'), emit);
-        }
+        observeHotUpdates(preset, paired[0]!, enabled('vite-hmr-controllers'), enabled('vite-hmr-command'), emit);
       }
       if (process.platform === 'win32' && /^[a-z]:/i.test(projectRoot)) {
         const witness = driveCaseWitness(projectRoot, scriptFilter, paired, sources, plugin);
@@ -160,11 +173,27 @@ export function viteVersionObservations(
           : label + ': the preset hook ' + (virtual ? 'requests .$au.ts modules' : 'preserves .html paths')
             + (byCommand ? ' by command.' : ' by mode.'));
     }
-    if (command === 'serve' || scriptFilter == null) continue;
+    if (scriptFilter == null) continue;
     const explicit = enabled('vite-explicit-html');
     const rewrite = mayReject || custom || explicit == null || byCommand == null || production === null
       ? null : explicit && (byCommand || production !== false);
-    observeDefaultImports(projectRoot, evaluation, scriptFilter, rewrite, emit);
+    const templates = new Set<string>();
+    observeDefaultImports(projectRoot, evaluation, scriptFilter, rewrite, command === 'serve' ? null : emit, templates);
+    if (!preset.conventions) continue;
+    // The convention owner's *actual* paired definition selects the file.
+    // In particular a sibling HTML file is not proof of a template import.
+    for (const source of sources) {
+      if (source.admission.role !== SourceFileRole.AppSource
+        || !scriptFilter(path.resolve(projectRoot, source.admission.path))) continue;
+      for (const definition of source.convergence.definitions) {
+        if (definition.type !== ResourceDefinitionKind.CustomElement
+          || definition.template?.moduleRole !== CustomElementTemplateModuleRole.DefinitionModule) continue;
+        const address = sourceFileAddressForAddress(store, definition.template.addressHandle);
+        if (address != null) templates.add(sourceFileAddressHostPath(project.workspaceRootDir, address));
+      }
+    }
+    rows.push(...templateAssetObservations(project, templates, preset, enabled('vite-template-assets'),
+      option(plugin, 'templateAssets'), mayReject || custom || option(plugin, 'transformHtml')?.kind !== EvaluationValueKind.Undefined));
   }
   return rows;
 }
@@ -213,13 +242,27 @@ function observeConventionDecorators(
   }
 }
 
-function observeHotUpdates({ plugin, config }: SelectedVitePreset, file: string, keep: boolean | null, emit: Emit): void {
+function observeHotUpdates(
+  { plugin, config, command }: SelectedVitePreset, file: string, keep: boolean | null, byCommand: boolean | null, emit: Emit,
+): void {
   const rule = 'vite-hmr-controllers';
   const hmr = flag(option(plugin, 'hmr'));
   if (hmr === null || option(plugin, 'getHmrCode')?.kind !== EvaluationValueKind.Undefined
     || (plugin.argument.kind === EvaluationValueKind.Object && plugin.argument.properties.has('getHmrCode'))) return;
+  // Generated code and the live transport are independent. In particular
+  // server.hmr does not decide whether preprocess() includes the hook.
+  const hook = site(plugin, 'hmr');
+  const phase = command == null ? 'Vite' : 'Vite ' + command;
+  const selection = byCommand == null ? null : hmr === false ? 'disabled' : byCommand ? 'command' : 'environment';
+  emit('vite-hmr-command', hook, selection, phase + ': ' + (
+    selection == null ? 'check which setting controls hot-update code generation.'
+      : hmr === false ? 'the preset disables hot-update code generation.'
+        : byCommand ? 'the plugin generates hot-update code for serve, not build, regardless of NODE_ENV.'
+          : 'the plugin generates hot-update code unless NODE_ENV is production, independently of the Vite command.'
+  ));
+  if (command === 'build') return;
   if (hmr === false) {
-    emit(rule, site(plugin, 'hmr'), keep == null ? null : 'disabled', 'Vite serve: the preset requests no Aurelia hot-update hook.');
+    emit(rule, hook, keep == null ? null : 'disabled', 'Vite serve: the preset requests no Aurelia hot-update hook.');
     return;
   }
   const server = closedStaticValueMemberValue(readStaticValueProperty(config, 'server', config.node));
@@ -235,7 +278,7 @@ function observeHotUpdates({ plugin, config }: SelectedVitePreset, file: string,
     if (hot?.kind !== EvaluationValueKind.Object && flag(hot) === null) return;
   } else if (server?.kind !== EvaluationValueKind.Undefined) return;
   const label = 'Vite serve: if hot updates run for ' + path.basename(file) + ', ';
-  emit(rule, site(plugin, 'hmr'), keep == null ? null : keep ? 'retain' : 'drop',
+  emit(rule, hook, keep == null ? null : keep ? 'retain' : 'drop',
     label + (keep == null ? 'controller retention is unverified.'
       : keep ? 'the hook retains existing controllers for another update.'
         : 'the hook can lose controllers after the first update, risking a draft reset on the second.'));
@@ -275,7 +318,8 @@ function observeDefaultImports(
   evaluation: StaticProjectEvaluationResult,
   filter: NonNullable<SelectedVitePreset['scriptFilter']>,
   rewrite: boolean | null,
-  emit: Emit,
+  emit: Emit | null,
+  templates: Set<string>,
 ): void {
   for (const { sourceFile, admission } of evaluation.readEvaluatedSources()) {
     if (admission.role !== SourceFileRole.AppSource || sourceFile.isDeclarationFile
@@ -288,8 +332,11 @@ function observeDefaultImports(
       // An escape, comment or another string may defeat that textual replacement.
       const exact = statement.getText(sourceFile).indexOf(specifier.text)
         === specifier.getStart(sourceFile) + 1 - statement.getStart(sourceFile);
+      if (exact && /^\.\.?\//u.test(specifier.text) && !/[?#]/u.test(specifier.text)) {
+        templates.add(path.resolve(path.dirname(sourceFile.fileName), specifier.text));
+      }
       const result = exact ? rewrite : null;
-      emit('vite-explicit-html', specifier, result == null ? null : result ? 'virtual' : 'html',
+      emit?.('vite-explicit-html', specifier, result == null ? null : result ? 'virtual' : 'html',
         result == null ? 'Vite build: cannot verify this HTML transform. Check preset compatibility and custom hooks.'
           : result ? 'Vite build: the preprocessor rewrites this default .html import to a .$au.ts module.'
             : 'Vite build: the preprocessor keeps this default .html import unchanged.');
