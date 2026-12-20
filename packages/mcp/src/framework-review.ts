@@ -59,7 +59,7 @@ function group<K extends string, T>(key: K, rows: readonly T[]) {
 function priority(row: SemanticFrameworkPackage) {
   if (row.freezeDifferences?.length) return -1;
   if (row.build?.state === 'unrecognized' || row.build?.state === 'conflict') return 0;
-  if (row.previewRequest || row.viteRemap || row.viteAliasRisk || row.status !== 'resolved'
+  if (row.previewRequest || row.viteRemap || row.viteAliasRisk || ('tsRemap' in row && row.tsRemap) || row.status !== 'resolved'
     || row.build?.variantIssues?.length || row.declarationIssues?.length) return 1;
   if (row.kind === 'type') return 4;
   return row.build?.state === 'matched' ? 3 : 2;
@@ -70,7 +70,7 @@ function viteHint(command: SemanticFrameworkPackage['viteRemap'], kind: 'remap' 
   const scope = command === 'both' ? 'build and serve' : command;
   const views = command === 'both' ? 'view=build and view=serve' : 'view=' + command;
   const message = kind === 'remap'
-    ? `Vite (${scope}) may redirect this import. The analyzer does not follow that remap.`
+    ? `Vite alias or dedupe (${scope}) may redirect this import. The analyzer does not follow that remap.`
     : `An unresolved Vite alias (${scope}) could affect this import. Verify which module loads before editing.`;
   return [`  ${message} Inspect ${views} with the same workspace scope and projectKey only.`];
 }
@@ -88,6 +88,9 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
     `[${row.role}, ${row.kind}, ${row.mode ?? '?'}] ${file(row.importer)} → ${row.specifier} (${request})`
       + ` → ${row.name ?? '?'}@${row.version ?? '?'} [${status.join(', ')}] ${manifest ? file(manifest) : 'no manifest'}`,
     ...(resolvedFile ? ['  Resolved: ' + file(resolvedFile)] : []),
+    ...('tsRemap' in row && row.tsRemap === true ? [
+      '  TypeScript resolution points to different JS than bare package lookup. Check the compiler mapping and which entry runs.',
+    ] : []),
     ...(row.freezeDifferences?.length ? [
       `  Missing or different from ${FREEZE_PROFILE} (relative to package.json): ` + row.freezeDifferences.join(', '),
     ] : []),

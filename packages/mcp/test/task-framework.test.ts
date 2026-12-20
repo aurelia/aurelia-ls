@@ -151,7 +151,7 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
 
   // A match is still an observation about the analyzer's path. Do not
   // promote it to a claim about what Vite will actually load or run.
-  function inspectAlias(marker: Pick<typeof edge, 'viteRemap' | 'viteAliasRisk'>) {
+  function inspectAlias(marker: Pick<typeof edge, 'viteRemap' | 'viteAliasRisk'> & { tsRemap?: true }) {
     const active = { ...selection, packages: [
       { ...edge, runtimeFile, ...marker, build: { ...build, variantIssues: [] } },
     ] };
@@ -168,7 +168,9 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
       installed: { remapped: ['aurelia'], sharedEntries: 1 },
       active: { packages: [{ viteRemap, build: { state: 'matched' } }] },
     });
+    expect(result.text).toContain('Vite alias or dedupe');
     expect(result.text).toContain('may redirect this import');
+    expect(result.text).not.toContain('TypeScript resolution points to different JS');
     expect(result.text).toContain(hint);
     expect(result.text).toContain('same workspace scope and projectKey only');
     expect(result.text).not.toContain('check other conditions');
@@ -181,6 +183,13 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
     expect(warning.text).toContain(hint);
     expect(warning.text).not.toContain('follow that remap');
   }
+  const mapped = inspectAlias({ tsRemap: true });
+  expect(mapped.answer.value).toMatchObject({ active: { packages: [{ tsRemap: true }] } });
+  expect(mapped.text).toContain('TypeScript resolution points to different JS than bare package lookup');
+  expect(mapped.text).not.toContain('may redirect this import');
+  const both = inspectAlias({ tsRemap: true, viteRemap: 'serve' });
+  expect(both.text).toContain('Vite alias or dedupe (serve)');
+  expect(both.text).toContain('TypeScript resolution points to different JS');
 });
 
 test('a summary offers bounded examples and a separate active rule table, even with no observed sites', () => {
