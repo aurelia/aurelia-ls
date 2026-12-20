@@ -432,6 +432,42 @@ test('resource renames check other registrations, aliases and formerly native ta
   } finally { f.dispose(); }
 }, 90_000);
 
+test('resource names must survive the browser parser and the consuming attribute grammar', async () => {
+  const markup = '<invoice-card caption="panel"></invoice-card><section order-flag="panel">Check</section><div>Next</div>';
+  const f = await fixture(markup, "panel = 'active';", `import {customAttribute, bindable} from 'aurelia';
+@customElement({name:'invoice-card',template:'<b>\${caption}</b>'}) class Invoice { @bindable caption = ''; }
+@customAttribute('order-flag') class Flag { @bindable value = ''; }`);
+  try {
+    await f.change(script, f.model.replace('  template,', '  template, dependencies:[Invoice,Flag],'));
+    // The browser turns image into img, discards frameset and swallows
+    // following markup after plaintext. svg and math switch namespaces.
+    for (const name of ['image', 'frameset', 'plaintext', 'svg', 'math']) {
+      expect(f.plan(view, 'invoice-card', name), name)
+        .toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
+    }
+    const bindableConflicts = ['ref', 'auSlot', 'asElement', 'containerless'];
+    for (const [file, marker, conflicts, expected] of [
+      [view, 'order-flag', ['ref', 'au-slot'], 2],
+      [view, 'caption=', bindableConflicts, 3],
+      [script, 'caption =', bindableConflicts, 3],
+    ] as const) {
+      for (const name of conflicts) {
+        expect(f.plan(file, marker, name), marker + ' → ' + name)
+          .toMatchObject({ status: 'not-available', reason: 'name-conflict', edits: [] });
+      }
+      expect(f.plan(file, marker, 'heading').edits).toHaveLength(expected);
+    }
+    expect(f.plan(view, 'invoice-card', 'notes').edits).toHaveLength(3);
+    // The compiler reads ref.bind as a bind command, not the bare ref pattern.
+    await f.change(view, markup.replaceAll('="panel"', '.bind="panel"'));
+    expect(f.plan(view, 'order-flag', 'ref').edits).toHaveLength(2);
+    expect(f.plan(script, 'caption =', 'ref').edits).toHaveLength(3);
+    // An as-element value is a lookup key, not an actual tag in the HTML parser.
+    await f.change(view, '<div as-element="invoice-card"></div>');
+    expect(f.plan(view, 'invoice-card', 'image').edits.map(edit => edit.newText)).toEqual(['image', 'image']);
+  } finally { f.dispose(); }
+}, 60_000);
+
 test('the runtime controller write is not a free member destination on a component', async () => {
   const f = await fixture('<p>${amount} ${row.total}</p>', 'amount = 42; row = { total: 3 };');
   try {

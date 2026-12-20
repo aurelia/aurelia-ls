@@ -2,6 +2,7 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import type { ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { registrationResourceKindFor, ResourceDefinitionKind, runtimeResourceKeyForKind } from '../resources/resource-kind.js';
+import { hasBrowserTagIdentity } from '../template/browser-template-parser.js';
 import type { TemplateResourceScope } from '../template/compiler-world.js';
 import { readVisibleTemplateResourceDefinition } from '../template/compiler-resource-lookup.js';
 import { expressionResourceOccurrences } from '../template/expression-resource-occurrence.js';
@@ -15,6 +16,7 @@ import { isTemplateSpecialAttributeName, TemplateSpecialAttributeName } from '..
 import { resourceLocalEffectiveTemplateExpressionParses } from '../template/template-expression-selection.js';
 import { globalDeclaredType } from '../type-system/dom-node-type.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import { attributeRenameDispatchConflict } from './attribute-rename-dispatch.js';
 import { describeAddress } from './source-reference.js';
 
 interface RenameTarget {
@@ -37,6 +39,7 @@ export function attributeRenameUseConflict(
     if (!uses.length) continue;
     const syntaxes = new Map(compilation.attributeSyntax.syntaxes.map(syntax => [syntax.productHandle, syntax]));
     const reachable = resourceLocalCompilerReachableHtmlAttributeProductHandles(resource);
+    const owners = htmlElementAttributeOwnersByElementProduct(compilation.html.nodes, compilation.html.attributes);
     for (const use of uses) {
       const syntax = syntaxes.get(use.syntaxProductHandle);
       if (!syntax?.attribute.productHandle || !reachable.has(syntax.attribute.productHandle)
@@ -49,6 +52,10 @@ export function attributeRenameUseConflict(
         message: `An implicit source at ${where} can change when '${target.selectedName}' moves. Supply an explicit binding value first.`,
       };
       if (!destination || !use.ownerNode.productHandle) continue;
+      const conflict = attributeRenameDispatchConflict(
+        store, compilation.compilerWorld, owners.get(use.ownerNode.productHandle), syntax, destination,
+      );
+      if (conflict) return { implicit: false, message: conflict };
       // An element input wins before the compiler consults the custom
       // attribute registry, including a public alias of a different field.
       for (const instruction of compilation.compiledTemplate.instructions) {
@@ -129,8 +136,13 @@ export function resourceRenameDestinationConflict(
         const asElement = owner.attributes.find(attr =>
           runtimeAttributeName(attr.rawName, owner.namespace) === String(TemplateSpecialAttributeName.AsElement));
         const lookup = runtimeElementLookupName(owner.tagName, owner.namespace, asElement?.value ?? null);
-        if (winsSource && lookup === target.selectedName && !asElement && isRuntimeLetElement(destination, owner.namespace)) {
-          return `Aurelia compiles <${destination}> as a let declaration before custom element lookup.`;
+        if (winsSource && lookup === target.selectedName && !asElement) {
+          if (isRuntimeLetElement(destination, owner.namespace)) {
+            return `Aurelia compiles <${destination}> as a let declaration before custom element lookup.`;
+          }
+          if (hasBrowserTagIdentity(destination)) {
+            return `The browser may change parsing or namespace for <${destination}> before Aurelia looks up the element.`;
+          }
         }
         if (lookup === destination) {
           const handle = asElement?.valueAddressHandle ?? owner.element.tagNameAddressHandle;

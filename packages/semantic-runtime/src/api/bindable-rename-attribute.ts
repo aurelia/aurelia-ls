@@ -4,10 +4,11 @@ import type { KernelStore } from '../kernel/store.js';
 import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
 import { CustomAttributeDefinition } from '../resources/custom-attribute-definition.js';
 import { CustomElementTemplateModuleRole } from '../resources/custom-element-definition.js';
-import { htmlElementAttributeOwnersByElementProduct } from '../template/html-ir.js';
+import { htmlElementAttributeOwnersByAttributeProduct } from '../template/html-ir.js';
 import { HydrateElementInstruction } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { resourceLocalTemplateInstructions } from '../template/runtime-resource-ownership.js';
+import { attributeRenameDispatchConflict } from './attribute-rename-dispatch.js';
 import { describeAddress, type SemanticSourceReference } from './source-reference.js';
 
 /** Check the converged owner, not a document-wide search for an attribute spelling.
@@ -86,14 +87,12 @@ export function bindableAttributeConflict(
     }
     if (hosts.size === 0) continue;
     const { html, attributeSyntax, attributeClassification } = resource.compilation;
-    const byElement = htmlElementAttributeOwnersByElementProduct(html.nodes, html.attributes);
-    const attributes = new Map<ProductHandle, ProductHandle>();
-    for (const [element, owner] of hosts) {
-      for (const attr of byElement.get(element)?.attributes ?? []) attributes.set(attr.productHandle, owner);
-    }
+    const attributes = htmlElementAttributeOwnersByAttributeProduct(html.nodes, html.attributes);
     for (const syntax of attributeSyntax.syntaxes) {
       if (syntax.attribute.productHandle == null) continue;
-      const definition = attributes.get(syntax.attribute.productHandle);
+      const host = attributes.get(syntax.attribute.productHandle);
+      if (host == null) continue;
+      const definition = hosts.get(host.element.productHandle);
       const owner = definition == null ? null : owners.get(definition);
       if (owner == null || (syntax.target !== destination && syntax.target !== owner.previous)) continue;
       const command = attributeClassification.classifications
@@ -101,6 +100,10 @@ export function bindableAttributeConflict(
       if (command != null && store.readProductDetail(TemplateProductDetails.BindingCommandExecutable, command)?.ignoreAttr === true) continue;
       if (syntax.target === owner.previous) {
         if (syntax.command != null && syntax.rawValue === '') return implicitSourceConflict(owner.name, owner.previous);
+        const conflict = attributeRenameDispatchConflict(
+          store, resource.compilation.compilerWorld, host, syntax, destination,
+        );
+        if (conflict) return conflict;
         continue;
       }
       const source = describeAddress(store, syntax.targetSourceAddressHandle);

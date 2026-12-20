@@ -36,6 +36,12 @@ export const BROWSER_TEMPLATE_DRAFT_PARSE5_VERSION = '8.0.1' as const;
 const htmlNamespaceUri: string = html.NS.HTML;
 const mathNamespaceUri: string = html.NS.MATHML;
 
+/** Tag spellings with parser-specific identities, including obsolete names
+ * like image and plaintext that aren't in the standard DOM element map. */
+export function hasBrowserTagIdentity(tagName: string): boolean {
+  return html.getTagID(tagName) !== html.TAG_ID.UNKNOWN;
+}
+
 const parse5Authority = new BrowserTemplateDraftAuthority(
   'parse5',
   BROWSER_TEMPLATE_DRAFT_PARSE5_VERSION,
