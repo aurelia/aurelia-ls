@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 const launch = vi.fn(async () => ({
-  version: () => '151.0.8123.4',
+  version: (): string => '151.0.8123.4',
   close: vi.fn(async () => {}),
 }));
 
@@ -15,7 +15,6 @@ vi.mock('playwright', () => ({ chromium: { launch } }));
 const {
   BENCHMARK_CHROME_ENVIRONMENT_VARIABLE,
   conventionalChromeSearchPlan,
-  resolveBenchmarkBrowserDriverIdentity,
   resolveBenchmarkBrowserIdentity,
   resolveBenchmarkChromeExecutable,
 } = await import('../src/browser.js');
@@ -108,20 +107,24 @@ describe('benchmark Chrome identity', () => {
     expect(launch).not.toHaveBeenCalled();
   });
 
-  test('fingerprints the pinned ChromeDriver and refuses a browser-major mismatch', async () => {
-    const identity = await resolveBenchmarkBrowserDriverIdentity({
-      repositoryRoot: path.resolve(import.meta.dirname, '../../..'),
-      browserVersion: '151.0.8123.4',
-    });
-    expect(identity).toMatchObject({
-      name: 'chromedriver',
-      version: expect.stringMatching(/^151\.0\.5\/151\./u),
-      entry: { sha256: expect.stringMatching(/^[0-9a-f]{64}$/u) },
-    });
-    await expect(resolveBenchmarkBrowserDriverIdentity({
-      repositoryRoot: path.resolve(import.meta.dirname, '../../..'),
-      browserVersion: '152.0.1.2',
-    })).rejects.toThrow(/does not support recorded Chrome/u);
+  test('rejects a directory even when it passes the platform access check', async () => {
+    const binary = await fakeChrome('fake Chrome');
+    await expect(resolveBenchmarkChromeExecutable({
+      environment: { [BENCHMARK_CHROME_ENVIRONMENT_VARIABLE]: path.dirname(binary) },
+    })).rejects.toThrow(/does not name an executable file/u);
+  });
+
+  test('closes the browser when the version probe fails or yields no version', async () => {
+    const binary = await fakeChrome('fake Chrome');
+    const options = { environment: { [BENCHMARK_CHROME_ENVIRONMENT_VARIABLE]: binary } };
+    const close = vi.fn(async () => {});
+    launch.mockResolvedValueOnce({ version: () => ' ', close });
+    await expect(resolveBenchmarkBrowserIdentity(options)).rejects.toThrow(/returned no browser version/u);
+    expect(close).toHaveBeenCalledTimes(1);
+
+    launch.mockResolvedValueOnce({ version: () => { throw new Error('version failed'); }, close });
+    await expect(resolveBenchmarkBrowserIdentity(options)).rejects.toThrow('version failed');
+    expect(close).toHaveBeenCalledTimes(2);
   });
 });
 

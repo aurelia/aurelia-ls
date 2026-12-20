@@ -26,6 +26,9 @@ and `report.md`. Set `AURELIA_AOT_BENCHMARK_CHROME` to select a specific install
 locates stable Google Chrome and records its exact executable hash and version.
 The repository pins ChromeDriver independently; promotion refuses when its major version does not match the selected
 Chrome, so a browser auto-update requires an explicit toolchain update and a new baseline generation.
+Ordinary tests use a fixture for driver identity. On a provisioned benchmark machine,
+`pnpm --filter @aurelia-ls/aot-benchmarks test:driver` verifies the installed driver's identity and mismatch
+handling without running the workload. The portfolio itself still requires the installed driver.
 
 `createRc2LinkedModulesProfile` supports the bounded FW-030 build-only RC2 derivation for local link experiments.
 It joins the exact packed package graph with the three published manifest identities and requests atomic consumption

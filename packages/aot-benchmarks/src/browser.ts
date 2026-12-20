@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
-import { access, readFile, realpath } from 'node:fs/promises';
+import { access, readFile, realpath, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -57,7 +57,7 @@ export async function resolveBenchmarkBrowserDriverIdentity(request: {
     encoding: 'utf8',
     windowsHide: true,
   });
-  const match = /^ChromeDriver\s+(\d+(?:\.\d+){1,3})/u.exec(stdout.trim());
+  const match = /^ChromeDriver\s+(\d+(?:\.\d+){1,3})(?:\s|$)/u.exec(stdout.trim());
   if (match == null || match[1] !== driver.version) {
     throw new Error(`Pinned ChromeDriver returned an unexpected version: '${stdout.trim()}'.`);
   }
@@ -193,6 +193,7 @@ export function conventionalChromeSearchPlan(
 async function resolveExecutablePath(candidate: string): Promise<string | null> {
   try {
     const resolved = await realpath(path.resolve(candidate));
+    if (!(await stat(resolved)).isFile()) return null;
     await access(resolved, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
     return resolved;
   } catch {
