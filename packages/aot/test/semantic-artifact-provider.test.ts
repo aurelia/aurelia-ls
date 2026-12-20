@@ -299,6 +299,35 @@ describe('semantic AOT artifact provider', () => {
       .rejects.toMatchObject({ code: 'AOT_SOURCE_STALE', sourcePath: stampPath });
     await expect(sourceFirst.transformSource({ sourcePath: src('unrelated.ts'), code: stamp })).resolves.toBeNull();
     await sourceFirst.transformSource(pairedRequest);
+    // The publication decision must spend the captured resource import,
+    // not merely confirm that the same module specifier still occurs.
+    const mainPath = src('main.ts');
+    const original = await readFile(mainPath, 'utf8');
+    const selection = sourceFirst.packageImportsFor({ sourcePath: mainPath })!;
+    expect(selection.imports).toContainEqual(expect.objectContaining({ specifier: './stamp', localName: 'Marker' }));
+    expect(selection.matchesScriptBindings(original)).toBe(true);
+    expect(selection.matchesScriptBindings(original.replace('{ Marker }', '{ Other as Marker }'))).toBe(false);
+    expect(selection.matchesScriptBindings(original.replace('./stamp', './unrelated'))).toBe(false);
+
+    // Check an already-open session after an edit and after exact restoration.
+    // The unrelated class isn't a compiler input; the registered attribute and
+    // package resolution are. The script transform above does not own this check.
+    const manifest = path.join(root, 'package.json');
+    const manifestText = await readFile(manifest, 'utf8');
+    expect(sourceFirst.staleCompilerInput()).toBeUndefined();
+    const unrelated = await readFile(src('unrelated.ts'), 'utf8');
+    await writeFile(src('unrelated.ts'), unrelated.replace('unrelated', 'unrelated-other'));
+    expect(sourceFirst.staleCompilerInput()).toBeUndefined();
+    await writeFile(src('unrelated.ts'), unrelated);
+    await writeFile(stampPath, stamp.replace('stamp', 'stomp'));
+    expect(path.relative(root, sourceFirst.staleCompilerInput()!)).toBe(path.join('src', 'stamp.ts'));
+    await writeFile(stampPath, stamp);
+    expect(sourceFirst.staleCompilerInput()).toBeUndefined();
+    await writeFile(manifest, manifestText.replace('rc.2', 'rc.1'));
+    expect(path.relative(root, sourceFirst.staleCompilerInput()!)).toBe('package.json');
+    await writeFile(manifest, manifestText);
+    expect(sourceFirst.staleCompilerInput()).toBeUndefined();
+
     await Promise.all([
       writeFile(completePath, revise(complete)),
       writeFile(pairedPath, revise(paired)),
