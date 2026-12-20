@@ -10,6 +10,40 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = path.join(root, 'src/app.html');
 const script = path.join(root, 'src/app.ts');
 
+test('a known command selection or custom pattern is not proof of dormant value text', async () => {
+  const hidden = '<button click.trigger:left.stop="run($event)"></button>';
+  const ordinary = '<button click.trigger="run($event)"></button><button click.trigger="extra()"></button>';
+  const f = await fixture(hidden + ordinary, 'run(event:Event) {} extra() {} spare() {}');
+  try {
+    const main = path.join(root,'src/main.ts');
+    const registration = (declaration: string, value: string) => `
+      import {Aurelia, StandardConfiguration} from '@aurelia/runtime-html';
+      import {BindingCommand, TriggerBindingCommand, attributePattern, AttrSyntax} from '@aurelia/template-compiler';
+      import {App} from './app';
+      ${declaration}
+      new Aurelia().register(StandardConfiguration, ${value}).app({ host: document.body, component: App }).start();`;
+    for (const [declaration,value] of [
+      ['const Stop=BindingCommand.define({name:"other",aliases:["stop"]},class extends TriggerBindingCommand{});','Stop'],
+      ['@attributePattern({pattern:"click.trigger:left.stop",symbols:""}) class P {"click.trigger:left.stop"(name:string,value:string){return new AttrSyntax(name,value,"click","trigger");}}','P'],
+    ]) {
+      await f.change(main, registration(declaration,value));
+      for (const [file,marker] of [[script,'run(event'],[view,'run($event)'],[view,'run($event)"></button><button click.trigger="extra']]) {
+        const r = f.plan(file,marker,'later');
+        expect(r, value + ': ' + r.displayText).toMatchObject({reason:'unresolved-candidates',editBlocker:'listener-target-unverified',edits:[]});
+      }
+      expect(f.plan(script,'extra()','more').edits).toHaveLength(2);
+      await f.change(view, hidden.replace('run(', 'retry(') + ordinary);
+      expect(f.plan(script,'spare()', 'retry')).toMatchObject({reason:'unresolved-candidates',edits:[]});
+      await f.change(view, hidden);
+      expect(f.plan(script,'run(event')).toMatchObject({reason:'unresolved-candidates',edits:[]});
+      await f.change(view, hidden.replace('run($event)',"'run'") + ordinary);
+      expect(f.plan(script,'run(event','later').edits).toHaveLength(2);
+      await f.change(view, hidden + ordinary);
+    }
+  } finally { f.dispose(); }
+}, 90_000);
+
+
 test('closed reads in an unfinished call survive as candidates, not replaceable tokens', async () => {
   const full = '<button click.trigger="save(amount)"></button>\r\n<p>${amount} ${other}</p>';
   const broken = full.replace('amount)', 'amount');

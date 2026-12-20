@@ -43,10 +43,10 @@ function* possibleReads(
   const rule = world.frameworkRules?.find(row => row.id === 'event-modifier-fallback');
   const resolver = world.bindingCommandResolver;
   const verified = rule && rule.state !== 'unknown' && !rule.unverifiedTarget && !resolver.customListenerResolution;
-  for (const { attribute, syntax, primary, classification } of listenerAlternativeSites(resource)) {
-    if (verified && syntax.syntaxKind !== AttributeSyntaxKind.Open
+  for (const { attribute, syntax, primary, classification, opaque } of listenerAlternativeSites(resource, true)) {
+    if (!opaque && verified && syntax.syntaxKind !== AttributeSyntaxKind.Open
       && !(filter?.retain && rule.state === 'disabled')) continue;
-    if (!resolver.customListenerResolution && primary.command && resolver.get(primary.command)) continue;
+    if (!opaque && !resolver.customListenerResolution && primary.command && resolver.get(primary.command)) continue;
     if (filter?.spelling && !syntax.rawValue.includes(filter.spelling) && !syntax.rawValue.includes('\\')) continue;
     const parser = new ExpressionParser(world.frameworkRules);
     const parsed = parser.parse(syntax.rawValue, 'IsFunction');

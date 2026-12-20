@@ -4,7 +4,7 @@ import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.j
 import type { KernelStore } from '../kernel/store.js';
 import { TemplateCompilerAttributeOwnerProgressionLaneKind } from './attribute-owner-progression.js';
 import { BuiltInAttributeParserExecutionHost } from './attribute-parser-execution-host.js';
-import { AttributeClassificationKind, AttributeSyntaxKind } from './attribute-syntax.js';
+import { AttributeClassificationKind, AttributePatternExecutionKind, AttributeSyntaxKind } from './attribute-syntax.js';
 import { BindingCommandExecutionKind } from './binding-command-execution.js';
 import { TemplateCompilerIssueKind } from './compiler-issue.js';
 import { TemplateCompilerReadObservation, TemplateCompilerScopeClosureState } from './compiler-read-view.js';
@@ -14,17 +14,26 @@ import type { TemplateResourceRuntimeAnalysisEmission } from './template-compila
 
 /** Reuse the primary winner and actual registered alternatives, including on the
  * side with no binding. This is not permission to execute a speculative handler. */
-export function* listenerAlternativeSites(resource: TemplateResourceRuntimeAnalysisEmission) {
+export function* listenerAlternativeSites(resource: TemplateResourceRuntimeAnalysisEmission, includeOpaque = false) {
   const { compilation } = resource;
   const world = compilation.compilerWorld;
   const host = new BuiltInAttributeParserExecutionHost(world);
   for (const site of compilation.attributeOwnerProgression.readSites()) {
     const { syntax, classification, laneKind } = site;
-    if (!syntax?.runtimeRawName.includes(':') || !classification
+    if (!syntax || !classification
       || laneKind === TemplateCompilerAttributeOwnerProgressionLaneKind.LetElementOpen) continue;
+    const resolver = world.bindingCommandResolver;
+    const opaqueCommand = includeOpaque && syntax.command != null && resolver.hasRegistration(syntax.command)
+      && resolver.get(syntax.command)?.executionKind !== BindingCommandExecutionKind.BuiltIn;
+    if (!syntax.runtimeRawName.includes(':') && !opaqueCommand && !(includeOpaque && syntax.syntaxKind === AttributeSyntaxKind.Open)) continue;
     const primary = world.attributeParser.parse(syntax.runtimeRawName, syntax.rawValue, host);
     const alternative = listenerAlternative(world, primary)?.execution;
-    if (alternative) yield { attribute: site.attribute, syntax, classification, primary: primary.execution, alternative };
+    // An exact user pattern can defeat the stock listener fallback entirely.
+    // Neither that selection nor a known command name tells us which reads
+    // an unmodelled build() installs. Keep this separate from version deltas.
+    const opaque = opaqueCommand || (includeOpaque && primary.matchedPattern != null
+      && primary.matchedPattern.executable?.executionKind !== AttributePatternExecutionKind.BuiltIn);
+    if (alternative || opaque) yield { attribute: site.attribute, syntax, classification, primary: primary.execution, alternative, opaque };
   }
 }
 
@@ -44,6 +53,7 @@ export function collectEventModifierObservations(
   const rows: SemanticFrameworkObservation[] = [];
   let closed: boolean | undefined;
   for (const { syntax, classification, primary, alternative } of listenerAlternativeSites(resource)) {
+    if (!alternative) continue;
     const source = authoredSourceAddressForAnchorHandle(store, syntax.nameSourceAddressHandle);
     if (source?.sourceSpan == null || source.sourceFile == null) continue;
     const command = primary.command;
