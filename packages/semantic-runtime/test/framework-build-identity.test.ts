@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 
 import { frameworkSelectionIsOpen } from '../src/api/framework-report.js';
-import { frameworkBuild, frameworkBuildReview } from '../src/framework/build-identity.js';
+import { frameworkBuild, frameworkBuildReview, frameworkDeclarationInspector } from '../src/framework/build-identity.js';
 import { frameworkInstallation } from '../src/framework/installation.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
@@ -87,6 +87,33 @@ test('the preview ledger covers conditional entries and never selects a profile 
   expect(review.profile).toBe('installed');
   expect(frameworkInstallation(review)).toMatchObject({ freezeEntries: 1, conflicts: 2, sharedEntries: 1 });
   expect(review.rules.find(rule => rule.id === 'let-underscores')!.state).toBe('unknown');
+});
+
+test('check the owning declaration leaves independently of the identical facade or compiler barrel', () => {
+  const pkg: SemanticFrameworkPackage = {
+    ...edge(compiler, 'app'), kind: 'type', version: two, build: undefined, runtimeFile: null,
+  };
+  const entry = 'dist/types/index.d.ts';
+  const leaf = 'dist/types/interfaces-template-compiler.d.ts';
+  const pinned = releases[two]!.packages[compiler]!.files;
+  const preview = freeze.packages[compiler]!.files;
+  expect(pinned[entry]).toBe(preview[entry]);
+  expect(pinned[leaf]).not.toBe(preview[leaf]);
+  function inspect(files: Record<string, string>) {
+    const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost());
+    const inputs = authority.capture({ projectKey: 'app', rootDir: root }).createReadScope('types');
+    vi.spyOn(inputs, 'readFileContentDigest').mockImplementation(candidate => {
+      const file = path.relative(path.dirname(pkg.manifest!), candidate).split(path.sep).join('/');
+      return Buffer.from(files[file]!, 'hex').toString('base64url');
+    });
+    return frameworkDeclarationInspector(inputs)(pkg);
+  }
+  expect(inspect(pinned).declarationIssues).toBeUndefined();
+  const changed = inspect({ ...pinned, [leaf]: preview[leaf]! });
+  expect(changed.declarationIssues).toEqual([leaf]);
+  const active = selectFramework('installed', [changed, { ...changed, importer: 'other' }]);
+  expect(frameworkInstallation(active)).toMatchObject({ versions: [], conflicts: 0, declarationIssues: 1 });
+  expect(frameworkSelectionIsOpen({ ...active, rules: [] })).toBe(true);
 });
 
 test('missing, unindexed and locally changed implementations are not identified as releases', () => {
