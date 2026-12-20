@@ -502,3 +502,20 @@ function patternTitleTailQuery(title: string): string {
     .slice(0, 3)
     .join(' ');
 }
+
+test('the convention-based navigation recipes supply their own views and outlets', () => {
+  const cases: Record<string, string[]> = {
+    'router.navigation-links': ['workspace-shell', 'project-list-route', 'project-detail-route', 'settings-route'],
+    'router.active-navigation': ['workspace-shell', 'workspace-nav', 'project-list-route', 'reports-route', 'settings-route', 'admin-route'],
+    'router.auth-session-guard': ['protected-area', 'login-page', 'forbidden-page', 'admin-dashboard']
+  };
+  for (const [id, components] of Object.entries(cases)) {
+    const files = getAureliaPatternExample(id)!.source.files;
+    for (const name of components) {
+      const view = files.find(file => file.path === name + '.html');
+      assert.ok(view && view.contents.trim(), id + ' is missing the view for ' + name);
+      assert.ok(files.some(file => file.path === name + '.ts'), id + ' is missing ' + name);
+      if (name === components[0]) assert.match(view.contents, /<au-viewport\b/);
+    }
+  }
+});

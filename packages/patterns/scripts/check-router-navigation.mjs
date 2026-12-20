@@ -14,6 +14,20 @@ const detail = '/projects/release-readiness';
 const company = '/companies/acme';
 const nested = company + '/projects/k?tab=activity';
 const cases = [
+  ['navigation-links', 'WorkspaceShell', [
+    ['/projects', 'Featured project', '/projects/alpha', 'Project details', { before: 'All projects' }],
+    ['/projects/alpha', 'Settings', '/settings', 'Workspace settings'],
+    ['/settings', 'Projects', '/projects', 'All projects'],
+  ]],
+  ['active-navigation', 'WorkspaceShell', [
+    ['/projects', 'Reports', '/reports', 'Release reports', { before: 'All projects', menu: true }],
+    ['/admin', 'Settings', '/settings', 'Workspace settings', { before: 'Administration', menu: true }],
+  ]],
+  ['auth-session-guard', 'ProtectedArea', [
+    ['/forbidden', 'Administration', '/login', 'Complete the app-specific sign-in flow', { denied: '/admin' }],
+    ['/login', 'Administration', '/forbidden', 'You do not have access', { roles: [], denied: '/admin' }],
+    ['/login', 'Administration', '/admin', 'Signed in as Sam', { roles: ['admin'] }],
+  ]],
   ['relative-context-navigation', 'AccountArea', [
     ['/accounts', 'Open preferences', '/accounts/platform/preferences', 'Preferences route loaded.', { button: true }],
     ['/', 'Open preferences', '/accounts/platform/preferences', 'Preferences route loaded.', { button: true }],
@@ -54,6 +68,19 @@ async function bundle(root, id, component) {
   // RC.2 accepts callbacks. The candidate takes a host object instead.
   const host = Object.assign(fileExists, { fileExists, readFile });
   const entry = component.replace(/([a-z])([A-Z])/g, '$1-$2').toLowerCase();
+  // The session example has its own startup. Observe its real app instead of
+  // supplying a guard or component registration the example might have missed.
+  const startup = id === 'auth-session-guard' ? `
+    import { ISessionState } from './session-state';
+    const started = new Promise(resolve => document.addEventListener('au-started', e => resolve(e.detail), { once: true }));
+    await import('./main');
+    const app = await started;
+    globalThis.session = app.container.get(ISessionState);
+  ` : `
+    import { ${component} } from './${entry}';
+    const app = new Aurelia().register(StandardConfiguration, RouterConfiguration);
+    await app.app({ host: document.body, component: ${component} }).start();
+  `;
   const result = await build({
     absWorkingDir: root, write: false, bundle: true, metafile: true, format: 'esm', target: 'es2022',
     tsconfigRaw: { compilerOptions: { experimentalDecorators: false } },
@@ -63,15 +90,13 @@ async function bundle(root, id, component) {
         import { Aurelia, StandardConfiguration } from '@aurelia/runtime-html';
         import { RouterConfiguration, IRouterEvents } from '@aurelia/router';
         import { tasksSettled } from '@aurelia/runtime';
-        import { ${component} } from './${entry}';
-        const app = new Aurelia().register(StandardConfiguration, RouterConfiguration);
+        ${startup}
         const bus = app.container.get(IRouterEvents);
         globalThis.events = [];
         for (const kind of ['start', 'end', 'cancel', 'error']) {
           bus.subscribe('au:router:navigation-' + kind, () => events.push(kind));
         }
         globalThis.settle = tasksSettled;
-        await app.app({ host: document.body, component: ${component} }).start();
         await tasksSettled();
         globalThis.ready = true;
       `,
@@ -103,7 +128,7 @@ async function bundle(root, id, component) {
   return result.outputFiles[0].text;
 }
 
-async function exercise(browser, code, [start, label, destination, text, { button, before, denied, direct } = {}]) {
+async function exercise(browser, code, [start, label, destination, text, { button, before, denied, direct, roles, menu } = {}]) {
   const page = await browser.newPage({ serviceWorkers: 'block' });
   page.setDefaultTimeout(5000);
   let documents = 0;
@@ -124,16 +149,26 @@ async function exercise(browser, code, [start, label, destination, text, { butto
     await page.evaluate(() => globalThis.settle());
     assert.deepEqual(faults, []);
     assert.equal(page.url(), origin + url);
+    if (menu) {
+      const links = page.locator('nav a');
+      const labels = await links.allTextContents();
+      assert.deepEqual(labels.map(label => label.trim()), ['Projects', 'Reports', 'Settings']);
+      const active = url === '/admin' ? [] : [origin + url];
+      for (const selector of ['.active', '[aria-current="page"]']) {
+        assert.deepEqual(await page.locator('nav a' + selector).evaluateAll(nodes => nodes.map(node => node.href)), active);
+      }
+    }
     if (expected) assert.ok((await page.locator('body').innerText()).includes(expected), expected);
   }
   async function entry(url, expectedUrl, expected) {
     await page.goto(origin + url);
-    assert.ok(await page.evaluate(() => globalThis.ready), 'Startup: ' + faults.join('; '));
+    await page.waitForFunction(() => globalThis.ready);
     await check(expectedUrl, expected);
   }
 
   try {
     await entry(start, start, before);
+    if (roles) await page.evaluate(roles => globalThis.session.signIn({ id: '42', name: 'Sam', roles }), roles);
     const source = await page.locator('body').innerText();
     const target = page.getByRole(button ? 'button' : 'link', { name: label, exact: true }).first();
     const href = button ? null : await target.evaluate(link => link.href);
@@ -154,9 +189,15 @@ async function exercise(browser, code, [start, label, destination, text, { butto
       await page.waitForFunction(() => globalThis.events.includes('end'));
       await check(start, source);
     }
-    await entry(denied ?? destination, destination, text);
-    await page.reload();
-    await check(destination, text);
+    if (roles) {
+      // A new document must not inherit the in-memory session.
+      await entry('/admin', '/login', 'Complete the app-specific sign-in flow');
+    } else {
+      await entry(denied ?? destination, destination, text);
+      await page.reload();
+      await page.waitForFunction(() => globalThis.ready);
+      await check(destination, text);
+    }
     if (direct) await entry(direct, destination, text);
   } finally {
     await page.close();

@@ -64,15 +64,33 @@ export class WorkspaceShell {
 `
       },
       {
+        path: 'project-list-route.html',
+        language: 'html',
+        contents: `<h1>All projects</h1>
+`
+      },
+      {
         path: 'project-detail-route.ts',
         language: 'ts',
         contents: `export class ProjectDetailRoute {}
 `
       },
       {
+        path: 'project-detail-route.html',
+        language: 'html',
+        contents: `<h1>Project details</h1>
+`
+      },
+      {
         path: 'settings-route.ts',
         language: 'ts',
         contents: `export class SettingsRoute {}
+`
+      },
+      {
+        path: 'settings-route.html',
+        language: 'html',
+        contents: `<h1>Workspace settings</h1>
 `
       }
     ]

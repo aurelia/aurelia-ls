@@ -12,6 +12,7 @@ export const routerRouteParametersPattern: AureliaPatternExample = {
     ],
     whenNotToUse: [
       'A flat route only needs the Params argument passed into canLoad or loading.',
+      'Company IDs can contain a literal percent sign. On RC.0 to RC.2 the generated link and the ID received on click can disagree for those values.',
       'The problem is relative navigation or active-link state rather than parameter aggregation.',
       'The route needs auth, cache, stale-response, or error-recovery policy beyond reading URL identity.'
     ]
@@ -27,6 +28,7 @@ import { CompanyRoute } from './company-route';
 @route({
   routes: [
     {
+      id: 'company',
       path: 'companies/:companyId',
       component: CompanyRoute,
       title: 'Company projects'
@@ -162,10 +164,6 @@ export class ProjectDetailRoute implements IRouteViewModel {
 
   project!: ProjectDetail;
 
-  get projectsPath(): string {
-    return '/companies/' + encodeURIComponent(this.project.companyId);
-  }
-
   async loading(_params: Params, _next: RouteNode): Promise<void> {
     const identity = this.routeContext.getRouteParameters<ProjectRouteIdentity, 'parent-first'>({
       mergeStrategy: 'parent-first',
@@ -182,7 +180,7 @@ export class ProjectDetailRoute implements IRouteViewModel {
         language: 'html',
         contents: `<article>
   <nav aria-label="Project navigation">
-    <a href.bind="projectsPath">All projects</a>
+    <a load="route: company; params.bind: { companyId: project.companyId }; context.bind: null">All projects</a>
   </nav>
 
   <h1>\${project.name}</h1>
@@ -216,7 +214,7 @@ export class ProjectDetailRoute implements IRouteViewModel {
       },
       {
         summary: 'Test the return path at the actual mount.',
-        action: 'Open /companies/acme/projects/k?tab=activity, then use All projects. Check the same company appears on reload. Adjust the root path if nesting AdminRoutes.'
+        action: 'All projects looks up the company route at the application root (context.bind: null). Check the same company on reload. Adjust the context if nested.'
       }
     ]
   },

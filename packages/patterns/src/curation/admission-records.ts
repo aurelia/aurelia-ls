@@ -1636,7 +1636,9 @@ export const routerAuthSessionGuardAdmission: PatternAdmissionRecord = {
     'resolve-service',
     'route-config',
     'route-lifecycle',
+    'route-link',
     'route-parameter',
+    'route-viewport',
     'router',
     'service-class',
     'singleton-service'

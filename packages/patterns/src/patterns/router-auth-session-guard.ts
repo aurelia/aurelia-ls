@@ -119,7 +119,6 @@ export class AuthGuard {
         path: 'protected-area.ts',
         language: 'ts',
         contents: `import { route } from '@aurelia/router';
-import { AuthGuard } from './auth-guard';
 import { AdminDashboard } from './admin-dashboard';
 import { ForbiddenPage } from './forbidden-page';
 import { LoginPage } from './login-page';
@@ -147,6 +146,18 @@ import { LoginPage } from './login-page';
   ]
 })
 export class ProtectedArea {}
+`
+      },
+      {
+        path: 'protected-area.html',
+        language: 'html',
+        contents: `<nav aria-label="Account">
+  <a load="admin">Administration</a>
+  <a load="login">Sign in</a>
+</nav>
+<main>
+  <au-viewport></au-viewport>
+</main>
 `
       },
       {

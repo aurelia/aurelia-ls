@@ -103,9 +103,21 @@ export class WorkspaceNav {
 `
       },
       {
+        path: 'project-list-route.html',
+        language: 'html',
+        contents: `<h1>All projects</h1>
+`
+      },
+      {
         path: 'reports-route.ts',
         language: 'ts',
         contents: `export class ReportsRoute {}
+`
+      },
+      {
+        path: 'reports-route.html',
+        language: 'html',
+        contents: `<h1>Release reports</h1>
 `
       },
       {
@@ -115,9 +127,21 @@ export class WorkspaceNav {
 `
       },
       {
+        path: 'settings-route.html',
+        language: 'html',
+        contents: `<h1>Workspace settings</h1>
+`
+      },
+      {
         path: 'admin-route.ts',
         language: 'ts',
         contents: `export class AdminRoute {}
+`
+      },
+      {
+        path: 'admin-route.html',
+        language: 'html',
+        contents: `<h1>Administration</h1>
 `
       }
     ]

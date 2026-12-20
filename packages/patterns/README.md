@@ -95,10 +95,15 @@ rendered URLs, direct entry, reload and Back for distinct destinations. Controls
 include empty aliases, an intentional guard redirect, an unknown help URL, the
 host's own menu and a company id containing an encoded slash.
 
-The five covered patterns are `router.relative-context-navigation`,
+The eight covered patterns are `router.navigation-links`, `router.active-navigation`,
+`router.auth-session-guard`, `router.relative-context-navigation`,
 `router.critical-loading`, `router.guard-redirect`, `router.error-fallback` and
-`router.route-parameters`. These journeys were checked on published RC.2 and
-the explicit #2595 candidate at `a46dfd2565`, **not** a new published version.
+`router.route-parameters`. The auth check starts the supplied `main.ts` and compares
+redirects with an authorized visit. Its in-memory sign-in does not persist across
+document loads. The menu check also verifies active styling and hidden routes.
+The route-parameter example handles an encoded slash in a company ID, not arbitrary
+literal percent signs on older routers.
+
 Check the printed router digest against the intended build; their version strings
 alone do not distinguish them. This is not a claim about a different mount,
 disabled interception, another corpus revision or other catalog entries.
