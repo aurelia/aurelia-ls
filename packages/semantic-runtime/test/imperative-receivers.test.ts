@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import ts from 'typescript';
 import { expect, test } from 'vitest';
@@ -37,10 +38,13 @@ const testCases = `
     readonly invalid = resolve(Erased);
     readonly viaDefault = acquire(DefaultNav);
     readonly container = resolve(IContainer);
+    readonly captured = this.container.get(routes.IRouter);
+    swapped = resolve(IContainer);
     unstable = resolve(routes.IRouter);
     assigned = resolve(routes.IRouter);
     swap(value: routes.IRouter) {
       this.unstable = value;
+      this.swapped = resolve(IContainer);
       ({ value: this.assigned } = { value });
     }
     unused(flag: boolean) {
@@ -52,6 +56,18 @@ const testCases = `
       this.parent!.generateRootedPath('parent');
       this.later().load('lazy');
       this.container.get(routes.IRouter).load('container');
+      this.captured.load('captured');
+      const nested = (this.container as IContainer)!.get(routes.IRouter);
+      nested.load('container-wrapper');
+      this.container.get(routes.IRouteContext).generateRelativePath('container-context');
+      this.swapped.get(routes.IRouter).load('container-overwrite');
+      const maybe = this.container;
+      maybe.get(routes.IRouter).load('container-unproven-alias');
+      function changedThis(this: Page) {
+        this.container.get(routes.IRouter).load('container-this');
+        const { contextual } = this;
+        contextual.load('destructured-this');
+      }
       this.viaDefault.load('default-import');
       this.cache.load('cache');
       this.unstable.load('overwrite');
@@ -110,13 +126,18 @@ const javascript = `
 `;
 
 test('service identity survives aliases and constructors but not casts, shadows or reassignment', async () => {
-  const root = mkdtempSync(path.resolve(import.meta.dirname, '../.tmp-imperative-receivers-'));
+  const root = mkdtempSync(path.join(realpathSync(tmpdir()), 'imperative-receivers-'));
   const write = (file: string, value: string | object) => {
     const target = path.join(root, file);
     mkdirSync(path.dirname(target), { recursive: true });
     writeFileSync(target, typeof value === 'string' ? value : JSON.stringify(value));
   };
   try {
+    mkdirSync(path.join(root, 'node_modules/@aurelia'), { recursive: true });
+    for (const name of ['aurelia', '@aurelia/router', '@aurelia/kernel']) {
+      const installed = realpathSync(path.resolve(import.meta.dirname, '../node_modules', name));
+      symlinkSync(installed, path.join(root, 'node_modules', name), 'junction');
+    }
     write('package.json', { name: 'receivers', private: true, type: 'module' });
     write('tsconfig.json', { compilerOptions: {
       target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', types: [],
@@ -167,19 +188,44 @@ test('service identity survives aliases and constructors but not casts, shadows 
         ts.forEachChild(node, visit);
       };
       for (const script of imperativeSources(app.emission)) visit(script);
-      for (const site of ['private', 'default', 'default-import', 'container', 'closure', 'js-field']) {
+      for (const site of ['private', 'closure', 'js-field']) {
         expect(receivers.get(site), site).toEqual({ receiver: 'IRouter', routerManifest, kernelManifest, reason: null });
       }
+      for (const [site, name] of [
+        ['default', 'nav'], ['default-import', 'viaDefault'], ['container', 'container'],
+        ['container-wrapper', 'container'], ['captured', 'captured'],
+      ] as const) {
+        expect(receivers.get(site), site).toEqual({
+          receiver: 'IRouter', routerManifest, kernelManifest, reason: null, serviceMembers: [name],
+        });
+      }
+      expect(receivers.get('container-context')).toEqual({
+        receiver: 'IRouteContext', routerManifest, kernelManifest, reason: null, serviceMembers: ['container'],
+      });
+      expect(receivers.get('container-overwrite')?.reason).toContain('reassigned');
+      expect(receivers.get('container-unproven-alias')?.reason).toBeTruthy();
+      for (const name of ['container-this', 'destructured-this']) {
+        expect(receivers.get(name)?.reason).toContain('callback');
+      }
       for (const site of ['annotation', 'static', 'js-constructor']) {
-        expect(receivers.get(site), site).toEqual({ receiver: 'IRouter', routerManifest, reason: null });
+        expect(receivers.get(site), site).toEqual({
+          receiver: 'IRouter', routerManifest, reason: null, serviceMembers: [site === 'js-constructor' ? 'client' : 'nav'],
+        });
       }
       for (const site of ['jsdoc', 'typed']) {
         expect(receivers.get(site), site).toEqual({ receiver: 'IRouter', contract: true, routerManifest, reason: null });
       }
-      expect(receivers.get('local')).toMatchObject({ receiver: 'IContextRouter', reason: null });
-      expect(receivers.get('lazy')).toMatchObject({ receiver: 'IContextRouter', deferred: true, reason: null });
+      expect(receivers.get('local')).toEqual({
+        receiver: 'IContextRouter', routerManifest, kernelManifest, reason: null, serviceMembers: ['contextual'],
+      });
+      expect(receivers.get('lazy')).toEqual({
+        receiver: 'IContextRouter', routerManifest, kernelManifest, deferred: true, reason: null, serviceMembers: ['later'],
+      });
       for (const context of ['parent', 'root']) {
-        expect(receivers.get(context)).toMatchObject({ receiver: 'IRouteContext', context, reason: null });
+        expect(receivers.get(context)).toEqual({
+          receiver: 'IRouteContext', routerManifest, kernelManifest, context, reason: null,
+          serviceMembers: context === 'root' ? ['scope', 'root'] : ['parent'],
+        });
       }
       for (const site of ['local-resolver', 'cache', 'shadow', 'other-slot', 'cycle']) {
         expect(receivers.get(site), site).toBeNull();
@@ -188,13 +234,14 @@ test('service identity survives aliases and constructors but not casts, shadows 
         expect(receivers.get(site), site).toMatchObject({ reason: expect.any(String) });
       }
       expect(receivers.get('nested')).toEqual({
-        receiver: 'IRouter', reason: null, kernelManifest,
+        receiver: 'IRouter', reason: null, kernelManifest, serviceMembers: ['router'],
         routerManifest: path.join(root, 'src/nested/node_modules/@aurelia/router/package.json'),
       });
       for (const site of ['split-direct', 'split-facade']) {
         expect(receivers.get(site), site).toEqual({
           receiver: 'IRouter', reason: null, routerManifest,
           kernelManifest: path.join(root, 'src/split/node_modules/@aurelia/kernel/package.json'),
+          serviceMembers: [site === 'split-direct' ? 'first' : 'second'],
         });
       }
     } finally { runtime.retireWorkspaceIncarnation(); }

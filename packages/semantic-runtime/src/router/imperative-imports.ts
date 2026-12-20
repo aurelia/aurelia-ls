@@ -152,7 +152,7 @@ export class NavigationImports {
           : !(annotation && name === 'RouteNode')
             && edge.runtimeFile == null && edge.resolvedFile != null && /\.d\.[cm]?ts$/iu.test(edge.resolvedFile)
             ? 'Only declarations were resolved for ' + name + '; the runtime package entry is unverified.' : null;
-      if (name === 'resolve' && reason == null && !annotation) {
+      if ((name === 'resolve' || name === 'IContainer') && reason == null && !annotation) {
         const kernelEdge = selected === '@aurelia/kernel' ? edge
           : edge.runtimeFile == null ? null : types.readImplementationPackageEdge(edge.runtimeFile, '@aurelia/kernel');
         if (kernelEdge?.name === '@aurelia/kernel' && kernelEdge.opening == null && kernelEdge.manifest != null) {
