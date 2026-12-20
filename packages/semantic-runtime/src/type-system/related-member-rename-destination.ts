@@ -1,8 +1,7 @@
 import ts from 'typescript';
 
-import { unwrapExpression } from '../evaluation/ts-syntax.js';
-import { checkerLocalSymbol, checkerPropertySymbol, firstSymbolDeclaration } from './checker-node-helpers.js';
-import { exceptionalMemberTokens } from './related-member-keys.js';
+import { checkerPropertySymbol, firstSymbolDeclaration } from './checker-node-helpers.js';
+import { exceptionalMemberTokens, receiverHasMember } from './related-member-keys.js';
 
 /** Check the proposed name against TypeScript receivers that a related-member rename changes. */
 export function relatedMemberRenameDestinationConflict(
@@ -85,30 +84,8 @@ export function relatedMemberRenameDestinationConflict(
   return null;
 
   function receivesRename(expression: ts.Expression): boolean {
-    // A type assertion can hide the original member. Follow only aliases
-    // that cannot later be redirected to a different object.
-    const seen = new Set<ts.Expression>();
-    let node = expression;
-    while (!seen.has(node)) {
-      seen.add(node);
-      const receiver = checker.getNonNullableType(checker.getTypeAtLocation(node));
-      for (const type of receiver.isUnion() ? receiver.types : [receiver]) {
-        const member = checkerPropertySymbol(checker, type, oldName);
-        if (member?.declarations?.some(declaration => declarations.has(declaration))) return true;
-      }
-      const origin = unwrapExpression(node);
-      if (node !== origin) {
-        node = origin;
-        continue;
-      }
-      if (!ts.isIdentifier(node)) break;
-      const declaration = checkerLocalSymbol(checker, node)?.valueDeclaration;
-      if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)
-        || !ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const)
-        || !declaration.initializer) break;
-      node = declaration.initializer;
-    }
-    return false;
+    return receiverHasMember(checker, expression, oldName,
+      member => member.declarations?.some(declaration => declarations.has(declaration)) === true);
   }
 
   function visit(node: ts.Node): ts.Node | undefined {

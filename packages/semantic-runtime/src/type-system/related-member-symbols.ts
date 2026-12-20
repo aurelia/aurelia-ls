@@ -1,7 +1,7 @@
 import ts from 'typescript';
 import type { SourceFileRole } from '../kernel/address.js';
 import { checkerPropertySymbol } from './checker-node-helpers.js';
-import { exceptionalMemberTokens } from './related-member-keys.js';
+import { exceptionalMemberTokens, receiverHasMember } from './related-member-keys.js';
 import { relatedMemberRenameDestinationConflict } from './related-member-rename-destination.js';
 import { canonicalTypeSystemPath } from './source-file-path.js';
 
@@ -283,8 +283,7 @@ function exceptionalMemberReads(
       const symbol = ts.isIdentifier(node) && !receiver
         ? relatedMemberSymbolAtLocation(checker, node) : checker.getSymbolAtLocation(node);
       if (receiver) {
-        const owner = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
-        if (!(owner.isUnion() ? owner.types : [owner]).some(type => matches(checkerPropertySymbol(checker, type, name)))) continue;
+        if (!receiverHasMember(checker, receiver, name, matches)) continue;
       } else if (!matches(symbol)) continue;
       const quoted = ts.isStringLiteralLike(node);
       const start = node.getStart(file) + (quoted ? 1 : 0);
