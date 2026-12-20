@@ -2,6 +2,7 @@ import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
 import { resourceRenameDestinationConflict } from './resource-rename-destination.js';
+import { incompleteExpressionReads } from './incomplete-expression-reads.js';
 import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
@@ -432,6 +433,11 @@ export class SemanticAppTemplateQueries {
   ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> {
     const selected = activeTemplateRenameContext(contexts, query.cursor);
     if (selected == null) {
+      for (const candidate of contexts) {
+        if (!candidate.referenceBlocker) continue;
+        const row = activeRenameRow(candidate.candidateRows, query.cursor);
+        if (row) return this.renameFamilyRefusal(candidate, row.source)!;
+      }
       const context = contexts[0] ?? null;
       const reason = context == null
         ? SemanticTemplateRenameUnavailableReason.NoSourceBackedMember
@@ -1984,6 +1990,17 @@ export class SemanticAppTemplateQueries {
           runtimeBindingExpressionAccessCandidateReason(site.resolution),
         ));
       }
+    }
+    for (const read of incompleteExpressionReads(this.store, this.emission, selectedMemberName,
+      source => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target)))) {
+      referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
+        coverage: SemanticRuntimeAnswerCoverage.Open,
+        summary: `Finish the incomplete expression at ${read.source?.label ?? read.definitionName} before renaming '${selectedMemberName}'.` };
+      candidateRows.push({
+        referenceKind: SemanticTemplateReferenceKind.TemplateUsage, name: selectedMemberName,
+        definitionName: read.definitionName, bindingKind: null, dependencyKinds: [],
+        source: read.source, targetSource, candidateReason: SemanticTemplateReferenceCandidateReason.TargetOpen,
+      });
     }
     const listener = uncertainListenerMember(
       this.store, this.emission, selectedMemberName, selectedMemberName,

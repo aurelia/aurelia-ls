@@ -401,7 +401,7 @@ export interface ExpressionNamedCall {
   readonly optionalChain: boolean;
 }
 
-function stableExpressionRoots(result: ExpressionParseResult): readonly ExpressionAstNode[] {
+export function stableExpressionRoots(result: ExpressionParseResult): readonly ExpressionAstNode[] {
   switch (result.kind) {
     case ExpressionParseResultKind.ExpressionSuccess:
     case ExpressionParseResultKind.EmptyExpressionSuccess:

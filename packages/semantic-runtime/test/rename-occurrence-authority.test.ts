@@ -10,6 +10,36 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = path.join(root, 'src/app.html');
 const script = path.join(root, 'src/app.ts');
 
+test('closed reads in an unfinished call survive as candidates, not replaceable tokens', async () => {
+  const full = '<button click.trigger="save(amount)"></button>\r\n<p>${amount} ${other}</p>';
+  const broken = full.replace('amount)', 'amount');
+  const f = await fixture(full, 'amount = 42; other = 88; save(n: number) {}');
+  try {
+    for (let i = 0; i < 2; i++) {
+      expect(f.plan(script,'amount =','price').edits).toHaveLength(3);
+      await f.change(view, broken);
+      for (const [file,marker] of [[script,'amount ='],[view,'amount}'],[view,'amount"'],[script,'save(n:']]) {
+        for (const name of [undefined,'price']) {
+          const r = f.plan(file,marker,name);
+          expect(r, marker + ': ' + r.displayText).toMatchObject({status:'not-available',reason:'unresolved-candidates', edits:[]});
+          expect(r.displayText).toMatch(/incomplete.*app\.html/i);
+          expect(r.candidateRows.map(row=>row.source?.start)).toEqual([full.indexOf(marker.slice(0,4))]);
+        }
+      }
+      const refs = f.refs(view,'amount}');
+      expect(refs.coverage).toBe('open');
+      expect(refs.candidateRows.map(row=>row.source?.start)).toEqual([full.indexOf('amount')]);
+      expect(f.plan(script,'other =','spare').edits).toHaveLength(2);
+      await f.change(view, full);
+    }
+    await f.change(view, broken.replace('save(amount', 'save(row.amount').replace('<button','<button repeat.for="row of [{amount:1}]"'));
+    expect(f.plan(script,'amount =','price').edits).toHaveLength(2);
+    await f.change(view, broken.replace('<button','<button repeat.for="amount of [1,2]"'));
+    expect(f.plan(script,'amount =','price').edits).toHaveLength(2);
+  } finally { f.dispose(); }
+}, 90_000);
+
+
 async function fixture(markup: string, fields: string, declarations = '') {
   const model = readFileSync(script, 'utf8').replace("message = 'Hello semantic runtime';", () => fields)
     .replace('@customElement({', () => declarations + '\n@customElement({');
