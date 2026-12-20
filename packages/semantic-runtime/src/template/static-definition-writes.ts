@@ -1,7 +1,11 @@
 import ts from 'typescript';
+import { EvaluationCompletionKind } from '../evaluation/completion.js';
+import { arrayIndexForPropertyKey } from '../evaluation/enumerable-own-properties.js';
+import { evaluationPropertyKeyString } from '../evaluation/operators.js';
 import type { EvaluatedProjectSource } from '../evaluation/project-evaluation.js';
 import { readStaticOwnProperty } from '../evaluation/property-access.js';
 import { TypeScriptAccessMode, typescriptAccessModeForExpression, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { evaluationValueLineageRoot } from '../evaluation/value-relation.js';
 import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 
@@ -34,17 +38,18 @@ interface Header {
 export function staticDefinitionWrites() {
   // A shared list can be written between two declarations, in either
   // visitation order. Check the write against each consuming header.
-  const headers = new Map<EvaluationValue, Set<Header>>();
+  const headers = new Map<object, { value: EvaluationValue; owners: Set<Header> }>();
   const initializers = new Map<ts.SourceFile, Set<ts.SourceFile>>();
 
   function retain(value: EvaluationValue, header: Header): void {
-    const owners = headers.get(value);
-    if (owners) owners.add(header);
-    else headers.set(value, new Set([header]));
+    const key = evaluationValueLineageRoot(value);
+    const previous = headers.get(key);
+    if (previous) previous.owners.add(header);
+    else headers.set(key, { value, owners: new Set([header]) });
   }
 
   function retainChildren(value: EvaluationValue | undefined, header: Header): void {
-    if (!value || headers.get(value)?.has(header)) return;
+    if (!value || headers.get(evaluationValueLineageRoot(value))?.owners.has(header)) return;
     if (value.kind === EvaluationValueKind.Array) {
       retain(value, header);
       for (const item of value.elements) retainChildren(item.value, header);
@@ -75,6 +80,16 @@ export function staticDefinitionWrites() {
     refusal(sources: readonly EvaluatedProjectSource[]): string | undefined {
       if (!headers.size) return;
       for (const { sourceFile, evaluation } of sources) {
+        function key(member: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
+          if (ts.isPropertyAccessExpression(member)) return member.name.text;
+          const argument = unwrapExpression(member.argumentExpression);
+          if (ts.isStringLiteralLike(argument) || ts.isNumericLiteral(argument)) return argument.text;
+          if (!ts.isIdentifier(argument)) return;
+          const binding = evaluation.environment.readBinding(argument.text);
+          if (!binding || (binding.importTarget ?? binding).mutable || binding.openSeams.length) return;
+          return evaluationPropertyKeyString(binding.value) ?? undefined;
+        }
+
         function reference(expression: ts.Expression): EvaluationValue | null {
           const node = unwrapExpression(expression);
           if (ts.isIdentifier(node)) return evaluation.environment.readValue(node.text);
@@ -83,12 +98,15 @@ export function staticDefinitionWrites() {
           const name = key(node);
           if (!receiver || name == null) return null;
           if (receiver.kind === EvaluationValueKind.ModuleNamespace) return receiver.exportEntries.get(name)?.value ?? null;
-          if (receiver.kind === EvaluationValueKind.Array) return receiver.elementAtRuntimeIndex(Number(name))?.value ?? null;
+          if (receiver.kind === EvaluationValueKind.Array) {
+            const index = arrayIndexForPropertyKey(name);
+            return index == null ? null : receiver.elementAtRuntimeIndex(index)?.value ?? null;
+          }
           return readStaticOwnProperty(receiver, name)?.value ?? null;
         }
 
         function check(value: EvaluationValue | null, target: ts.Node, name?: string): string | undefined {
-          const owners = value && headers.get(value);
+          const owners = value && headers.get(evaluationValueLineageRoot(value))?.owners;
           if (!owners) return;
           for (const { declaration, fields } of owners) {
             if (value.kind === EvaluationValueKind.Class && name != null && !fields.has(name)) continue;
@@ -107,13 +125,30 @@ export function staticDefinitionWrites() {
         // executed helper's position is that of its calling statement here.
         const writes = evaluation.writes;
         if (writes) {
-          for (const value of headers.keys()) {
+          for (const { value } of headers.values()) {
             const sites = writes.lastWrites(value);
             if (!sites) continue;
             for (const [name, statement] of sites) {
               const refusal = check(value, statement, name);
               if (refusal) return refusal;
             }
+          }
+        }
+
+        // A host or external call may itself perform a write. Use its
+        // evaluated arguments, not identifiers re-read after reassignment.
+        // Passing the class to register(), a primitive field or a copy
+        // does not expose a mutable header directly.
+        for (const call of evaluation.invocations) {
+          if (call.completion.kind !== EvaluationCompletionKind.Normal
+            || !opaque(call.callee.value) || !opaque(call.completion.value)) continue;
+          for (const { value } of call.argumentList.elements) {
+            if (value.kind !== EvaluationValueKind.Array && value.kind !== EvaluationValueKind.Object) continue;
+            const header = headers.get(evaluationValueLineageRoot(value))?.owners.values().next().value;
+            if (!header) continue;
+            const site = call.node.getSourceFile();
+            const { line, character } = site.getLineAndCharacterOfPosition(call.node.getStart(site));
+            return `A call at ${site.fileName}:${line + 1}:${character + 1} receives mutable metadata for '${header.declaration.name?.text ?? '(anonymous)'}.$au'. Its effects are unknown. Pass a copy or use JIT.`;
           }
         }
 
@@ -150,8 +185,7 @@ export function staticDefinitionWrites() {
   };
 }
 
-function key(member: ts.PropertyAccessExpression | ts.ElementAccessExpression): string | undefined {
-  if (ts.isPropertyAccessExpression(member)) return member.name.text;
-  const argument = unwrapExpression(member.argumentExpression);
-  return ts.isStringLiteralLike(argument) || ts.isNumericLiteral(argument) ? argument.text : undefined;
+function opaque(value: EvaluationValue): boolean {
+  return value.kind === EvaluationValueKind.Unknown || value.kind === EvaluationValueKind.BoundaryValue
+    || value.kind === EvaluationValueKind.BoundaryObject;
 }

@@ -66,6 +66,7 @@ test('the first definition consumes the static class inputs alongside $au', asyn
 
 test.each([
   ['computed key', "const field = 'bindables';", "Badge.$au[field][0] = 'other';"],
+  ['conditional write', "const field = 'bindables';", "if (window.document) Badge.$au[field][0] = 'other';"],
   ['nested list', 'const index = 0, group = [{ keys }];', "group[index].keys[0] = 'other';"],
   ['rebound alias', 'let alias = keys;', "alias[0] = 'other'; alias = [];"],
   ['immediate function', '', "(() => { Badge.$au.shadowOptions = { mode: 'open' }; })();"],
@@ -99,5 +100,20 @@ test('a selected leaf initializes its own list before import; another consumer c
     expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
     expect(batch.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'keys' }));
     expectLateWrite(await handoff(badge(), "import * as ids from './names'; ids.keys[0] = 'other';", producer), 'app');
+  }
+}, 60_000);
+
+test('unknown effects matter for the actual mutable operand, not names, copies or modeled reads', async () => {
+  const clean = await handoff(badge('', 'Object.keys(Badge.$au); window.patch(Badge.$au.name, [...keys]);'));
+  expect(clean.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+  for (const call of ['window.patch(Badge.$au);', 'let input = keys; window.patch(input); input = [];']) {
+    const batch = await handoff(badge('', call));
+    for (const resource of batch.resources) {
+      expect(resource.state).toBe('open');
+      expect(resource.reasons).toContainEqual(expect.objectContaining({
+        reasonKind: 'resource-input-open',
+        summary: expect.stringMatching(/badge\.ts:\d+:\d+.*mutable metadata.*Badge\.\$au.*unknown/),
+      }));
+    }
   }
 }, 60_000);
