@@ -1263,6 +1263,59 @@ describe("mapSemanticRuntimeTemplateCodeActions", () => {
 });
 
 describe("source-backed edit mapping", () => {
+  test("keeps precise candidate locations separate from missing and stale evidence", () => {
+    const doc = TextDocument.create("file:///C:/projects/app/src/component.html", "html", 1, "🌿\r\ntitle");
+    const candidates = [
+      null, sourceReference("", 0, 5), sourceReference(definitionUri, 0, 5),
+      sourceReference(doc.uri, 4, 10), sourceReference(doc.uri, 4, 9),
+    ].map(source => ({ name: "title", candidateReason: "target-open", source }));
+    const mapped = mapSemanticRuntimeTemplateRenameCandidates(
+      { value: { candidateRows: candidates } } as never, () => null,
+      { documentUris: appDocumentUris, originDocument: doc },
+    );
+    expect(mapped.value).toEqual([{
+      name: "title", reason: "target-open", uri: doc.uri,
+      range: { start: { line: 1, character: 0 }, end: { line: 1, character: 5 } },
+    }]);
+    expect(mapped.failures).toEqual([
+      expect.stringContaining("no exact authored source span"),
+      expect.stringContaining("cannot be resolved"),
+      expect.stringContaining("no readable text"),
+      expect.stringContaining("outside the current document"),
+    ]);
+  });
+
+  test("never turns an empty or disputed plan into an edit and binds preserved aliases to consent", () => {
+    const doc = TextDocument.create(definitionUri, "typescript", 3, "title");
+    const edit = semanticEditAt(doc.uri, doc.getText(), 0, 5, "caption");
+    const plan = (overrides: object) => mapSemanticRuntimeTemplateRenameEdit({
+      value: {
+        status: "available", edits: [edit], selectedMemberName: "title",
+        activeSource: edit.source, targetSource: edit.source, ...overrides,
+      },
+      analysisBasis: { revision: "same" },
+    } as never, expect.unreachable, { documentUris: appDocumentUris, originDocument: doc });
+    expect(plan({ edits: [] })).toEqual({ edit: null, failures: [expect.stringContaining("no applicable edits")] });
+    expect(plan({ candidateRows: [{ source: edit.source }] })).toEqual({
+      edit: null, failures: [expect.stringContaining("unverified references")],
+    });
+    const result = plan({ preservedAliases: { total: 4, rows: [{ name: "id" }, { name: "id" }, { name: "sku" }] } });
+    expect(result.edit?.aureliaRename?.preservedAliases).toEqual({ total: 4, examples: ["id", "sku"] });
+    expect(result.edit?.aureliaRename?.planKey).not.toEqual(plan({}).edit?.aureliaRename?.planKey);
+  });
+
+  test("a readable closed snapshot with no stable file identity is not writable", () => {
+    const origin = TextDocument.create(definitionUri, "typescript", 3, "title");
+    const uri = appDocumentUris.uriForWorkspaceRelativePath("missing/never-created.html")!;
+    const row = semanticEditAt(uri, "title", 0, 5, "caption");
+    const result = mapSemanticRuntimeTemplateRenameEdit(
+      { value: { status: "available", edits: [row] } } as never,
+      key => testSourceDocument(key, "title")!.snapshot,
+      { documentUris: appDocumentUris, originDocument: origin },
+    );
+    expect(result).toEqual({ edit: null, failures: [expect.stringContaining("no stable physical source identity")] });
+  });
+
   test("maps exact rename candidates and refuses to invent a missing reason", () => {
     const doc = TextDocument.create(
       "file:///C:/projects/app/src/component.html",
