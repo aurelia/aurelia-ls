@@ -96,6 +96,20 @@ test.each(['master-af62886741', FREEZE_PROFILE])('listener selection is reversib
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
 
+test('a refused surrogate does not publish its staged fallback listener as active', async () => {
+  const name = 'id.trigger:left.stop';
+  const html = '<template ' + name + '="handleMouse($event)">' + buttons(name) + '</template>';
+  const runtime = await open(html);
+  try {
+    const { emission } = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const rows = emission.framework.observations.filter(r => r.rule === rule).sort((a, b) => a.start - b.start);
+    expect(rows.map(r => [r.filePath, html.slice(r.start, r.end), r.start, r.value])).toEqual([
+      [file, name, html.indexOf(name), 'AUR0702'],
+      [file, name, html.lastIndexOf(name), 'listener:trigger:id'],
+    ]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
 test('a registered alias takes priority; shorthand without its pattern cannot borrow a long listener', async () => {
   const html = buttons(generic, activation, shorthand, '@click:left.stop');
   const runtime = await open(html, 'Action', FREEZE_PROFILE,

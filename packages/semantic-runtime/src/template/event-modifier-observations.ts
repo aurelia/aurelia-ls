@@ -66,7 +66,14 @@ export function collectEventModifierObservations(
     let value = 'unknown';
     let message = 'Check the template compiler, registered commands and capture filter before relying on this listener.';
     if (closed && syntax.syntaxKind !== AttributeSyntaxKind.Open && (state === 'enabled' || state === 'disabled')) {
-      if (selected && state === 'enabled' && syntax.command != null
+      // Surrogate validation follows command staging. A listener in the instruction
+      // inventory is not evidence that the owner accepted this attribute.
+      if (compilation.compiledTemplate.issues.some(issue =>
+        issue.issueKind === TemplateCompilerIssueKind.InvalidSurrogateAttribute
+        && issue.sourceAddressHandle === classification.sourceAddressHandle)) {
+        value = 'AUR0702';
+        message = 'AUR0702: the selected target is invalid on the template surrogate. No listener is installed.';
+      } else if (selected && state === 'enabled' && syntax.command != null
         && resolver.get(syntax.command)?.executionKind === BindingCommandExecutionKind.BuiltIn) {
         const lowered = compilation.compiledTemplate.instructions.some(instruction =>
           instruction instanceof ListenerBindingInstruction && instruction.attribute.productHandle === syntax.attribute.productHandle
