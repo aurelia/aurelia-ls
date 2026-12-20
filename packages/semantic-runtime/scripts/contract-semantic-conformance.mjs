@@ -31,6 +31,7 @@ import {
   validateQueryExpectation,
 } from './semantic-conformance-expectations.mjs';
 import { parseConformanceArgs, selectAssertions } from './semantic-conformance-selection.mjs';
+import { runConformanceAssertions } from './semantic-conformance-fixtures.mjs';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const defaultMatrixPath = path.join(packageRoot, 'semantic-conformance/matrix.json');
@@ -91,8 +92,6 @@ const strictConformance = args.strict;
 const assertionFilters = args.filters;
 const matrix = JSON.parse(fs.readFileSync(matrixPath, 'utf8'));
 const knownGaps = JSON.parse(fs.readFileSync(knownGapsPath, 'utf8'));
-const runtimeCache = new Map();
-const queryAnswerCache = new Map();
 const sourceTextCache = new Map();
 const assertions = expandMatrixAssertions(matrix);
 
@@ -100,11 +99,8 @@ validateMatrix(matrix, assertions);
 validateKnownGaps(knownGaps, assertions);
 const selectedAssertions = selectAssertions(assertions, assertionFilters);
 
-const results = [];
 const knownGapByAssertionId = new Map(knownGaps.knownGaps.map((gap) => [gap.assertionId, gap]));
-for (const assertion of selectedAssertions) {
-  results.push(await runAssertion(assertion));
-}
+const results = await runConformanceAssertions(selectedAssertions, packageRoot, createSemanticRuntime, runAssertion);
 
 const summary = summarizeResults(results);
 printSummary(summary, results, assertionFilters);
@@ -113,28 +109,28 @@ if (summary.failures > 0 || summary.resolvedGaps > 0 || (strictConformance && su
   process.exitCode = 1;
 }
 
-async function runAssertion(assertion) {
+async function runAssertion(assertion, openFixture) {
   const failures = [];
   const notes = [];
   try {
     switch (assertion.assertionKind) {
       case 'source-precision-agreement':
-        await assertSourcePrecisionAgreement(assertion, failures, notes);
+        await assertSourcePrecisionAgreement(assertion, failures, notes, openFixture);
         break;
       case 'line-character-cursor-parity':
-        await assertLineCharacterCursorParity(assertion, failures, notes);
+        await assertLineCharacterCursorParity(assertion, failures, notes, openFixture);
         break;
       case 'candidate-honesty':
-        await assertCandidateHonesty(assertion, failures, notes);
+        await assertCandidateHonesty(assertion, failures, notes, openFixture);
         break;
       case 'diagnostic-provenance-agreement':
-        await assertDiagnosticProvenanceAgreement(assertion, failures, notes);
+        await assertDiagnosticProvenanceAgreement(assertion, failures, notes, openFixture);
         break;
       case 'edit-plan-old-text':
-        await assertEditPlanOldText(assertion, failures, notes);
+        await assertEditPlanOldText(assertion, failures, notes, openFixture);
         break;
       case 'query-expectations':
-        await assertQueryExpectations(assertion, failures, notes);
+        await assertQueryExpectations(assertion, failures, notes, openFixture);
         break;
       case 'query-catalog-expectations':
         assertQueryCatalogExpectations(assertion, failures, notes);
@@ -196,7 +192,7 @@ function queryKindsForAssertion(assertion) {
   }
 }
 
-async function assertSourcePrecisionAgreement(assertion, failures, notes) {
+async function assertSourcePrecisionAgreement(assertion, failures, notes, openFixture) {
   const context = contextForAssertion(assertion);
   const expectedSpan = tokenSpanForCursor(context);
   validateCatalog(SemanticAppQueryKind.TemplateCursorInfo, { requiresCursor: true }, failures);
@@ -204,7 +200,7 @@ async function assertSourcePrecisionAgreement(assertion, failures, notes) {
   validateCatalog(SemanticAppQueryKind.TemplateRename, { requiresCursor: true }, failures);
   validateCatalog(SemanticAppQueryKind.TemplateSemanticTokens, { supportsSourceFile: true, supportsPaging: true }, failures);
 
-  const runtime = await runtimeForAssertion(assertion);
+  const { runtime } = await openFixture();
   const cursor = cursorForSpan(context.sourceFilePath, context.sourceText, expectedSpan);
   const cursorInfo = await runtime.answerAppQuery(cursorQuery(SemanticAppQueryKind.TemplateCursorInfo, context.sourceFilePath, cursor));
   expectAnswer(cursorInfo, [ 'answered' ], 'template-cursor-info', failures);
@@ -245,10 +241,10 @@ async function assertSourcePrecisionAgreement(assertion, failures, notes) {
   notes.push(`token ${context.relativeSourceFile}@${expectedSpan.start}..${expectedSpan.end}`);
 }
 
-async function assertLineCharacterCursorParity(assertion, failures, notes) {
+async function assertLineCharacterCursorParity(assertion, failures, notes, openFixture) {
   const context = contextForAssertion(assertion);
   const expectedSpan = tokenSpanForCursor(context);
-  const runtime = await runtimeForAssertion(assertion);
+  const { runtime } = await openFixture();
   const offsetCursor = cursorForSpan(context.sourceFilePath, context.sourceText, expectedSpan);
   const lineCharacterCursor = { ...offsetCursor };
   delete lineCharacterCursor.offset;
@@ -280,10 +276,10 @@ async function assertLineCharacterCursorParity(assertion, failures, notes) {
   notes.push('same locus without cursor.offset');
 }
 
-async function assertCandidateHonesty(assertion, failures, notes) {
+async function assertCandidateHonesty(assertion, failures, notes, openFixture) {
   const context = contextForAssertion(assertion);
   const expectedSpan = tokenSpanForCursor(context);
-  const runtime = await runtimeForAssertion(assertion);
+  const { runtime } = await openFixture();
   const query = {
     ...cursorQuery(SemanticAppQueryKind.TemplateReferences, context.sourceFilePath, cursorForSpan(context.sourceFilePath, context.sourceText, expectedSpan)),
     includeDeclaration: true,
@@ -312,7 +308,7 @@ async function assertCandidateHonesty(assertion, failures, notes) {
   notes.push(`${answer.value?.candidateRows?.length ?? 0} candidate row(s) preserved`);
 }
 
-async function assertDiagnosticProvenanceAgreement(assertion, failures, notes) {
+async function assertDiagnosticProvenanceAgreement(assertion, failures, notes, openFixture) {
   const context = contextForAssertion(assertion);
   const expectedSpan = tokenSpanForCursor(context);
   const subjectSpan = spanForMarker(
@@ -321,7 +317,7 @@ async function assertDiagnosticProvenanceAgreement(assertion, failures, notes) {
     context.relativeSourceFile,
     assertion.expected.subjectMarkerOccurrence,
   );
-  const runtime = await runtimeForAssertion(assertion);
+  const { runtime } = await openFixture();
   const templateDiagnostics = await runtime.answerAppQuery({
     ...sourceFileQuery(SemanticAppQueryKind.TemplateDiagnostics, context.sourceFilePath, { detail: 'full', page: { size: 50 } }),
   });
@@ -351,10 +347,10 @@ async function assertDiagnosticProvenanceAgreement(assertion, failures, notes) {
   notes.push(`subject ${context.relativeSourceFile}@${subjectSpan.start}..${subjectSpan.end}`);
 }
 
-async function assertEditPlanOldText(assertion, failures, notes) {
+async function assertEditPlanOldText(assertion, failures, notes, openFixture) {
   const context = contextForAssertion(assertion);
   const expectedSpan = tokenSpanForCursor(context);
-  const runtime = await runtimeForAssertion(assertion);
+  const { runtime } = await openFixture();
   validateCatalog(SemanticAppQueryKind.TemplateCodeActions, { requiresCursor: true, supportsDiagnosticProjection: true }, failures);
   const answer = await runtime.answerAppQuery({
     ...cursorQuery(SemanticAppQueryKind.TemplateCodeActions, context.sourceFilePath, cursorForSpan(context.sourceFilePath, context.sourceText, expectedSpan)),
@@ -374,15 +370,15 @@ async function assertEditPlanOldText(assertion, failures, notes) {
   notes.push(action == null ? 'no action' : `${action.edits.length} edit row(s)`);
 }
 
-async function assertQueryExpectations(assertion, failures, notes) {
+async function assertQueryExpectations(assertion, failures, notes, openFixture) {
   const context = contextForAssertion(assertion);
   for (const expectation of assertion.expectations) {
     const query = buildQueryForExpectation(assertion, expectation, context);
     if (expectation.catalog != null) {
       validateCatalog(query.kind, expectation.catalog, failures);
     }
-    const runtime = await runtimeForAssertion(assertion);
-    const answer = await answerForExpectation(context, runtime, query, expectation);
+    const fixture = await openFixture();
+    const answer = await answerForExpectation(fixture, query, expectation);
     if (query.kind === SemanticAppQueryKind.AppDiagnostics) checkPresentationScope(answer, expectation);
     const label = expectation.name ?? query.kind;
     assertQueryAnswer(answer, expectation, context, label, failures, notes);
@@ -407,20 +403,16 @@ function assertQueryCatalogExpectations(assertion, failures, notes) {
   notes.push(`${queryKind} catalog`);
 }
 
-async function answerForExpectation(context, runtime, query, expectation) {
+async function answerForExpectation({ runtime, answers }, query, expectation) {
   const fetchAllPages = needsAllPages(expectation) && catalogRowFor(query.kind)?.supportsPaging === true;
-  const cacheKey = JSON.stringify({
-    fixtureRoot: context.fixtureRoot,
-    query,
-    fetchAllPages,
-  });
-  const cached = queryAnswerCache.get(cacheKey);
+  const cacheKey = JSON.stringify({ query, fetchAllPages });
+  const cached = answers.get(cacheKey);
   if (cached != null) {
     return cached;
   }
   const first = await runtime.answerAppQuery(query);
   const answer = fetchAllPages ? await collectAssertionPages(runtime, query, first) : first;
-  queryAnswerCache.set(cacheKey, answer);
+  answers.set(cacheKey, answer);
   return answer;
 }
 
@@ -667,20 +659,6 @@ function contextForAssertion(assertion) {
     relativeSourceFile: assertion.sourceFile,
     cursor: assertion.cursor,
   };
-}
-
-async function runtimeForAssertion(assertion) {
-  const fixtureRoot = path.join(packageRoot, assertion.fixture);
-  const key = path.resolve(fixtureRoot);
-  let runtime = runtimeCache.get(key);
-  if (runtime == null) {
-    runtime = await createSemanticRuntime({
-      workspaceRoot: fixtureRoot,
-      storeKey: `semantic-conformance:${path.basename(fixtureRoot)}`,
-    });
-    runtimeCache.set(key, runtime);
-  }
-  return runtime;
 }
 
 function sourceTextFor(filePath) {
