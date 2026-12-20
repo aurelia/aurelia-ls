@@ -21,8 +21,10 @@ import type { QueryClaimAnswerLease } from '../inquiry/query-claim-graph.js';
 import {
   SEMANTIC_RUNTIME_ANALYSIS_BASIS_SCHEMA_VERSION,
   SEMANTIC_RUNTIME_API_VERSION,
+  SemanticAppQueryKind,
   type SemanticRuntimeAnalysisBasis,
   type SemanticRuntimeAnswer,
+  type SemanticRuntimeAppQueryBatchResult,
 } from './contracts.js';
 
 export const SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND = 'semantic-runtime-analysis-receipt/1' as const;
@@ -455,9 +457,11 @@ const semanticRuntimeAnalysisReceiptsByCarrier = new WeakMap<object, SemanticRun
 export function withSemanticRuntimeAnalysisReceipt<TValue>(
   answer: SemanticRuntimeAnswer<TValue>,
   receipt: SemanticRuntimeAnalysisReceipt,
+  queryKind?: string,
 ): SemanticRuntimeAnswer<TValue> {
   const projected: SemanticRuntimeAnswer<TValue> = {
     ...answer,
+    value: loanCompositeValue(answer.value, queryKind),
     analysisBasis: receipt.basis,
   };
   const carrier = Object.freeze(Object.create(null) as object);
@@ -469,6 +473,32 @@ export function withSemanticRuntimeAnalysisReceipt<TValue>(
     writable: false,
   });
   return projected;
+}
+
+/** A claim can retain the result of a nested inquiry, including its non-JSON
+ * proof. Never loan that carrier itself, even to the first caller. Fork the
+ * child's own evidence, not the enclosing receipt (which may cover more).
+ * Copy only the paths to answer envelopes, not arbitrary DTO payload trees. */
+function loanCompositeValue<T>(value: T, queryKind?: string): T {
+  if (!isObject(value)) return value;
+  if (queryKind === 'app-query-batch') {
+    const batch = value as unknown as SemanticRuntimeAppQueryBatchResult;
+    return {
+      ...value,
+      rows: batch.rows.map(row => ({ ...row, answer: loanChild(row.answer, row.queryKind) })),
+    };
+  }
+  if (queryKind !== SemanticAppQueryKind.AppOverview && queryKind !== SemanticAppQueryKind.RouterOverview) return value;
+  const copy = { ...value };
+  for (const [key, child] of Object.entries(value)) {
+    if (isObject(child)) Reflect.set(copy, key, loanChild(child as SemanticRuntimeAnswer<unknown>));
+  }
+  return copy;
+}
+
+function loanChild(answer: SemanticRuntimeAnswer<unknown>, queryKind?: string): SemanticRuntimeAnswer<unknown> {
+  const receipt = semanticRuntimeAnalysisReceiptFor(answer);
+  return receipt == null ? answer : withSemanticRuntimeAnalysisReceipt(answer, receipt, queryKind);
 }
 
 /** Read the process-private proof carried by an answer. Object spread preserves the enumerable symbol carrier. */

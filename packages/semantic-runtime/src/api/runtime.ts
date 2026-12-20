@@ -2461,7 +2461,7 @@ export class SemanticRuntime {
       }
       // Includes cancellation during the final host validation of a retained answer.
       input.signal?.throwIfAborted();
-      const projected = withSemanticRuntimeAnalysisReceipt(claimed, observedReceipt);
+      const projected = withSemanticRuntimeAnalysisReceipt(claimed, observedReceipt, input.queryKind);
       if (ownsTransaction) {
         transaction.commit();
       }
@@ -5041,7 +5041,7 @@ export class SemanticApp {
         throw new Error(`Semantic app query '${query.kind}' returned without an exact analysis receipt.`);
       }
       const projected = withAnswerAppAnalysisShape(
-        withSemanticRuntimeAnalysisReceipt(claimed, observedReceipt),
+        withSemanticRuntimeAnalysisReceipt(claimed, observedReceipt, query.kind),
         this.cacheRequest.analysisDepth,
         this.cacheRequest.applicationEntrypointPolicy,
         this.cacheRequest.templateAnalysisBreadth,

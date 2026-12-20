@@ -235,6 +235,9 @@ fresh runtime replacement or `clearAnalysisCache()` invalidates old detached cap
 MCP, and AOT compare the same semantic basis without treating store keys, handles, event ordinals, or currentness policy
 as portable semantics.
 Forking a receipt shares its frozen basis and sorted read arrays, not a validation result or a disposal flag.
+In batches and app/router overviews the nested answer envelopes also get their own forks on first
+issue and replay. Each retains its own basis; closing one managed callback does not revoke a sibling's
+child proof or the evidence used for the next hit. The operation still composes its aggregate only once.
 The first materialization and a cache hit must observe the same evidence, including imports and negative probes
 made only by a generated template checker. Its diagnostics cannot be reused without replaying those reads.
 Within one reference or edit query, all possible token interpretations use one cursor projection and one
