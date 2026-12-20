@@ -454,5 +454,5 @@ export const aureliaMcpResponseOutputSchema = {
   workspaceRoot: z.string().nullable(),
   workspaceDescriptor: z.unknown().nullable()
     .describe('Shared workspace descriptor; null when not workspace-scoped.'),
-  value: z.unknown().describe('Operation-specific payload. For semantic answers inspect result, selection and coverage before value. A project chooser, a refusal or a partial edit page is not permission to edit.'),
+  value: z.unknown(),
 } as const;

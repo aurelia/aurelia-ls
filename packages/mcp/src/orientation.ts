@@ -18,6 +18,7 @@ const migrationGuidance = `For the full, unreleased freeze, use view=framework w
 
 export const AURELIA_MCP_SERVER_INSTRUCTIONS = [
   'Use aurelia_workspace_overview first for a cheap project/app map.',
+  'Check result, selection and coverage before using an answer. A refusal or a partial page of edits is not a rename plan.',
   'Every workspace response returns the normalized semantic-workspace descriptor; preserve its projectRootHints and excludedWorkspaceRoots on related calls. Matching the editor additionally requires seeding the first call with the same host inputs.',
   'When native project configuration matters, use aurelia_project_configurations for exact existing-file application state, accepted version, applied exclusions, and effective finding policy without opening an app world; use view=diagnostics to inspect exact config errors and source spans.',
   AURELIA_PATTERN_WORKFLOW_INSTRUCTION,

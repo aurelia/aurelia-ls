@@ -46,7 +46,9 @@ export const patternReleaseSentinels = [
     patternId: 'service.fetch-cache-policy',
     followUpTools: ['aurelia_diagnostic_overview', 'aurelia_app_query'],
     followUpQueryKinds: ['typescript-diagnostic-summary', 'binding-data-flow-summary'],
-    docsRefs: ['/aurelia-packages/fetch-client/caching', '/aurelia-packages/fetch-client/setting-up'],
+    // The sample caches parsed data in the injected service, not a Response
+    // in the HTTP interceptor. Check the actual read and lifetime guidance.
+    docsRefs: ['/aurelia-packages/fetch-client/response-types', '/aurelia-packages/fetch-client/setting-up', '/essentials/dependency-injection'],
   },
   {
     query: 'pagination',

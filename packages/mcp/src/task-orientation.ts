@@ -13,6 +13,7 @@ export const AURELIA_TASK_INSTRUCTIONS = [
   'For a known file, use filePath (absolute or workspace-relative), not a search query.',
   'Use aurelia_map when the project or feature is unclear. If several projects match, confirm the projectKey rather than picking the first.',
   'Positions are zero-based UTF-16. A file check reports that file only. Check scope and omissions before interpreting an empty result.',
+  'Check result, selection and coverage. A project chooser, a refusal or a partial page of edits is not a rename plan.',
   'For offline docs or examples, use aurelia_find_guidance without a workspace.',
 ].join(' ');
 
