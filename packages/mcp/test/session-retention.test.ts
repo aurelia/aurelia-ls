@@ -155,6 +155,111 @@ test('one multi-project workspace releases cold app graphs only after the last c
   }
 }, 90_000);
 
+test('dispose retires only the exact descriptor; an explicit failure does not poison a replacement', async () => {
+  const { registry, workspace, read, retained, dispose } = fixture();
+  const first = workspace(0);
+  const filtered = { ...first, excludedWorkspaceRoots: ['old'] };
+  try {
+    expect(await registry.dispose(first)).toBe(false);
+    await read(0);
+    await registry.run(filtered, () => undefined);
+    const original = ManagedSemanticWorkspaceSession.prototype.dispose;
+    vi.spyOn(ManagedSemanticWorkspaceSession.prototype, 'dispose').mockImplementationOnce(async function (this: ManagedSemanticWorkspaceSession) {
+      await original.call(this);
+      throw new Error('Rejected explicit retirement');
+    });
+    await expect(registry.dispose(filtered)).rejects.toThrow('Rejected explicit retirement');
+    expect(await registry.dispose(filtered)).toBe(false);
+    expect(await retained(0)).toBe(1);
+    expect(await registry.run(filtered, () => 'new')).toBe('new');
+    expect(await registry.dispose(filtered)).toBe(true);
+    expect(await registry.dispose(first)).toBe(true);
+    expect(await retained(0)).toBe(0);
+  } finally { vi.restoreAllMocks(); await dispose(); }
+}, 60_000);
+
+test('a failed idle trim retires the entry, not the answer, and counts one failed session even if cleanup failed too', async () => {
+  const { registry, read, retained, dispose } = fixture();
+  const prototype = ManagedSemanticWorkspaceSession.prototype;
+  const original = prototype.dispose;
+  try {
+    vi.spyOn(prototype, 'trimIdleAppEpochs').mockImplementationOnce(() => { throw new Error('Partial trim'); });
+    const retired = vi.spyOn(prototype, 'dispose').mockImplementationOnce(async function (this: ManagedSemanticWorkspaceSession) {
+      await original.call(this);
+      throw new Error('Second failure on one session');
+    });
+    expect(await read(0)).toBe('answered');
+    expect(retired).toHaveBeenCalledTimes(1);
+    expect(await retained(0)).toBe(0);
+    expect(await read(0)).toBe('answered');
+    expect(await retained(0)).toBe(1);
+    const shutdown = registry.disposeAll();
+    expect(registry.disposeAll()).toBe(shutdown);
+    await expect(shutdown).rejects.toMatchObject({ errors: [expect.objectContaining({
+      message: expect.stringContaining('1 idle semantic workspace session'),
+    })] });
+    expect(retired).toHaveBeenCalledTimes(2);
+    expect(retired.mock.instances[0]).not.toBe(retired.mock.instances[1]);
+  } finally { vi.restoreAllMocks(); await dispose().catch(() => {}); }
+}, 60_000);
+
+test('shutdown attempts every retirement and stays closed on both immediate and asynchronous failures', async () => {
+  const { registry, read, dispose } = fixture();
+  const original = ManagedSemanticWorkspaceSession.prototype.dispose;
+  const immediate = new Error('Immediate failure');
+  const delayed = new Error('Asynchronous failure');
+  const sessions: ManagedSemanticWorkspaceSession[] = [];
+  try {
+    for (const index of [0, 1, 2]) await read(index);
+    vi.spyOn(ManagedSemanticWorkspaceSession.prototype, 'dispose').mockImplementation(function (this: ManagedSemanticWorkspaceSession) {
+      sessions.push(this);
+      if (sessions.length === 1) throw immediate;
+      if (sessions.length === 2) return Promise.reject(delayed);
+      return original.call(this);
+    });
+    const shutdown = registry.disposeAll();
+    await expect(shutdown).rejects.toMatchObject({ errors: [immediate, delayed] });
+    expect(new Set(sessions).size).toBe(3);
+    expect(registry.disposeAll()).toBe(shutdown);
+    expect(() => read(0)).toThrow(/disposal/);
+  } finally {
+    vi.restoreAllMocks();
+    await Promise.all(sessions.map(session => original.call(session)));
+    await dispose().catch(() => {});
+  }
+}, 60_000);
+
+test('queued readers run together, but a waiting writer is a barrier for the next reader even after rejection', async () => {
+  const registry = new SemanticRuntimeSessionRegistry();
+  const start = signal(), both = signal(), release = signal(), done = signal();
+  const events: string[] = [];
+  const writer = registry.clearAnalysisCache(undefined, {}, async () => {
+    start.resolve();
+    await release.promise;
+  });
+  const reader = (label: string) => registry.overview(undefined, {}, async () => {
+    events.push(label);
+    if (events.length === 2) both.resolve();
+    await done.promise;
+    if (label === 'second') throw new Error('Projection failed');
+  });
+  try {
+    await start.promise;
+    const group = Promise.allSettled([reader('first'), reader('second')]);
+    const barrier = registry.clearAnalysisCache(undefined, {}, () => events.push('writer'));
+    const tail = registry.overview(undefined, {}, () => events.push('tail'));
+    expect(events).toEqual([]);
+    release.resolve();
+    await writer;
+    await both.promise;
+    expect(events).toEqual(['first', 'second']);
+    done.resolve();
+    expect(await group).toMatchObject([{ status: 'fulfilled' }, { status: 'rejected', reason: new Error('Projection failed') }]);
+    await Promise.all([barrier, tail]);
+    expect(events).toEqual(['first', 'second', 'writer', 'tail']);
+  } finally { release.resolve(); done.resolve(); await registry.disposeAll(); }
+});
+
 test('failed admissions and rejected projections do not displace live sessions or mask cleanup failures', async () => {
   const { registry, workspace, read, retained, dispose } = fixture();
   const original = ManagedSemanticWorkspaceSession.prototype.dispose;

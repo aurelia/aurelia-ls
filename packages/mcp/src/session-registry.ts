@@ -189,10 +189,14 @@ export class SemanticRuntimeSessionRegistry {
       return this.disposal;
     }
     this.closing = true;
-    const disposal = this.gate.runExclusive(async () => {
+    // Closing is terminal. A failed retirement must not put an already
+    // closed session back into circulation or let another dispose race it.
+    this.disposal = this.gate.runExclusive(async () => {
       const entries = [...this.sessions.values()];
       this.sessions.clear();
-      const outcomes = await Promise.allSettled(entries.map((entry) => entry.session.dispose()));
+      // Collect immediate failures too: one synchronous throw must not
+      // strand later sessions after removing them from the registry.
+      const outcomes = await Promise.allSettled(entries.map(async entry => entry.session.dispose()));
       const failures = outcomes
         .filter((outcome): outcome is PromiseRejectedResult => outcome.status === 'rejected')
         .map((outcome) => outcome.reason as unknown);
@@ -203,14 +207,7 @@ export class SemanticRuntimeSessionRegistry {
         throw new AggregateError(failures, 'Failed to dispose every managed semantic workspace session.');
       }
     });
-    this.disposal = disposal;
-    void disposal.catch(() => {
-      if (this.disposal === disposal && this.sessions.size > 0) {
-        this.disposal = null;
-        this.closing = false;
-      }
-    });
-    return disposal;
+    return this.disposal;
   }
 
   private entry(options: SemanticRuntimeSessionRegistryOptions): SemanticRuntimeSessionEntry {
@@ -247,13 +244,14 @@ export class SemanticRuntimeSessionRegistry {
     } finally {
       entry.readers--;
       if (entry.readers === 0) {
+        let failed = false;
         if (entry.warm) {
           try {
             entry.session.trimIdleAppEpochs(IDLE_APP_LIMIT);
           } catch {
             // A partially reclaimed runtime must not serve another operation.
             entry.warm = false;
-            this.failedRetirements++;
+            failed = true;
           }
         }
         // A failed first operation must not fill the registry or evict a usable workspace.
@@ -265,8 +263,9 @@ export class SemanticRuntimeSessionRegistry {
           } catch {
             // Report at shutdown, without masking the query outcome or retaining
             // an unbounded list of exceptions and their workspace references.
-            this.failedRetirements++;
+            failed = true;
           }
+          if (failed) this.failedRetirements++;
         }
       }
     }
