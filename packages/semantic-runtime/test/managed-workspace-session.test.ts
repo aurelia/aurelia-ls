@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, test, vi } from 'vitest';
+import { deferred } from './support/deferred.js';
 
 import {
   ManagedSemanticWorkspaceDisposedError,
@@ -164,12 +165,11 @@ describe('managed semantic workspace session', () => {
     const session = createSession(workspaceRoot);
     await captureRuntime(session);
     const validateSourceWorld = vi.spyOn(SemanticSourceWorldInputReceipt.prototype, 'validate');
-    let detachedReceipt: ReturnType<typeof semanticRuntimeAnalysisReceiptFor> = null;
-
-    await session.run(({ runtime }) => {
+    const detachedReceipt = await session.run(({ runtime }) => {
       const answer = runtime.summary();
-      detachedReceipt = semanticRuntimeAnalysisReceiptFor(answer);
-      expect(detachedReceipt?.isCurrent()).toBe(true);
+      const borrowed = semanticRuntimeAnalysisReceiptFor(answer);
+      expect(borrowed?.isCurrent()).toBe(true);
+      return borrowed;
     });
 
     expect(validateSourceWorld).toHaveBeenCalledTimes(2);
@@ -278,19 +278,17 @@ describe('managed semantic workspace session', () => {
       }
       return observeReceipt.call(this, receipt);
     });
-    let rootReceipt: ReturnType<typeof semanticRuntimeAnalysisReceiptFor> = null;
-    let childReceipt: ReturnType<typeof semanticRuntimeAnalysisReceiptFor> = null;
-
-    await session.run(async ({ runtime }) => {
+    const [rootReceipt, childReceipt] = await session.run(async ({ runtime }) => {
       const answer = await runtime.answerAppQueries({
         projectKey: baseline.projectKey,
         inquiryProfile: 'mcp-orientation',
         queries: [{ kind: SemanticAppQueryKind.Summary }],
       });
-      rootReceipt = semanticRuntimeAnalysisReceiptFor(answer);
-      childReceipt = semanticRuntimeAnalysisReceiptFor(answer.value.rows[0]!.answer);
-      expect(rootReceipt?.isCurrent()).toBe(true);
-      expect(childReceipt?.isCurrent()).toBe(true);
+      const root = semanticRuntimeAnalysisReceiptFor(answer);
+      const child = semanticRuntimeAnalysisReceiptFor(answer.value.rows[0]!.answer);
+      expect(root?.isCurrent()).toBe(true);
+      expect(child?.isCurrent()).toBe(true);
+      return [root, child] as const;
     });
 
     expect(operationReceiptObservations).toBe(1);
@@ -800,7 +798,7 @@ describe('managed semantic workspace session', () => {
       queries: [{ kind: SemanticAppQueryKind.Summary }],
     } as const;
     await session.run(({ runtime }) => runtime.answerAppQueries(request));
-    const runtimeInternals = baseline.runtimeIdentity as SemanticRuntime & {
+    const runtimeInternals = baseline.runtimeIdentity as unknown as {
       readCachedApp: (...args: unknown[]) => unknown;
     };
     const readCachedApp = runtimeInternals.readCachedApp.bind(runtimeInternals);
@@ -2112,22 +2110,6 @@ function storeIncarnationSequence(storeKey: string): number {
     throw new Error(`Expected managed semantic workspace store key; received '${storeKey}'.`);
   }
   return Number.parseInt(match[1], 36);
-}
-
-interface Deferred<T> {
-  readonly promise: Promise<T>;
-  readonly resolve: (value: T | PromiseLike<T>) => void;
-  readonly reject: (reason?: unknown) => void;
-}
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: Deferred<T>['resolve'];
-  let reject!: Deferred<T>['reject'];
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
 }
 
 function yieldTurn(): Promise<void> {

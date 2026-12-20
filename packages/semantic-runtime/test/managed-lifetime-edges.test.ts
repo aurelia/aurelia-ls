@@ -5,6 +5,7 @@ import { SemanticRuntime } from '../src/api/runtime.js';
 import { semanticRuntimeAnalysisReceiptFor as proof } from '../src/api/analysis-receipt.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { routerReviewApp } from './support/router-review-app.js';
+import { deferred } from './support/deferred.js';
 
 function setup() {
   const app = routerReviewApp();
@@ -118,7 +119,7 @@ test('idle trimming honors use order, never evicts through active loans and does
     expect(proof(answer)?.isCurrent()).toBe(true);
     return answer.value;
   });
-  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>();
+  const started = deferred<void>(), finish = deferred<void>();
   try {
     expect(session.mayDependOnFileContent(unrelated)).toBe(true);
     await read('one');

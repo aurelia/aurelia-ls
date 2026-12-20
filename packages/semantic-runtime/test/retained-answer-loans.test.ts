@@ -3,6 +3,7 @@ import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { semanticRuntimeAnalysisReceiptFor as proof } from '../src/api/analysis-receipt.js';
+import { deferred } from './support/deferred.js';
 import type {
   SemanticAppOverviewResult, SemanticRouterOverviewResult, SemanticRuntimeAnswer, SemanticRuntimeAppQueryBatchResult,
 } from '../src/api/contracts.js';
@@ -22,8 +23,8 @@ function receipt(answer: SemanticRuntimeAnswer<unknown>) {
 
 test.each([true, false])('shared batch payloads, independently revocable child loans (first closes first: %s)', async first => {
   const session = new ManagedSemanticWorkspaceSession({ workspaceRoot });
-  const a = Promise.withResolvers<Batch>(), b = Promise.withResolvers<Batch>();
-  const gates = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const a = deferred<Batch>(), b = deferred<Batch>();
+  const gates = [deferred<void>(), deferred<void>()];
   const start = (ready: typeof a, i: number) => session.run(async ({ runtime }) => {
     const answer = await runtime.answerAppQueries(request);
     ready.resolve(answer);
