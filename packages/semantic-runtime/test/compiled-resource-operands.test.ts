@@ -14,10 +14,11 @@ function badge(before = '', after = '', names = 'keys', fields = '') {
     ${after}`;
 }
 
-async function handoff(component: string, appSetup = '', producer = "export const keys = ['caption'];") {
+async function handoff(component: string, appSetup = '', producer = "export const keys = ['caption'];", barrel?: string) {
   const { root, save, dispose } = routerReviewApp();
   try {
     save('names.ts', producer);
+    if (barrel) save('barrel.ts', barrel);
     save('badge.ts', component);
     save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
       import { Badge } from './badge';
@@ -67,6 +68,35 @@ test('a bracketed $au declaration must not quietly disappear from the compiled a
   const batch = await handoff(badge().replace('static $au', "static ['$au']"));
   expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
   expect(batch.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'keys' }));
+}, 60_000);
+
+test('immutable forwarding cannot outlive the selected producer; direct and staged imports retain the right edges', async () => {
+  const namespaced = badge('', '', 'ids.keys').replace('{ keys }', '* as ids');
+  const forwarded = namespaced.replace('./names', './barrel');
+  const barrel = "export { keys } from './names';";
+  const direct = await handoff(namespaced);
+  expect(direct.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+  expect(direct.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'ids' }));
+
+  const staged = await handoff(forwarded, '', undefined, "import { keys as list } from './names'; export const keys = list;");
+  expect(staged.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+  expect(staged.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'list' }));
+
+  for (const component of [
+    badge().replace('./names', './barrel'),
+    forwarded,
+    forwarded.replace('ids.keys', "ids['keys']"),
+    forwarded.replace('ids.keys', 'keys').replace('export class Badge', 'const { keys } = ids; export class Badge'),
+  ]) {
+    const batch = await handoff(component, '', undefined, barrel);
+    for (const resource of batch.resources) {
+      expect(resource.state).toBe('open');
+      expect(resource.reasons).toContainEqual(expect.objectContaining({
+        reasonKind: 'resource-input-open',
+        summary: expect.stringMatching(/forwarded resource binding.*barrel\.ts.*names\.ts/),
+      }));
+    }
+  }
 }, 60_000);
 
 test('the first definition consumes the static class inputs alongside $au', async () => {

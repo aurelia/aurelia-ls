@@ -1,8 +1,10 @@
 import path from 'node:path';
 import ts from 'typescript';
 import { staticClassMemberName } from '../evaluation/class-values.js';
-import { hasStaticModifier } from '../evaluation/ts-syntax.js';
-import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
+import { hasStaticModifier, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { evaluationPropertyKeyString } from '../evaluation/operators.js';
+import { evaluationValuesShareLineage } from '../evaluation/value-relation.js';
+import type { EvaluatedProjectSource, StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { evaluationModuleKey } from '../evaluation/package-origin.js';
 import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
@@ -63,6 +65,29 @@ export function compilerResourceOperands(
     }
   }
 
+  // Immutable exports can be retained as values without a live binding
+  // cell. In particular a barrel's export specifier is NOT evidence that
+  // its source owns the array or object used to lower this template.
+  function checkProducer(target: EvaluatedProjectSource, name: string, value: EvaluationValue): void {
+    if (value.kind !== EvaluationValueKind.Array && value.kind !== EvaluationValueKind.Object
+      && value.kind !== EvaluationValueKind.Class) return;
+    const producer = value.node?.getSourceFile();
+    if (!producer || producer.isDeclarationFile || key(producer.fileName) === key(target.sourceFile.fileName)) return;
+    // A real local export can stage a direct import. Retain the actual
+    // initializer and its binding contract rather than inventing a re-export.
+    const local = target.evaluation.environment.readBinding(name);
+    const declaration = local?.declaration;
+    if (local && declaration && ts.isVariableDeclaration(declaration) && declaration.initializer
+      && evaluationValuesShareLineage(local.value, value)) {
+      const rhs = unwrapExpression(declaration.initializer);
+      if (ts.isIdentifier(rhs) && target.linkedImports.some(link => link.localName === rhs.text)) {
+        visit(rhs);
+        return;
+      }
+    }
+    open ??= `Cannot verify forwarded resource binding '${name}' from '${target.sourceFile.fileName}' to '${producer.fileName}'. Import the producer directly or use JIT.`;
+  }
+
   function visit(node: ts.Node): void {
     if (seen.has(node) || ts.isTypeNode(node) || ts.isClassLike(node) || ts.isFunctionLike(node)) return;
     seen.add(node);
@@ -72,6 +97,25 @@ export function compilerResourceOperands(
       const source = sources.get(key(node.getSourceFile().fileName));
       const binding = source?.evaluation.environment.readBinding(node.text);
       if (!source || !binding) return;
+      // Only inspect the selected namespace member. A different,
+      // unconsumed export of the same namespace need not be local.
+      if (binding.value.kind === EvaluationValueKind.ModuleNamespace) {
+        const target = sources.get(key(binding.value.moduleKey));
+        const access = node.parent;
+        if (target && (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access))
+          && access.expression === node) {
+          const argument = ts.isElementAccessExpression(access) ? unwrapExpression(access.argumentExpression) : undefined;
+          const selector = argument && ts.isIdentifier(argument) ? source.evaluation.environment.readBinding(argument.text) : null;
+          const name = ts.isPropertyAccessExpression(access) ? access.name.text
+            : argument && ts.isStringLiteralLike(argument) ? argument.text
+            : selector && !selector.mutable && !selector.openSeams.length ? evaluationPropertyKeyString(selector.value) : null;
+          const entry = name && binding.value.exportEntries.get(name);
+          if (entry) {
+            checkProducer(target, entry.name, entry.value);
+            visitValue(entry.value);
+          }
+        }
+      }
       const edge = source.linkedImports.find(link => link.localName === node.text);
       if (edge) {
         const target = sources.get(key(edge.targetModuleKey));
@@ -86,6 +130,9 @@ export function compilerResourceOperands(
           && ts.isStringLiteral(statement.moduleSpecifier) && statement.moduleSpecifier.text === edge.moduleSpecifier)) {
           writes.imported(source.sourceFile, target.sourceFile);
         }
+        const imported = binding.declaration;
+        const name = imported && ts.isImportSpecifier(imported) ? (imported.propertyName ?? imported.name).text : node.text;
+        checkProducer(target, name, binding.value);
         const producer = binding.importTarget?.declaration?.getSourceFile();
         if (producer && !producer.isDeclarationFile && key(producer.fileName) !== key(sourcePath)) {
           open ??= `Cannot verify forwarded resource binding '${node.text}' from '${sourcePath}' to '${producer.fileName}'. Import the producer directly or use JIT.`;
@@ -93,6 +140,17 @@ export function compilerResourceOperands(
       }
       const declaration = (binding.importTarget ?? binding).declaration;
       if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer) visit(declaration.initializer);
+      const element = declaration && (ts.isBindingElement(declaration) ? declaration
+        : declaration.parent && ts.isBindingElement(declaration.parent) ? declaration.parent : undefined);
+      if (element && ts.isVariableDeclaration(element.parent.parent) && element.parent.parent.initializer) {
+        const initializer = unwrapExpression(element.parent.parent.initializer);
+        visit(initializer);
+        const namespace = ts.isIdentifier(initializer) && source.evaluation.environment.readValue(initializer.text);
+        if (namespace && namespace.kind === EvaluationValueKind.ModuleNamespace) {
+          const target = sources.get(key(namespace.moduleKey));
+          if (target) checkProducer(target, element.propertyName && readPropertyName(element.propertyName) || node.text, binding.value);
+        }
+      }
       visitValue(binding.value);
       return;
     }
