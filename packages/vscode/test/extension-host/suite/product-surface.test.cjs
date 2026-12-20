@@ -3167,6 +3167,12 @@ suite("extension-host product surface", () => {
     );
 
     try {
+      // Session changes requeue inventory while the Explorer is hidden, but
+      // only a visible view follows admissions after the explicit refresh
+      // settles. A focused run must not rely on an earlier command test to
+      // have opened it before the workspace-folder swaps below.
+      await vscode.commands.executeCommand("workbench.view.explorer");
+      await vscode.commands.executeCommand("aureliaResourceExplorer.focus");
       const lifecycleBefore = await refreshResourceExplorer(
         "the authenticated composite corpus should publish before routed-workspace retirement",
         (_complete, nodes) => fixture.witnesses.headerOnlyMetadata.rows.every((row) =>
