@@ -5439,7 +5439,7 @@ export interface SemanticTemplateRenameResult {
   readonly status: SemanticTemplateRenameStatus | `${SemanticTemplateRenameStatus}`;
   readonly reason: SemanticTemplateRenameUnavailableReason | `${SemanticTemplateRenameUnavailableReason}` | null;
   /** Specific, owner-reported qualification for a refusal; never infer one from the error text. */
-  readonly editBlocker?: 'resource-declaration-not-editable' | 'let-target-unverified';
+  readonly editBlocker?: 'resource-declaration-not-editable' | 'let-target-unverified' | 'listener-target-unverified';
   readonly selectedMemberName: string | null;
   readonly placeholder: string | null;
   readonly targetSource: SemanticSourceReference | null;
