@@ -220,6 +220,28 @@ test('an implicit binding reads a property but the same token also names the tar
   } finally { f.dispose(); }
 }, 90_000);
 
+test('only the inferred segment of a multi-binding shares its target with the source', async () => {
+  const markup = '<div hint="tone.bind:; other-text.bind: theme"></div><p>${tone}</p>';
+  const attribute = `import { customAttribute, bindable } from 'aurelia';
+@customAttribute('hint') class Hint { @bindable tone = ''; @bindable otherText = ''; }`;
+  const f = await fixture(markup, "tone = 'warm'; theme = 'dark';", attribute);
+  try {
+    const active = f.model.replace('  template,', '  template, dependencies: [Hint],');
+    await f.change(script, active);
+    const uses = f.refs(view, 'tone}').rows.filter(row => row.source?.path === 'src/app.html');
+    expect(uses.map(row => row.source?.start)).toEqual([markup.indexOf('tone.bind'), markup.indexOf('tone}')]);
+    for (const [file, marker] of [[script, 'tone = \'warm'], [view, 'tone}']] as const) {
+      expect(f.plan(file, marker, 'accent')).toMatchObject({
+        status: 'not-available', reason: 'source-not-editable', edits: [],
+        displayText: expect.stringContaining('implicit binding'),
+      });
+    }
+    expectEdits(f.plan(script, 'theme =', 'palette'), [
+      [view, markup, 'theme', 'palette'], [script, active, 'theme', 'palette'],
+    ]);
+  } finally { f.dispose(); }
+}, 90_000);
+
 test('resource renames check other registrations, aliases and formerly native targets in the affected scope', async () => {
   const markup = [
     '<invoice-card></invoice-card><payment-card></payment-card>',

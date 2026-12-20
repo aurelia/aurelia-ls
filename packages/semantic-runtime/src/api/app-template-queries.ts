@@ -20,7 +20,8 @@ import {
   semanticSourceReferenceHostPath,
 } from '../boot/source-ownership.js';
 import type { KernelStore } from '../kernel/store.js';
-import { SourceFileRole } from '../kernel/address.js';
+import { SourceFileRole, SourceSpanRole } from '../kernel/address.js';
+import { sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import {
   AuthoredSourceTextCache,
   authoredSourcePositionForOffset,
@@ -202,7 +203,7 @@ import { runtimeAttributeName } from '../template/runtime-dom-name.js';
 import { exactTemplateSourceTextForSourceSpan } from '../resources/template-source-text.js';
 import { namedRefTargetController } from '../template/runtime-ref-target.js';
 import { runtimeAcceptedBindingExpressionAstForParse } from '../template/expression-parse-projection.js';
-import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
+import { readTemplateExpressionParse } from '../template/expression-parse-product.js';
 import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
 import {
   expressionResourceOccurrences,
@@ -2044,6 +2045,7 @@ export class SemanticAppTemplateQueries {
   private templateRuntimeExpressionAccessSites(): readonly TemplateRuntimeExpressionAccessSite[] {
     const sites: TemplateRuntimeExpressionAccessSite[] = [];
     const scanned = new Set<ProductHandle>();
+    const inferred = new Set<ProductHandle>();
     const shorthand = new Set<object>();
     for (const resource of [...this.emission.templates.resources, ...this.emission.templates.authoringResources]) {
       const implicit = new Set(resource.compilation.attributeSyntax.syntaxes
@@ -2079,7 +2081,13 @@ export class SemanticAppTemplateQueries {
         const { expressionProductHandle, expression } = resolution.occurrence;
         if (!scanned.has(expressionProductHandle)) {
           scanned.add(expressionProductHandle);
-          const ast = bindingExpressionAstForProduct(this.store, expressionProductHandle);
+          const parse = readTemplateExpressionParse(this.store, expressionProductHandle);
+          // A multi-binding has one nonempty HTML value, but any individual
+          // command may have inferred its entire expression from its target.
+          if (parse && sourceSpanAddressForAddress(this.store, parse.sourceAddressHandle)?.role === SourceSpanRole.SyntheticAnchor) {
+            inferred.add(expressionProductHandle);
+          }
+          const ast = parse && runtimeAcceptedBindingExpressionAstForParse(parse);
           if (ast) visitExpressionAstNodes(ast, node => {
             if (node.$kind !== 'ObjectLiteral') return;
             node.values.forEach((value, i) => {
@@ -2097,7 +2105,8 @@ export class SemanticAppTemplateQueries {
           definitionName: resource.compilation.definition.name,
           bindingKind: binding.bindingKind,
           resolution,
-          dualRole: 'attribute' in binding && binding.attribute && implicit.has(binding.attribute.productHandle)
+          dualRole: inferred.has(expressionProductHandle)
+            || ('attribute' in binding && binding.attribute && implicit.has(binding.attribute.productHandle))
             ? 'target' : shorthand.has(expression) ? 'key' : null,
           uncertainLet: uncertainLetAccess(this.store, risks, resolution),
           computedKey: computed.has(resolution),
