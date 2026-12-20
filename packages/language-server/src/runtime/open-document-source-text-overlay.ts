@@ -130,6 +130,32 @@ export class OpenDocumentSourceTextOverlay implements
     return candidates.size === 1 ? candidates.values().next().value!.document.uri : null;
   }
 
+  /**
+   * A latest buffer suffices for a read, not a rewrite. A second presentation
+   * can hide the only template use even when the plan has no edits there.
+   * Report locators only; the current operation decides project membership.
+   */
+  competingEditInputs(): readonly string[] {
+    const inputs = new Map<string, string>();
+    const add = (input: string) => {
+      const file = this.documentUris.authoredHostPath(input);
+      if (file != null) inputs.set(this.documentUris.key(file), this.documentUris.uriForHostPath(file));
+    };
+    for (const { aliases, current } of this.documentsByCanonicalKey.values()) {
+      if (aliases.size > 1) add(current.document.uri);
+    }
+    for (const presentations of this.physicalDocuments.values()) {
+      if (presentations.size < 2) continue;
+      for (const { physical } of presentations) {
+        if (physical?.workspacePath == null) continue;
+        add(physical.fileName);
+        add(physical.workspacePath);
+        for (const reader of physical.readers) add(reader);
+      }
+    }
+    return [...inputs.values()];
+  }
+
   /** Invalidate the editor path, its pinned target and known dependent spellings together. */
   synchronizedInputs(document: TextDocument, fileName: string): SynchronizedSourceInputs {
     const pin = this.pins.get(document);

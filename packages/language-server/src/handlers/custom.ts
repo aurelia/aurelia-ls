@@ -64,7 +64,7 @@ import { handleActiveFileCheck } from "./diagnostics.js";
 import { handleRouterMigration, handleRouterMigrationSites } from "./router-migration.js";
 import { handleRouterProjects } from "./router-projects.js";
 import { handleRouterMigrationEdit } from "./router-migration-edit.js";
-import { renameTargetProblem } from "./rename-targets.js";
+import { editInputProblem, renameTargetProblem } from "./rename-targets.js";
 import {
   AppProjectSelection,
   AureliaProtocolRequest,
@@ -1089,6 +1089,10 @@ export function registerCustomHandlers(ctx: ServerContext): void {
         if (answer.status === "success") {
           const reason = await renameTargetProblem(ctx, guard, params.uri, answer.workspaceEdit);
           if (reason) return renameFromTsBlocked("target-unavailable", reason);
+        } else if (answer.status === "available" || answer.status === "not-applicable") {
+          // A negative finding can authorize native TypeScript fallback too.
+          const reason = await editInputProblem(ctx, guard, { origin: params.uri });
+          if (reason) return renameFromTsBlocked("ambiguous-input", reason);
         }
         return answer;
       },

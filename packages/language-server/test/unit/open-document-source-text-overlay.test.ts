@@ -167,11 +167,13 @@ describe("OpenDocumentSourceTextOverlay", () => {
     store.add(TextDocument.create(uri("alias"), "typescript", 2, "edited"));
     expect(read.validateObservedValue().isCurrent).toBe(false);
     store.add(TextDocument.create(uri("other-alias"), "typescript", 1, "conflict"));
+    expect(new Set(overlay.competingEditInputs())).toEqual(new Set([uri("alias"), uri("other-alias"), uri("first")]));
     expect(overlay.synchronizedInputs(store.get(uri("alias"))!, file("alias")).competingAlias).toBe(true);
     expect(host.readFile(file("first"))).toBe("first");
     expect(host.readFile(file("alias"))).toBe("edited");
     expect(host.readFile(file("other-alias"))).toBe("conflict");
     store.remove(uri("other-alias"));
+    expect(overlay.competingEditInputs()).toEqual([]);
     expect(host.readFile(file("first"))).toBe("edited");
     const locatorRead = authority.captureExactFileContentRead(file("alias"));
     expect(locatorRead.currentnessAuthority.mode).toBe(SemanticRuntimeProjectInputCurrentnessMode.PullValidated);
@@ -303,8 +305,10 @@ describe("OpenDocumentSourceTextOverlay", () => {
       "export const value = 3;",
     ));
     expect(overlay.readFile(fileName)).toBe("export const value = 3;");
+    expect(overlay.competingEditInputs()).toEqual([documentUris.uriForHostPath(fileName)]);
 
     documents.remove(canonicalUri);
+    expect(overlay.competingEditInputs()).toEqual([]);
     expect(overlay.readFile(fileName)).toBe("export const value = 2;");
 
     documents.remove(equivalentUri);

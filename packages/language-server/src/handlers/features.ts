@@ -44,7 +44,7 @@ import { handleDocumentSymbols } from "./document-symbols.js";
 import { handleWorkspaceSymbols } from "./workspace-symbols.js";
 import { handleSelectionRanges } from "./selection-ranges.js";
 import { handleLinkedEditingRange } from "./linked-editing-ranges.js";
-import { renameTargetProblem, sourceEditTargetProblem } from "./rename-targets.js";
+import { editInputProblem, renameTargetProblem, sourceEditTargetProblem } from "./rename-targets.js";
 import { handleFoldingRanges } from "./folding-ranges.js";
 import {
   bindingModeInlayHintsEnabled,
@@ -626,7 +626,11 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
   };
   ctx.connection.onPrepareRename((params, token) => documentRequest(ctx, "prepareRename", token, params.textDocument.uri,
     unavailableRename,
-    (guard) => handlePrepareRename(ctx, params, guard)));
+    async guard => {
+      const reason = await editInputProblem(ctx, guard, { origin: params.textDocument.uri });
+      if (reason) throw new ResponseError(LSPErrorCodes.RequestFailed, reason);
+      return handlePrepareRename(ctx, params, guard);
+    }));
   ctx.connection.onRenameRequest((params, token) => documentRequest(ctx, "rename", token, params.textDocument.uri,
     unavailableRename,
     async guard => {

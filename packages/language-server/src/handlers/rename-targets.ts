@@ -5,6 +5,27 @@ import type { ProtocolWorkspaceEdit } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 
+/** Do not infer the absence of a use from the last editor that synchronized it. */
+export async function editInputProblem(
+  ctx: ServerContext,
+  operation: SemanticRuntimeLspOperation,
+  scope: { readonly origin: string } | { readonly projectKey: string },
+): Promise<string | null> {
+  const inputs = ctx.competingEditInputs();
+  if (!inputs.length) return null;
+  const owners = "projectKey" in scope
+    ? [scope] : (await operation.authoredSourceOwnership(scope.origin)).value.owners;
+  if (owners.length !== 1) return "The selected source does not have a unique Aurelia project.";
+  const projectKey = owners[0]!.projectKey;
+  for (const uri of inputs) {
+    const membership = await operation.authoredSourceOwnership(uri);
+    if (membership.value.owners.some(owner => owner.projectKey === projectKey)) {
+      return `Multiple open documents refer to ${uri}. Close the duplicate and retry the edit.`;
+    }
+  }
+  return null;
+}
+
 /** A mapped span is not edit authority. Check each target against the initiating project in this same read. */
 export async function renameTargetProblem(
   ctx: ServerContext,
@@ -72,5 +93,5 @@ export async function projectEditTargetProblem(
       return `The target folder of ${uri} could not be verified.`;
     }
   }
-  return null;
+  return editInputProblem(ctx, operation, { projectKey });
 }

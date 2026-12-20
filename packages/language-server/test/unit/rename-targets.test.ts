@@ -20,13 +20,14 @@ test("edits need one owner and a physical target in that app, not just a readabl
     const origin = fileUri(root, "app/main.ts");
     const project = { projectKey: "app", projectRootDir: path.join(root, "app") };
     const other = { projectKey: "other", projectRootDir: path.join(root, "app/nested") };
+    const competing: string[] = [];
     const operation = createTestOperation({
       authoredSourceOwnership: (uri: string) => ({
         value: { owners: uri.endsWith("/shared.html") ? [project, other] : uri.includes("/nested/") ? [other] : [project] },
       }),
     });
     const check = (target: string, version: number | null = null) =>
-      renameTargetProblem({ documentUris } as ServerContext, operation, origin, {
+      renameTargetProblem({ documentUris, competingEditInputs: (): readonly string[] => competing } as ServerContext, operation, origin, {
         aureliaRename: { selectionKey: "selection", planKey: "proof", preservedAliases: null },
         aureliaWorkspaceEditTransaction: {
           schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
@@ -37,6 +38,11 @@ test("edits need one owner and a physical target in that app, not just a readabl
         },
       });
     expect(await check("app/allowed.html")).toBeNull();
+    competing.push(fileUri(root, "app/nested/file.html"));
+    expect(await check("app/allowed.html")).toBeNull();
+    competing.push(fileUri(root, "app/shared.html"));
+    expect(await check("app/allowed.html")).toContain("shared.html");
+    competing.length = 0;
     const linked = path.join(root, "sibling/peer.html");
     linkSync(path.join(root, "app/allowed.html"), linked);
     expect(await check("app/allowed.html")).toContain("hard links");

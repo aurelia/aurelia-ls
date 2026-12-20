@@ -38,7 +38,10 @@ async function setup(alias = false) {
   if (alias) symlinkSync(path.join(root, "views"), path.join(root, "via"), process.platform === "win32" ? "junction" : "dir");
   const documentUris = new WorkspaceDocumentUris();
   documentUris.configure(fileUri(root, "."));
-  const ctx = { documentUris, ownsDocument: (uri: string) => documentUris.ownsDocument(uri) } as ServerContext;
+  const ctx = {
+    documentUris, ownsDocument: (uri: string) => documentUris.ownsDocument(uri),
+    competingEditInputs: (): readonly string[] => [],
+  } as ServerContext;
   const file = path.join(root, alias ? "via" : "views", "shared.html");
   const uri = documentUris.uriForHostPath(path.join(root, "entry.ts"));
   const targetUri = documentUris.uriForHostPath(file);
