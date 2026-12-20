@@ -1,4 +1,5 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { inputEntries, inputFiles } from './input-files.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -64,8 +65,8 @@ async function collectTypecheckableFixtureRoots(root, discovered, include = () =
   const hasSourceOnlyTypecheck = (hasTsconfig || await fileExists(path.join(root, 'semantic-fixture.json')))
     && (await collectTypeScriptFixtureSourceFiles(root)).length > 0;
   if (!hasPackageTypecheck && !hasSourceOnlyTypecheck) {
-    for (const entry of await readdirIfExists(root)) {
-      if (entry.isDirectory()) {
+    for (const entry of inputEntries(root)) {
+      if (entry.directory) {
         await collectTypecheckableFixtureRoots(path.join(root, entry.name), discovered, include);
       }
     }
@@ -80,9 +81,9 @@ async function collectTypecheckableFixtureRoots(root, discovered, include = () =
 async function aureliaPackagePathMappings() {
   const mappings = {};
   for (const packageRoot of frameworkPackageRoots) {
-    const entries = await readdir(packageRoot, { withFileTypes: true });
+    const entries = inputEntries(packageRoot);
     for (const entry of entries) {
-      if (!entry.isDirectory()) {
+      if (!entry.directory) {
         continue;
       }
       const packageJsonPath = path.join(packageRoot, entry.name, 'package.json');
@@ -206,17 +207,6 @@ async function readJsonIfExists(filePath) {
   }
 }
 
-async function readdirIfExists(dirPath) {
-  try {
-    return await readdir(dirPath, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      return [];
-    }
-    throw error;
-  }
-}
-
 async function fileExists(filePath) {
   try {
     await readFile(filePath);
@@ -229,24 +219,9 @@ async function fileExists(filePath) {
   }
 }
 
-async function collectTypeScriptFixtureSourceFiles(root) {
-  const srcRoot = path.join(root, 'src');
-  const files = [];
-  await collectTypeScriptFiles(srcRoot, files);
-  return files.sort();
-}
-
-async function collectTypeScriptFiles(root, files) {
-  for (const entry of await readdirIfExists(root)) {
-    const entryPath = path.join(root, entry.name);
-    if (entry.isDirectory()) {
-      await collectTypeScriptFiles(entryPath, files);
-      continue;
-    }
-    if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) {
-      files.push(entryPath);
-    }
-  }
+function collectTypeScriptFixtureSourceFiles(root) {
+  return [...inputFiles(path.join(root, 'src'), { optional: true })]
+    .filter(file => file.endsWith('.ts') || file.endsWith('.tsx')).sort();
 }
 
 function slash(value) {

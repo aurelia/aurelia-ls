@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { fork, spawnSync } from 'node:child_process';
-import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { inputEntries } from './input-files.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -979,13 +980,13 @@ async function directorySha256(rootDir) {
 async function recursiveFiles(rootDir) {
   const files = [];
   const visit = async (dir) => {
-    const entries = await readdir(dir, { withFileTypes: true });
+    const entries = inputEntries(dir);
     entries.sort((left, right) => left.name.localeCompare(right.name));
     for (const entry of entries) {
       const entryPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
+      if (entry.directory) {
         await visit(entryPath);
-      } else if (entry.isFile()) {
+      } else {
         files.push(entryPath);
       }
     }

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -79,10 +79,29 @@ test('manifest file selectors require an existing semantic-fixture.json before v
     });
 });
 
+test('manifest inventory names the same real files for leaf, directory and overlapping collection inputs', () => {
+  const second = path.join(root, 'apps/two');
+  mkdirSync(second);
+  const manifest = 'semantic-fixture.json';
+  writeFileSync(path.join(second, manifest), '{}');
+  const link = path.join(root, 'apps/alias');
+  symlinkSync(second, link, process.platform === 'win32' ? 'junction' : 'dir');
+  const list = (...args: string[]) => run(verify, ['--list-inputs', ...args], 0);
+  const first = path.join(root, 'apps/one', manifest);
+  const last = path.join(second, manifest);
+  expect(list('apps')).toEqual({ mode: 'selection', inputCount: 2, inputs: [first, last] });
+  expect(list(first, second)).toEqual(list('apps/one', last, 'apps'));
+  expect(run(verify, ['--list-inputs', first, link], 1).selectionErrors).toEqual([{ root: link, reason: 'link' }]);
+  // This real regular file disappeared on volumes using transparent deduplication.
+  const project = 'fixtures/app-builder/application-assembly-projects-and-milestones';
+  expect(list(project)).toEqual(list(project + '/' + manifest));
+});
+
 test('package-relative generated manifest and workspace-relative typecheck inputs still run', () => {
   const seed = 'fixtures/app-builder/di-state-task-state';
   expect(run(verify, [seed + '/semantic-fixture.json'], 0)).toMatchObject({
-    ok: true, fixtureCount: 1, fixtures: [{ fixture: 'packages/semantic-runtime/' + seed, ok: true }],
+    ok: true, fixtureCount: 1, fixtures: [{ fixture: 'packages/semantic-runtime/' + seed, ok: true,
+      checks: ['reopen', 'source-quality', 'idempotency'] }],
   });
   expect(run(typecheck, ['packages/semantic-runtime/' + seed], 0)).toMatchObject({
     ok: true, fixtureCount: 1, fixtures: [{ sourceOnly: true, ok: true }],

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { visitContractInputs } from './input-files.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -56,11 +57,11 @@ const sourceValueKnownScopeRows = [];
 const sourceValueProjectionRows = [];
 const violations = [];
 
-for (const filePath of [...sourceFiles(sourceRoot), ...sourceFiles(scriptsRoot)]) {
+const inventory = visitContractInputs([sourceRoot, scriptsRoot], ['.ts', '.mjs'], (filePath) => {
   const text = readFileSync(filePath, 'utf8');
   const sourceFile = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, sourceKindFor(filePath));
   visit(sourceFile, sourceFile);
-}
+});
 
 for (const row of constructorRows) {
   if (!allowedDirectContextConstructors.has(`${row.file}#${row.owner}`)) {
@@ -100,6 +101,7 @@ assert.deepEqual(
 
 console.log(JSON.stringify({
   ok: true,
+  ...inventory,
   directConstructors: constructorRows,
   knownScopeContextCalls: knownScopeRows,
   runtimeProjectionContextCalls: runtimeProjectionRows.length,
@@ -188,17 +190,6 @@ function variableOwnerName(node) {
     current = current.parent;
   }
   return null;
-}
-
-function* sourceFiles(directory) {
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const fullPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      yield* sourceFiles(fullPath);
-    } else if (entry.isFile() && (entry.name.endsWith('.ts') || entry.name.endsWith('.mjs'))) {
-      yield fullPath;
-    }
-  }
 }
 
 function sourceKindFor(filePath) {

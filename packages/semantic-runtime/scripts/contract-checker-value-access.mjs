@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import { visitContractInputs } from './input-files.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
@@ -36,11 +37,11 @@ const allowedObservationMethods = new Set([
 const violations = [];
 const rows = [];
 
-for (const filePath of sourceFiles(sourceRoot)) {
+const inventory = visitContractInputs([sourceRoot], ['.ts'], (filePath) => {
   const text = readFileSync(filePath, 'utf8');
   const sourceFile = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   visit(sourceFile, sourceFile);
-}
+});
 
 assert.deepEqual(
   violations,
@@ -50,6 +51,7 @@ assert.deepEqual(
 
 console.log(JSON.stringify({
   ok: true,
+  ...inventory,
   checkerAccessRows: rows.length,
   allowedFiles: [...new Set(rows.map((row) => row.file))].sort(),
 }, null, 2));
@@ -86,17 +88,6 @@ function isAllowed(row) {
       : true;
   }
   return row.file === allowedObservationLocalContext && allowedObservationMethods.has(row.method);
-}
-
-function* sourceFiles(directory) {
-  for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const fullPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      yield* sourceFiles(fullPath);
-    } else if (entry.isFile() && entry.name.endsWith('.ts')) {
-      yield fullPath;
-    }
-  }
 }
 
 function repoPath(filePath) {

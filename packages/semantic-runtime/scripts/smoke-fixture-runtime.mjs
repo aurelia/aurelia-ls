@@ -1,4 +1,5 @@
-import { cp, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { inputEntries } from './input-files.mjs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -77,8 +78,8 @@ async function collectRunnableFixtureRoots(root, discovered) {
     discovered.push(root);
     return;
   }
-  for (const entry of await readdirIfExists(root)) {
-    if (entry.isDirectory()) {
+  for (const entry of inputEntries(root)) {
+    if (entry.directory) {
       await collectRunnableFixtureRoots(path.join(root, entry.name), discovered);
     }
   }
@@ -225,17 +226,6 @@ async function fileExists(filePath) {
   } catch (error) {
     if (error?.code === 'ENOENT') {
       return false;
-    }
-    throw error;
-  }
-}
-
-async function readdirIfExists(dirPath) {
-  try {
-    return await readdir(dirPath, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT') {
-      return [];
     }
     throw error;
   }

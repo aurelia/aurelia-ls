@@ -1,4 +1,5 @@
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { inputFiles } from './input-files.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { reportFixtureSelectionErrors, selectFixturePaths } from './fixture-selection.mjs';
@@ -13,8 +14,9 @@ const workspaceRoot = path.resolve(packageRoot, '../..');
 const manifestName = 'semantic-fixture.json';
 
 const writeVerificationSnapshots = process.argv.includes('--write');
+const listInputs = process.argv.includes('--list-inputs');
 const { paths: manifests, errors } = await selectFixturePaths({
-  args: process.argv.slice(2).filter((arg) => arg !== '--write'),
+  args: process.argv.slice(2).filter((arg) => arg !== '--write' && arg !== '--list-inputs'),
   defaults: [
     { root: path.join(packageRoot, 'fixtures/app-builder') },
     { root: path.join(packageRoot, 'fixtures/pressure') },
@@ -35,10 +37,12 @@ const {
   readFixtureVerificationSnapshot,
   sourcePlanHasCompleteText,
   verifyFixtureEffects,
-} = errors.length === 0 ? await import('../out/index.js') : {};
+} = !listInputs && errors.length === 0 ? await import('../out/index.js') : {};
 
 if (errors.length > 0) {
   reportFixtureSelectionErrors(errors);
+} else if (listInputs) {
+  console.log(JSON.stringify({ mode: 'selection', inputCount: manifests.length, inputs: manifests }, null, 2));
 } else {
   const results = [];
   for (const manifestPath of manifests) {
@@ -57,14 +61,9 @@ if (errors.length > 0) {
   }
 }
 
-async function collectManifestFiles(root, discovered) {
-  for (const entry of await readdirIfExists(root)) {
-    const childPath = path.join(root, entry.name);
-    if (entry.isFile() && entry.name === manifestName) {
-      discovered.push(childPath);
-    } else if (entry.isDirectory()) {
-      await collectManifestFiles(childPath, discovered);
-    }
+function collectManifestFiles(root, discovered) {
+  for (const file of inputFiles(root)) {
+    if (path.basename(file) === manifestName) discovered.push(file);
   }
 }
 
@@ -127,6 +126,12 @@ async function verifyFixtureManifest(manifestPath, options) {
 
   return {
     fixture: slash(path.relative(workspaceRoot, rootDir)),
+    checks: [
+      'reopen',
+      ...(expectedEffects.length ? ['effects'] : []),
+      ...(controlUseVerification.expectedRows ? ['control-use'] : []),
+      ...(manifest.fixtureRole === 'app-builder-generated-app-contract' ? ['source-quality', 'idempotency'] : []),
+    ],
     ok: failures.length === 0,
     expectedEffects: expectedEffects.length,
     expectedControlUseRows: controlUseVerification.expectedRows,
@@ -454,16 +459,12 @@ async function verifyGeneratedAppBuilderSourceQuality(rootDir, manifest) {
       failures: [],
     };
   }
-  const htmlFiles = await discoverGeneratedTemplateFiles(rootDir);
   const duplicateAttributeRows = [];
-  for (const filePath of htmlFiles) {
-    const sourceText = await readFile(filePath, 'utf8');
-    duplicateAttributeRows.push(...duplicateStaticHtmlAttributeRows(sourceText, filePath));
-  }
-  const sourceFiles = await discoverGeneratedSourceQualityFiles(rootDir);
   const trailingWhitespaceIssueRows = [];
-  for (const filePath of sourceFiles) {
+  for (const filePath of inputFiles(path.join(rootDir, 'src'), { optional: true })) {
+    if (!filePath.endsWith('.html') && !filePath.endsWith('.ts')) continue;
     const sourceText = await readFile(filePath, 'utf8');
+    if (filePath.endsWith('.html')) duplicateAttributeRows.push(...duplicateStaticHtmlAttributeRows(sourceText, filePath));
     trailingWhitespaceIssueRows.push(...trailingWhitespaceRows(sourceText, filePath));
   }
   const duplicateAttributeResults = duplicateAttributeRows.map((row) => ({
@@ -495,40 +496,6 @@ async function verifyGeneratedAppBuilderSourceQuality(rootDir, manifest) {
       summary: generatedSourceQualityFailureSummary(result),
     })),
   };
-}
-
-async function discoverGeneratedTemplateFiles(rootDir) {
-  const discovered = [];
-  await collectGeneratedTemplateFiles(path.join(rootDir, 'src'), discovered);
-  return discovered.sort();
-}
-
-async function collectGeneratedTemplateFiles(dirPath, discovered) {
-  for (const entry of await readdirIfExists(dirPath)) {
-    const childPath = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      await collectGeneratedTemplateFiles(childPath, discovered);
-    } else if (entry.isFile() && entry.name.endsWith('.html')) {
-      discovered.push(childPath);
-    }
-  }
-}
-
-async function discoverGeneratedSourceQualityFiles(rootDir) {
-  const discovered = [];
-  await collectGeneratedSourceQualityFiles(path.join(rootDir, 'src'), discovered);
-  return discovered.sort();
-}
-
-async function collectGeneratedSourceQualityFiles(dirPath, discovered) {
-  for (const entry of await readdirIfExists(dirPath)) {
-    const childPath = path.join(dirPath, entry.name);
-    if (entry.isDirectory()) {
-      await collectGeneratedSourceQualityFiles(childPath, discovered);
-    } else if (entry.isFile() && (entry.name.endsWith('.html') || entry.name.endsWith('.ts'))) {
-      discovered.push(childPath);
-    }
-  }
 }
 
 function duplicateStaticHtmlAttributeRows(sourceText, filePath) {
@@ -679,17 +646,6 @@ function expectedEffectFromManifestRow(row) {
     (row.filters ?? []).map((filter) => new ExpectedSemanticEffectFilter(filter.field, filter.value)),
     row.role ?? 'baseline',
   );
-}
-
-async function readdirIfExists(dirPath) {
-  try {
-    return await readdir(dirPath, { withFileTypes: true });
-  } catch (error) {
-    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR' || error?.code === 'EISDIR') {
-      return [];
-    }
-    throw error;
-  }
 }
 
 async function fileExists(filePath) {

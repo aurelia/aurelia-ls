@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises';
+import { lstat } from 'node:fs/promises';
 import path from 'node:path';
 
 const packageRoot = path.resolve(import.meta.dirname, '..');
@@ -41,7 +41,8 @@ async function resolveRoot(root, manifestName) {
   let reason = 'missing';
   for (const candidate of candidates) {
     try {
-      const info = await stat(candidate);
+      const info = await lstat(candidate);
+      if (info.isSymbolicLink()) return { reason: 'link' };
       if (info.isDirectory()) return { directory: candidate };
       if (info.isFile() && path.basename(candidate) === manifestName) return { file: candidate };
       reason = 'unsupported-file';

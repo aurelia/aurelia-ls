@@ -1,5 +1,6 @@
 import { hasNonZeroDetailDensity } from '../out/telemetry/kernel-density.js';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { fixtureChildRoots } from './pressure-root-selection.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -3218,32 +3219,6 @@ function expandFixtureCollection(root) {
     return fixtureChildRoots(pressureFixtureRoot);
   }
   return [root];
-}
-
-function fixtureChildRoots(rootDir, includeName = () => true) {
-  return readdirSync(rootDir, { withFileTypes: true })
-    .filter((entry) => {
-      const childRoot = path.join(rootDir, entry.name);
-      return entry.isDirectory() && includeName(entry.name) && fixtureRootHasFiles(childRoot);
-    })
-    .map((entry) => path.join(rootDir, entry.name))
-    .sort((left, right) => path.basename(left).localeCompare(path.basename(right)));
-}
-
-function fixtureRootHasFiles(rootDir) {
-  const pending = [rootDir];
-  while (pending.length > 0) {
-    const currentDir = pending.pop();
-    for (const entry of readdirSync(currentDir, { withFileTypes: true })) {
-      if (entry.isFile()) {
-        return true;
-      }
-      if (entry.isDirectory()) {
-        pending.push(path.join(currentDir, entry.name));
-      }
-    }
-  }
-  return false;
 }
 
 function telemetryRootLabel(root, index) {
