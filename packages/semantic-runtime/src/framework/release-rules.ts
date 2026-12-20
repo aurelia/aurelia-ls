@@ -82,6 +82,13 @@ const rules = {
   'i18n-text': [translation, 'Render text translations literally instead of parsing HTML (#2424).'],
   'router.convention-id': [router, 'Apply the revised convention route identity.'],
   'router.lazy-factory': [router, 'Recognize lazy route factories (#2556).'],
+  'router.navigation-recovery': [router, 'Sequence navigation recovery and settle displaced loads (#2605).'],
+  'router.navigation-state': [router, 'Write navigation state to browser history (#2591).'],
+  'router.reload-state': [router, 'Keep navigation state when reloading the current history entry (#2591).'],
+  'router.contextual-transition': [router, 'Apply a per-call transition plan at the requested context (#2589).'],
+  'router.page-no-fallback': [router, 'Cancel a relative miss on a page without child routes or viewports before trying fallback (#2596).'],
+  'router.query-only': [router, 'Retain the current route for query-only navigation (#2595).'],
+  'router.native-click': [router, 'Leave downloads and non-self targets to the browser (#2594).'],
   'router.link': [router, 'Separate path and identity in the router redesign (#2595).'],
   'router.disabled-href-literal': [router, 'Leave href values as written when useHref is false (#2595, 00469d984e).'],
 } as const;
@@ -142,6 +149,13 @@ const rc0 = {
   'i18n-text': false,
   'router.convention-id': false,
   'router.lazy-factory': false,
+  'router.navigation-recovery': false,
+  'router.navigation-state': false,
+  'router.reload-state': false,
+  'router.contextual-transition': false,
+  'router.page-no-fallback': false,
+  'router.query-only': false,
+  'router.native-click': false,
   'router.link': false,
   'router.disabled-href-literal': false,
 } satisfies Record<RuleId, boolean>;
@@ -210,6 +224,13 @@ const master = {
   'i18n-text': true,
 };
 const originalRedesign = {
+  'router.navigation-recovery': false,
+  'router.navigation-state': true,
+  'router.reload-state': false,
+  'router.contextual-transition': true,
+  'router.page-no-fallback': false,
+  'router.query-only': true,
+  'router.native-click': true,
   'router.context': true,
   'router.eager-loading': true,
   'router.load-receiver': true,
@@ -228,7 +249,10 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
   '2.0.0-rc.1': rc1,
   '2.0.0-rc.2': rc2,
   'master-af62886741': master,
-  'freeze-5ca34bb1f0': { ...master, ...originalRedesign, 'router.disabled-href-literal': true },
+  'freeze-5ca34bb1f0': {
+    ...master, ...originalRedesign, 'router.disabled-href-literal': true,
+    'router.navigation-recovery': true, 'router.page-no-fallback': true, 'router.reload-state': true,
+  },
   'redesign-2595': originalRedesign,
   'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
 };
