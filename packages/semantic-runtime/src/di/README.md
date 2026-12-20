@@ -130,8 +130,8 @@ The tooling model keeps those consequences distinct:
   source diagnostic today.
 - `DiResolveCallSite` names import-aware source calls to Aurelia's ambient `resolve(...)` helper. It records the
   consuming class/member, member kind/staticness, execution context, active-container expectation, admitted source-file
-  handle, source span, key
-  expression, nullish key arguments, TypeChecker declaration when the key belongs to the opened project, and authored
+  handle, source span, resolver wrapper kind, unwrapped key expression, nullish key arguments,
+  TypeChecker declaration when the key belongs to the opened project, and authored
   import identity when the key comes from framework/plugin packages. It is a source/type recognition surface for authoring and diagnostics;
   turning those sites into resolved container answers still belongs to controller hydration/activation semantics because
   the runtime helper depends on the currently active container.
@@ -140,6 +140,13 @@ The tooling model keeps those consequences distinct:
   static evaluator is already executing an instance/member frame with `this`. Registered interface keys join through
   `RuntimeBindingSourceActivationContext` when binding-source evaluation also has an active modeled container; wrapper
   keys and unsupported resolver branches still belong to the DI world and activation model, not generic host guesses.
+- `di-scoped-disposal` compares the renderer's policy at a built-in repeat or uncached if. It joins direct
+  `resolve(newInstanceForScope(...))` activation sites to the rendered owner or immediate child by declaration,
+  not class name. It does not assert that activation succeeds, a row is removed, or the resolved object is disposed.
+  Published RCs can skip child disposal on removal; that does **not** mean the owner lost its registration.
+  With the frozen renderer, disposing a synthetic view leaves borrowed registrations to their owner (#2557).
+  Check child registration cleanup, owner identity after recreation and owner teardown separately. Custom factory
+  ownership, inherited activation and indirect registrations are outside this comparison.
 - `DiInjectDecoratorSite` names import-aware `@inject`-family decorator sites that the kernel decorator will reject.
   It currently claims only TC39 decorator contexts whose runtime `context.kind` maps to method/getter/setter/accessor;
   legacy parameter decorators are deliberately not claimed as mapped framework errors.

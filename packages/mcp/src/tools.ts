@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z, type ZodRawShape } from 'zod/v4';
-import { LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
+import { FREEZE_PROFILE } from '@aurelia-ls/semantic-runtime';
 import {
   aureliaPatternExamples,
   getAureliaPatternExample,
@@ -103,7 +103,7 @@ export function aureliaToolOperations(adapter: AureliaMcpSemanticRuntimeAdapter)
       input => adapter.workspaceOverview(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.projectConfigurations, 'Aurelia Project Configurations',
       'Inspect aurelia.project.json, Vite build/serve, importer evidence (view=packages) or release comparisons including routing (view=framework). '
-        + `For the separate router snapshot inventory use view=router-migration with compareTo=${LATEST_ROUTER_MIGRATION_TARGET}. `
+        + `For ${FREEZE_PROFILE}, follow navigationCall to view=router-migration with the same compareTo. The two #2595 snapshots are historical. `
         + 'Keep projectKey, view and compareTo; replace filters with siteId for a change review across mounts. No project execution or writes.',
       projectConfigurationsInputSchema,
       input => adapter.projectConfigurations(input, renderDetachedResult)),

@@ -1,0 +1,120 @@
+import { expect, test } from 'vitest';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
+import { declarations, linkedRouterReviewApp } from './support/router-review-app.js';
+
+const target = FREEZE_PROFILE;
+const selected = JSON.stringify({ version: 2, frameworkProfile: target });
+const rc2 = '2.0.0-rc.2';
+const service = `import { resolve } from '@aurelia/kernel';
+import { IRouter, IRouteContext } from '@aurelia/router';
+`;
+
+test('freeze trials use the target compiler, preserve prior links separately and do not transfer to another target or capture', async () => {
+  const app = linkedRouterReviewApp();
+  const source = service + declarations.replace('class App {}', `class App {
+    readonly router = resolve(IRouter);
+    visit() { return this.router.load('reports'); }
+  }`);
+  app.save('app.ts', source);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const query = { projectKey, target, inquiryProfile: 'lsp-cursor' } as const;
+    const { rows, revision } = runtime.routerMigration(query).value;
+    const row = rows.find(row => row.text === 'load="reports"')!;
+    expect(row).toMatchObject({
+      status: 'changed', before: { href: '/reports', address: '/archive' },
+      after: { address: '/reports', previousHref: { component: 'Report' }, previousAddress: { component: 'Archive' } },
+      legacy: { destination: { component: 'Report' }, previousHref: { component: 'Archive' } },
+    });
+    const request = { ...query, revision, siteId: row.siteId };
+    const trial = runtime.routerMigrationEdit(request).value;
+    expect(trial, trial.reason).toMatchObject({
+      status: 'proposed', target, edit: { newText: 'load="route: reports"' }, placements: [{
+        editedBefore: { href: '/reports', address: '/archive' },
+        editedAfter: { href: '/archive', address: '/archive', previousHref: { component: 'Report' } },
+        editedLegacy: { href: '/archive', previousHref: { component: 'Archive' } },
+      }],
+    });
+    expect(trial.reason).toContain('5ca34bb1f0');
+    const call = rows.find(row => row.text === "'reports'")!;
+    const command = runtime.routerMigrationEdit({ ...request, siteId: call.siteId }).value;
+    expect(command, command.reason).toMatchObject({ status: 'proposed', edit: { newText: "{ component: 'reports' }" } });
+    expect(runtime.routerMigrationEdit({ ...request, target: LATEST_ROUTER_MIGRATION_TARGET }).value.status).toBe('stale');
+    app.save('app.ts', source.replace("id:'reports'", "id:'other'"));
+    expect(runtime.routerMigrationEdit(request).value.status).toBe('stale');
+    app.save('app.ts', source);
+    expect(runtime.routerMigration(query).value.rows).toEqual(rows);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 180_000);
+
+test('active freeze binds path as the primary, rejects path plus route, and resolves a literal id before reading its prefix', async () => {
+  const app = linkedRouterReviewApp();
+  app.save('aurelia.project.json', selected);
+  app.save('app.ts', declarations.replace("id:'reports'", "id:'../reports'"));
+  app.save('app.html', `<a load="reports">Path</a>
+    <a load="route: ../reports">Id</a>
+    <a load="path: items/:id; params.bind: {id:'42'}">Item</a>
+    <a load="path: reports; route: reports">Conflict</a>
+    <a load.bind="{route: '../reports'}">Object</a>
+    <a load.bind="late">Unknown</a>
+    <au-viewport></au-viewport>`);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const opened = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+    const routes = opened.emission.routeRecognition.readRecognizedRoutes();
+    expect(routes.map(row => row.path).sort()).toEqual(['archive', 'reports']);
+    const { rows, revision } = runtime.routerMigration({ projectKey, target }).value;
+    expect(rows.map(row => row.before?.href)).toEqual(['/reports', '/archive', '/items/42', null, '/archive', null]);
+    expect(rows.map(row => row.status)).toEqual(['unchanged', 'unchanged', 'unchanged', 'unknown', 'unchanged', 'unknown']);
+    expect(rows[3]?.reason).toContain('one path or route');
+    expect(runtime.routerMigrationEdit({ projectKey, target, revision, siteId: rows[0]!.siteId }).value.status).toBe('refused');
+    const reverse = runtime.frameworkReport({ projectKey, compareTo: rc2 }).value;
+    expect(reverse.active.profile).toBe(target);
+    expect(reverse.active.observations.some(row => row.rule === 'router.link' && row.value.includes('/items/42'))).toBe(true);
+    expect(runtime.frameworkReport({ projectKey, compareTo: target }).value.changes).toHaveLength(0);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 120_000);
+
+test('a miss on a page with no outlet cancels on the freeze rather than trying the inherited fallback', async () => {
+  const app = linkedRouterReviewApp();
+  app.save('app.ts', service + `import nested from './section.html';\n` + declarations.replace('@route(', `
+    @customElement({name:'members-view',template:nested}) class Members {
+      readonly router = resolve(IRouter); readonly context = resolve(IRouteContext);
+      visit() { return this.router.load('reports', {context:this.context}); }
+    }
+    @route(`).replace('routes:[', "fallback:'reports',routes:[{path:'members',component:Members},"));
+  app.save('app.html', '<au-viewport></au-viewport>');
+  app.save('section.html', '<a load="reports">Local</a><a load="../reports">Parent</a><a load="route: reports">Identity</a>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const { rows } = runtime.routerMigration({ projectKey, target }).value;
+    const local = rows.filter(row => row.text === 'load="reports"' || row.text === "'reports'");
+    expect(local).toHaveLength(2);
+    for (const row of local) {
+      expect(row.status, row.reason).toBe('changed');
+      expect(row.before?.summary).toContain('tries the fallback');
+      expect(row.after?.summary).toContain('AUR3401');
+      expect(row.after?.destination).toBeNull();
+    }
+    expect(rows.find(row => row.text === 'load="../reports"')?.after?.address).toBe('/reports');
+    const ancestor = rows.find(row => row.text === 'load="route: reports"')!.after;
+    expect(ancestor?.address).toBe('/archive');
+    expect(ancestor?.lookup).toContain('App /members');
+    expect(ancestor?.lookup).toContain('ancestor');
+    expect(runtime.frameworkReport({ projectKey, compareTo: target }).value.changes
+      .filter(row => row.rule === 'router.page-no-fallback' && row.kind === 'changed')).toHaveLength(2);
+    const opened = await runtime.openApp({ projectKey, analysisDepth: 'binding-observation' });
+    expect(opened.emission.routeRecognition.readIssues().some(row => row.message.includes('No fallback applies'))).toBe(false);
+    app.save('aurelia.project.json', selected);
+    const frozen = await createSemanticRuntime({ workspaceRoot: app.root });
+    try {
+      const current = await frozen.openApp({ projectKey, analysisDepth: 'binding-observation' });
+      expect(current.emission.routeRecognition.readIssues().filter(row => row.message.includes('No fallback applies'))).toHaveLength(1);
+      expect(current.emission.routeRecognition.readRecognizedRoutes().map(row => row.path)).toContain('archive');
+    } finally { frozen.retireWorkspaceIncarnation(); }
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 120_000);

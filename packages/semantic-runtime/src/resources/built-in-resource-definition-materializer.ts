@@ -14,6 +14,7 @@ import {
   builtInElementBindableDescriptors,
   builtInNoMultiBindings,
   type BuiltInResourceBindableDescriptor,
+  type RouterLoadPrimary,
 } from './built-in-resource-bindables.js';
 import {
   BindingBehaviorDefinition,
@@ -59,6 +60,7 @@ export function materializeBuiltInResourceDefinition(
   identityHandle: IdentityHandle,
   source: BuiltInResourceDefinitionSource,
   targetTypes: BuiltInResourceTargetTypeProjector | null,
+  routerLoadPrimary: RouterLoadPrimary = 'route',
 ): FullResourceDefinition | null {
   const target = builtInResourceTarget(resource, local, identityHandle, source, targetTypes);
   const aliases = builtInResourceAliases(resource, source);
@@ -72,7 +74,9 @@ export function materializeBuiltInResourceDefinition(
       return builtInCustomElementDefinition(resource, productHandle, identityHandle, source, target, aliases, key);
     case ResourceDefinitionKind.CustomAttribute:
     case ResourceDefinitionKind.TemplateController:
-      return builtInCustomAttributeDefinition(resource, productHandle, identityHandle, source, target, aliases, key);
+      return builtInCustomAttributeDefinition(
+        resource, productHandle, identityHandle, source, target, aliases, key, routerLoadPrimary,
+      );
     case ResourceDefinitionKind.ValueConverter:
       return new ValueConverterDefinition(
         productHandle,
@@ -176,6 +180,7 @@ function builtInCustomAttributeDefinition(
   target: ResourceTargetReference,
   aliases: readonly ResourceAliasDefinition[],
   key: string,
+  routerLoadPrimary: RouterLoadPrimary,
 ): CustomAttributeDefinition {
   return new CustomAttributeDefinition(
     productHandle,
@@ -186,12 +191,12 @@ function builtInCustomAttributeDefinition(
     aliases,
     key,
     resource.resourceKind === ResourceDefinitionKind.TemplateController,
-    builtInAttributeBindables(resource.targetName, source),
+    bindables(source, builtInAttributeBindableDescriptors(resource.targetName, routerLoadPrimary)),
     builtInNoMultiBindings(resource.targetName),
     [],
     [],
     CustomAttributeContainerStrategy.Reuse,
-    builtInDefaultProperty(resource.targetName),
+    builtInDefaultProperty(resource.targetName, routerLoadPrimary),
     [],
     [],
     null,
@@ -204,13 +209,6 @@ function builtInElementBindables(
   source: BuiltInResourceDefinitionSource,
 ): readonly BindableDefinition[] {
   return bindables(source, builtInElementBindableDescriptors(targetName));
-}
-
-function builtInAttributeBindables(
-  targetName: string,
-  source: BuiltInResourceDefinitionSource,
-): readonly BindableDefinition[] {
-  return bindables(source, builtInAttributeBindableDescriptors(targetName));
 }
 
 function bindables(

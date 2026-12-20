@@ -1,4 +1,5 @@
 import type { ExpressionAstNode } from '../expression/ast.js';
+import { FREEZE_PROFILE } from '../framework/versions.js';
 import { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
@@ -28,6 +29,49 @@ function literalTree(node: ExpressionAstNode | null): boolean {
     case 'ObjectLiteral': return node.values.every(literalTree);
     default: return false;
   }
+}
+
+// Load._getTarget distinguishes the primary path from the explicit id.
+// Read only the compiler-selected fields. A component name, parameter map
+// or instruction cannot be inferred by evaluating the application.
+function literalParameters(node: ExpressionAstNode | null) {
+  if (node?.$kind !== 'ObjectLiteral') return null;
+  const entries = new Map<string, string>();
+  for (const [i, key] of node.keys.entries()) {
+    const value = node.values[i];
+    if (typeof key !== 'string' || key === '__proto__' || entries.has(key)
+      || value?.$kind !== 'PrimitiveLiteral' || typeof value.value !== 'string') return null;
+    entries.set(key, value.value);
+  }
+  return Object.fromEntries(entries);
+}
+
+function frozenTarget(
+  slot: 'route' | 'primary', literal: string | null, expression: ExpressionAstNode | null,
+  parameters: ExpressionAstNode | null, companion: boolean,
+): ImperativeNavigationValue {
+  const unknown = openValue('Check the complete path or route, parameters and any child instructions at binding time.');
+  if (literal != null) {
+    if (!companion) return { kind: 'string', value: literal };
+    const params = literalParameters(parameters);
+    if (!params) return unknown;
+    return { kind: 'object', slot: slot === 'route' ? 'route' : 'path', value: literal,
+      params, hasParams: true, viewport: null, children: [] };
+  }
+  if (companion || slot === 'route' || expression?.$kind !== 'ObjectLiteral') return unknown;
+  const keys = expression.keys;
+  const fields = keys.filter(name => name === 'route' || name === 'path' || name === 'component');
+  const field = fields[0];
+  if (!field || fields.length !== 1 || new Set(keys).size !== keys.length
+    || keys.some(key => key !== field && key !== 'params' && key !== 'viewport')) return unknown;
+  const target = expression.values[keys.indexOf(field)];
+  const viewport = expression.values[keys.indexOf('viewport')];
+  const hasParams = keys.includes('params');
+  const params = hasParams ? literalParameters(expression.values[keys.indexOf('params')] ?? null) : {};
+  if (!params || target?.$kind !== 'PrimitiveLiteral' || typeof target.value !== 'string') return unknown;
+  if (viewport && (viewport.$kind !== 'PrimitiveLiteral' || typeof viewport.value !== 'string')) return unknown;
+  return { kind: 'object', slot: field, value: target.value, params, hasParams,
+    viewport: viewport?.$kind === 'PrimitiveLiteral' && typeof viewport.value === 'string' ? viewport.value : null, children: [] };
 }
 
 function eagerValue(instruction: EagerPathGenerationInstruction): ImperativeNavigationValue {
@@ -150,6 +194,11 @@ export function* templateMigrationInputs(
       const companionParams = segments.some(row => row.bindable?.reference.name === 'params');
       let context: MigrationInput['context'] = 'owner';
       let literal: string | null = null;
+      const frozenLoad = slot !== 'href' && options?.activeProfile === FREEZE_PROFILE;
+      const fieldName = slot === 'href' ? 'value' : frozenLoad && slot === 'primary' ? 'path' : 'route';
+      let parameters: ExpressionAstNode | null = null;
+      let targetExpression: ExpressionAstNode | null = null;
+      let targetsSeen = 0;
       let bound = false;
       let dynamic = false;
       const compound = segments.length > 1;
@@ -164,9 +213,13 @@ export function* templateMigrationInputs(
         if (field === 'context') {
           context = expression?.$kind === 'PrimitiveLiteral' && expression.value === null ? 'root' : 'unknown';
         } else if (field === 'params') {
+          parameters = expression;
           dynamic ||= !literalTree(expression);
-        } else if (field === (slot === 'href' ? 'value' : 'route')) {
-          if (binding instanceof SetPropertyInstruction) literal = binding.value;
+        } else if (field === fieldName) {
+          targetsSeen++;
+          targetExpression = expression;
+          if (binding instanceof SetPropertyInstruction || (binding instanceof MultiAttrInstruction
+            && binding.command == null && binding.expressionProductHandle == null)) literal = binding.value;
           else {
             bound = true;
             dynamic ||= !literalTree(expression);
@@ -205,7 +258,11 @@ export function* templateMigrationInputs(
         yield { ...base, slot, context, placement: null, value: openValue(reason), excluded: 'gap', reason, ...behavior };
       }
       for (const [placement, occurrences] of grouped) {
-        const value = dynamic ? openValue('The bound value may change before navigation. Check the live target and parameters.')
+        const value = frozenLoad && (targetsSeen !== 1 || (slot === 'route'
+          && segments.some(row => row.bindable?.reference.name === 'path')))
+          ? openValue('Use exactly one path or route. Supplying both prevents the router from generating a link.')
+          : dynamic ? openValue('The bound value may change before navigation. Check the live target and parameters.')
+          : frozenLoad ? frozenTarget(slot, literal, targetExpression, parameters, companionParams)
           : inputValue(occurrences, companionParams ? null : literal);
         // A selected resource isn't proof of exclusive control over the
         // rendered link. The edit veto also applies to a concrete prediction.

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { frameworkInstallation, type SemanticFrameworkInstallation } from '../framework/installation.js';
 import {
+  FREEZE_PROFILE,
   isRouterRedesignProfile,
   type SemanticFrameworkObservation,
   type SemanticFrameworkProfile,
@@ -75,6 +76,24 @@ export interface SemanticMigrationAssessment {
 // release thresholds, package selection or source matching belong here.
 type Guide = readonly [area: SemanticMigrationArea, title: string, why: string, review: string];
 const guides = new Map<string, Guide>([
+  ['bindable-inheritance', ['bindings', 'Inherited component inputs',
+    'A subclass declaration can affect which inputs its parent or a sibling accepts. A binding can update the host instead of the view model.',
+    'Create each sibling first in separate runs. Check public aliases and callbacks. Declare shared inputs on the base, not on a sibling or a copied definition.']],
+  ['content-observer-inheritance', ['bindings', 'Inherited child and slot observers',
+    'Inherited observers may run more than once or be replaced when a subclass reuses the same field.',
+    'Project and remove matching nodes on each sibling. Check callback counts. Use distinct fields when both observers are intended.']],
+  ['watch-inheritance', ['bindings', 'Inherited watch registration',
+    'The first constructor can decide which type receives a method watch. A class watch can affect another definition.',
+    'Construct the base and each sibling first in separate runs. Change the observed value and check which callbacks fire and in what order.']],
+  ['di-scoped-disposal', ['services', 'Scoped resolver lifetime',
+    'A retired view can retain child registrations. A borrowed container must keep its owner’s scoped registrations.',
+    'Remove a row or dispose an uncached branch. Verify child cleanup and that a new child resolves the owner’s instance. Check owner teardown separately.']],
+  ['observable-field-instance', ['bindings', 'Observable field initialization',
+    'The initial field value can come from another instance or change after a stacked decorator runs.',
+    'Construct two instances before either field is read. Check distinct defaults, the first callback’s previous value and any stacked decorator transforms.']],
+  ['observable-config-types', ['declarations', 'Observable decorator signatures',
+    'Separate class and field signatures change return types and which explicit type arguments compile.',
+    'Type-check object-form decorators on classes and fields. Try inferred types instead of explicit factory arguments. This is not a runtime change.']],
   ['vite-convention-decorators', ['conventions', 'Decorators added by conventions',
     'Even an undecorated component can acquire @customElement before Vite processes its source.',
     'Check the Vite version, decorator filters and any replacement transform. Load the served and production builds in a browser.']],
@@ -150,15 +169,48 @@ const guides = new Map<string, Guide>([
   ['validation-email-deprecated', ['services', 'Email rule deprecation',
     'The development build can warn without changing which addresses pass.',
     'Check development warnings and your own address requirements before changing the validation rule.']],
+  ['validation-message-key', ['services', 'Custom validation messages in production',
+    'A subclass can update the displayed key in development but leave a stale key in a minified package.',
+    'Trigger two different failures in the production build. For RuleWithDynamicMessage, also check that an explicit message key still wins.']],
+  ['validation-object-results', ['services', 'Whole-form validation across rows',
+    'A valid first row can hide an invalid later row if both use the same property and rule.',
+    'Submit a valid row followed by an invalid one sharing the rule. Check the returned valid flag, each result’s object and the fields showing the error.']],
+  ['validation-object-trigger', ['bindings', 'First validation on a different row',
+    'Editing another row can show errors before its own first blur or focusout.',
+    'Validate the first row, edit the second and check before and after leaving its field. Switch the editor to another object with the same displayed value.']],
+  ['fetch-retry', ['services', 'Retry decisions and cancellation',
+    'A retry hook can run without a second request reaching the server. Retrying a write can apply it twice.',
+    'Use a mock transport to count attempts, verify the method and URL, then abort during the delay. Check custom doRetry decisions for POST and PATCH before replaying writes.']],
+  ['fetch-body-content-type', ['services', 'Content-Type for form submissions',
+    'A client default can replace the multipart boundary or URL-encoded media type supplied by the browser.',
+    'Inspect the outgoing Content-Type with the configured defaults and verify that the server reads the fields. Check explicit request headers separately.']],
   ['dialog-when-closed', ['declarations', 'Dialog close types',
     'A different declared return type can affect callers even when the dialog behaves the same.',
     'Type-check result handlers and test close, cancellation and rejection.']],
+  ['dialog-cancel-target', ['services', 'Cancel inside a standard dialog',
+    'Cancelling a file picker can dismiss the enclosing dialog and lose unsaved input.',
+    'Check the active renderer. Cancel a file selection, then dismiss the dialog with Escape. Check the draft and cancellation callbacks separately.']],
   ['virtual-repeat-gap', ['templates', 'Virtual row spacing',
     'Spacing between rows can affect the visible range and scroll offsets.',
     'Inspect the first and last visible rows after scrolling with the actual CSS gap.']],
   ['virtual-repeat-observation', ['bindings', 'Virtual collection updates',
     'An inner collection change may refresh virtual rows even when a converter returns a new collection.',
     'Mutate the underlying collection without replacing it. Check row content and count with and without the converter.']],
+  ['virtual-repeat-detach', ['bindings', 'Virtual row cleanup',
+    'A removed virtual list can leave row bindings active. A returning row may need to subscribe again.',
+    'Remove and restore the list with if.bind, then dispose it. Check row subscriptions, cleanup hooks and duplicate listeners after reattachment.']],
+  ['virtual-repeat-types', ['declarations', 'Virtual repeater declaration',
+    'A strict library check can fail because the iterator interface requires an internal method missing from the public class declaration.',
+    'Check the package with skipLibCheck disabled. Do not implement or call the internal iterator callback to silence a declaration error.']],
+  ['compat-listener-types', ['declarations', 'Compatibility listener renderer',
+    'The renderer can exist in JavaScript while its re-export has no matching TypeScript declaration.',
+    'Type-check the import with skipLibCheck disabled and check inferred exports of any wrappers. Verify the delegate target separately from the runtime-html listener.']],
+  ['state-renderer-types', ['declarations', 'State renderer replacements',
+    'Renderer types can require injected services that replacement renderers do not need, or expose fields absent from a production build.',
+    'Type-check replacements against the correct state or dispatch target and render signature. Avoid relying on private service fields.']],
+  ['i18n-renderer-types', ['declarations', 'Translation bind renderer target',
+    'A readonly literal target can narrow instruction handling and reject writes that a number type allowed.',
+    'Type-check renderer adapters and target assignments against itTranslationBind. This is separate from how translations render.']],
   ['router.context', ['routing', 'Context router support',
     'The scoped router token is not available in every release.',
     'Verify injection in the routed component, not just the root. Check relative links at each mount.']],
@@ -177,6 +229,27 @@ const guides = new Map<string, Guide>([
   ['let-underscores', ['templates', '<let> binding name',
     'How the compiler handles underscores affects the target name. A read can fail or select a different property.',
     'Check which value each expression reads. A local can hide a view-model property. With to-binding-context, change the input and verify which field updates and what the app saves.']],
+  ['conventions-file-host', ['conventions', 'Preprocessor file operations',
+    'Pairing and extension lookup depend on which file host the caller supplies.',
+    'Check fileExists and readFile against real pairs. Use the Node host subpath only where the package exports it.']],
+  ['conventions-html-hook', ['conventions', 'HTML transform contract',
+    'The hook can receive the source unit and produce imports plus a template expression, not just a string.',
+    'Check the generated imports and template, including relative module resolution.']],
+  ['conventions-hmr-mode', ['conventions', 'Direct preprocessor hot updates',
+    'Ambient NODE_ENV and the explicit isDev option can disagree.',
+    'Verify the generated hot-update code for development and production. Check which setting the actual host supplies.']],
+  ['vite-environment-mode', ['conventions', 'Vite environment mode',
+    'The plugin can use the invocation mode when the configuration omits mode.',
+    'Check both serve and build, including explicit --mode and useDev.']],
+  ['vite-template-assets', ['conventions', 'Template asset resolution',
+    'A relative URL can become an import, trigger a missing-file check or fail the transform.',
+    'Verify emitted URLs and loaded files under the deployed base, including fragments and source sets.']],
+  ['array-literal-context', ['expressions', 'Array literal or iterator',
+    'The older parser can mistake text containing “ of ” for an iterator declaration, even outside the brackets.',
+    'Test the full binding or interpolation. A literal array in the component can avoid the ambiguous syntax on older parsers.']],
+  ['ancestor-missing-read', ['expressions', 'Missing ancestor read',
+    'A read above the outer scope can throw even with non-strict evaluation on older runtimes.',
+    'Check the actual parent chain and strictness. Test each mount where this view can be used.']],
   ['linked-else', ['templates', 'Linked conditional branches',
     'A later else depends on which conditional controller precedes it.',
     'Check branch order and render each path, including the case where every condition is false.']],
@@ -217,7 +290,7 @@ const guides = new Map<string, Guide>([
     'Requiring an export can exclude an in-file dependency or prevent a private component from pairing.',
     'Check whether this class should be discovered, how it is exported and whether the selected transform reaches it.']],
   ['i18n-text', ['i18n', 'Translation text rendering',
-    'A tag-like translation may be displayed literally rather than interpreted as markup.',
+    'Tags and character references such as &amp; may be displayed literally instead of being parsed as HTML.',
     'Check the displayed text in each relevant locale. This is not a recommendation to render HTML.']],
   ['router.convention-id', ['routing', 'Route identity',
     'A derived route identifier can differ from its path or component name.',
@@ -240,6 +313,30 @@ const guides = new Map<string, Guide>([
   ['router.lazy-factory', ['routing', 'Route factory timing',
     'Deferring a factory can change when route metadata and side effects become available.',
     'Check setup, discovery and the first navigation with the configured eager-loading option.']],
+  ['router.parent-boundary', ['routing', 'Eager parent lookup',
+    'A relative miss can return the parent itself, fail recursively or throw instead of reaching a fallback.',
+    'With eager loading, open the parent alone and try a missing child. Also check overlapping aliases and lazy parents.']],
+  ['router.navigation-recovery', ['routing', 'Recovery and displaced loads',
+    'Error handlers can start a second navigation before restoration. An older queued load may never settle.',
+    'Exercise a failed hook, a retry and overlapping requests. Check event order, the final page and each returned promise.']],
+  ['router.navigation-state', ['routing', 'Browser history state',
+    'An accepted state option need not reach history.state.',
+    'Confirm the written entry and what is available after Back.']],
+  ['router.reload-state', ['routing', 'Reloading with state',
+    'The router can overwrite existing history state on activation.',
+    'Reload that entry and verify state separately from a fresh visit.']],
+  ['router.contextual-transition', ['routing', 'Scoped transition plan',
+    'Child lifecycle work can depend on where a transition override applies.',
+    'Load the same nested route twice and check parent and child hooks separately.']],
+  ['router.page-no-fallback', ['routing', 'Relative links on a page',
+    'The router can try to install a fallback without a viewport instead of canceling. Local paths do not select siblings.',
+    'Check the link from the displayed page. If a sibling is intended, test ../ against its parent route context.']],
+  ['router.query-only', ['routing', 'Query-only navigation',
+    'Changing a query may select an empty path instead of retaining the displayed page.',
+    'Start from a non-default page, change the query and verify the resulting route and Back.']],
+  ['router.native-click', ['routing', 'Native browser navigation',
+    'A generated link may be followed by the browser rather than intercepted.',
+    'Check the rendered href and a real click, including target and download behavior.']],
   ['router.link', ['routing', 'Route link behavior',
     'A change to the generated URL or the way a route matches need not change the click destination.',
     'Check the rendered link, a click and a reload under the deployed base path.']],
@@ -528,15 +625,25 @@ export function assessFrameworkMigration(
       + '. Check the modules loaded by the build and dev server, not just the resolved package files.');
   }
   if (installed.variantIssues) {
-    limitations.push('Entry settings or alternative files differ from the published package. The comparison uses the analyzer’s selection; check which files the app actually loads.');
+    limitations.push('Entry settings or alternative files differ from the reference build. The comparison uses the analyzer’s selection; check which files the app actually loads.');
   }
+  if (installed.differentFromFreeze?.length) limitations.push(
+    'Check the files in ' + installed.differentFromFreeze.join(', ') + ' against the API freeze. Some differ or are missing.',
+  );
+  if (installed.declarationIssues) limitations.push(
+    'Some declaration files differ from the advertised release or are missing. Check which copy TypeScript uses, independently of the JavaScript entry.',
+  );
+  if (installed.freezeEntries && active.profile !== FREEZE_PROFILE) limitations.push(
+    'Some selected files match only the API freeze, not the advertised release. Check all owners and build conditions before selecting the explicit preview.',
+  );
   if (installed.conflicts) limitations.push('Installed implementation does not match the advertised release. Check the resolved entry and its importer.');
   if (installed.unverified) limitations.push('Some package references lack comparable implementation evidence. Check the reported paths.');
   if (installed.unresolved) limitations.push('Missing, unsupported or unresolved package references: ' + installed.unresolved + '.');
   if (answer.coverage === SemanticRuntimeAnswerCoverage.Truncated) limitations.push('The underlying analysis was truncated.');
   const open = answer.coverage !== SemanticRuntimeAnswerCoverage.Complete || !observed.size || total.gap > 0 || total.unknown > 0
     || installed.unresolved > 0 || installed.conflicts > 0 || installed.unverified > 0 || installed.multipleCopies.length > 0
-    || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || openRules > 0;
+    || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || !!installed.declarationIssues
+    || !!installed.differentFromFreeze?.length || openRules > 0;
   const findings = observed.size === 0 ? empty
     : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' matching rule sites.';
   const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '

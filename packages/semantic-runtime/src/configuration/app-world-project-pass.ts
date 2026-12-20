@@ -1,4 +1,4 @@
-import { frameworkInputKey, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
+import { frameworkInputKey, resourceMetadataForSource, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import { FrameworkPackageGraph } from '../framework/installed-packages.js';
 import { conventionRules } from '../framework/release-rules.js';
@@ -15,8 +15,10 @@ import { observeCompositionRules } from '../observation/rc-compose.js';
 import { collectElementDefineTypeSites } from '../observation/rc-compose-types.js';
 import { collectDecoratorTypeSites } from '../observation/rc-decorator-types.js';
 import { collectRcObservationSites, collectRcShowSites } from '../observation/rc-observation-sites.js';
-import { collectPluginSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
+import { collectPluginSites, collectValidationTriggerSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
 import { collectDiObservations } from '../di/framework-observations.js';
+import { collectScopedResolverObservations } from '../di/scoped-resolver-observations.js';
+import { collectObservableSites } from '../observation/freeze-observable.js';
 import { collectLinkedElseObservations } from '../template/linked-else-observations.js';
 import { collectOptionalAncestorObservations } from '../template/optional-ancestor-observations.js';
 import { performance } from 'node:perf_hooks';
@@ -464,14 +466,18 @@ export class AureliaAppWorldProjectEmission {
       observations: [
         ...this.resources.frameworkObservations,
         ...collectDiObservations(this.store, this.typeSystem, this.preTemplate.framework, this.appWorld.diWorld.issues),
+        ...collectScopedResolverObservations(this.store, this.typeSystem, this.preTemplate.framework, this.templates.resources,
+          this.preTemplate.serviceRoots.sourceApiRoots.resolveCallSites),
+        ...collectObservableSites(this.typeSystem, this.preTemplate.framework),
         ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
-        ...collectPluginSites(this.project, this.typeSystem, this.preTemplate.framework),
+        ...collectPluginSites(this.configuration, this.typeSystem, this.preTemplate.framework),
         ...this.templates.resources.flatMap(resource => [
           ...observeCompositionRules(this.store, resource, dir),
           ...collectRcShowSites(this.store, resource, dir),
           ...collectVirtualRepeatSites(this.store, resource, dir),
+          ...collectValidationTriggerSites(this.store, resource, dir),
           ...collectI18nObservations(this.store, resource, dir, this.i18n),
           ...collectKeyMappingObservations(this.store, resource, dir),
           ...collectEventModifierObservations(this.store, resource, dir),
@@ -719,7 +725,7 @@ class AureliaAppWorldProjectConstructionFrame {
       ? factories => conventionRules(
         this.frameworkProfile, capture(factories).conventions, this.project.projectConfiguration.frameworkProfile,
       )
-      : undefined);
+      : undefined, capture);
     const resourceIndex = this.indexResources(resources);
     this.materializeResourceDefinitionApiIssues(typeSystem, resources);
     this.materializeScopeApiIssues(typeSystem);
@@ -1161,6 +1167,7 @@ class AureliaAppWorldProjectConstructionFrame {
     evaluation: StaticProjectEvaluationResult,
     typeSystem: TypeSystemProject,
     selectConventionRules: ConventionRuleSelector | undefined,
+    packages: () => FrameworkPackageGraph,
   ): ResourceRecognitionProjectResult {
     return this.measure('resource-recognition', () =>
       new ResourceRecognitionProjectPass().recognizeAndEmit(
@@ -1172,6 +1179,9 @@ class AureliaAppWorldProjectConstructionFrame {
         this.publication,
         this.conventionTransformAdmissions,
         selectConventionRules,
+        this.support.buildCompilerTarget == null ? remaps => resourceMetadataForSource(
+          packages(), this.frameworkProfile, this.project.projectConfiguration.frameworkProfile, remaps,
+        ) : undefined,
       )
     );
   }

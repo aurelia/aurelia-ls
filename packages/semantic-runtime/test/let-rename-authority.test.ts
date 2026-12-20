@@ -10,9 +10,11 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const html = path.join(root, 'src/app.html');
 const ts = path.join(root, 'src/app.ts');
 
-async function appFor(template: string, fields: string, unknown: boolean | 'alternate' = true) {
+async function appFor(template: string, fields: string, unknown: boolean | 'alternate' | 'explicit-freeze' = true) {
   const script = readFileSync(ts, 'utf8').replace("message = 'Hello semantic runtime';", fields);
   const files = new Map([[html, template], [ts, script]]);
+  if (unknown === 'explicit-freeze') files.set(path.join(root, 'aurelia.project.json'),
+    JSON.stringify({ version: 2, frameworkProfile: 'freeze-5ca34bb1f0' }));
   class Host extends NodeSemanticRuntimeProjectInputHost {
     override readFile(file: string) {
       const current = super.readFile(file);
@@ -122,6 +124,21 @@ test.each([false, 'alternate'] as const)('a selected spelling is not an edit gua
     const plan = rename(ts, 'gateCode =', 'reserveGate');
     if (mode === 'alternate') expect(plan).toMatchObject(stop);
     else expect(plan.edits).toHaveLength(2);
+  } finally { dispose(); }
+}, 90_000);
+
+test('config alone does not turn an explicit preview reading into edit authority', async () => {
+  const { app, rename, lookup, dispose } = await appFor(body + '<p>${gateCode} ${stableName} ${spare}</p>',
+    "gate = 'A4'; gateCode = 'H9'; spare = 'other';", 'explicit-freeze');
+  try {
+    expect(app.emission.framework.rules.find(r => r.id === 'let-underscores')).toMatchObject({
+      state: 'enabled', basis: 'explicit', unverifiedTarget: true,
+    });
+    expect(rename(ts, 'gateCode =', 'reserveGate')).toMatchObject(stop);
+    expect(rename(ts, 'spare =', 'gate_code')).toMatchObject(stop);
+    expect(rename(ts, 'spare =', 'backup')).toMatchObject({ status: 'available' });
+    expect(lookup('gateCode}')).toMatchObject({ selectedMember: null, coverage: 'open' });
+    expect(lookup('stableName}').selectedMember?.scopeRole).toBe('let-local');
   } finally { dispose(); }
 }, 90_000);
 

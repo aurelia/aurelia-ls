@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { LATEST_ROUTER_MIGRATION_TARGET } from "@aurelia-ls/semantic-runtime";
+import { isRouterEditTarget } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
 import { mapSemanticRuntimeWorkspaceEditRows } from "../mapping/lsp-types.js";
@@ -17,12 +17,12 @@ const selectors = new Set(["uri", "documentVersion", "target", "siteId", "revisi
 const validKey = (value: unknown) => typeof value === "string" && value.length > 0 && value.length <= 128;
 
 function validateRequest(params: RouterMigrationEditParams): void {
-  if (params?.target !== LATEST_ROUTER_MIGRATION_TARGET || !validKey(params.reviewKey)
+  if (!isRouterEditTarget(params?.target) || !validKey(params.reviewKey)
     || !validKey(params.siteId) || !validKey(params.revision)
     || (params.planKey !== undefined && !validKey(params.planKey))
     || Object.keys(params).some(key => !selectors.has(key))) {
     throw new ResponseError(ErrorCodes.InvalidParams,
-      "Select a current #2595 migration site and its exact inventory revision. Do not supply edits or filters.");
+      "Select a supported router migration target, site and exact inventory revision. Do not supply edits or filters.");
   }
 }
 
@@ -76,7 +76,9 @@ export async function handleRouterMigrationEdit(
   const site = operation.routerMigration({ projectKey, target, siteId, page: { size: 50 } });
   const first = site.value.rows[0];
   const rowIds = new Set(placements.map(row => row.rowId));
-  if (site.value.revision !== revision || site.analysisBasis?.revision !== result.inventoryBasisRevision
+  if (site.value.target !== target || site.value.targetRevision !== result.targetRevision
+    || site.value.activeProfile !== result.activeProfile
+    || site.value.revision !== revision || site.analysisBasis?.revision !== result.inventoryBasisRevision
     || !first || rowIds.size !== placements.length || placements.length !== site.value.selected.rows
     || placements.length !== site.value.rows.length || site.value.rows.some(row => row.siteId !== siteId || !rowIds.delete(row.id))) {
     return refuse("The change does not account for every placement of this site. Recheck the project.");

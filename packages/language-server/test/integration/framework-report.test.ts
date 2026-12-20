@@ -16,6 +16,8 @@ import {
 const rc1 = "2.0.0-rc.1";
 const rc2 = "2.0.0-rc.2";
 const preview = "master-af62886741";
+const freeze = "freeze-5ca34bb1f0";
+const frozenSource = "5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d";
 const config = '{"version":2}';
 const development = JSON.stringify({ version: 2, frameworkProfile: preview });
 const html = [
@@ -318,6 +320,80 @@ test("framework review follows the exact project, captured buffers and nested co
     expect(empty).toMatchObject({ coverage: "open", counts: { changed: 0, unchanged: 0, unknown: 0 } });
     expect(empty.counts.gap).toBeGreaterThan(0);
     expect(empty.rows.every(row => row.status === "gap" && row.source == null)).toBe(true);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("full API freeze comparison, active draft and rollback keep independent ownership and edit authority", async () => {
+  const model = main.replace("first = false;", "orderId = 'reserve'; spare = 2; first = false;");
+  const markup = '<let order_id.bind="message" stable-name.bind="message"></let><b>${orderId} ${spare}</b>';
+  const root = createFixture({
+    ...Object.fromEntries([...fixture("old", rc1), ...fixture("new", rc2)]),
+    "old/src/app.ts": model, "old/src/app.html": markup,
+  });
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(root);
+  const script = fileUri(root, "old/src/app.ts");
+  const template = fileUri(root, "old/src/app.html");
+  const sibling = fileUri(root, "new/src/app.ts");
+  const settings = fileUri(root, "old/aurelia.project.json");
+  const draft = JSON.stringify({ version: 2, frameworkProfile: freeze });
+  const read = async (uri: string, compareTo: NonNullable<FrameworkReportParams["compareTo"]>, documentVersion = 1) => {
+    const result = await connection.sendRequest<FrameworkReportResponse>(AureliaProtocolRequest.FrameworkReport, {
+      presentation: "migration", uri, documentVersion, compareTo,
+    });
+    if (result.status !== "assessment") throw new Error(result.status);
+    return result;
+  };
+  const rename = (name: string, newName: string) => connection.sendRequest(AureliaProtocolRequest.RenameFromTypeScript, {
+    uri: script, position: positionAt(model, model.indexOf(name) + 1), newName,
+  });
+  try {
+    await initialize(connection, child, getStderr, root, { projectRootHintUris: ["old", "new"].map(name => fileUri(root, name)) });
+    openDocument(connection, script, "typescript", model);
+    openDocument(connection, template, "html", markup);
+    openDocument(connection, sibling, "typescript", main);
+    const before = await pullDiagnostics(template, 30_000);
+    const forward = await read(template, freeze);
+    expect(forward.scope).toBe("framework");
+    expect(forward.active.profile).toBe("installed");
+    expect(forward.proposed).toMatchObject({ profile: freeze, revision: frozenSource });
+    const binding = forward.rows.find(row => row.excerpt === "order_id");
+    expect(binding).toMatchObject({ status: "changed", before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id") });
+    expect((await read(script, "redesign-2595-a46dfd2565")).scope).toBe("router-only");
+    expect(await pullDiagnostics(template, 30_000)).toEqual(before);
+    openDocument(connection, settings, "jsonc", config);
+    changeDocument(connection, settings, draft, 2);
+    const self = await read(settings, freeze, 2);
+    expect(self.active).toMatchObject({ profile: freeze, revision: frozenSource });
+    expect(self.configuration).toMatchObject({ applicationState: "applied", source: { documentVersion: 2 } });
+    expect(self.rows.find(row => row.excerpt === "order_id")).toMatchObject({ status: "unchanged" });
+    expect((await read(sibling, freeze)).active.profile).toBe("installed");
+    const reverse = await read(script, rc1);
+    expect(reverse.active.profile).toBe(freeze);
+    expect(reverse.rows.find(row => row.excerpt === "order_id")).toMatchObject({
+      status: "changed", before: binding?.after, after: binding?.before,
+    });
+    // Choosing an interpretation cannot establish what an unverified compiler writes.
+    const location = { textDocument: { uri: template }, position: positionAt(markup, markup.indexOf("orderId") + 1) };
+    expect.soft(await connection.sendRequest(DefinitionRequest.type, location) ?? []).toEqual([]);
+    await expect.soft(connection.sendRequest("textDocument/rename", { ...location, newName: "backup" }))
+      .rejects.toMatchObject({ data: { editBlocker: "let-target-unverified" } });
+    expect.soft(await rename("orderId", "backup")).toMatchObject({ status: "refused", editBlocker: "let-target-unverified" });
+    expect.soft(await rename("spare", "order_id")).toMatchObject({ status: "refused", editBlocker: "let-target-unverified" });
+    expect(await rename("spare", "count")).toMatchObject({ status: "success" });
+    changeDocument(connection, settings, '{"version":2,"frameworkProfile":"freeze"}', 3);
+    const invalid = await read(script, freeze);
+    expect(invalid.active.profile).toBe("installed");
+    expect(invalid.configuration?.diagnosticCount).toBeGreaterThan(0);
+    changeDocument(connection, settings, draft, 4);
+    expect((await read(template, rc1)).active.profile).toBe(freeze);
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: settings } });
+    expect((await read(template, freeze)).active.profile).toBe("installed");
+    expect(readFileSync(path.join(root, "old/aurelia.project.json"), "utf8")).toBe(config);
   } finally {
     dispose();
     child.kill("SIGKILL");

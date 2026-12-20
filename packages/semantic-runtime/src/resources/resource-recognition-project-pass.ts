@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import type { resourceMetadataForSource } from '../framework/app-framework.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkRule } from '../framework/versions.js';
 import { conventionVersionObservations } from './resource-convention.js';
 import { viteVersionObservations } from './vite-version-observations.js';
@@ -303,6 +304,7 @@ export class ResourceRecognitionProjectPass {
     publication: KernelPublicationContext,
     providerConventionTransforms: readonly NormalizedResourceConventionTransformAdmission[] = [],
     selectConventionRules?: ConventionRuleSelector,
+    selectMetadata?: (remaps: readonly ViteRemap[]) => ReturnType<typeof resourceMetadataForSource>,
   ): ResourceRecognitionProjectResult {
     const started = performance.now();
     const phases: ResourceRecognitionProjectPhaseTiming[] = [];
@@ -322,6 +324,7 @@ export class ResourceRecognitionProjectPass {
         selectConventionRules,
       );
     const packages = new HtmlPackageImports(store, project);
+    const metadata = selectMetadata?.(conventionTransforms.remaps);
     const contexts = evaluatedResourceRecognitionContexts(
       project,
       evaluation.sources,
@@ -329,6 +332,7 @@ export class ResourceRecognitionProjectPass {
       sourceFiles,
       conventionTransforms,
       packages,
+      metadata,
     );
     const frameworkObservations: SemanticFrameworkObservation[] = [];
     const recognize = (source: StaticProjectEvaluationResult['sources'][number],
@@ -350,16 +354,16 @@ export class ResourceRecognitionProjectPass {
       phases.push(...result.profile.phases);
       const context = contexts.get(source.moduleKey);
       if (context != null) {
-        frameworkObservations.push(...conventionVersionObservations(context, result.convergence.definitions));
+        frameworkObservations.push(...context.frameworkObservations, ...conventionVersionObservations(context, result.convergence.definitions));
       }
       return result;
     };
     const sources = evaluation.sources.map(source => recognize(source, contexts));
-    frameworkObservations.push(...viteVersionObservations(project.rootDir, conventionTransforms, evaluation, sources));
+    frameworkObservations.push(...viteVersionObservations(project, publication, conventionTransforms, evaluation, sources));
     const templatePackages = new Map<string, ResolvedEvaluationModuleOrigin>();
     const additional = [...packages.sources.values()].filter(source => !contexts.has(source.moduleKey));
     if (additional.length) {
-      const local = evaluatedResourceRecognitionContexts(project, additional, typeSystem, sourceFiles, conventionTransforms);
+      const local = evaluatedResourceRecognitionContexts(project, additional, typeSystem, sourceFiles, conventionTransforms, undefined, metadata);
       for (const source of additional) {
         sources.push(recognize(source, local));
         templatePackages.set(evaluationModuleKey(project.rootDir, source.moduleKey), source.packageOrigin!);
@@ -444,6 +448,7 @@ function evaluatedResourceRecognitionContexts(
   sourceFiles: readonly SourceFileAdmission[],
   conventionTransforms: ResourceConventionTransformAdmissionIndex,
   packages?: HtmlPackageImports,
+  metadata?: ReturnType<typeof resourceMetadataForSource>,
 ): ReadonlyMap<string, ResourceRecognitionContext> {
   const index = new ResourceRecognitionContextIndex();
   const contexts = new Map<string, ResourceRecognitionContext>();
@@ -468,6 +473,7 @@ function evaluatedResourceRecognitionContexts(
       packages && ((template, specifier, aliased) => conventionTransforms.evidenceHandlesForSource(source.admission, template).length
         ? packages.resolve(template, specifier, aliased)
         : null),
+      metadata?.(source.sourceFile.fileName),
     );
     index.add(context);
     contexts.set(source.moduleKey, context);

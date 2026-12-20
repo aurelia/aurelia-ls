@@ -95,7 +95,7 @@ export function notificationRename(
     // A watch key is an Aurelia expression, not a TypeScript string reference.
     // Edit only a direct, unescaped single-name argument. A constant, shared
     // metadata value or nested expression can serve more than one receiver.
-    function expression(text: string, literal?: ts.StringLiteralLike) {
+    function expression(text: string, literal?: ts.StringLiteralLike, inherited = false) {
       const match = watchAccess(text, oldName, newName);
       if (match === 'none') return;
       if (match === 'capture' && newName != null) {
@@ -112,7 +112,12 @@ export function notificationRename(
       if (watch) inspected.add(watch);
       const source = watch && semanticExactSourceReference(describeAddress(store, watch.expression.propertyKey?.target?.addressHandle ?? null));
       if (match === 'open' && source && projected.unrelated(source)) return;
-      if (match !== 'direct' || !source || !literal || literal.getText().slice(1, -1) !== oldName
+      // The exact same decorator literal can feed a sibling with an
+      // independent declaration. A projected read on this receiver does
+      // not authorize rewriting that shared key for every receiver.
+      if (inherited && match === 'direct') {
+        result.uncertain = message('this inherited @watch key');
+      } else if (match !== 'direct' || !source || !literal || literal.getText().slice(1, -1) !== oldName
         || !lookup(oldName) || (newName != null && watchAccess(newName, newName, null) !== 'direct')) {
         result.uncertain = message('this @watch expression');
       } else {
@@ -134,7 +139,7 @@ export function notificationRename(
             if (arg && ts.isStringLiteralLike(arg)) {
               // A forwarding function can veto an affected rename, but its
               // argument isn't a proved, editable Aurelia key.
-              expression(arg.text, kind === 'watch' ? arg : undefined);
+              expression(arg.text, kind === 'watch' ? arg : undefined, receiver !== owner);
               if (kind === 'wrapped-watch') forwarded.push(decorator);
             } else if (arg && (ts.isArrowFunction(arg) || ts.isFunctionExpression(arg))) {
               if (hasUnprovedWatchAccess(arg, family, oldName)

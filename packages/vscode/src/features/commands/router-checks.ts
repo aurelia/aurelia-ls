@@ -4,6 +4,7 @@ import type { AureliaLanguageClientSession } from "../../client-core.js";
 import type { VscodeApi } from "../../vscode-api.js";
 import type { SiteIndex } from "./router-site-items.js";
 import { location } from "./router-migration-items.js";
+import { routerName } from "./router-target.js";
 
 interface Check extends QuickPickItem { key?: string }
 
@@ -54,7 +55,7 @@ export class RouterChecks {
         for (const line of lines) {
           const key = digest(JSON.stringify([id, line]));
           const split = line.lastIndexOf(": active →");
-          const historical = line.indexOf(" · #2595:");
+          const historical = line.indexOf(` · ${routerName(first.target)}:`);
           const cut = split > 0 ? split : historical > 0 ? historical : -1;
           items.push({
             key, picked: selected.has(key), label: cut < 0 ? line : line.slice(0, cut),

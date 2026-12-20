@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FREEZE_PROFILE } from '@aurelia-ls/semantic-runtime';
 import {
   AURELIA_USER_DOCS_SNAPSHOT_ROOT,
   AURELIA_USER_DOCS_MANIFEST_FILE,
@@ -56,6 +57,14 @@ function readDocs(root: string): DocsCorpus {
 
 export function fetchMcpDocs(corpus: DocsCorpus, input: AureliaDocsFetchInput): AureliaDocsFetchResult {
   const result = fetchAureliaDocs(corpus, input);
+  // The offline guide can still recommend route IDs in href. Keep
+  // the source excerpt intact and label the different rule explicitly.
+  if (result.documentPath === 'router/navigating.md') {
+    return { ...result, cautions: [
+      `Aurelia LS note for ${FREEZE_PROFILE}: href strings are paths, not route IDs. Check old examples against the selected router before adapting.`,
+      ...result.cautions,
+    ] };
+  }
   // Cutting just before "-2" would yield the old, executable command.
   // Leave the heading available for a direct read instead of quoting a prefix.
   const last = result.sections.at(-1);
@@ -129,5 +138,5 @@ function mcpPackageRoot(): string {
 }
 
 export function docsSourceText(source: DocsSource): string {
-  return `Docs source: ${source.kind}, revision ${source.revision ?? 'unknown'}. Not matched to an installed project.`;
+  return `Docs source: ${source.kind}, revision ${source.revision ?? 'unknown'}. Not matched to an installed project. Neither compareTo nor frameworkProfile switches these docs.`;
 }

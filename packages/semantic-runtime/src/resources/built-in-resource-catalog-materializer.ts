@@ -70,6 +70,7 @@ import {
   type BuiltInResourcePackage,
 } from './built-in-resources.js';
 import type { FullResourceDefinition } from './resource-definition.js';
+import type { RouterLoadPrimary } from './built-in-resource-bindables.js';
 import { materializeBuiltInResourceDefinition } from './built-in-resource-definition-materializer.js';
 import { BuiltInResourceTargetTypeProjector } from './built-in-resource-target-type.js';
 import { toAureliaResourceDeclarationKind } from './named-resource-kind.js';
@@ -670,6 +671,7 @@ export class BuiltInResourceTargetProjectionMaterializer {
   project(
     catalogEmission: BuiltInResourceCatalogEmission,
     typeSystem: TypeSystemProject | null,
+    routerLoadPrimary: RouterLoadPrimary = 'route',
   ): BuiltInResourceCatalogEmission {
     if (typeSystem == null) {
       return catalogEmission;
@@ -688,7 +690,7 @@ export class BuiltInResourceTargetProjectionMaterializer {
           projected.definition,
         );
       }
-      const projection = this.projectResource(resource, typeSystem, targetTypes);
+      const projection = this.projectResource(resource, typeSystem, targetTypes, routerLoadPrimary);
       records.push(...projection.records);
       details.push(...projection.details);
       if (headerHandle != null) {
@@ -707,6 +709,7 @@ export class BuiltInResourceTargetProjectionMaterializer {
     emission: BuiltInResourceEmission,
     typeSystem: TypeSystemProject,
     targetTypes: BuiltInResourceTargetTypeProjector,
+    routerLoadPrimary: RouterLoadPrimary,
   ): {
     readonly emission: BuiltInResourceEmission;
     readonly records: readonly KernelStoreRecord[];
@@ -717,10 +720,14 @@ export class BuiltInResourceTargetProjectionMaterializer {
     if (emission.definition == null || headerHandle == null || identityHandle == null) {
       return { emission, records: [], details: [] };
     }
+    // Keep the canonical registration header, but never borrow the other
+    // primary's definition when comparing two interpretations of one project.
+    const pathPrimary = emission.resource.targetName === 'LoadCustomAttribute' && routerLoadPrimary === 'path';
     const local = [
       'built-in-resource-target',
       localKeyPart(headerHandle),
       localKeyPart(typeSystem.project.projectKey),
+      ...(pathPrimary ? ['path-primary'] : []),
     ].join(':');
     const definitionProductHandle = this.store.handles.product(`${local}:definition`);
     const existing = this.publication.readProductDetail(ResourceProductDetails.Definition, definitionProductHandle);
@@ -748,6 +755,7 @@ export class BuiltInResourceTargetProjectionMaterializer {
       identityHandle,
       source,
       targetTypes,
+      routerLoadPrimary,
     );
     if (definition == null) {
       return { emission, records: [], details: [] };
@@ -806,9 +814,10 @@ export class ConfiguredBuiltInResourceCatalogMaterializer {
   materialize(
     configuration: ConfigurationKernelEmission,
     typeSystem: TypeSystemProject | null = null,
+    routerLoadPrimary: RouterLoadPrimary = 'route',
   ): ConfiguredBuiltInResourceCatalogEmission {
     const selectionRequests = readConfiguredResourceCatalogRequests(this.publication, configuration);
-    const catalogEmission = this.catalogEmissionForRequests(selectionRequests, typeSystem);
+    const catalogEmission = this.catalogEmissionForRequests(selectionRequests, typeSystem, routerLoadPrimary);
     const selectionEmission = this.selectionEmissionForRequests(selectionRequests, catalogEmission);
     this.publication.publish(new KernelPublicationPlan(
       new KernelStoreBatch(selectionEmission.records, 'configured-built-in-resource-catalogs'),
@@ -829,12 +838,15 @@ export class ConfiguredBuiltInResourceCatalogMaterializer {
   private catalogEmissionForRequests(
     selectionRequests: readonly ConfiguredResourceCatalogRequest[],
     typeSystem: TypeSystemProject | null,
+    routerLoadPrimary: RouterLoadPrimary,
   ): BuiltInResourceCatalogEmission {
     const catalogInputs = uniqueByKey(
       selectionRequests.flatMap((request) => request.catalogInputs),
       resourceCatalogInputKey,
     );
-    return this.targetProjection.project(this.support.materializeResourceCatalogs(catalogInputs), typeSystem);
+    return this.targetProjection.project(
+      this.support.materializeResourceCatalogs(catalogInputs), typeSystem, routerLoadPrimary,
+    );
   }
 
   private selectionEmissionForRequests(

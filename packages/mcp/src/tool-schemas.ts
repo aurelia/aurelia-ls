@@ -166,8 +166,8 @@ const routedSelectorShape = {
 };
 
 const routerComparisonShape = {
-  routerComparison: z.literal('redesign-2595').optional()
-    .describe('Template cursor: active link, click and saved URL vs original #2595 at 1f1641b78b only.'),
+  routerComparison: z.enum(SEMANTIC_ROUTER_MIGRATION_TARGETS).optional()
+    .describe('Template cursor only: compare link, click and saved address with an exact target. The two #2595 snapshots predate the freeze.'),
 } as const;
 
 const semanticAppQuerySchema = z.object({

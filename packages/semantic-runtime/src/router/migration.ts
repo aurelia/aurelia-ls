@@ -3,7 +3,7 @@ import type {
   SemanticRouterMigrationRow,
 } from '../api/router-migration.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
+import { FREEZE_PROFILE, type SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
@@ -14,7 +14,7 @@ import { MigrationContexts } from './migration-context.js';
 import { evaluate, generator, withHistory, type Effect } from './migration-effect.js';
 import { routerInterpretation } from './interpretation.js';
 import type { MigrationInput } from './migration-input.js';
-import { NavigationResolver } from './migration-resolution.js';
+import { NavigationResolver, type Match } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
 
 export function* imperativeInputs(index: MigrationContexts, program?: NavigationProgram): Iterable<MigrationInput> {
@@ -55,6 +55,7 @@ export function* imperativeInputs(index: MigrationContexts, program?: Navigation
 export interface MigrationReview {
   readonly input: MigrationInput;
   readonly row: SemanticRouterMigrationRow;
+  readonly candidate?: MigrationInput;
   readonly before?: Effect;
   readonly after?: Effect;
   readonly legacy?: Effect;
@@ -82,9 +83,14 @@ function destinationKey(destination: Destination | null | undefined): string {
   return destination == null ? '' : JSON.stringify([destination.component, destination.viewport, parameterKey(destination)]);
 }
 
+function sameMount(a: Match | null | undefined, b: Match | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  return a.config === b.config || (a.mount != null && a.mount === b.mount);
+}
+
 function sameDestination(a: Effect, b: Effect): boolean {
   return a.attempt.kind === 'match' && b.attempt.kind === 'match'
-    && a.attempt.config.identityHandle === b.attempt.config.identityHandle
+    && sameMount(a.attempt, b.attempt)
     && destinationKey(a.outcome.destination) === destinationKey(b.outcome.destination);
 }
 
@@ -103,7 +109,7 @@ function differencesBetween(input: MigrationInput, before: Effect, after: Effect
   if (old.destination && next.destination) {
     if (old.destination.component !== next.destination.component
       || (before.attempt.kind === 'match' && after.attempt.kind === 'match'
-        && before.attempt.config.identityHandle !== after.attempt.config.identityHandle)) differences.push('destination');
+        && !sameMount(before.attempt, after.attempt))) differences.push('destination');
     if (parameterKey(old.destination) !== parameterKey(next.destination)) differences.push('parameters');
     if (old.destination.viewport !== next.destination.viewport) differences.push('viewport');
   } else if (old.destination !== next.destination) {
@@ -116,8 +122,8 @@ function differencesBetween(input: MigrationInput, before: Effect, after: Effect
   if (old.href !== next.href) differences.push('href');
   if (old.address !== next.address && !generator(input)) differences.push('address');
   if (destinationKey(old.copied) !== destinationKey(next.copied) || destinationKey(old.reload) !== destinationKey(next.reload)
-    || before.enter?.(old.href)?.config !== after.enter?.(next.href)?.config
-    || before.enter?.(old.address)?.config !== after.enter?.(next.address)?.config) differences.push('reentry');
+    || !sameMount(before.enter?.(old.href), after.enter?.(next.href))
+    || !sameMount(before.enter?.(old.address), after.enter?.(next.address))) differences.push('reentry');
   if (generator(input) && (differences.length || old.address !== next.address)) differences.push('generation');
   return differences;
 }
@@ -142,13 +148,13 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
   const old = before.attempt;
   const next = after.attempt;
   if (old.destination.match === 'id' && next.destination.match === 'path') {
-    return old.config === next.config
+    return sameMount(old, next)
       ? 'A string now follows the literal path instead of generating the route id’s preferred alias.'
       : `The id in ${old.selected.label} selects ${old.destination.component}; the proposal reads the same string as a path to ${next.destination.component}.`;
   }
   if (next.destination.match === 'id' && old.destination.match !== 'id') {
     if (input.slot === 'route' && input.value.kind === 'string' && input.value.value.includes('/')
-      && old.destination.match === 'path' && next.config !== old.config) {
+      && old.destination.match === 'path' && !sameMount(next, old)) {
       const label = routerInterpretation(input.options?.activeProfile)?.label ?? 'Active router';
       return `${label} matches the slash-separated path; explicit route: in the preview selects the entire id.`;
     }
@@ -158,7 +164,7 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
     return 'The original fallback can drop remaining path segments. The proposal passes the whole unmatched path.';
   }
   if (old.destination.match === 'fallback') return 'The original path reaches a fallback; explicit identities cannot use that fallback.';
-  if (old.config !== next.config) return 'The selected route changes in this placement.';
+  if (!sameMount(old, next)) return 'The selected route changes in this placement.';
   if (destinationKey(old.destination) !== destinationKey(next.destination)) {
     return 'The route still matches, but its parameters or viewport change. Old viewport syntax can become parameter data.';
   }
@@ -180,18 +186,21 @@ export function navigationProviderProblem(index: MigrationContexts, input: Migra
     : input.options.registrationProblem ?? index.providerProblem(input.options);
 }
 
-function assess(resolver: NavigationResolver, input: MigrationInput): MigrationReview {
+function assess(
+  resolver: NavigationResolver, input: MigrationInput, nextResolver = resolver, candidate = input,
+): MigrationReview {
   const base = common(input, resolver.index);
-  const provider = navigationProviderProblem(resolver.index, input);
+  const provider = navigationProviderProblem(resolver.index, input)
+    ?? (input === candidate ? null : navigationProviderProblem(nextResolver.index, candidate));
   if (input.excluded != null || provider != null) {
     const status = input.excluded ?? 'unknown';
     const reason = input.reason ?? provider ?? 'This source is not proved to be a router instruction.';
     return { input, row: { ...base, status, before: null, after: null, legacy: null, reason,
       alternatives: [], manualChecks: status === 'not-ours' ? [] : [reason] } };
   }
-  const before = evaluate(resolver, input, 'active');
-  const after = evaluate(resolver, input, 'proposal');
-  const legacy = evaluate(resolver, input, 'legacy');
+  const before = evaluate(resolver, input, input.options?.activeProfile === FREEZE_PROFILE ? 'proposal' : 'active');
+  const after = evaluate(nextResolver, candidate, 'proposal');
+  const legacy = evaluate(nextResolver, candidate, 'legacy');
   const previous = before.enter ? before.outcome : null;
   const saved = previous?.href ?? previous?.address;
   const proposed = previous ? withHistory(after, previous) : after.outcome;
@@ -216,10 +225,12 @@ function assess(resolver: NavigationResolver, input: MigrationInput): MigrationR
     manualChecks.push(`Open ${saved} directly with and without LegacyUrlSyntax. Check real bookmarks, reload and Back separately.`);
   }
   if (input.native != null) manualChecks.push('Test a native or modified click and inspect the rendered attribute in the deployed document.');
-  if (input.placement?.parent != null && input.placement.children.length === 0) {
+  if (after.attempt.kind !== 'match' && after.attempt.page) {
+    manualChecks.push('Start here, not at the URL directory. A relative path searches this page, not its siblings. Check cancellation and any error handler.');
+  } else if (input.placement?.parent != null && input.placement.children.length === 0) {
     manualChecks.push('Check the displayed page in the intended build. No implicit sibling or host-relative page rule is assumed.');
   }
-  return { input, before, after, legacy, differences, reminder, row: { ...base, status: open ? 'unknown' : changed ? 'changed' : 'unchanged',
+  return { input, candidate, before, after, legacy, differences, reminder, row: { ...base, status: open ? 'unknown' : changed ? 'changed' : 'unchanged',
     before: before.outcome, after: proposed, legacy: compatible, reason, alternatives: [], manualChecks } };
 }
 
@@ -232,7 +243,7 @@ export interface RouterMigrationSiteEvidence {
   readonly reminder?: number;
 }
 
-function siteEvidence(review: MigrationReview): RouterMigrationSiteEvidence {
+function siteEvidence(review: MigrationReview, target: SemanticRouterMigrationTarget): RouterMigrationSiteEvidence {
   const { row, before, after, legacy, differences = [] } = review;
   const history: string[] = [];
   if (!before || !after || !legacy) return { differences, history };
@@ -252,11 +263,13 @@ function siteEvidence(review: MigrationReview): RouterMigrationSiteEvidence {
     const proposed = after.enter?.(address);
     const compatible = legacy.enter?.(address);
     if (row.status === 'unchanged' && previous && proposed && compatible && before.attempt.kind === 'match'
-      && previous.config === before.attempt.config && compatible.config === previous.config
+      && previous.config === before.attempt.config && sameMount(compatible, previous)
       && destinationKey(previous.destination) === destinationKey(compatible.destination)
       && destinationKey(previous.destination) === destinationKey(old.destination)) continue;
     const role = address === old.href ? address === old.address ? 'href and written URL' : 'href' : 'written URL';
-    history.push(`Reopen old ${role} ${address}: active → ${describe(previous?.destination)}; #2595 → ${describe(proposed?.destination)}; with LegacyUrlSyntax → ${describe(compatible?.destination)}.`);
+    const name = target === FREEZE_PROFILE ? 'freeze 5ca34bb1f0' : '#2595';
+    const entry = (effect: Effect, match?: Match | null) => effect.misses?.(address) ? 'no matching route' : describe(match?.destination);
+    history.push(`Reopen old ${role} ${address}: active → ${entry(before, previous)}; ${name} → ${entry(after, proposed)}; with LegacyUrlSyntax → ${entry(legacy, compatible)}.`);
   }
   return { differences, history, reminder: history.length ? review.reminder : undefined };
 }
@@ -292,7 +305,7 @@ function proposal(review: MigrationReview): Proposal | null {
 function tryProposal(resolver: NavigationResolver, review: MigrationReview, candidate: Proposal) {
   const { input, before, row } = review;
   if (!before?.outcome.destination || row.status === 'unknown') return null;
-  const replacement = evaluate(resolver, candidate.apply(input), 'proposal');
+  const replacement = evaluate(resolver, candidate.apply(review.candidate ?? input), 'proposal');
   const viewport = before.outcome.destination.viewport;
   const dropsSuffix = viewport != null && viewport !== 'default' && replacement.outcome.address != null
     && before.outcome.address === replacement.outcome.address + '@' + viewport;
@@ -323,7 +336,7 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
       return trial.valid;
     });
     if (valid) accepted.push({ value: candidate.value,
-      preserves: 'On #2595 only; not a verified source edit. ' + (dropsViewport
+      preserves: (resolver.index.target === FREEZE_PROFILE ? 'On the freeze only' : 'On #2595 only') + '; not a verified source edit. ' + (dropsViewport
         ? 'Keeps the planned destination, viewport and parameters in every evaluated placement.'
         : 'Keeps the planned destination, parameters and written address in every evaluated placement.'),
       tradeoff: dropsViewport
@@ -380,11 +393,12 @@ export function collectRouterMigrationRows(
   signal: AbortSignal | undefined,
   target: SemanticRouterMigrationTarget,
   evidence?: Map<SemanticRouterMigrationRow, RouterMigrationSiteEvidence>,
+  candidate?: MigrationWorld,
 ): readonly SemanticRouterMigrationRow[] {
-  const { groups, resolver } = collectMigrationGroups(store, app, signal, target);
+  const { groups, proposed } = collectMigrationGroups(store, app, signal, target, undefined, candidate);
   return [...groups.values()].flatMap(group => {
-    const rows = alternatives(resolver, group);
-    if (evidence) rows.forEach((row, i) => evidence.set(row, siteEvidence(group[i]!)));
+    const rows = alternatives(proposed, group);
+    if (evidence) rows.forEach((row, i) => evidence.set(row, siteEvidence(group[i]!, target)));
     return rows;
   });
 }
@@ -393,21 +407,82 @@ export function collectRouterMigrationRows(
  * as the review. It never interprets the text of an inventory alternative. */
 export function collectMigrationGroups(
   store: KernelStore, app: AureliaAppWorldProjectEmission, signal: AbortSignal | undefined,
-  target: SemanticRouterMigrationTarget, selected?: SemanticRouterMigrationRow['source'],
+  target: SemanticRouterMigrationTarget, selected?: SemanticRouterMigrationRow['source'], candidate?: MigrationWorld,
 ) {
   const index = new MigrationContexts(store, app, target, signal, selected);
   const resolver = new NavigationResolver(index);
   const groups = new Map<string, MigrationReview[]>();
+  const proposed = candidate ? new NavigationResolver(
+    new MigrationContexts(candidate.store, candidate.app, target, signal, selected),
+  ) : resolver;
+  function add(input: MigrationInput, paired?: MigrationInput) {
+    const key = sourceKey(input);
+    const group = groups.get(key) ?? [];
+    group.push(assess(resolver, input, proposed, paired));
+    groups.set(key, group);
+  }
+  // The historical overlays intentionally share the active compiler. A
+  // full target must rediscover every input on its own compiler products.
+  if (!candidate) {
+    for (const input of allInputs(index)) add(input);
+  } else {
+    const active = byPlacement(index);
+    const next = byPlacement(proposed.index);
+    for (const [key, inputs] of active) {
+      const matches = next.get(key);
+      const other = inputs.length === 1 && matches?.length === 1 ? matches[0] : null;
+      for (const input of inputs) {
+        if (other && input.text === other.text && input.excluded === other.excluded
+          && (!input.placement || index.placement(input.placement))) {
+          add(input, other);
+        } else {
+          add(unpaired(input, 'The same owner, operation and unique placement were not confirmed by the target compiler.'));
+        }
+      }
+      next.delete(key);
+    }
+    for (const inputs of next.values()) {
+      for (const input of inputs) {
+        // Never re-use a proposed kernel handle in the active world.
+        add(unpaired({ ...input, options: null, placement: null, ownerIdentity: null },
+          'Only the target compiler located this placement. Check ownership and the active template.'));
+      }
+    }
+  }
+  return { groups, resolver, proposed };
+}
+
+export interface MigrationWorld {
+  readonly store: KernelStore;
+  readonly app: AureliaAppWorldProjectEmission;
+}
+
+function sourceKey(input: MigrationInput) {
+  const { source } = input;
+  return JSON.stringify([source.filePath, source.start, source.end, input.kind, input.operation]);
+}
+
+function* allInputs(index: MigrationContexts) {
   // The imperative pass indexes guard declarations for both kinds of site.
   for (const inputs of [imperativeInputs(index), templateMigrationInputs(index)]) {
     for (const input of inputs) {
-      signal?.throwIfAborted();
-      const { source } = input;
-      const key = JSON.stringify([source.filePath, source.start, source.end, input.kind, input.operation]);
-      const group = groups.get(key) ?? [];
-      group.push(assess(resolver, input));
-      groups.set(key, group);
+      index.signal?.throwIfAborted();
+      yield input;
     }
   }
-  return { groups, resolver };
+}
+
+function byPlacement(index: MigrationContexts) {
+  const rows = new Map<string, MigrationInput[]>();
+  for (const input of allInputs(index)) {
+    const key = JSON.stringify([sourceKey(input), input.ownerSource, index.placement(input.placement)?.key]);
+    const bucket = rows.get(key) ?? [];
+    bucket.push(input);
+    rows.set(key, bucket);
+  }
+  return rows;
+}
+
+function unpaired(input: MigrationInput, reason: string): MigrationInput {
+  return { ...input, excluded: 'gap', reason };
 }

@@ -201,10 +201,16 @@ export class RouteRecognitionMaterializationProjectPass {
     const routeConfig = routeConfigForRouteConfigContext(routeConfigContext, indexes.routeConfigsByIdentity);
     const recognizerIdentity = routeConfigContext?.recognizer.identityHandle ?? null;
     const graph = recognizerIdentity == null ? null : indexes.recognizerGraphs.get(recognizerIdentity) ?? null;
-    if (graph == null || routeConfig == null || routeConfigContext == null) {
-      return [];
-    }
-
+    if (routeConfig == null || routeConfigContext == null) return [];
+    // A configured leaf can have no recognizer graph at all. Only a
+    // compiled page and a non-empty local path justify #2596 here.
+    const options = indexes.routeConfigContexts.routerOptions.readRouterOptionsForReference(tree.options);
+    const page = routeContext != null && !tree.parameterShapeOnly && tree.authoredSlot !== 'route'
+      && options?.registrationProblem == null && options?.linkOptionsClosed && !options.useEagerLoading
+      && routerInterpretation(options.activeProfile)?.pageNoFallback
+      && indexes.routeRuntime.isPage(routeContext, routeConfig)
+      && closedRouteTable(routeConfig, routeConfigContext, indexes.routeConfigsByIdentity);
+    if (!page && !graph) return [];
     return tree.instructions.flatMap((instruction, index) => {
       const viewportInstruction = instruction.identityHandle == null
         ? null
@@ -212,6 +218,11 @@ export class RouteRecognitionMaterializationProjectPass {
       if (viewportInstruction == null) {
         return [];
       }
+      if (page && viewportInstruction.parameterCount === 0) {
+        const path = collapsedStringPath(viewportInstruction, indexes.viewportInstructionsByIdentity, indexes.typedInstructionsByIdentity);
+        if (path) return this.noFallbackEmission(store, routeConfigContext, routeConfig, viewportInstruction, path, String(index), true);
+      }
+      if (!graph) return [];
       return this.materializeViewportInstructionRecognitions(
         store,
         tree,
@@ -441,9 +452,9 @@ export class RouteRecognitionMaterializationProjectPass {
     routeConfig: RouteConfigModel,
     viewportInstruction: ViewportInstructionModel,
     path: string,
-    instructionIndexPath: string,
+    instructionIndexPath: string, page = false,
   ): readonly RouteRecognitionEmission[] {
-    if (path.length === 0 || routeConfig.fallback != null) {
+    if (path.length === 0 || (!page && routeConfig.fallback != null)) {
       return [];
     }
     const local = [
@@ -459,7 +470,8 @@ export class RouteRecognitionMaterializationProjectPass {
       store.handles.identity(local),
       RouterIssuePhase.RouteRecognition,
       RouterIssueKind.InstructionNoFallback,
-      `Neither the route '${path}' matched any configured route nor is a fallback configured for the active route context.`,
+      page ? `'${path}' starts at a page with no child routes or viewport. No fallback applies here. Check the starting context.`
+        : `Neither the route '${path}' matched any configured route nor is a fallback configured for the active route context.`,
       'error',
       RouterFrameworkErrorCode.InstructionNoFallback,
       routeConfig.toReference(),

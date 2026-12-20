@@ -1,8 +1,9 @@
 import path from 'node:path';
 import {
+  FREEZE_PROFILE,
   SEMANTIC_ROUTER_MIGRATION_TARGETS,
   SemanticRuntimeAnswerResult,
-  isRouterRedesignProfile,
+  isRouterMigrationTarget,
   type ManagedSemanticWorkspaceOperationContext,
   type SemanticRouterMigrationEditResult,
   type SemanticRuntimePagePolicy,
@@ -31,6 +32,7 @@ export interface AureliaMcpRouterMigration extends SemanticRouterMigrationResult
   readonly guidance: string | null;
   readonly nextCall: MigrationCall | null;
   readonly siteCall: MigrationCall | null;
+  readonly rulesCall?: MigrationCall;
   readonly editReview: EditReview | null;
 }
 
@@ -55,7 +57,7 @@ export function routerMigrationRequest(
     }
     return null;
   }
-  if (!projectKey?.trim() || !isRouterRedesignProfile(compareTo)) {
+  if (!projectKey?.trim() || !isRouterMigrationTarget(compareTo)) {
     throw new TypeError('view=router-migration requires a projectKey from aurelia_workspace_overview '
       + 'and an explicit compareTo: ' + SEMANTIC_ROUTER_MIGRATION_TARGETS.join(' or ') + '.');
   }
@@ -151,9 +153,12 @@ export function projectRouterMigration(
   return {
     ...answer,
     value: {
-      ...value, view: 'router-migration', guidance, editReview,
+      ...value, view: 'router-migration', editReview,
+      guidance: guidance && 'Keep view=router-migration. ' + guidance,
       nextCall: next && call({ ...filters(input), page: next }),
       siteCall: site && call(site),
+      ...(guidance && request.target === FREEZE_PROFILE && !request.page?.cursor && !input.rowId && !input.siteId
+        ? { rulesCall: call({ view: 'framework', page: { size: 0 } }) } : {}),
     },
   };
 }
@@ -270,7 +275,7 @@ function entryLines(row: SemanticRouterMigrationEntry, showOptions: boolean): st
     `rowId=${row.id} siteId=${row.siteId}`,
     `Owner: ${row.owner ?? 'unresolved'}${row.ownerSource == null ? '' : ' at ' + location(row.ownerSource)}; `
       + `placement: ${row.placement ?? 'unspecified'}${row.placementSource == null ? '' : ' at ' + location(row.placementSource)}.`,
-    `Registration: ${row.registration == null ? 'not established' : location(row.registration)}; installed: ${row.installedVersion ?? 'unresolved'}; active: ${row.activeProfile ?? 'unresolved'}.`,
+    `Registration: ${row.registration == null ? 'not established' : location(row.registration)}; advertised router: ${row.installedVersion ?? 'unresolved'}; active: ${row.activeProfile ?? 'unresolved'}.`,
     'Reason: ' + row.reason,
   ];
   if (row.before != null) lines.push(...outcomeLines('Before', row.before));
@@ -299,7 +304,8 @@ export function routerMigrationText(report: AureliaMcpRouterMigration): string {
   }
   return [
     `Saved project: ${report.projectRoot} (projectKey=${report.projectKey}). Active profile: ${report.activeProfile}.`,
-    `Proposal only: compareTo=${report.target} at ${report.targetRevision}. Inventory revision: ${report.revision}.`,
+    `Navigation only: compareTo=${report.target} at ${report.targetRevision}. Inventory revision: ${report.revision}.`,
+    ...(report.rulesCall ? ['Project framework comparison (do not add counts): ' + JSON.stringify(report.rulesCall)] : []),
     counts('Project', report.totals),
     counts('Selected', report.selected),
     counts('This page', report.pageCounts),

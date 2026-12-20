@@ -344,6 +344,38 @@ anything.
 apps. Without an active source, start the command in an active workspace and
 choose an app. The editor opens a file it can associate with that app.
 
+#### Compare with the API freeze
+
+Choose **Compare with Aurelia 2 API freeze at 5ca34bb1f0 (unreleased)**.
+This compares the current source, including synchronized drafts, against
+the full framework rules. **Review Router Sites** opens the same target
+for a read-only check of destinations, addresses and reloads. Neither
+command downloads Aurelia or changes the active profile.
+
+The frozen build still advertises RC.2. Some files are identical to the
+published release. Even a match unique to the freeze identifies just that
+file. Check the dependencies, aliases and JavaScript your build and dev
+server actually use. The extension doesn't provide the frozen packages.
+
+Only if you're developing against that verified build, set the following
+fields in the app's `aurelia.project.json`, keeping other settings intact:
+
+```json
+{
+  "version": 2,
+  "frameworkProfile": "freeze-5ca34bb1f0"
+}
+```
+
+**Inspect active interpretation** should now name the freeze. This choice
+affects normal editing. Compare back to an individual RC to check rollback;
+choosing the freeze again compares the same interpretation, not the build.
+Remove `frameworkProfile` or set it to `"installed"` to return to automatic
+selection. Restore the actual packages separately. **Recheck** after either
+change. A historical master or router profile isn't the API freeze.
+
+#### Check what is installed
+
 Select **Inspect packages by importer**. If the manifest says RC.2 but a
 compiler entry matches RC.0 and RC.1, don't pick one of those two versions by
 guessing. Check the importing file and the selected JavaScript path. Look for
@@ -406,7 +438,11 @@ you to a different page. Suppose one route has ID `reports` and path
 `archive`, while another has path `reports`. With `load="reports"`, the ID
 can win on RC.2 and the path can win in the redesign.
 
-**Aurelia: Review Router Migration to #2595** compares the active app with
+**Aurelia: Review Router Migration to API Freeze** compares the active app
+with the unreleased router at `5ca34bb1f0`. Use this command for a single
+reviewed change, not the read-only handoff from the framework comparison.
+
+**Aurelia: Review Router Migration to #2595** still starts with
 the [router snapshot at a46dfd2565](https://github.com/aurelia/aurelia/commit/a46dfd25650105672933a1769d71f0c33fce3a5c).
 This snapshot predates the merge. It doesn't represent the current branch
 or a final release. If you're already using that profile, switch back to
@@ -421,7 +457,8 @@ the installed packages to review an upgrade.
 3. Inspect **Outcomes** for each placement. **Unresolved** means the editor
    couldn't establish what would happen. **Not router-owned** isn't a
    suggestion to rewrite the code. See **Coverage and totals** for gaps.
-4. Choose **Review Router Rules** even if there are no links to change. For
+4. Choose **Review Framework Rules** for the freeze, or **Review Router
+   Rules** for a historical snapshot, even if there are no links to change. For
    instance, a change to when a route factory runs can affect a page you
    open directly. Choose **Back to navigation sites** to return.
 
@@ -453,8 +490,9 @@ for worked examples, old links, and other LSP clients.
 ### Review a router link
 
 For a quick comparison on hover, set `aurelia.routerComparison` to
-`"redesign-2595-a46dfd2565"` for the folder and point at a static `load`
-value. Use `"redesign-2595"` for the earlier snapshot at `1f1641b78b`,
+`"freeze-5ca34bb1f0"` for the folder and point at a static `load` value.
+Use `"redesign-2595-a46dfd2565"` for the updated proposal, `"redesign-2595"`
+for the earlier snapshot at `1f1641b78b`,
 or `"off"` to stop comparing. Completions, Problems and Go to Definition
 still use the active project rules.
 
@@ -544,6 +582,7 @@ the light bulb or the resource's context menu instead.
 | Refresh | Update the Aurelia Resources view. |
 | Review Build Profile | [Compare Vite build and serve](#vite-build-profile). |
 | Review Framework Version | [Inspect installed packages or compare versions](#review-the-framework-version). |
+| Review Router Migration to API Freeze | [Review router sites against the unreleased freeze](#review-a-router-migration). |
 | Review Router Migration to #2595 | [Check destinations, addresses and route configuration](#review-a-router-migration). |
 | Create Support Report | [Record a failure](#troubleshooting) before reloading. |
 

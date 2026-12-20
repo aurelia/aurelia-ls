@@ -8,22 +8,28 @@ export const ROUTER_GUIDE_URI = "aurelia-router-guide:/Router%20Migration.md";
 const sections = [
   {
     topic: "start",
-    heading: "# Router migration to #2595",
+    heading: "# Review a router migration",
     body: `Use **Choose App or Target…** to check the app and comparison.
 The active interpretation normally follows the installed packages.
 An explicit development profile can override it. Choosing a comparison
 does not switch the active router or install anything.
 
-The updated proposal is pinned to \`a46dfd2565\`. The earlier \`1f1641b78b\`
-is for comparison only. Neither is a prediction about GA.
+**Aurelia: Review Router Migration to API Freeze** checks the unreleased
+framework at \`5ca34bb1f0\`. Its packages still advertise RC.2. A matching
+manifest is not proof of the build your app uses. No package is downloaded.
+**Review Framework Rules** includes changes outside the router.
+
+**Aurelia: Review Router Migration to #2595** starts with the historical
+proposal at \`a46dfd2565\`. The earlier \`1f1641b78b\` is for comparison only.
+Neither is the API freeze. Check the target in the title before editing.
 
 Each site is one authored operation. Identical links on different lines
 are separate sites. One site can have several placements. If it changes
 in one placement but not another, it can count in both groups.
 
 Use **Filter Results…** to narrow the list. Close this tab when done.
-To return, run **Aurelia: Review Router Migration to #2595** again
-from a file in the app.`,
+To return, run the command for your intended target from a file in the app.
+The framework comparison hands off to a read-only review.`,
   },
   {
     topic: "destinations",
@@ -79,7 +85,7 @@ proposal. Review the remaining difference instead of editing again just
 to reach zero.
 
 For installed and active RC.2, **Review Change** can check one candidate
-against the updated proposal. A suggested alternative is not an approved
+against the selected target. A suggested alternative is not an approved
 edit. If a change is refused, inspect the reason and other placements.
 
 Choose **Preview Change**, inspect the diff and close it. Only choose
