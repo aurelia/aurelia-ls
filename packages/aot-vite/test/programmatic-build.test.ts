@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -127,6 +128,64 @@ describe("aureliaAot programmatic Vite 8 build", () => {
     expect(chunks.flatMap((chunk) => Object.keys(chunk.modules)))
       .toEqual(expect.arrayContaining([expect.stringMatching(/app\.\$au\.ts$/u)]));
     expect(chunks.map((chunk) => chunk.code).join('\n')).toContain('${message}');
+  });
+
+  it("withdraws a one-shot output changed after compilation and publishes only a fresh retry", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aot-publication-"));
+    const input = join(root, "main.js");
+    const template = join(root, "panel.html");
+    const output = join(root, "dist", "entry.js");
+    const onReceipt = vi.fn();
+    let current: string | undefined;
+    const captured: string[] = [];
+    const publish = (changeDuringRender: boolean) => build({
+      root, configFile: false, logLevel: "silent",
+      plugins: [
+        ...aureliaAot({
+          conventions: { enableConventions: false },
+          provider: { async openBuild() {
+            const text = await readFile(template, "utf8");
+            current = text;
+            return {
+              close() { current = undefined; },
+              async artifactFor({ sourcePath }) {
+                captured.push(text);
+                return { sourcePath, code: `export default ${JSON.stringify(text)};`, digest: text, map: null };
+              },
+              staleCompilerInput: () => readFileSync(template, "utf8") === text ? undefined : template,
+            };
+          } },
+          receipt: { fileName: false, onReceipt },
+        }),
+        {
+          name: "change-after-template-load",
+          async renderStart() {
+            if (changeDuringRender) await writeFile(template, "after!");
+          },
+        },
+      ],
+      build: { minify: false, rolldownOptions: { input, output: { entryFileNames: "entry.js" } } },
+    });
+    try {
+      await writeFile(input, 'import text from "./panel.html?aurelia-aot"; console.log(text);');
+      await writeFile(template, "before");
+      await expect(publish(true)).rejects.toThrow(/panel\.html.*changed during compilation/u);
+      expect(captured).toEqual(["before"]);
+      expect(current).toBeUndefined();
+      expect(onReceipt).not.toHaveBeenCalled();
+      await expect(readFile(output)).rejects.toMatchObject({ code: "ENOENT" });
+
+      await publish(false);
+      expect(captured).toEqual(["before", "after!"]);
+      // The successful session remains the source of provider.evidence() after build().
+      expect(current).toBe("after!");
+      expect(onReceipt).toHaveBeenCalledTimes(1);
+      const bundle = await readFile(output, "utf8");
+      expect(bundle).toContain("after!");
+      expect(bundle).not.toContain("before");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("keeps the provider cause visible in a failed production load", async () => {

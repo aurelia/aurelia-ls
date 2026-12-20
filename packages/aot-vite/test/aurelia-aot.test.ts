@@ -1,3 +1,6 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { AureliaPluginOptions } from "@aurelia/vite-plugin";
 import type { Plugin, ResolvedConfig } from "vite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -949,6 +952,61 @@ describe("aureliaAot Vite preset", () => {
         definitionName: "proof-1",
       },
     ]);
+  });
+
+  it("refuses a cached watch target after an earlier extension appears, then permits the restored edge", async () => {
+    const root = await mkdtemp(join(tmpdir(), "aot-edges-"));
+    const sourcePath = join(root, "main.ts");
+    const selected = join(root, "stamp.ts");
+    const earlier = join(root, "stamp.js");
+    const source = 'import { Stamp } from "./stamp"; console.log(Stamp);';
+    const transformSource = vi.fn(async () => null);
+    const plan = { imports: [{ specifier: "./stamp", sourcePath: selected }], matchesScriptBindings: () => true };
+    const plugins = aureliaAot({ provider: { async openBuild() {
+      return {
+        artifactFor: vi.fn(),
+        packageImportsFor: () => plan,
+        ownsSource: () => true,
+        transformSource,
+      };
+    } } });
+    const guard = requiredPlugin(plugins, "aurelia-aot:guard");
+    const sources = requiredPlugin(plugins, "aurelia-aot:sources");
+    const ctx = pluginContext();
+    const config = {
+      ...ctx.environment.config, root, build: { ...ctx.environment.config.build, watch: {} },
+      resolve: { extensions: [".js", ".ts"] },
+    };
+    const context = {
+      ...ctx, environment: { ...ctx.environment, config },
+      addWatchFile: vi.fn(), resolve: vi.fn(async () => ({ id: selected })),
+    };
+    const transform = async () => {
+      await invoke(guard, "buildStart", context);
+      await invoke(sources, "buildStart", context);
+      return invoke(sources, "transform", context, source, sourcePath);
+    };
+    try {
+      await invoke(guard, "configResolved", undefined, { ...resolvedConfig({ watch: {} }), root });
+      await writeFile(selected, "export class Stamp {}");
+      await expect(transform()).resolves.toBeNull();
+      expect(context.addWatchFile).toHaveBeenCalledWith(selected);
+      expect(transformSource).toHaveBeenCalledTimes(1);
+
+      // Resolution still returns .ts, but a fresh resolution now prefers .js.
+      await writeFile(earlier, "export class Stamp {}");
+      await expect(transform()).rejects.toThrow(/earlier candidate.*stamp\.js/u);
+      expect(context.addWatchFile).toHaveBeenCalledWith(earlier);
+      expect(transformSource).toHaveBeenCalledTimes(1);
+
+      await rm(earlier);
+      await expect(transform()).resolves.toBeNull();
+      expect(transformSource).toHaveBeenCalledTimes(2);
+      expect(context.resolve).toHaveBeenCalledWith("./stamp", sourcePath, { skipSelf: true });
+    } finally {
+      await invoke(guard, "closeWatcher", context);
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it("accepts watch builds and client serve but rejects SSR, workers, and non-client environments", async () => {
