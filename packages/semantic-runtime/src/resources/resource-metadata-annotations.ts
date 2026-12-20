@@ -60,6 +60,8 @@ export interface CustomElementMetadataAnnotationRead {
   readonly shadowOptionsSourceNode: ts.Node | null;
   /** Registry dependencies contributed by resource metadata decorators such as `@children` and `@slotted`. */
   readonly dependencies: readonly ResourceDependencyReference[];
+  /** Winning @children registrations only. Hydration validates the queries, not declaration alone. */
+  readonly children: readonly ts.Decorator[];
   /** Metadata decorators that exist but did not close to static resource facts. */
   readonly open: readonly ConvergenceOpen[];
 }
@@ -178,7 +180,7 @@ export function readCustomElementMetadataAnnotations(
   let containerlessSourceNode: ts.Node | null = null;
   let shadowOptions: ShadowOptionsDefinition | null = null;
   let shadowOptionsSourceNode: ts.Node | null = null;
-  const dependencies = readCustomElementDependencyMetadataAnnotations(context, targetClass, open);
+  const hooks = readCustomElementDependencyMetadataAnnotations(context, targetClass, open);
 
   for (const decorator of classDecorators(targetClass)) {
     if (decoratorIdentifierNamed(decorator, 'containerless') || decoratorCallNamed(decorator, 'containerless') != null) {
@@ -219,7 +221,9 @@ export function readCustomElementMetadataAnnotations(
     containerlessSourceNode,
     shadowOptions,
     shadowOptionsSourceNode,
-    dependencies,
+    dependencies: hooks.map(hook => hook.dependency),
+    children: hooks.filter(hook => hook.dependency.registryKind === ResourceRegistryDependencyKind.ChildrenLifecycleHooks)
+      .map(hook => hook.decorator),
     open,
   };
 }
@@ -235,18 +239,24 @@ function emptyCustomElementMetadataAnnotationRead(): CustomElementMetadataAnnota
     shadowOptions: null,
     shadowOptionsSourceNode: null,
     dependencies: [],
+    children: [],
     open: [],
   };
+}
+
+interface ContentHook {
+  readonly dependency: ResourceDependencyReference;
+  readonly decorator: ts.Decorator;
 }
 
 function readCustomElementDependencyMetadataAnnotations(
   context: ResourceRecognitionContext,
   targetClass: ts.ClassLikeDeclarationBase,
   open: ConvergenceOpen[],
-): readonly ResourceDependencyReference[] {
+): readonly ContentHook[] {
   const chain = context.typeSystem?.readClassPrototypeChain(targetClass) ?? [targetClass];
-  const ordered: ResourceDependencyReference[] = [];
-  const fields = new Map<string, ResourceDependencyReference>();
+  const ordered: ContentHook[] = [];
+  const fields = new Map<string, ContentHook>();
   const mode = context.metadata?.contentInheritance;
   const name = targetClass.name?.text ?? 'the component';
   let inherited = false;
@@ -289,9 +299,10 @@ function readCustomElementDependencyMetadataAnnotations(
             replacement ? `@${kind} replaces the previous observer on ${name}.${property}.`
               : `The observer for ${name}.${property} stays local. Other fields retain their inherited observers.`);
         }
-        const hook = kind === 'children'
+        const dependency = kind === 'children'
           ? frameworkRegistryDependency(ResourceRegistryDependencyKind.ChildrenLifecycleHooks, 'ChildrenLifecycleHooks', property)
           : frameworkRegistryDependency(ResourceRegistryDependencyKind.SlottedLifecycleHooks, 'SlottedLifecycleHooks', property);
+        const hook = { dependency, decorator };
         fields.set(property, hook);
         ordered.push(hook);
       }

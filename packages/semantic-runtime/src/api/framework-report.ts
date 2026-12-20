@@ -1,6 +1,7 @@
 import type {
   SemanticFrameworkObservation,
   SemanticFrameworkProfile,
+  SemanticFrameworkRule,
   SemanticFrameworkSelection,
 } from '../framework/versions.js';
 import type { SemanticRuntimeInquiryProfile } from '../telemetry/inquiry-profile.js';
@@ -39,6 +40,42 @@ export interface SemanticFrameworkReport {
   /** Active observations matched to a known equal value at the same site. Empty without a comparison. */
   readonly unchanged: readonly SemanticFrameworkObservation[];
   readonly summary: string;
+}
+
+// The author-facing rows are deliberately self-contained. In the retained
+// answer use a fixed schema once rather than repeating the same keys for
+// every rule. Keep every explanation and qualification, and keep large
+// apps subject to the normal bounded answer policy.
+type RuleRow = readonly [
+  id: string, state: SemanticFrameworkRule['state'], basis: SemanticFrameworkRule['basis'],
+  explanation: string, unverifiedTarget: SemanticFrameworkRule['unverifiedTarget'],
+];
+type ClaimSelection = Omit<SemanticFrameworkSelection, 'rules'> & { readonly rules: readonly RuleRow[] };
+
+function storeSelection(selection: SemanticFrameworkSelection): ClaimSelection {
+  const rules = selection.rules.map(({ id, state, basis, explanation, unverifiedTarget }): RuleRow =>
+    [id, state, basis, explanation, unverifiedTarget]);
+  return { ...selection, rules };
+}
+
+export function storeFrameworkReport(report: SemanticFrameworkReport) {
+  const active = storeSelection(report.active);
+  const proposed = !report.proposed ? null : report.proposed === report.active ? active : storeSelection(report.proposed);
+  return { ...report, active, proposed };
+}
+
+function readSelection(selection: ClaimSelection): SemanticFrameworkSelection {
+  const rules = selection.rules.map(([id, state, basis, explanation, unverifiedTarget]) => ({
+    id, state, ...(basis ? { basis } : {}), explanation, ...(unverifiedTarget ? { unverifiedTarget } : {}),
+  }));
+  return { ...selection, rules };
+}
+
+export function readFrameworkReport(stored: ReturnType<typeof storeFrameworkReport>): SemanticFrameworkReport {
+  const report = structuredClone(stored);
+  const active = readSelection(report.active);
+  const proposed = !report.proposed ? null : report.proposed === report.active ? active : readSelection(report.proposed);
+  return { ...report, active, proposed };
 }
 
 /** Use one identity for comparison, aggregation and the public row ID.

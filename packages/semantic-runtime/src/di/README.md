@@ -215,6 +215,9 @@ such as `IContainer`, `ITemplateCompiler`, and `ITemplateCompilerHooks` retain t
   selection and Validation-I18n customization remain explicitly open because those authored options can change DI rows;
   Style's known creating task is closed. Publication consumes the shared DI effect result rather than maintaining a
   second per-kind openness switch.
+- The default event modifier uses all three handler creators in registration order. Each has a separate resolver
+  and slot under the same intrinsic key, even in an app without listener bindings. This is different from a
+  capability replacing a default provider, such as localized validation replacing the base message provider.
 - Resource inheritance should not reuse parent slot products as child-owned facts. The DI constructor that applies
   inheritance must create child slot products with their own provenance.
 - Runtime `deregister(...)` is intentionally not mirrored in the container emulator yet. It primarily serves HMR plugin

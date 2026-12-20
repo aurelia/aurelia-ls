@@ -123,9 +123,12 @@ export function checkShift(label, phase, { initial, edited, payload }) {
 
 // Keep the array length fixed. The second array remains observed and must
 // not keep an extra subscriber alive on the first stop being tested.
+const stopActions = [null, 'reverse', 'reverse', 'toggle', 'reverse', 'toggle', 'reverse', 'reverse', 'reverse'];
+const firstReturn = stopActions.lastIndexOf('toggle') + 1;
+
 export async function reviewStops(page, { frozen, continuous }) {
   const states = [];
-  for (const action of [null, 'reverse', 'reverse', 'toggle', 'reverse', 'toggle', 'reverse', 'reverse', 'reverse']) {
+  for (const action of stopActions) {
     if (action) await page.locator('#' + action).click();
     await page.locator('#review').click();
     const snapshot = await page.evaluate(() => ({
@@ -135,6 +138,12 @@ export async function reviewStops(page, { frozen, continuous }) {
     }));
     states.push({ action, ...snapshot, visible: await page.locator('#first').isVisible() });
   }
+  checkStops(states, { frozen, continuous });
+  return states;
+}
+
+export function checkStops(states, { frozen, continuous }) {
+  assert.deepEqual(states.map(row => row.action), stopActions);
   const north = ['North', 'South'];
   const south = ['South', 'North'];
   for (const [i, expected] of [north, south, north, north, south, south, north, south, north].entries()) {
@@ -145,8 +154,8 @@ export async function reviewStops(page, { frozen, continuous }) {
     assert.equal(state.visible, visible);
     // The old first read after reattachment looks correct. It is the
     // subsequent reversal to the pre-hide order that can be dropped.
-    const stale = i === 6 && !continuous && !frozen;
+    const stale = i === firstReturn && !continuous && !frozen;
     assert.equal(state.stop, stale ? 'South' : !visible && !continuous ? null : expected[0]);
   }
-  return states;
+  return states[firstReturn];
 }

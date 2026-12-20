@@ -7,6 +7,7 @@ import type { HotDetailReadView } from '../kernel/hot-details.js';
 import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { isRuntimeArrayInstanceType } from '../type-system/checker-collection-types.js';
+import { checkerPropertyReceiverType, checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { TypeSystemHotDetails } from '../type-system/product-details.js';
 import { ComputedObservationDependencyMode } from './computed-observation.js';
 import type { ComputedObserverSource } from './computed-observer-source.js';
@@ -71,12 +72,12 @@ export function proxyGetterSites(
       const match = observed.find(dep => dep.spanStart === node.getStart() && dep.spanEnd === node.end);
       if (match?.methodName === field && ts.isCallExpression(node.parent) && node.parent.expression === node) {
         const change = arrayArguments(field, node.parent.arguments);
-        if (change && isRuntimeArrayInstanceType(checker, checker.getTypeAtLocation(node.expression))) {
+        if (change && isRuntimeArrayInstanceType(checker, checkerPropertyReceiverType(checker, node))) {
           const label = 'In this observed getter Array.' + field + ' ';
           record(node.parent, 'observed-array-arguments', label + change[0], label + change[1]);
         }
       } else if (match?.memberName === field && recordKeys.has(field)
-        && checker.getPropertyOfType(checker.getTypeAtLocation(node.expression), field)?.declarations
+        && checkerPropertySymbol(checker, checkerPropertyReceiverType(checker, node), field)?.declarations
           ?.some(d => ts.isPropertyDeclaration(d) || ts.isPropertyAssignment(d) || ts.isPropertySignature(d))) {
         record(node, 'observed-record-keys',
           'An own ' + field + ' field can be hidden or skipped by proxy observation.',

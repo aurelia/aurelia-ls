@@ -24,10 +24,13 @@ export class LocalBindableNames<T> {
     const previous = attribute == null ? undefined : this.attributes.get(attribute);
     const duplicate = previous ?? this.properties.get(property);
     if (duplicate !== undefined) {
+      const description = this.effective
+        ? 'Bindable property and attribute names must be unique'
+        : 'Bindable property and attribute needs to be unique';
       return {
-        first: duplicate,
+        first: this.effective ? duplicate : null,
         second: previous !== undefined && aliasSite != null ? aliasSite : nameSite,
-        message: `Bindable property and attribute names must be unique; found property: ${property}, attribute: ${attribute ?? '(none)'}.`,
+        message: `${description}; found property: ${property}, attribute: ${attribute ?? '(none)'}.`,
       };
     }
     this.properties.set(property, nameSite);

@@ -39,11 +39,19 @@ describe('framework registration manifest', () => {
     ]);
   });
 
-  test('projects the known StandardConfiguration providers into the legacy key view', () => {
+  test('keeps all three event creators in registration order in both DI entry points', () => {
     const standard = frameworkDiRegistrationEffectsForKind(
       FrameworkRegistrationKind.StandardConfiguration,
     );
 
+    const listeners = [
+      ['IEventModifier', 'EventModifier'],
+      ['IModifiedEventHandlerCreator', 'ModifiedMouseEventHandler'],
+      ['IModifiedEventHandlerCreator', 'ModifiedKeyboardEventHandler'],
+      ['IModifiedEventHandlerCreator', 'ModifiedEventHandler'],
+    ];
+    const syntax = frameworkDiRegistrationEffectsForKind(FrameworkRegistrationKind.RuntimeHtmlDefaultBindingSyntax);
+    expect(syntax.resolvers.map(effect => [effect.keyName, effect.valueName])).toEqual(listeners);
     expect(standard.resolvers.map((effect) => [effect.keyName, effect.valueName])).toEqual([
       ['ICoercionConfiguration', 'StandardConfiguration coercion options'],
       ['ExpressionParser', 'ExpressionParser'],
@@ -58,9 +66,16 @@ describe('framework registration manifest', () => {
       ['IDirtyChecker', 'DirtyChecker'],
       ['NodeObserverLocator', 'NodeObserverLocator'],
       ['INodeObserverLocator', 'NodeObserverLocator'],
-      ['IEventModifier', 'EventModifier'],
-      ['IModifiedEventHandlerCreator', 'ModifiedEventHandler'],
+      ...listeners,
     ]);
+  });
+
+  test('localized validation still replaces its defaults rather than adding duplicate providers', () => {
+    const localized = frameworkDiRegistrationEffectsForKind(FrameworkRegistrationKind.ValidationI18nConfiguration);
+    expect(localized.resolvers.filter(row => row.keyName === 'IValidationMessageProvider').map(row => row.valueName))
+      .toEqual(['LocalizedValidationMessageProvider']);
+    expect(localized.factories.filter(row => row.keyName === 'IValidationController').map(row => row.factoryName))
+      .toEqual(['LocalizedValidationControllerFactory']);
   });
 
   test('selects a directly usable dialog configuration for generated registration source', () => {

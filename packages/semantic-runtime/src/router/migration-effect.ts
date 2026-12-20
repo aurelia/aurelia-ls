@@ -75,6 +75,8 @@ interface Intent {
   /** Value before the click-time id retry. Null means no address was generated. */
   readonly rendered: string | null;
   readonly suffix: string;
+  /** Lookup can start elsewhere than either the author or rendered link. */
+  readonly origin?: Placement;
 }
 
 function failed(scope: Placement, attempt: Attempt): Intent {
@@ -363,7 +365,8 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
     return failed(selected.scope, open('Check queryParams with viewport, instruction syntax, or a hash that could change the path.'));
   }
   const result = scalar(resolver, selected.scope, selected.text, preview, null, { queryParams: input.queryParams });
-  return { ...result, scope: selected.display, rendered: result.rendered == null ? null : selected.prefix + result.rendered };
+  return { ...result, origin: selected.scope, scope: selected.display,
+    rendered: result.rendered == null ? null : selected.prefix + result.rendered };
 }
 
 export function generator(input: MigrationInput): boolean {
@@ -506,11 +509,10 @@ export function writtenAddress(pick: Match, reading: Reading, suffix = '') {
 
 function navigation(
   resolver: NavigationResolver, input: MigrationInput, scope: Placement, reading: Reading,
-  enter: NonNullable<Effect['enter']>,
+  enter: NonNullable<Effect['enter']>, plan: Intent,
 ): Effect {
   const preview = reading !== 'active';
   const legacy = reading === 'legacy';
-  const plan = resolveInput(resolver, input, scope, reading);
   const pick = plan.attempt;
   if (pick.kind === 'unknown') return unknown(pick.reason);
   const link = input.kind === 'template' && input.native !== 'non-anchor' && !input.customAttribute;
@@ -569,16 +571,20 @@ function navigation(
 /** The source owner does not necessarily own the call. A leading slash
  * can rebase a path, and a route id can be found above the starting table.
  * Describe the resolver's actual result rather than counting URL segments. */
-function withLookup(input: MigrationInput, start: Placement, navigation: Effect): Effect {
+function withLookup(input: MigrationInput, base: Placement, start: Placement, navigation: Effect): Effect {
   const match = navigation.attempt;
-  if (match.kind !== 'match') return navigation;
-  const { selected, destination } = match;
+  if (match.kind === 'unknown') return navigation;
   const receiver = input.kind === 'guard' ? 'Guard redirect'
     : input.call?.receiver ? input.call.receiver + '.' + input.operation : input.operation;
-  const initial = start.parent ? start.label : start.label + ' (root)';
+  const why = base !== start ? 'path from ' + base.label
+    : input.context === 'root' ? 'root context' : input.context === 'parent' ? 'parent context'
+    : input.kind === 'template' ? 'template context'
+    : input.call?.receiver === 'IRouter' ? 'explicit context' : 'injected context';
+  const initial = `${receiver} starts at ${start.label} (${why}).`;
+  if (match.kind !== 'match') return { ...navigation, outcome: { ...navigation.outcome, lookup: initial } };
+  const { selected, destination } = match;
   const where = selected === start ? 'here' : 'in ' + selected.label;
-  const upward = destination.match === 'id' && start !== selected
-    && start === input.placement && input.options?.activeProfile === FREEZE_PROFILE;
+  const upward = destination.match === 'id' && start !== selected && input.options?.activeProfile === FREEZE_PROFILE;
   // Do not call a nested child or an explicit context switch an ancestor lookup.
   let ancestor = false;
   if (upward) {
@@ -586,7 +592,7 @@ function withLookup(input: MigrationInput, start: Placement, navigation: Effect)
       if (cursor === selected) ancestor = true;
     }
   }
-  const lookup = `${receiver} starts at ${initial}. Matched by ${destination.match} ${where}`
+  const lookup = `${initial} Matched by ${destination.match} ${where}`
     + (ancestor ? ' (ancestor).' : '.');
   return { ...navigation, outcome: { ...navigation.outcome, lookup } };
 }
@@ -600,6 +606,9 @@ export function evaluate(
     : input.context === 'parent' ? input.placement.parent ?? input.placement : input.placement;
   const options = scope.options;
   const rules = routerInterpretation(options.activeProfile);
+  if (options.activeProfile === FREEZE_PROFILE && resolver.index.target != null && resolver.index.target !== FREEZE_PROFILE) {
+    return unknown('The freeze is active. The historical router-only overlays require the earlier compiler surface. Compare a release under its original registration.');
+  }
   const syntax = resolver.index.entrySyntax(options);
   if (syntax.problem) return unknown(syntax.problem);
   if (syntax.legacy && reading === 'proposal') reading = 'legacy';
@@ -664,11 +673,12 @@ export function evaluate(
   const entry = generator(input) ? undefined : entries(resolver, scope, reading);
   try {
     if (!entry) return generate(resolver, input, scope, reading);
-    const result = { ...navigation(resolver, input, scope, reading, entry.enter), ...entry };
+    const plan = resolveInput(resolver, input, scope, reading);
+    const result = { ...navigation(resolver, input, scope, reading, entry.enter, plan), ...entry };
     if (syntax.legacy) {
       result.outcome = { ...result.outcome, summary: result.outcome.summary + ' LegacyUrlSyntax is registered for URL entry.' };
     }
-    return resolver.index.target === FREEZE_PROFILE ? withLookup(input, scope, result) : result;
+    return resolver.index.target === FREEZE_PROFILE ? withLookup(input, scope, plan.origin ?? scope, result) : result;
   } catch (error) {
     if (error instanceof URIError || error instanceof RouteExpressionParseFailure) {
       return { ...unknown('Malformed or unsupported route expression. Compare the original input at runtime.'), ...entry };

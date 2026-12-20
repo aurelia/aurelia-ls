@@ -82,6 +82,7 @@ const rules = {
   'vite-standard-decorators': [vite, 'Offer a separate standard decorator transform before Oxc (#2449).'],
   'validation-typed-rules': [validation, 'Retain stronger property and object types in validation rules (#2389).'],
   'validation-email-deprecated': [validation, 'Deprecate PropertyRule.email() (#2387).'],
+  'validation-scope-guards': [validation, 'Write and forward optional call and ancestor fields in validation ASTs (#2471).'],
   'validation-message-key': [validation, 'Keep protected _messageKey writes visible to production validation rules (#2618).'],
   'validation-object-results': [validationHtml, 'Keep separate results for objects sharing a property and rule (#2602).'],
   'validation-object-trigger': [validationHtml, 'Scope change-after-first-validation triggers to each object (#2602).'],
@@ -196,6 +197,7 @@ const rc0 = {
   'vite-standard-decorators': false,
   'validation-typed-rules': false,
   'validation-email-deprecated': false,
+  'validation-scope-guards': false,
   'validation-message-key': false,
   'validation-object-results': false,
   'validation-object-trigger': false,
@@ -315,6 +317,7 @@ const rc2 = {
 };
 const master = {
   ...rc2,
+  'validation-scope-guards': true,
   'watch-inheritance': true,
   'di-scoped-disposal': true,
   'observable-field-instance': true,

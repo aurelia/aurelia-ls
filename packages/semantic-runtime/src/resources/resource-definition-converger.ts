@@ -806,6 +806,7 @@ class CustomElementConvergenceFrame {
       this.context,
       this.local('decorator'),
       this.targetClass,
+      this.annotations.children,
       this.header.primaryIdentityHandle,
       this.provenanceHandle,
     );
@@ -2169,6 +2170,7 @@ function readCustomElementDecoratorIssues(
   context: ResourceRecognitionContext,
   local: string,
   targetClass: ts.ClassLikeDeclarationBase | null,
+  children: readonly ts.Decorator[],
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
 ): ResourceIssueRead {
@@ -2200,31 +2202,32 @@ function readCustomElementDecoratorIssues(
     issues.push(publication.issue);
   }
 
+  for (const [index, decorator] of children.entries()) {
+    const source = context.readNodeContext(decorator);
+    const read = readChildrenDecoratorQuery(source, decorator);
+    if (!read) continue;
+    open.push(...read.open);
+    if (read.query == null || !/[\s>]/.test(read.query)) continue;
+    const publication = publishResourceIssue(
+      store,
+      source,
+      `${local}:children:${index}`,
+      ResourceIssuePhase.ChildrenDecorator,
+      ResourceIssueKind.ChildrenInvalidQuery,
+      `@children query '${read.query}' is rejected by Aurelia because it contains whitespace or '>'.`,
+      ResourceFrameworkErrorCode.ChildrenInvalidQuery,
+      read.sourceNode,
+      SourceSpanRole.Value,
+      ownerIdentityHandle,
+      provenanceHandle,
+    );
+    records.push(...publication.records);
+    issues.push(publication.issue);
+  }
+
   for (const [memberIndex, member] of targetClass.members.entries()) {
     const decorators = ts.canHaveDecorators(member) ? ts.getDecorators(member) ?? [] : [];
     for (const [decoratorIndex, decorator] of decorators.entries()) {
-      const childrenQuery = readChildrenDecoratorQuery(context, decorator);
-      if (childrenQuery != null) {
-        open.push(...childrenQuery.open);
-      }
-      if (childrenQuery?.query != null && /[\s>]/.test(childrenQuery.query)) {
-        const publication = publishResourceIssue(
-          store,
-          context,
-          `${local}:children:${memberIndex}:${decoratorIndex}`,
-          ResourceIssuePhase.ChildrenDecorator,
-          ResourceIssueKind.ChildrenInvalidQuery,
-          `@children query '${childrenQuery.query}' is rejected by Aurelia because it contains whitespace or '>'.`,
-          ResourceFrameworkErrorCode.ChildrenInvalidQuery,
-          childrenQuery.sourceNode,
-          SourceSpanRole.Value,
-          ownerIdentityHandle,
-          provenanceHandle,
-        );
-        records.push(...publication.records);
-        issues.push(publication.issue);
-      }
-
       if (readDecoratorCalleeName(decorator, context) === 'slotted' && !ts.isPropertyDeclaration(member)) {
         const publication = publishResourceIssue(
           store,
@@ -2261,7 +2264,7 @@ function readChildrenDecoratorQuery(
   decorator: ts.Decorator,
 ): ChildrenDecoratorQueryRead | null {
   const call = decorator.expression;
-  if (!ts.isCallExpression(call) || readDecoratorCalleeName(decorator, context) !== 'children') {
+  if (!ts.isCallExpression(call)) {
     return null;
   }
   const argument = call.arguments[0] ?? null;

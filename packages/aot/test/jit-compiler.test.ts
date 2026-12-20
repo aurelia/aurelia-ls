@@ -1,7 +1,9 @@
+import { Registration } from "@aurelia/kernel";
 import { CustomElement } from "@aurelia/runtime-html";
 import {
   itHydrateElement,
   itPropertyBinding,
+  ITemplateCompiler,
   type HydrateElementInstruction,
   type PropertyBindingInstruction,
 } from "@aurelia/template-compiler";
@@ -9,6 +11,23 @@ import { describe, expect, it } from "vitest";
 import { createJitCompilerOracle } from "../src/testing/jit-compiler-oracle.js";
 
 describe("AOT JIT compiler oracle", () => {
+  it("distinguishes bypass identity and a flat host row from target rows", () => {
+    const oracle = createJitCompilerOracle();
+    const definition = { type: 'custom-element', name: 'host-test', template: '<template title.bind="item"><p title.bind="item"></p></template>' } as const;
+    try {
+      const skipped = { ...definition, needsCompile: false };
+      expect(oracle.bypass({ definition: skipped }).definition).toBe(skipped);
+      const { compiled } = oracle.compile({ definition });
+      expect(compiled.surrogates[0]?.type).toBe(itPropertyBinding);
+      expect(compiled.instructions[0]?.[0]?.type).toBe(itPropertyBinding);
+      for (const surrogates of [undefined, [compiled.surrogates]]) {
+        const partial = { compile: () => ({ ...compiled, surrogates }) };
+        expect(() => oracle.compile({ definition, localRegistrations: [Registration.instance(ITemplateCompiler, partial)] }))
+          .toThrow('did not produce a fresh compiled definition');
+      }
+    } finally { oracle.dispose(); }
+  });
+
   it("compiles an explicit custom-element definition through the real framework compiler", () => {
     const oracle = createJitCompilerOracle();
     try {

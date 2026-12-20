@@ -256,6 +256,13 @@ test("file focus keeps repeated sites, without moving project gaps or unavailabl
   expect(items.file[2]?.explanation).toMatch(/Changed:.*\nActive.*order_id\nComparison.*orderId/u);
   expect(items.file[3]?.description).toContain("North");
   expect(items.file[3]?.explanation).toContain("Placement: North · Source unavailable");
+  const impact = "Click: Archive → Report · same href";
+  const sameSpan = frameworkReviewItems(vscode, { ...m, rows: [
+    { ...site, impact }, { ...site, id: "other", placement: { key: "south", label: "South", source: null } },
+  ] }, false, uri).file;
+  expect(sameSpan[2]?.detail).toContain(impact);
+  expect(sameSpan[2]?.explanation).toContain("Active → comparison: " + impact);
+  expect(sameSpan[3]?.detail).not.toContain(impact);
   const empty = frameworkReviewItems(vscode, m, false, "file:///repo/src/empty.html");
   expect(empty.file).toHaveLength(1);
   expect(empty.file[0]?.detail).toContain("does not establish compatibility");

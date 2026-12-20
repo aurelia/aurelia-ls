@@ -276,7 +276,16 @@ export function* templateMigrationInputs(
         yield { ...base, slot, context, placement: null, value: openValue(reason), excluded: 'not-ours', reason };
         continue;
       }
-      if (grouped.size === 0) {
+      // A repeated static host can reach this source through a wrapper
+      // without a separate instruction occurrence. Do not silently drop it.
+      let missing = false;
+      for (const host of target.identityHandle == null ? [] : index.owners.get(target.identityHandle) ?? []) {
+        if (host.options !== options || grouped.has(host)) continue;
+        missing = true;
+        const reason = 'A hosting template can reach this link without a confirmed routing context. Check that placement before editing.';
+        yield { ...base, slot, context, placement: host, value: openValue(reason), excluded: 'gap', reason };
+      }
+      if (grouped.size === 0 && !missing) {
         const reason = options?.registrationProblem ?? 'No registered routing placement could be established for this template.';
         yield { ...base, slot, context, placement: null, value: openValue(reason), excluded: 'gap', reason, ...behavior };
       }

@@ -18,7 +18,21 @@ import {
   type SemanticRuntime,
 } from '../src/index.js';
 import { AureliaAppAnalysisPhase } from '../src/configuration/app-world-project-pass.js';
+import type {
+  SemanticBindingDataFlowResult,
+  SemanticRuntimeAnswer,
+  SemanticTemplateCodeActionsResult,
+  SemanticTemplateCompletionResult,
+  SemanticTemplateCursorInfoResult,
+  SemanticTemplateDiagnosticsResult,
+  SemanticTemplateReferencesResult,
+  SemanticTemplateRenameResult,
+} from '../src/api/contracts.js';
 import { ComputationChildTransitionKind } from '../src/kernel/computation-lifecycle.js';
+import { FrameworkIntrinsicDiKey, frameworkIntrinsicDiKeyLocal } from '../src/di/framework-intrinsic-di-key.js';
+import { Resolver } from '../src/di/resolver.js';
+import type { DiWorldConstructionEmission } from '../src/di/world-construction.js';
+import type { KernelRecordHandle } from '../src/kernel/handles.js';
 import {
   routedAppQueryBatchTemplateAnalysisBreadth,
   routedAppQueryTemplateAnalysisBreadth,
@@ -27,7 +41,7 @@ import { semanticAppQueryCatalogRow } from '../src/api/app-query-catalog.js';
 import { resourceLocalRuntimeBindings } from '../src/template/runtime-resource-ownership.js';
 import type { TemplateCompilationProjectEmission } from '../src/template/template-compilation-project-pass.js';
 import { OpenSeamReasonKind } from '../src/kernel/open-seam.js';
-import type { KernelStoreReadView } from '../src/kernel/store.js';
+import type { KernelStore, KernelStoreReadView } from '../src/kernel/store.js';
 
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
@@ -157,9 +171,12 @@ describe('template analysis breadth', () => {
     // The AOT branch publishes projection-provider definitions and their exact products explicitly; retain tight
     // pressure bounds without treating the richer topology as the older pre-provider counts.
     expect(local.pressure.controllers).toBeLessThanOrEqual(105);
-    // Isolating the root's dependencies changed only compiler worlds. Keep all other records at the
-    // pre-isolation count (14,648 total minus 587 world records), including collection observation.
-    expect(local.pressure.records - local.pressure.worldRecords).toBeLessThanOrEqual(14_648 - 587);
+    // Keep the original non-world budget outside listener DI. It previously included
+    // listener-binding.d.ts (3 source + 2 × 3 declaration/key records) and just two
+    // resolver/slot pairs (EventModifier and the generic creator), 10 records per pair.
+    const previousListeners = 3 + 2 * 3 + 2 * 10;
+    expect(local.pressure.records - local.pressure.worldRecords - local.pressure.listenerRecords)
+      .toBeLessThanOrEqual(14_648 - 587 - previousListeners);
   }, 60_000);
 
   test('preserves parent bindable targets and global public binding rows', async () => {
@@ -409,11 +426,11 @@ async function projectedAnswers(
   });
   const resources = app.emission.templates.resources;
   return {
-    completion,
-    cursor,
-    references,
-    rename,
-    renameFromTypeScript,
+    completion: completion as SemanticRuntimeAnswer<SemanticTemplateCompletionResult>,
+    cursor: cursor as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>,
+    references: references as SemanticRuntimeAnswer<SemanticTemplateReferencesResult>,
+    rename: rename as SemanticRuntimeAnswer<SemanticTemplateRenameResult>,
+    renameFromTypeScript: renameFromTypeScript as SemanticRuntimeAnswer<SemanticTemplateRenameResult>,
     pressure: {
       controllers: resources.reduce(
         (count, resource) => count + resource.runtimeAnalysis.runtimeRendering.controllers.length,
@@ -421,8 +438,55 @@ async function projectedAnswers(
       ),
       records: runtime.workspace.store.readTelemetrySnapshot().totalRecords,
       worldRecords: assertProjectionCompilerWorlds(app.emission.templates, runtime.workspace.store),
+      listenerRecords: assertListenerRecords(app.emission.appWorld.diWorld, runtime.workspace.store),
     },
   };
+}
+
+/** Count only the exact published listener records. Unrelated DI growth still spends the original budget. */
+function assertListenerRecords(world: DiWorldConstructionEmission, store: KernelStore): number {
+  const records = new Set<KernelRecordHandle>();
+  const key = (name: FrameworkIntrinsicDiKey) => {
+    const handle = store.handles.identity(frameworkIntrinsicDiKeyLocal(name));
+    expect(store.read(handle)).toMatchObject({ kind: 'di-key-identity', interfaceName: name });
+    records.add(handle);
+    return handle;
+  };
+  // These keys are available for overrides but do not register eager defaults.
+  for (const name of [FrameworkIntrinsicDiKey.IAttributeParser, FrameworkIntrinsicDiKey.IBindingCommandResolver,
+    FrameworkIntrinsicDiKey.IKeyMapping]) {
+    const id = key(name);
+    expect(world.resolverSlots.some(slot => slot.keyIdentityHandle === id)).toBe(false);
+  }
+  const modifier = key(FrameworkIntrinsicDiKey.IEventModifier);
+  const creator = key(FrameworkIntrinsicDiKey.IModifiedEventHandlerCreator);
+  const slots = world.resolverSlots.filter(slot => slot.keyIdentityHandle === modifier || slot.keyIdentityHandle === creator);
+  expect(slots.map(slot => [slot.keyIdentityHandle, slot.resolver instanceof Resolver && slot.resolver._state?.localName]))
+    .toEqual([[modifier, 'EventModifier'], [creator, 'ModifiedMouseEventHandler'],
+      [creator, 'ModifiedKeyboardEventHandler'], [creator, 'ModifiedEventHandler']]);
+  for (const slot of slots) {
+    for (const handle of [slot.productHandle, slot.resolverProductHandle]) {
+      const product = handle && store.read(handle);
+      if (product?.kind !== 'materialized-product' || !product.identityHandle) throw Error('Missing listener DI product');
+      const identity = product.identityHandle;
+      expect(store.read(identity)).toMatchObject({ kind: 'di-product-identity' });
+      const emissions = store.readMaterializationsByOwner(identity);
+      expect(emissions).toHaveLength(1);
+      const emission = emissions[0]!;
+      expect(emission.productHandles).toEqual([handle]);
+      expect(emission.claimHandles).toHaveLength(1);
+      const provides = emission.claimHandles[0]!;
+      expect(store.read(provides)).toMatchObject({
+        predicateKey: 'di.provides-key', subjectHandle: handle, objectHandle: slot.keyIdentityHandle,
+      });
+      const producers = store.readClaimsForObject(product.handle);
+      expect(producers).toHaveLength(1);
+      expect(store.read(producers[0]!)).toMatchObject({ predicateKey: 'di.produces-product' });
+      for (const record of [identity, product.handle, emission.handle, provides, producers[0]!]) records.add(record);
+    }
+  }
+  expect(records.size).toBe(5 + 4 * 2 * 5);
+  return records.size;
 }
 
 function assertProjectionCompilerWorlds(templates: TemplateCompilationProjectEmission, store: KernelStoreReadView) {
@@ -491,7 +555,7 @@ async function bindingDataFlows(
     page: { size: 100 },
     appRetention: 'retain-app',
   });
-  return { runtime, answer };
+  return { runtime, answer: answer as SemanticRuntimeAnswer<SemanticBindingDataFlowResult> };
 }
 
 async function mismatchAnswers(
@@ -523,7 +587,10 @@ async function mismatchAnswers(
     kind: SemanticAppQueryKind.TemplateCodeActions,
     cursor: cursorInside(templateText, templatePath, 'value.bind="fulfillmentMethod"', 'fulfillmentMethod'),
   });
-  return { diagnostics, codeActions };
+  return {
+    diagnostics: diagnostics as SemanticRuntimeAnswer<SemanticTemplateDiagnosticsResult>,
+    codeActions: codeActions as SemanticRuntimeAnswer<SemanticTemplateCodeActionsResult>,
+  };
 }
 
 async function cycleAnswers(
@@ -562,8 +629,8 @@ async function cycleAnswers(
     includeAuthoringTemplates: true,
   });
   return {
-    cursor,
-    diagnostics,
+    cursor: cursor as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>,
+    diagnostics: diagnostics as SemanticRuntimeAnswer<SemanticTemplateDiagnosticsResult>,
     pressure: {
       controllers: app.emission.templates.resources.reduce(
         (count, resource) => count + resource.runtimeAnalysis.runtimeRendering.controllers.length,
@@ -604,7 +671,7 @@ async function appPressure(
 }
 
 function referenceKeys(
-  rows: readonly { readonly referenceKind: string; readonly source?: { readonly path: string; readonly start: number } | null }[],
+  rows: SemanticTemplateReferencesResult['rows'],
 ): readonly string[] {
   return rows.map((row) => `${row.referenceKind}:${row.source?.path ?? 'none'}:${row.source?.start ?? -1}`);
 }

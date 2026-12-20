@@ -135,7 +135,8 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
       guidance: expect.stringContaining('File matches never select the freeze'),
     });
     expect(report.text).toContain('Other JS checked (relative to package.json): dist/cjs/index.cjs');
-    expect(report.text).toContain('Build vs published 2.0.0-rc.2: Different build.');
+    expect(report.text).toContain('JS entry evidence: Different build.');
+    expect(report.text).not.toContain('Build vs published');
     expect(report.text).toContain('Missing or different from ' + freeze + ' (relative to package.json): dist/types/index.d.ts');
     expect(report.text).toContain('dist/types/leaf.d.ts. Check the type selected at the importer, separately from JS.');
     expect(report.text).toContain('Type only; not a runtime selection.');
@@ -204,7 +205,7 @@ test('a summary offers bounded examples and a separate active rule table, even w
     active: { rules: [rules[1], rules[2], rules[54]] },
   });
   expect(summary.text).toContain('Project rules shown: 3/60');
-  expect(summary.text).toContain('Verify rename ownership where compiler spellings differ');
+  expect(summary.text).toContain('Verify rename ownership where compiler behavior differs');
   expect(summary.text).not.toContain('Reason 59');
   const call = JSON.parse(summary.text.match(/^All project rules: (.+)$/m)![1]!);
   expect(call.arguments).toEqual({ workspaceRoot, projectKey: 'app', view: 'rules', excludedWorkspaceRoots: ['old'] });

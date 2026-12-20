@@ -2,7 +2,7 @@ import path from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 
 import { SemanticRuntimeAnalysisReceipt, semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
-import { projectFrameworkReport } from '../src/api/framework-report.js';
+import { projectFrameworkReport, readFrameworkReport, storeFrameworkReport } from '../src/api/framework-report.js';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime, SemanticRuntime } from '../src/api/runtime.js';
 import { AureliaAppWorldProjectComputationService } from '../src/configuration/app-analysis-computation.js';
@@ -36,6 +36,26 @@ function inputs() {
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+test('the retained report round trip preserves qualifications and isolates returned rows', () => {
+  const active: SemanticFrameworkSelection = {
+    profile: 'installed', revision: null, label: 'Installed', packages: [], summary: '', observations: [],
+    rules: [
+      { id: 'listening', state: 'enabled', basis: 'explicit', explanation: 'Compiler', unverifiedTarget: true },
+      { id: 'another', state: 'disabled', basis: 'installed', explanation: 'Published' },
+      { id: 'pending', state: 'unknown', explanation: 'Unknown' },
+    ],
+  };
+  for (const target of [null, active, { ...active, profile: preview } as const]) {
+    const report = projectFrameworkReport(projectKey, root, active, target);
+    const stored = storeFrameworkReport(report);
+    const first = readFrameworkReport(stored);
+    expect(first).toStrictEqual(report);
+    expect(first.active === first.proposed).toBe(report.active === report.proposed);
+    Object.assign(first.active.rules[0]!, { explanation: 'consumer changed it' });
+    expect(readFrameworkReport(stored)).toStrictEqual(report);
+  }
+});
 
 test('joins by authored site and known semantic value, not presentation, handle order or spelling', () => {
   const at = (start: number, value: string, state: 'known' | 'unknown' = 'known'): SemanticFrameworkObservation =>

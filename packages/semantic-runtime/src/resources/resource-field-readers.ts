@@ -19,7 +19,6 @@ import {
 } from '../evaluation/ts-syntax.js';
 import {
   closedStaticValueMemberValue,
-  readStaticOwnProperty,
   readStaticValueProperty,
 } from '../evaluation/property-access.js';
 import {

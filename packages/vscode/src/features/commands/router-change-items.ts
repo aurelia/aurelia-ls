@@ -40,7 +40,7 @@ export function replacement(change: RouterMigrationProposal) {
 
 /** Put both destinations before the picker can truncate a long URL. Equal labels
  * do not imply equal route identities or parameters; the full outcomes remain selectable. */
-function transition(before: RouterMigrationEditOutcome | null, after: RouterMigrationEditOutcome | null) {
+function transition(before: RouterMigrationEditOutcome | null, after: RouterMigrationEditOutcome | null, showUrls = true) {
   const pair = (from?: string | null, to?: string | null) =>
     after ? `${from ?? "—"} → ${to ?? "—"}` : from;
   const field = (name: string, from?: string | null, to?: string | null) =>
@@ -54,8 +54,8 @@ function transition(before: RouterMigrationEditOutcome | null, after: RouterMigr
     (from || to) && pair(from || "no parameters", to || "no parameters"),
     before?.destination?.viewport !== after?.destination?.viewport
       && field("viewport", before?.destination?.viewport, after?.destination?.viewport),
-    field("href", before?.href, after?.href),
-    field("address", before?.address, after?.address),
+    showUrls ? field("href", before?.href, after?.href) : before?.href !== after?.href && "href changes",
+    showUrls ? field("address", before?.address, after?.address) : before?.address !== after?.address && "address changes",
     field("reload", before?.reload?.component, after?.reload?.component),
   ].filter(Boolean).join(" · ");
 }
@@ -85,6 +85,9 @@ function comparisonSummary(
 export function consentDetail(change: RouterMigrationProposal, rowId: string): string {
   const selected = change.placements.find(row => row.rowId === rowId)!;
   const effect = transition(selected.after, selected.editedAfter);
+  // The original URLs are sampled separately below. Never reintroduce a
+  // clipped or unsafe URL through a second, unsampled copy.
+  const active = transition(selected.before, selected.editedBefore, false);
   const proposal = routerName(change.target);
   const placement = change.placements.length > 1 ? " at this placement" : "";
   const entries = activeUrls(selected.before).flatMap(({ field, role, url }) => {
@@ -96,9 +99,10 @@ export function consentDetail(change: RouterMigrationProposal, rowId: string): s
   });
   return [
     scopeLabel(change) + "\n" + replacement(change),
+    `Active router${placement}: ${brief(active, 100) || "not established"}`,
     `On ${proposal}${placement}: ${brief(effect, 160)}`,
     ...(entries.length ? [`Open earlier URLs on ${proposal} after this change:\n${entries.join("\n")}`] : []),
-    "Source only. Check saved URLs separately. To restore, open the changed site and Undo once in that editor.",
+    "Source only. Check saved URLs separately. If this is still the last edit in that file, Undo once there.",
   ].join("\n\n");
 }
 

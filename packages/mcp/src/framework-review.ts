@@ -99,7 +99,7 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
       ...viteHint(row.viteRemap, 'remap'),
       ...viteHint(row.viteAliasRisk, 'risk'),
-      freezeOnly ? `  Build vs published ${row.version}: ${build.reason}`
+      freezeOnly ? '  JS entry evidence: ' + build.reason
         : build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
       ...(alternates?.length ? ['  Other JS checked (relative to package.json): ' + alternates.join(', ')] : []),
@@ -134,7 +134,7 @@ const comparisonScope = 'Current saved source under two rule sets, not a compari
   + matchingObservation;
 
 export function ruleExplanation(rule: SemanticFrameworkRule) {
-  return rule.explanation + (rule.unverifiedTarget ? ' Verify rename ownership where compiler spellings differ.' : '');
+  return rule.explanation + (rule.unverifiedTarget ? ' Verify rename ownership where compiler behavior differs.' : '');
 }
 
 export function renameNotice(row: Pick<SemanticFrameworkObservation, 'unverifiedTarget'>) {
@@ -317,6 +317,7 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
     }
     for (const row of selection.observations) {
       lines.push(`${label} ${row.state}${renameNotice(row)} ${site(row)}: ${row.message}`);
+      if (row.impact) lines.push('  Static comparison: ' + row.impact);
     }
     for (const row of selection.rules) {
       if (first || cited.has(row.id)) lines.push(`${label} rule ${row.id} [${row.state}]: ${ruleExplanation(row)}`);

@@ -185,7 +185,8 @@ export function navigationProviderProblem(index: MigrationContexts, input: Migra
   return input.options == null ? null : index.hasLocalRegistry(input.placement, input.ownerIdentity)
     ? 'A local dependency registry may override the router or context in this component tree. Check its DI provider.'
     : input.options.registrationProblem ?? index.providerProblem(input.options)
-      ?? index.serviceInputProblem(input.placement, input.ownerIdentity, input.call?.serviceMembers);
+      ?? index.serviceInputProblem(input.placement, input.ownerIdentity, input.call?.serviceMembers)
+      ?? index.compositionProblem(input.ownerIdentity, input.options);
 }
 
 function assess(

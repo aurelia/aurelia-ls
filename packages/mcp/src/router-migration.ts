@@ -28,6 +28,13 @@ interface MigrationCall {
 
 type EditReview = SemanticRouterMigrationEditResult | { status: 'omitted'; reason: string; edit: null };
 
+export function reviewSummary(review: EditReview | null, summary: string) {
+  if (!review) return summary;
+  const decision = review.status === 'proposed'
+    ? 'Proposed · not applied.' : oneLine(`Change review [${review.status}]: ${review.reason}`);
+  return decision + ' ' + summary;
+}
+
 export interface AureliaMcpRouterMigration extends SemanticRouterMigrationResult {
   readonly view: 'router-migration';
   readonly guidance: string | null;
@@ -155,8 +162,10 @@ export function projectRouterMigration(
   });
   return {
     ...answer,
+    summary: reviewSummary(editReview, answer.summary),
     value: {
       ...value, view: 'router-migration', editReview,
+      summary: reviewSummary(editReview, value.summary),
       guidance: guidance && 'Keep view=router-migration. ' + guidance,
       nextCall: next && call({ ...filters(input), page: next }),
       siteCall: site && call(site),
@@ -271,7 +280,8 @@ export function editReviewLines(review: EditReview | null, format = location): s
     for (const row of review.placements) {
       lines.push(`With this edit: ${row.owner ?? '?'} · ${row.placement ?? '?'} (${row.rowId})`);
       for (const [label, outcome] of [
-        ['Active', row.editedBefore], ['Proposal', row.editedAfter], ['Proposal + LegacyUrlSyntax', row.editedLegacy],
+        ['Edited · active', row.editedBefore], ['Edited · target', row.editedAfter],
+        ['Edited · target + LegacyUrlSyntax', row.editedLegacy],
       ] as const) {
         if (outcome) lines.push('  ' + outcomeHeadline(label, outcome));
       }
@@ -289,9 +299,9 @@ function entryLines(row: SemanticRouterMigrationEntry, showOptions: boolean): st
     `Registration: ${row.registration == null ? 'not established' : location(row.registration)}; advertised router: ${row.installedVersion ?? 'unresolved'}; active: ${row.activeProfile ?? 'unresolved'}.`,
     'Reason: ' + row.reason,
   ];
-  if (row.before != null) lines.push(...outcomeLines('Before', row.before));
-  if (row.after != null) lines.push(...outcomeLines('After', row.after));
-  if (row.legacy != null) lines.push(...outcomeLines('With LegacyUrlSyntax', row.legacy));
+  if (row.before != null) lines.push(...outcomeLines('Saved · active', row.before));
+  if (row.after != null) lines.push(...outcomeLines('Saved · target', row.after));
+  if (row.legacy != null) lines.push(...outcomeLines('Saved · target + LegacyUrlSyntax', row.legacy));
   if (showOptions) {
     for (const option of row.alternatives) {
       lines.push(`Alternative: ${JSON.stringify(option.value)}. Preserves: ${option.preserves} Trade-off: ${option.tradeoff}`);

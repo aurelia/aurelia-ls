@@ -5,17 +5,26 @@ import {
   type AttrSyntax,
   type IInstruction,
   ITemplateCompiler,
-  type ICompiledElementComponentDefinition,
   type IElementComponentDefinition,
 } from "@aurelia/template-compiler";
 import { JSDOM } from "jsdom";
 import { performance } from "node:perf_hooks";
 import type { BatchCaseExecution } from "./batch-runner.js";
 
-/** Stage timings from one isolated framework JIT compilation. */
-export type JitCompiledDefinition = Omit<ICompiledElementComponentDefinition, "surrogates"> & {
+/** Successful root, not the unchecked compile() return. A bypass returns
+ * the original input, and even on the RCs host instructions are flat. */
+export type JitCompiledDefinition = IElementComponentDefinition & {
+  readonly template: globalThis.Node;
+  readonly needsCompile: false;
+  readonly instructions: readonly IInstruction[][];
   readonly surrogates: readonly IInstruction[];
 };
+
+function compiledRoot(value: IElementComponentDefinition): value is JitCompiledDefinition {
+  return value.needsCompile === false && value.template != null && typeof value.template !== "string"
+    && Array.isArray(value.instructions) && value.instructions.every(Array.isArray)
+    && Array.isArray(value.surrogates) && value.surrogates.every(instruction => !Array.isArray(instruction));
+}
 
 export interface JitCompilerExecution extends BatchCaseExecution {
   readonly compiled: JitCompiledDefinition;
@@ -91,7 +100,7 @@ export class JitCompilerOracle {
     const containerStartedAt = performance.now();
     const { root, compilation } = createCompilerContainers(this.#platform, request);
     const containerMs = performance.now() - containerStartedAt;
-    let compiled: JitCompiledDefinition | undefined;
+    let compiled: IElementComponentDefinition | undefined;
     let compileMs = 0;
     const failure: CapturedSynchronousFailure = { threw: false, error: undefined };
     const compileStartedAt = performance.now();
@@ -111,7 +120,7 @@ export class JitCompilerOracle {
     }
     compileMs ||= performance.now() - compileStartedAt;
     const cleanupMs = disposeCompilerContainers(compilation, root, failure, "JIT compile");
-    if (compiled == null || compiled === request.definition || compiled.needsCompile !== false) {
+    if (compiled == null || compiled === request.definition || !compiledRoot(compiled)) {
       throw new Error("The JIT compiler did not produce a fresh compiled definition.");
     }
     return {

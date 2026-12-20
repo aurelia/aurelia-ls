@@ -389,6 +389,30 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     const stable = await compare(html.indexOf('review-title.bind'));
     expect(stable.value).toMatchObject({ rows: [{ status: 'unchanged' }] });
     expect(stable.text + JSON.stringify(stable.value)).not.toMatch(/unverifiedTarget|not verified for rename|cannot establish the target of an edit/);
+
+    // A verified occurrence doesn't establish the whole edit when a
+    // second listener's activation depends on the unverified compiler.
+    const listeners = script.replace('message =', 'mark() {} print() {} message =');
+    app.write('app.ts', listeners);
+    app.write('app.html', [
+      '<button click.trigger:left.stop.prevent="mark()"></button>',
+      '<button click.trigger:left+stop+prevent="mark()"></button>',
+      '<button click.trigger:left+stop+prevent="print()"></button>',
+    ].join('\n'));
+    const rename = (expectedText: string) => ask({ name: 'aurelia_rename', arguments: {
+      ...plan, expectedText, filePath: 'first/app.ts', offset: listeners.indexOf(expectedText + '()'),
+    } });
+    const stopped = await rename('mark');
+    expect(stopped.value).toMatchObject({
+      status: 'not-available', reason: 'unresolved-candidates', editBlocker: 'listener-target-unverified',
+      edits: [], recheckCall: null, packagesCall: inspected.value.packagesCall,
+    });
+    expect(stopped.text).toContain('No edit plan.');
+    expect(stopped.text).toContain('No rename to "label"');
+    expect(stopped.text).toContain(JSON.stringify(stopped.value.packagesCall));
+    const safe = await rename('print');
+    expect(safe.value).toMatchObject({ status: 'available', editCount: 2, recheckCall: expect.any(Object) });
+    expect(safe.value).not.toHaveProperty('packagesCall');
   } finally { await client.close(); rmSync(workspaceRoot, { recursive: true, force: true }); }
 }, 90_000);
 
