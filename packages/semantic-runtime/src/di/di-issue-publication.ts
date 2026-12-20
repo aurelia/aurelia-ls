@@ -344,7 +344,7 @@ export class DiIssuePublisher {
       missingFresh && interfaceError === 'disabled'
         ? message + ' Depending on previous fresh requests, this may throw a TypeError before AUR0017.'
         : message,
-      missingFresh,
+      missingFresh ? 'missing-fresh' : null,
     );
   }
 
@@ -517,6 +517,20 @@ export class DiIssuePublisher {
     ]);
   }
 
+  publishDistinctInterfaceEntry(
+    local: string,
+    site: DiContainerApiCallSite,
+    source: AddressHandle,
+    token: string,
+  ): DiIssuePublication {
+    return this.publishContainerApiCallIssue(
+      local, site, source, null, DiIssueKind.UnverifiedInterfaceProvider, null,
+      `The ${token} import and the default registration select different JavaScript entries. `
+        + 'They can create distinct DI keys even at the same version. Check the loaded modules and any explicit provider.',
+      'distinct-entry',
+    );
+  }
+
   private publishContainerApiCallIssue(
     local: string,
     site: DiContainerApiCallSite,
@@ -525,7 +539,7 @@ export class DiIssuePublisher {
     issueKind: DiIssueKind,
     frameworkErrorCode: DiFrameworkErrorCode | null,
     message: string,
-    missingFresh: boolean,
+    providerIssue: 'missing-fresh' | 'distinct-entry' | null,
   ): DiIssuePublication {
     const source = recordsForDiIssueSource(
       this.store,
@@ -548,7 +562,8 @@ export class DiIssuePublisher {
       frameworkErrorCode,
       {
         kind: DiIssueSubjectKind.ContainerApiCall,
-        ...(missingFresh ? { missingFreshProvider: true } : {}),
+        ...(providerIssue === 'missing-fresh' ? { missingFreshProvider: true } : {}),
+        ...(providerIssue === 'distinct-entry' ? { distinctEntry: true } : {}),
         methodKind: site.methodKind,
         keyExpressionText: site.keyExpressionText,
         keyWrapperKind: site.keyWrapperKind,

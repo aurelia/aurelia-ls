@@ -1,15 +1,64 @@
 import ts from 'typescript';
 
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
-import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
+import { checkerLocalSymbol, checkerValueImportName } from '../type-system/checker-node-helpers.js';
+import type { TypeSystemProject } from '../type-system/project.js';
+import type { AppFrameworkContexts } from './app-framework.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { SemanticFrameworkPackage, SemanticFrameworkSelection } from './versions.js';
 
 type Service = '@aurelia/kernel' | '@aurelia/runtime';
 
 export function implementationContradicted(edge: SemanticFrameworkPackage): boolean {
-  return edge.viteRemap != null || edge.previewRequest === true || edge.status === 'mismatch'
+  return edge.viteRemap != null || edge.tsRemap || edge.previewRequest === true || edge.status === 'mismatch'
     || edge.build?.state === 'conflict' || edge.build?.state === 'unrecognized';
+}
+
+/** A matching declaration or digest does not make two evaluated interface
+ * tokens identical. Compare the direct key with the exact default compiler
+ * registration selected for this receiver. This is a risk, not proof the
+ * bundler or custom container leaves the candidates distinct. */
+export function distinctCompilerInterfaceEntry(
+  receiver: ts.Expression,
+  key: ts.Expression,
+  owner: TypeSystemProject,
+  framework: AppFrameworkContexts,
+): string | undefined {
+  const defaults = framework.defaultConstructors;
+  if (!defaults?.size) return;
+  const access = unwrapExpression(receiver);
+  if (!ts.isPropertyAccessExpression(access) || access.name.text !== 'container') return;
+  let app = unwrapExpression(access.expression);
+  if (ts.isIdentifier(app)) {
+    const decl = checkerLocalSymbol(owner.checker, app)?.valueDeclaration;
+    if (!decl || !ts.isVariableDeclaration(decl) || !ts.isIdentifier(decl.name) || !decl.initializer
+      || !ts.isVariableDeclarationList(decl.parent) || !(decl.parent.flags & ts.NodeFlags.Const)) return;
+    app = unwrapExpression(decl.initializer);
+  }
+  if (!ts.isNewExpression(app)) return;
+  const constructor = owner.readEvaluatedNode(app);
+  const root = constructor && defaults.get(constructor);
+  if (!root) return;
+  const declaration = serviceImport(key, owner.checker);
+  if (!declaration) return;
+  const edges = providerEdges(declaration, framework.project);
+  const [provider] = edges;
+  if (edges.length !== 1 || provider?.status !== 'resolved' || !provider.runtimeFile) return;
+  const token = checkerValueImportName(key, owner.checker, new Set([provider.specifier]));
+  const service = token === 'ITemplateCompiler' ? '@aurelia/template-compiler'
+    : token === 'IExpressionParser' ? '@aurelia/expression-parser' : undefined;
+  if (!service) return;
+  const imported = provider.name === 'aurelia' ? facadeDependencies(provider, service, framework.project) : [provider];
+  const [requested] = imported;
+  if (imported.length !== 1 || requested?.name !== service || !requested.runtimeFile || requested.status !== 'resolved') return;
+  const rows = framework.packagesByRoot.get(root) ?? [];
+  const renderers = new Set(rows.filter(row => row.role === 'compiler' && row.name === '@aurelia/runtime-html'
+    && row.runtimeFile && row.status === 'resolved').map(row => row.runtimeFile));
+  const registered = rows.filter(row => row.role === 'compiler' && row.kind === 'dependency'
+    && row.name === service && renderers.has(row.importer));
+  if (registered.length !== 1 || registered[0]?.status !== 'resolved' || !registered[0].runtimeFile) return;
+  return canonicalTypeSystemPath(registered[0].runtimeFile) !== canonicalTypeSystemPath(requested.runtimeFile)
+    ? token ?? undefined : undefined;
 }
 
 /** The declaration that introduced this local name, not a possibly merged
@@ -36,7 +85,11 @@ function providerEdges(
     && edge.kind === 'value' && canonicalTypeSystemPath(edge.importer) === file);
 }
 
-function facadeDependencies(edge: SemanticFrameworkPackage, service: Service, framework: SemanticFrameworkSelection) {
+function facadeDependencies(
+  edge: SemanticFrameworkPackage,
+  service: Service | '@aurelia/template-compiler' | '@aurelia/expression-parser',
+  framework: SemanticFrameworkSelection,
+) {
   const file = edge.runtimeFile ?? edge.resolvedFile;
   if (edge.name !== 'aurelia' || !file) return [];
   const owner = canonicalTypeSystemPath(file);

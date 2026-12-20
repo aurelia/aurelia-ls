@@ -125,6 +125,7 @@ export interface DiInjectDecoratorIssueSubject {
 
 export interface DiContainerApiCallIssueSubject {
   readonly kind: DiIssueSubjectKind.ContainerApiCall;
+  readonly distinctEntry?: true;
   readonly missingFreshProvider?: boolean;
   readonly methodKind: DiContainerApiMethodKind;
   readonly keyExpressionText: string | null;

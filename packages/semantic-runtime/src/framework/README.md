@@ -12,6 +12,14 @@ occurrence that supplied `StandardConfiguration`, then resolve the compiler from
 Only identical downstream probes in the same capture can share a result. The detached compiler handoff still
 checks the selected compiler packages against its separate build contract.
 
+An application `paths` mapping can make the checker and a second JS lookup agree on the wrong file. Contrast
+those candidates with a bare lookup in the same mode, without the application's mapping. A disagreement
+(`tsRemap`) leaves the affected installed reading open; neither resolver is assumed to be the bundler. For
+Vite `resolve.dedupe`, use the exported command configuration and contrast the importer's target with a
+lookup from the admitted root. Identical physical targets are not a conflict. An unresolved choice between
+different candidates is not permission to change source. See [resolver tests](../../test/framework-versions-edges.test.ts)
+and [command controls](../../test/framework-vite-remap.test.ts).
+
 Convention rules come from the Vite factory admitted for both build and serve and its own conventions dependency.
 Follow the admitted import or CommonJS call, including an inline `require(...).default()`. Build and serve may use
 different aliases of the same pair; sharing a version does not make different conditional entries the same provider.
@@ -26,7 +34,19 @@ Follow the importing facade's own declaration path even if TypeScript redirects 
 package with the same ID. A changed leaf can contradict its unchanged barrel. Shape-aware observations check
 the actual declaration at the use site; other type claims stay open on conflicting file evidence. A type-only
 import cannot select the runtime. An explicit profile can model the other spelling of a binding without
-authorizing a rename: that decision also needs the app's compiler and its own kernel, including dev entries.
+authorizing a rename: that decision also needs the app's compiler, the compiler's kernel and the selecting
+facade/runtime, including alternate entries and real paths. A symlink can change where an unchanged JS file
+imports its dependencies. Check the [ordinary edit receipt](../../test/framework-owner-authority.test.ts)
+before asking for any version comparison.
+
+Inline `import('…').Type` queries and re-exports retain their own resolution modes. Missing type-only demands
+keep coverage open but are counted separately from runtime imports. When comparing equal-version copies,
+a checker symbol from one copy cannot stand in for contradictory declaration files in the other.
+[Consumer checks](../../test/framework-declaration-consumer.test.ts) locate operations, not just package names:
+reads and writes of `PropertyBinding.ast`, exact optional `linkTarget` crossings, public-only `Repeat`
+doubles, the `isSymbol` type predicate, low-level route matches and inferred router exports. For libraries,
+test emitted declarations in a second project. A successful producer type check is not an emit test,
+and `skipLibCheck` can hide errors in the downstream package.
 
 Installed router rules stay open until DI identifies the registration. The project report uses the router's
 per-root registration checks and requires a common release across registered roots and their runtimes. Independent
@@ -35,6 +55,11 @@ apps can have separate coherent installations. A decorator-only import is not an
 Multiple physical manifests for one package are worth checking, not proof that the app loads two copies.
 Conversely a bundler can emit the same bytes from one manifest as distinct modules with different DI keys.
 Only the delivery graph can address that question. Neither equal versions nor equal paths establish runtime identity.
+The [compiler key check](../../test/framework-compiler-key.test.ts) follows the value re-export from
+`aurelia` independently of the compiler registered by `runtime-html`. Compare the JS files at a directly
+owned `app.container.get(ITemplateCompiler)` or `IExpressionParser` lookup. Distinct entries can mean
+different interface objects even if every digest matches. This is a reason to check loaded modules and
+explicit providers, not a confirmed missing provider or a change to the template compiler selection.
 
 ## Service roots and capability demand
 

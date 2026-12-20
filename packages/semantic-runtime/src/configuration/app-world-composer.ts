@@ -269,7 +269,7 @@ export class AureliaAppWorldComposer {
         project,
         typeSystem,
         activation,
-        this.framework?.project.rules,
+        this.framework,
       ),
       new DiDependencyCycleIssueMaterializer(this.store, this.publication).materialize(
         project,

@@ -1,3 +1,4 @@
+import type ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { TemplateCompilerTarget } from '../compiler-target.js';
@@ -25,6 +26,8 @@ export interface AppFrameworkContexts {
   readonly divergentDeclarations?: ReadonlySet<string>;
   readonly packagesByRoot: ReadonlyMap<AppRoot, readonly SemanticFrameworkPackage[]>;
   readonly roots: ReadonlyMap<AppRoot, readonly SemanticFrameworkRule[]>;
+  /** Exact default admissions, not a second selection from the caller's imports. */
+  readonly defaultConstructors?: ReadonlyMap<ts.NewExpression, AppRoot | null>;
 }
 
 function annotateImports(graph: FrameworkPackageGraph, remaps: readonly ViteRemap[]) {
@@ -106,10 +109,14 @@ export function selectAppFramework(
   const packagesByRoot = new Map<AppRoot, readonly SemanticFrameworkPackage[]>();
   const roots = new Map<AppRoot, readonly SemanticFrameworkRule[]>();
   const selected = new Set<SemanticFrameworkPackage>();
+  const defaultConstructors = new Map<ts.NewExpression, AppRoot | null>();
   for (const root of configuration.appRoots) {
     const facade = configuration.aurelias.find(row => row.container.productHandle === root.container.productHandle);
     const file = sourceFileAddressForAddress(store, facade?.sourceAddressHandle ?? root.sourceAddressHandle);
-    const admitted = standardConfigurationImporters(configuration, root, evaluation);
+    const admitted = standardConfigurationImporters(configuration, root, evaluation, node => {
+      const previous = defaultConstructors.get(node);
+      defaultConstructors.set(node, previous === undefined || previous === root ? root : null);
+    });
     const edges = annotate(graph.forApp(admitted, file == null ? null : sourceFileAddressHostPath(project.workspaceRootDir, file)));
     packagesByRoot.set(root, edges);
     for (const row of edges) selected.add(row);
@@ -118,7 +125,7 @@ export function selectAppFramework(
   const all = annotate(graph.packages);
   const packages = roots.size === 0 ? all : Object.freeze(all.map(row =>
     row.role === 'compiler' && !selected.has(row) ? Object.freeze({ ...row, role: 'other' as const }) : row));
-  return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot,
+  return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot, defaultConstructors,
     divergentDeclarations: graph.divergentDeclarations };
 }
 

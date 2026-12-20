@@ -44,7 +44,8 @@ export function collectDiObservations(
       filePath: sourceFileAddressHostPath(project.workspaceRootDir, source.sourceFile), start, end,
       rule: 'di-interface-error', state: code != null || orderDependent ? 'known' : 'unknown',
       value: code ?? (orderDependent ? 'order-dependent' : 'unknown'),
-      message: disputed ? 'Check the resolved container and interface imports before comparing lookup failures.'
+      message: issue.subject.kind === DiIssueSubjectKind.ContainerApiCall && issue.subject.distinctEntry ? issue.message
+        : disputed ? 'Check the resolved container and interface imports before comparing lookup failures.'
         : orderDependent ? 'A fresh lookup can throw TypeError before AUR0017, depending on prior default-provider activation.'
         : code == null ? 'The interface lookup fails, but the kernel error code is unresolved.'
         : fresh ? 'AUR0017: fresh activation fails consistently without a provider.'

@@ -218,6 +218,15 @@ export class FrameworkPackageGraph {
           if (name == null) return;
           const owner = typeSystem.forSourceFile(sourceFile.fileName);
           const row = visit(owner, edge, roleFor(name), kind);
+          // The umbrella re-exports these tokens directly. They need
+          // not be the modules used by runtime-html's registrations.
+          // Don't add them to the compiler selection for this app.
+          if (kind === 'value' && row.name === 'aurelia' && row.runtimeFile && row.status === 'resolved') {
+            for (const token of importedCompilerTokens(source)) {
+              const mode = row.mode === 'require' ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
+              visit(owner, owner.readImplementationPackageEdge(row.runtimeFile, token, mode), 'other', 'dependency');
+            }
+          }
           for (const literal of facadeTypeExports(owner, row, source)) {
             // With identical package IDs TypeScript can reuse the first
             // barrel's statements in a different copy. Resolve the importer
@@ -345,6 +354,21 @@ export class FrameworkPackageGraph {
     for (const parent of closure) for (const child of this.children.get(parent) ?? []) closure.add(child);
     return this.packages.filter(row => row.role !== 'compiler' || closure.has(row));
   }
+}
+
+function importedCompilerTokens(source: ts.StringLiteralLike): readonly string[] {
+  const parent = source.parent;
+  const bindings = ts.isImportDeclaration(parent) ? parent.importClause?.namedBindings
+    : ts.isExportDeclaration(parent) ? parent.exportClause : undefined;
+  if (!bindings || !(ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) return [];
+  const result = new Set<string>();
+  for (const binding of bindings.elements) {
+    if (binding.isTypeOnly) continue;
+    const token = (binding.propertyName ?? binding.name).text;
+    if (token === 'ITemplateCompiler') result.add('@aurelia/template-compiler');
+    if (token === 'IExpressionParser') result.add('@aurelia/expression-parser');
+  }
+  return [...result];
 }
 
 /** Separate importers can select the same concrete pair. Equal versions alone

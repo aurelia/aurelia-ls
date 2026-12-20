@@ -23,6 +23,7 @@ export function standardConfigurationImporters(
   configuration: ConfigurationKernelEmission,
   root: AppRoot,
   evaluation: StaticProjectEvaluationResult,
+  onDefaultConstructor?: (node: ts.NewExpression) => void,
 ): readonly ts.StringLiteralLike[] {
   const { evaluationBindings: bindings } = configuration;
   const containers = new Set<ProductHandle>();
@@ -63,6 +64,7 @@ export function standardConfigurationImporters(
         const value = ts.isNewExpression(node) ? invocation.callee.value : invocation.thisValue?.value;
         if (value?.kind === EvaluationValueKind.Function && value.node != null) {
           record(value.node);
+          if (ts.isNewExpression(node)) onDefaultConstructor?.(node);
         }
       }
     } else if (ts.isCallExpression(node)) {
