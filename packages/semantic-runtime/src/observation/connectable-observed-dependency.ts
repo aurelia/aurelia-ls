@@ -1,7 +1,4 @@
-import type {
-  CallMemberExpression,
-  ExpressionAstNode,
-} from '../expression/ast.js';
+import type { ExpressionAstNode } from '../expression/ast.js';
 import {
   expressionSourceName,
   expressionSourceRootName,
@@ -13,7 +10,9 @@ import {
 import type { RuntimeExpressionAccessDraft } from '../runtime-expression/runtime-expression-access-draft.js';
 import {
   collectRuntimeTemplateAccessUseDrafts,
+  type RuntimeTemplateArrayMethodPolicy,
 } from '../runtime-expression/template-access-use-collector.js';
+import { keyedCalls, literalKeyedMethod } from '../runtime-expression/keyed-call.js';
 import {
   RuntimeExpressionAccessForm,
   RuntimeExpressionAccessRole,
@@ -35,10 +34,7 @@ export interface RuntimeConnectableObservedDependencyDraft {
   readonly spanEnd: number | null;
 }
 
-export type RuntimeTemplateArrayMethodPolicy = (
-  expression: CallMemberExpression,
-  rootExpression: ExpressionAstNode,
-) => boolean;
+export type { RuntimeTemplateArrayMethodPolicy };
 
 export interface RuntimeConnectableObservedAccessUseDraft {
   readonly accessUse: RuntimeExpressionAccessDraft;
@@ -50,9 +46,11 @@ export function runtimeConnectableObservedAccessUseDrafts(
   accessUses: readonly RuntimeExpressionAccessDraft[],
   canUseRuntimeArrayMethod: RuntimeTemplateArrayMethodPolicy | null = null,
   rootExpression: ExpressionAstNode | null = null,
+  keyedMethodReceiver = false,
 ): readonly RuntimeConnectableObservedAccessUseDraft[] {
   const rows: RuntimeConnectableObservedAccessUseDraft[] = [];
   const root = rootExpression ?? accessUses[0]?.expression ?? null;
+  let calls: ReturnType<typeof keyedCalls> | undefined;
   for (const accessUse of accessUses) {
     if (
       accessUse.role === RuntimeExpressionAccessRole.WriteTarget
@@ -99,39 +97,34 @@ export function runtimeConnectableObservedAccessUseDrafts(
           ),
         });
         break;
-      case RuntimeExpressionAccessForm.MemberCall:
-        if (expression.$kind === 'CallMember') {
-          const semantics = aureliaArrayMethodSemanticsFor(expression.name.name);
-          const canUseMethod = semantics?.astEvaluateAutoObserved === true
-            && root != null
-            && (canUseRuntimeArrayMethod?.(expression, root) ?? true);
-          if (canUseMethod) {
-            rows.push({
-              // Aurelia's CallMember evaluation performs collection observation while spending this call. The receiver
-              // can be a temporary call result with no independent authored access, so the call occurrence is the
-              // stable owner for both direct and derived collection reads.
-              accessUse,
-              dependency: observedDependencyDraft(
-                RuntimeObservedDependencyKind.TemplateCollectionRead,
-                expression.$kind,
-                expressionSourceName(expression.object),
-                expressionSourceRootName(expression.object),
-                observedCollectionOwnerMemberName(expression.object),
-                null,
-                expression.name.name,
-                expression,
-                expression.object,
-              ),
-            });
-          }
-        }
-        break;
       // astEvaluate calls a scope method without observing the property that holds the function.
       case RuntimeExpressionAccessForm.ScopeCall:
+      case RuntimeExpressionAccessForm.MemberCall:
       case RuntimeExpressionAccessForm.FunctionCall:
       case RuntimeExpressionAccessForm.Declarative:
         break;
     }
+    if (accessUse.role !== RuntimeExpressionAccessRole.Call || root == null) continue;
+    const keyed = keyedMethodReceiver && expression.$kind === 'AccessKeyed'
+      ? (calls ??= keyedCalls(root)).get(expression) : null;
+    const method = keyed ? literalKeyedMethod(keyed) : expression.$kind === 'CallMember' ? expression : null;
+    if (method == null || !aureliaArrayMethodSemanticsFor(method.name.name)?.astEvaluateAutoObserved
+      || !(canUseRuntimeArrayMethod?.(method, root, !!keyed) ?? !keyed)) continue;
+    // A keyed call keeps its ordinary property read above. The same access also induces collection observation.
+    rows.push({
+      accessUse,
+      dependency: observedDependencyDraft(
+        RuntimeObservedDependencyKind.TemplateCollectionRead,
+        expression.$kind,
+        expressionSourceName(method.object),
+        expressionSourceRootName(method.object),
+        observedCollectionOwnerMemberName(method.object),
+        null,
+        method.name.name,
+        expression,
+        method.object,
+      ),
+    });
   }
   return rows;
 }
