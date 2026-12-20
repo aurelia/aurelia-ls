@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
-import { semanticAppQueryKey } from '../src/api/app-query-identity.js';
+import { queryKeyPart, semanticAppQueryKey } from '../src/api/app-query-identity.js';
 import { SemanticObservedDependencyLocusKind, type SemanticBindingObservedDependencyResult } from '../src/api/contracts.js';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
@@ -19,6 +19,15 @@ function setup() {
 
 const cursor = { filePath: 'app.html', line: 0, character: 6 };
 const request = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app' } as const;
+
+test('literal escaped text cannot borrow a selector with separators or control characters', () => {
+  const specials = ['\0', '\n', '\u001f', '\u007f', '\u0085', '\u009f', '%', '|', ',', ':', '\\'];
+  const inputs = specials.flatMap(char => [char, '%' + char.charCodeAt(0).toString(16).padStart(2, '0')]);
+  const segments = inputs.map(queryKeyPart);
+  expect(new Set(segments).size).toBe(inputs.length);
+  expect(segments.join('')).not.toMatch(/[\p{Cc}|,:\\]/u);
+  expect(queryKeyPart(' 🧾/Invoice ')).toBe(' 🧾/Invoice ');
+});
 
 test('a submitted owner is stable through caller reuse, retained replay and the next page', async () => {
   const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-routed-state-backed-form');

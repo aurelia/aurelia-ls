@@ -413,7 +413,7 @@ function observedDependencySourceFilePath(
 /** Escape one exact segment. Only the path owner can normalize a path;
  * this boundary also receives literal filters, edit text and serialized source plans. */
 export function queryKeyPart(value: string): string {
-  return value.replace(/[\u0000-\u001f%|,:\\]/g, (part) =>
+  return value.replace(/[\p{Cc}%|,:\\]/gu, (part) =>
     `%${part.charCodeAt(0).toString(16).padStart(2, '0')}`
   );
 }
