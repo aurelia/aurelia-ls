@@ -152,20 +152,24 @@ export class CompletedInputParser {
   private readonly iteratorCorridor: CompletedInputIteratorCorridor;
   private readonly tailCorridor: CompletedInputTailCorridor;
   private readonly templateCorridor: CompletedInputTemplateCorridor;
+  private trueArmDepth = 0;
+  private propertyInput = false;
 
   constructor(
     source: string,
     baseSpan: SourceSpan | null = null,
     scopeDepth = 0,
     frameworkRules?: readonly SemanticFrameworkRule[],
+    iteratorMarker?: number,
   ) {
-    this.state = new CompletedInputParserState(source, baseSpan, scopeDepth, frameworkRules);
+    this.state = new CompletedInputParserState(source, baseSpan, scopeDepth, frameworkRules, iteratorMarker);
     this.companionBuilder = new CompletedInputCompanionBuilder(this.state);
     this.templateCorridor = new CompletedInputTemplateCorridor({
       state: this.state,
       companionBuilder: this.companionBuilder,
-      parseHoleExpression: (nestedSource, nestedBaseSpan) => {
-        const inner = new CompletedInputParser(nestedSource, nestedBaseSpan, this.state.scopeDepth, frameworkRules);
+      parseHoleExpression: (nestedSource, nestedBaseSpan, offset) => {
+        const inner = new CompletedInputParser(nestedSource, nestedBaseSpan, this.state.scopeDepth, frameworkRules,
+          this.state.iteratorMarker - offset);
         const expr = inner.parseAssignExpr();
         const trailing = inner.state.peekToken();
         if (trailing.type !== TokenType.EOF) {
@@ -201,6 +205,9 @@ export class CompletedInputParser {
       parseAssignExpr: () => this.parseAssignExpr(),
       parsePrimaryExpr: () => this.parsePrimaryExpr(),
       canStartPrimaryExpression: (token) => this.primaryCorridor.canStartExpression(token),
+      binaryOperator: token => this.getBinaryOpInfo(token.type) != null,
+      expectsColon: () => this.trueArmDepth > 0,
+      propertyInput: () => this.propertyInput,
       identifierFromToken: (token) => this.identifierFromToken(token),
       isIdentifierNameToken: (token) => this.isIdentifierNameToken(token),
     });
@@ -229,6 +236,7 @@ export class CompletedInputParser {
    * Grammar: CoreExpression Tails EOF
    */
   public parsePropertyLike(entryFamily: PropertyLikeEntryFamily): PropertyLikeParseResult {
+    this.propertyInput = true;
     // TODO: `IsFunction` currently shares the property-like grammar and result
     // surface. If later tooling needs command-specific restrictions or more
     // faithful function-entry semantics, split that at the entry-family
@@ -376,7 +384,9 @@ export class CompletedInputParser {
     }
 
     this.state.nextToken(); // '?'
+    this.trueArmDepth++;
     const yes = this.parseAssignExpr();
+    this.trueArmDepth--;
     if (isParseFailure(yes)) {
       if (isParseCompanionFailure(yes)) {
         return yes;

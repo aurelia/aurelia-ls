@@ -222,6 +222,8 @@ export class AccessScopeExpression extends ExpressionNodeBase {
     readonly authoredScopePath: AuthoredScopePath | null = null,
     /** A guard somewhere on the explicit scope lookup path, independent of the target runtime. */
     readonly optional: boolean = false,
+    /** Runtime read policy only. Not a guard or a change to the serialized AST. */
+    readonly forgivingMissingAncestor: boolean = false,
   ) {
     super(span);
   }
@@ -284,8 +286,11 @@ export class NewExpression extends ExpressionNodeBase {
     span: SourceSpan,
     readonly func: IsLeftHandSide,
     readonly args: IsAssign[],
-    /** A nested bare constructor ends here; the delimiter belongs to its enclosing expression. */
+    /** A bare constructor ends here; this token belongs to the enclosing expression. */
     readonly enclosingDelimiter: SourceSpan | null = null,
+    /** What happens if the parser takes one token too many. Regrouping
+     * can silently change a call's arity even when both parses succeed. */
+    readonly legacyConsequence: 'missing-delimiter' | 'stranded-operand' | 'regrouped' | 'trailing-separator' | null = null,
   ) {
     super(span);
   }
@@ -419,6 +424,8 @@ export class ArrayLiteralExpression extends ExpressionNodeBase {
   constructor(
     span: SourceSpan,
     readonly elements: IsAssign[],
+    /** A complete literal rejected by the RC parser's input-wide iterator lookahead. */
+    readonly legacyIteratorCollision = false,
   ) {
     super(span);
   }

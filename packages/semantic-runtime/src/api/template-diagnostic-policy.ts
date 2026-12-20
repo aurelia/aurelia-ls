@@ -1257,13 +1257,16 @@ export function missingExpressionRootDiagnostic(
   rootName: string,
   source: NonNullable<SemanticTemplateDiagnosticRow['source']>,
   sharedViewOwner?: string,
+  missingAncestor?: number,
 ): SemanticTemplateCursorDiagnosticRow {
   return {
     diagnosticKind: 'missing-expression-member',
     diagnosticAuthority: 'semantic-authoring-policy',
     frameworkErrorCode: null,
     severity: 'error',
-    summary: `Template expression root "${rootName}" is not available on ${sharedViewOwner == null ? 'the current binding scope' : `component <${sharedViewOwner}>`}.`,
+    summary: missingAncestor == null
+      ? `Template expression root "${rootName}" is not available on ${sharedViewOwner == null ? 'the current binding scope' : `component <${sharedViewOwner}>`}.`
+      : `There is no parent scope at depth ${missingAncestor} for "${rootName}" in this binding.`,
     missingInput: 'expression-member:selected-member-missing',
     missingInputs: ['expression-member:selected-member-missing'],
     source,
@@ -1271,7 +1274,16 @@ export function missingExpressionRootDiagnostic(
     ownerTypeDisplay: null,
     ownerTypeShapeKind: null,
     ownerTypeOrigin: null,
-    suggestion: {
+    suggestion: missingAncestor != null ? {
+      suggestionKind: 'fix-expression-syntax',
+      actionKind: 'rewrite-expression',
+      actionTarget: suggestionActionTarget('expression', source, rootName, null),
+      summary: 'Check the number of $parent qualifiers and the scopes created by the surrounding template.',
+      targetMemberName: rootName,
+      ownerTypeDisplay: null,
+      valueTypeDisplay: null,
+      valueTypeSource: null,
+    } : {
       suggestionKind: 'declare-explicit-member',
       actionKind: 'declare-member',
       actionTarget: suggestionActionTarget('expression', source, rootName, null),

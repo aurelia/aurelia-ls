@@ -17,6 +17,13 @@ import { CompletedInputFailureTracker } from './completed-input-failures.js';
 
 type SpanBearing = { span: TextSpan };
 
+/** RC parsers test the first whitespace-delimited "of" in the *whole*
+ * input, including strings and text outside expression holes. No second
+ * search after a preceding match, even for an unrelated bracket. */
+export function legacyIteratorMarker(source: string): number {
+  return source.includes('[') ? source.search(/\sof\s/u) : -1;
+}
+
 export class ParserStateCheckpoint {
   constructor(
     readonly scannerPosition: number,
@@ -54,6 +61,7 @@ export class CompletedInputParserState {
     baseSpan: SourceSpan | null = null,
     private currentScopeDepth = 0,
     readonly frameworkRules?: readonly SemanticFrameworkRule[],
+    readonly iteratorMarker = legacyIteratorMarker(source),
   ) {
     this.source = source;
     this.baseSpan = baseSpan ? normalizeSpan(baseSpan) : null;
@@ -70,6 +78,10 @@ export class CompletedInputParserState {
   /** Standalone parsing retains authored intent; an admitted compiler world selects actual guard semantics. */
   get lowersOptionalAncestor(): boolean {
     return frameworkRuleEnabled(this.frameworkRules, 'optional-ancestor', true);
+  }
+
+  get forgivingMissingAncestor(): boolean {
+    return frameworkRuleEnabled(this.frameworkRules, 'ancestor-missing-read', false);
   }
 
   /** Runtime Scope offset applied by the framework parser while parsing an Aurelia arrow callback body. */

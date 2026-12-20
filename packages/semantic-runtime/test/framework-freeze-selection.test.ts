@@ -24,7 +24,7 @@ test('direct API use, registered Vite providers and compiler operations have ind
     expect(before.some(row => row.id === 'conventions-file-host')).toBe(false);
     const rules = frameworkRules(profile, [...packages, api], undefined, 'installed', tooling);
     const expected = profile === 'master-af62886741' || profile === FREEZE_PROFILE ? 'enabled' : 'disabled';
-    for (const id of ['vite-environment-mode', 'vite-template-assets', 'conventions-file-host',
+    for (const id of ['vite-environment-mode', 'vite-hmr-command', 'vite-template-assets', 'conventions-file-host',
       'conventions-html-hook', 'conventions-hmr-mode', 'array-literal-context', 'ancestor-missing-read']) {
       expect(rules.find(row => row.id === id)?.state, profile + ': ' + id).toBe(expected);
     }

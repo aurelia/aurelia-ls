@@ -5,7 +5,7 @@ import { conventionRules } from '../framework/release-rules.js';
 import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../framework/versions.js';
 import { collectI18nObservations } from '../i18n/translation-observations.js';
 import { collectKeyMappingObservations } from '../template/key-mapping-observations.js';
-import { collectConstructorObservations } from '../template/constructor-observations.js';
+import { collectParserObservations } from '../template/parser-observations.js';
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
@@ -15,6 +15,7 @@ import { collectElementDefineTypeSites } from '../observation/rc-compose-types.j
 import { collectDecoratorTypeSites } from '../observation/rc-decorator-types.js';
 import { collectRcObservationSites, collectRcShowSites } from '../observation/rc-observation-sites.js';
 import { collectPluginSites, collectVirtualRepeatSites } from '../observation/rc-plugins.js';
+import { collectPreprocessHostSites } from '../resources/resource-convention-host.js';
 import { collectDiObservations } from '../di/framework-observations.js';
 import { collectLinkedElseObservations } from '../template/linked-else-observations.js';
 import { collectOptionalAncestorObservations } from '../template/optional-ancestor-observations.js';
@@ -467,13 +468,14 @@ export class AureliaAppWorldProjectEmission {
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
         ...collectPluginSites(this.project, this.typeSystem, this.preTemplate.framework),
+        ...collectPreprocessHostSites(this.typeSystem, this.preTemplate.framework),
         ...this.templates.resources.flatMap(resource => [
           ...observeCompositionRules(this.store, resource, dir),
           ...collectRcShowSites(this.store, resource, dir),
           ...collectVirtualRepeatSites(this.store, resource, dir),
           ...collectI18nObservations(this.store, resource, dir, this.i18n),
           ...collectKeyMappingObservations(this.store, resource, dir),
-          ...collectConstructorObservations(this.store, resource, dir),
+          ...collectParserObservations(this.store, resource, dir),
           ...collectNativeTextObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
