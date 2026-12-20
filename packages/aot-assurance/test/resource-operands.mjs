@@ -276,6 +276,54 @@ window.ready = true;`);
   await both(expected(['caption'], true));
 });
 
+test('a static metadata key must select the same binding and honor the module the browser receives', async t => {
+  const { write, file, deliver, both } = await stage(t);
+  await write('board-app.ts', app);
+  await write('ids.ts', "export const names=['caption'];");
+  await write('other.ts', "export const names=['other'];");
+  const alias = { './ids': file('other.ts') };
+  const fromIds = "import {names} from './ids'; const field='bindables';";
+  const usingStatic = key => badge('[]').replace('class Badge {', `class Badge { static ${key}=names;`);
+  const live = expected(['caption'], true);
+  const alternate = expected(['other'], false);
+  for (const body of [
+    usingStatic("'bindables'"),
+    usingStatic("['bindables']"),
+    usingStatic('[field]'),
+    badge('names').replace('static $au=', "static ['$au']="),
+  ]) {
+    await write('stamp.ts', fromIds + body);
+    // Both builds can expose the same controller keys but route a binding
+    // differently. Check delivery before and after the parent's update.
+    await both(live);
+    assert.deepEqual(await deliver('jit', { alias }), alternate);
+    await assert.rejects(deliver('strict', { alias }), /Cannot verify resource '\.\/ids'.*stamp\.ts.*ids\.ts.*other\.ts/);
+  }
+
+  // The barrel and the class still resolve to their expected files.
+  // Redirecting only the inner producer must not leave the old key compiled.
+  for (const [imports, names, forward] of [
+    ["import {names} from './barrel';", 'names', "export {names} from './ids';"],
+    ["import * as ids from './barrel';", 'ids.names', "export * from './ids';"],
+  ]) {
+    await write('stamp.ts', imports + badge(names));
+    await write('barrel.ts', forward);
+    assert.deepEqual(await deliver('jit', { alias }), alternate);
+    await assert.rejects(deliver('strict', { alias }), /Cannot verify forwarded resource binding.*barrel\.ts/);
+  }
+
+  // A local initializer retains both import edges and can be verified.
+  await write('barrel.ts', "import {names as keys} from './ids'; export const names=keys;");
+  await write('stamp.ts', "import * as ids from './barrel';" + badge('ids.names'));
+  await both(live);
+  assert.deepEqual(await deliver('jit', { alias }), alternate);
+  await assert.rejects(deliver('strict', { alias }), /Cannot verify resource '\.\/ids'.*barrel\.ts.*ids\.ts.*other\.ts/);
+
+  await write('stamp.ts', "import * as ids from './ids';" + badge('ids.names'));
+  await both(live);
+  await assert.rejects(deliver('strict', { alias }), /Cannot verify resource '\.\/ids'.*stamp\.ts.*ids\.ts.*other\.ts/);
+});
+
 test('the restore control changes the consumed definition, not an inert field of a rendered patch', async t => {
   const { root, file, write, browser } = await stage(t);
   await write('board-app.ts', board('', '<p>${text}</p>', '[]'));
