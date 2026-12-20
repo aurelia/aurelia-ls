@@ -432,6 +432,47 @@ describe("computation lifecycle", () => {
     expect(store.hotDetails.read(hotSlot, hotHandle)).toBe(hotDetail);
   });
 
+  test("an unowned sweep preserves transferred and borrowed answer-local details and their dependencies", () => {
+    const store = new KernelStore("sibling-owner-sweep");
+    const marker = store.markLifetime();
+    const owner = {}, loan = {}, app = {};
+    const source = new SourceFileAddress(store.handles.address("linked"), "test", "linked.html", SourceLanguage.Html);
+    const orphan = new SourceFileAddress(store.handles.address("unused"), "test", "unused.html", SourceLanguage.Html);
+    const provenance = new ProvenanceRecord(store.handles.provenance("origin"));
+    const product = templateSourceProduct(store.handles.product("source"), provenance.handle);
+    const detail = defineTestProductDetailSlot<{ readonly file: AddressHandle }>(
+      KernelVocabulary.Template.Source.key, "test.sweep.linked", "References a younger source.",
+      row => mergeKernelDetailReferences(kernelRecordReferences(row.file)),
+    );
+    const hot = defineTestHotDetailSlot<{ readonly name: string }>(
+      KernelVocabulary.Template.Source.key, "test.sweep.hot", "Borrowed answer-local detail.",
+    );
+    const handle = store.handles.hotDetail("name");
+    store.commit(new KernelStoreBatch([source, orphan], "unowned entries"));
+    const records = new KernelStoreBatch([provenance, product], "answer-local owner");
+    store.withAnswerLocalOwner(owner, () => {
+      store.commit(records);
+      store.productDetails.add(detail, product.handle, { file: source.handle });
+      store.hotDetails.add(hot, product.handle, handle, { name: "original" });
+    });
+    store.withAnswerLocalOwner(loan, () => {
+      store.commitMissing(records);
+      store.productDetails.addIfAbsent(detail, product.handle, { file: orphan.handle });
+      store.hotDetails.addIfAbsent(hot, product.handle, handle, { name: "ignored" });
+    });
+    store.transferAnswerLocalOwner(loan, app);
+    expect(store.disposeAnswerLocalOwner(owner).records).toBe(0);
+    expect(store.disposeUnownedSince(marker)).toMatchObject({ records: 1, productDetails: 0, hotDetails: 0 });
+    expect(store.read(orphan.handle)).toBeNull();
+    expect(store.read(source.handle)).toBe(source);
+    expect(store.productDetails.read(detail, product.handle)?.file).toBe(source.handle);
+    expect(store.hotDetails.read(hot, handle)?.name).toBe("original");
+    expect(store.disposeUnownedSince(marker).records).toBe(0);
+    expect(store.disposeAnswerLocalOwner(app)).toMatchObject({ records: 2, productDetails: 1, hotDetails: 1 });
+    expect(store.disposeUnownedSince(marker).records).toBe(1);
+    expect(store.read(source.handle)).toBeNull();
+  });
+
   test("revisits ownerless answer-local rows after their active borrower retires", () => {
     const store = new KernelStore("answer-local-active-borrow");
     const answerOwner = {};

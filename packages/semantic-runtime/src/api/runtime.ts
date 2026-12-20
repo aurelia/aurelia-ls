@@ -2950,11 +2950,15 @@ export class SemanticRuntime {
             project,
             applicationEntrypointPolicy,
           );
-          this.disposeCachedProjectAppAnswerState(
-            project.projectKey,
-            QueryClaimDisposalReason.AppEpochDisposed,
-            transactionToken,
-          );
+          // A replacement may still be cancelled in acquisition, preparation or
+          // commit. A shape mismatch alone cannot retire a live app's query
+          // targets. Release only irrevocably revoked owners before rebuilding
+          // checker data; the committed replacement reclaims the rest below.
+          for (const app of this.appsByCacheKey.values()) {
+            if (app.project.projectKey === project.projectKey && !app.project.inputGeneration.isCurrent()) {
+              app.disposeAnswerState(QueryClaimDisposalReason.AppEpochDisposed, transactionToken);
+            }
+          }
         }
         return this.appAnalysisComputations.prepare(project, {
           frameworkProfile: plan.frameworkProfile,
@@ -3120,25 +3124,6 @@ export class SemanticRuntime {
       app.disposeAnswerState(reason);
     }
     return staleApps.size;
-  }
-
-  /** Reclaim one project's answer-local publications while preserving every incumbent semantic generation. */
-  private disposeCachedProjectAppAnswerState(
-    projectKey: string,
-    reason: QueryClaimDisposalReason,
-    transactionToken?: object,
-  ): { readonly queryClaimRecords: number; readonly kernel: KernelStoreDisposalSummary } {
-    const apps = [...new Set(
-      [...this.appsByCacheKey.values()].filter((app) => app.project.projectKey === projectKey),
-    )];
-    let queryClaimRecords = 0;
-    let kernel = emptyKernelStoreDisposalSummary();
-    for (const app of apps) {
-      const disposed = app.disposeAnswerState(reason, transactionToken);
-      queryClaimRecords += disposed.queryClaimRecords;
-      kernel = sumKernelStoreDisposalSummaries(kernel, disposed.kernel);
-    }
-    return { queryClaimRecords, kernel };
   }
 
   private disposeCachedAppEpochs(
@@ -6552,27 +6537,6 @@ function earliestKernelMarker(
       ? marker
       : earliest
   );
-}
-
-function emptyKernelStoreDisposalSummary(): KernelStoreDisposalSummary {
-  return {
-    records: 0,
-    productDetails: 0,
-    hotDetails: 0,
-    handleCharacters: 0,
-  };
-}
-
-function sumKernelStoreDisposalSummaries(
-  left: KernelStoreDisposalSummary,
-  right: KernelStoreDisposalSummary,
-): KernelStoreDisposalSummary {
-  return {
-    records: left.records + right.records,
-    productDetails: left.productDetails + right.productDetails,
-    hotDetails: left.hotDetails + right.hotDetails,
-    handleCharacters: left.handleCharacters + right.handleCharacters,
-  };
 }
 
 function kernelDisposalBetween(

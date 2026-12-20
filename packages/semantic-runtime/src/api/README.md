@@ -171,6 +171,9 @@ one-off answer.
 App-world queries at `detail: 'handles'` automatically retain their owning app generation because those handles are
 opaque navigable pointers into that generation. An explicit `appRetention: 'dispose-app'` combination is rejected
 instead of returning dead handles. App-world-free handle answers remain independent of app retention.
+An incompatible app request is not itself retirement. If preparation or commit is interrupted while
+the incumbent stays current, its answer-local targets remain navigable. A sweep after a refused
+replacement must also respect direct answer ownership in other projects, not just computation manifests.
 When a client needs several related app answers, prefer `runtime.answerAppQueries(...)` over issuing several routed
 queries from the transport. The batch opens the smallest app-world depth satisfying every child query, compiles the
 union of child cursor/file authoring templates by default, records one runtime-level batch claim, and lets each child

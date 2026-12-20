@@ -2349,13 +2349,16 @@ export class KernelStore {
    * Reclaim direct answer-local entries without crossing active computation ownership.
    *
    * Unlike `disposeSince`, this does not retire computation generations. It preserves every entry
-   * named by an active publication manifest, including publications committed after the marker.
+   * named by a live answer owner or active publication manifest, even when born after the marker.
    */
   disposeUnownedSince(marker: KernelStoreLifetimeMarker): KernelStoreDisposalSummary {
     this.assertStoreMutationAllowed('dispose unowned kernel entries');
-    const retainedRecordHandles = new Set<KernelRecordHandle>();
-    const retainedProductDetailHandles = new Set<ProductHandle>();
-    const retainedHotDetailHandles = new Set<HotDetailHandle>();
+    // A later cursor inquiry on a sibling app can own direct checker
+    // projections without a computation manifest. Seed all three surfaces
+    // before walking their dependencies, just as for committed publications.
+    const retainedRecordHandles = new Set(this.answerLocalRecordOwnership.ownersByHandle.keys());
+    const retainedProductDetailHandles = new Set(this.answerLocalProductDetailOwnership.ownersByHandle.keys());
+    const retainedHotDetailHandles = new Set(this.answerLocalHotDetailOwnership.ownersByHandle.keys());
     this.retainActiveKernelClosure(
       retainedRecordHandles,
       retainedProductDetailHandles,
