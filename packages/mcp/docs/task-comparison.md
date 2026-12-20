@@ -379,6 +379,14 @@ can differ from the component that owns the template. In MCP:
 {"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"freeze-5ca34bb1f0","view":"navigation","kind":"imperative","page":{"size":1}}}
 ```
 
+**What would an edit do?** A change proposal requires installed and
+active RC.2 rules at the effective router registration. RC.0 and RC.1
+comparisons are still useful for inspection. Follow `siteCall` for a
+fresh review. Compare **Saved · active** with **Saved · target** to see
+the migration effect. Compare **Saved · target** with **Edited · target**
+to see what the proposed spelling would change under the target router.
+Check both the old href and the written URL. No change has been applied.
+
 **Already using the freeze?** Check each importer with `framework
 --view packages`. `build.matches` can include both RC.2 and the freeze;
 some files are identical. A freeze-only JS match conflicts with the
