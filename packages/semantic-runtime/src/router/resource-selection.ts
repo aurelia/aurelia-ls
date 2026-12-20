@@ -1,4 +1,5 @@
 import { HtmlNamespaceKind, type HtmlElement } from '../template/html-ir.js';
+import { runtimeNodeName } from '../template/runtime-dom-name.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { RouterHrefCustomAttributeResource, RouterLoadCustomAttributeResource } from '../resources/built-in-resources.js';
@@ -14,8 +15,9 @@ export const enum RouterResourceInstructionKind {
 /** HrefCustomAttribute enables interception only on HTML A. The
  * browser distinguishes SVG a from HTML A even for identical markup. */
 export function hrefHostKind(host: Pick<HtmlElement, 'tagName' | 'namespace'>): 'anchor' | 'native-href' | 'document-href' {
-  if (host.tagName === 'a' && host.namespace === HtmlNamespaceKind.Html) return 'anchor';
-  return host.tagName === 'area' || host.tagName === 'a' || host.tagName.includes('-') ? 'native-href' : 'document-href';
+  const name = runtimeNodeName(host.tagName, host.namespace);
+  if (name === 'A' && host.namespace === HtmlNamespaceKind.Html) return 'anchor';
+  return name === 'AREA' || name === 'a' || name.includes('-') ? 'native-href' : 'document-href';
 }
 
 /** The compiler's winning resource, not the spelling or the name of its class. */

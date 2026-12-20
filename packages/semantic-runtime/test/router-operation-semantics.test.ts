@@ -86,9 +86,12 @@ test('HTML anchors, image maps, SVG links and same-document resources do not all
     @route({routes:[{id:'desk',path:'x',component:Ticket},{id:'new',path:'desk',component:Archive}]})
     @customElement({name:'root-app',template}) class App {}
   ` + start, `<area href="desk"><a href="desk">Main</a><svg><use href="#icon"></use><a href="desk">SVG</a></svg>
-    <button load="desk">Go</button>` + viewport);
+    <button load="desk">Go</button>
+    <A HrEf="desk">Main</A><AREA HREF="desk"><svg><A HREF="desk">SVG</A></svg>
+    <A load="desk">Click</A><a href="desk" TaRgEt="_blank">New</a><A load="desk" TARGET="_blank">New</A>
+    <A href="desk" TARGET="_self">Same</A><a load="desk" DoWnLoAd>Save</a>` + viewport);
   try {
-    const [area, link, reference, svg, button] = t.rows;
+    const [area, link, reference, svg, button, capital, map, vector, managed, targetHref, targetLoad, self, download] = t.rows;
     for (const row of [area, svg]) {
       expect(row).toMatchObject({ status: 'unchanged', alternatives: [],
         before: { destination: null, address: null, href: '/desk' },
@@ -100,6 +103,16 @@ test('HTML anchors, image maps, SVG links and same-document resources do not all
       expect(row).toMatchObject({ status: 'changed', before: { address: '/x' }, after: { address: '/desk' } });
     }
     expect(button?.after?.href).toBeNull();
+    for (const row of [capital, managed, self]) {
+      expect(row).toMatchObject({ status: 'changed', before: { href: '/desk', address: '/x' },
+        after: { href: '/desk', address: '/desk' } });
+    }
+    for (const row of [map, vector]) {
+      expect(row).toMatchObject({ status: 'unchanged', after: { href: '/desk', destination: null } });
+    }
+    for (const row of [targetHref, targetLoad, download]) {
+      expect(row).toMatchObject({ status: 'unknown', after: { destination: null, summary: expect.stringContaining('browser') } });
+    }
   } finally { t.close(); }
 }, 90_000);
 
@@ -247,5 +260,20 @@ test('a written id outranks traversal; the deprecated prefix retry is not path f
     for (const path of ['x/../jump', '?sort=1']) {
       expect(t.at("{path:'" + path + "'}").after).toMatchObject({ address: null, destination: null, disposition: 'unknown' });
     }
+  } finally { t.close(); }
+}, 90_000);
+
+test('an uppercase anchor can still deliver load to a custom element view model', async () => {
+  const script = prelude + `
+    @customElement({name:'a',template:'Own link'}) class OwnAnchor { href = ''; }
+    @route({routes:[{id:'desk',path:'x',component:Ticket},{id:'new',path:'desk',component:Archive}]})
+    @customElement({name:'root-app',template}) class App {}
+  ` + start.replace(',RouterConfiguration)', ',RouterConfiguration,OwnAnchor)');
+  const t = await fixture(script, '<a load="desk">One</a><A load="desk">Two</A>' + viewport);
+  try {
+    expect(t.rows).toHaveLength(2);
+    for (const row of t.rows) expect(row).toMatchObject({
+      status: 'unknown', before: null, after: null, alternatives: [], reason: expect.stringContaining('view model'),
+    });
   } finally { t.close(); }
 }, 90_000);

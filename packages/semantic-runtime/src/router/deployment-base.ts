@@ -3,6 +3,7 @@ import type { ProjectBootFrame } from '../boot/frames.js';
 import { HtmlNamespaceKind } from '../template/html-ir.js';
 import { parseHtmlDocumentDraft, type ParsedHtmlNodeDraft } from '../template/html-parse-materializer.js';
 import { TemplateRecoveryPolicy } from '../template/parse-context.js';
+import { runtimeAttributeName, runtimeLocalName } from '../template/runtime-dom-name.js';
 
 /** The browser supplies document.baseURI. The configured base wins. In
  * its absence a root index.html can supply evidence, not proof of what a
@@ -26,13 +27,14 @@ function pathname(value: string, basis: 'configured' | 'index.html'): RouterDepl
 
 function firstBase(nodes: readonly ParsedHtmlNodeDraft[]): RouterDeployment | null {
   for (const node of nodes) {
-    if (node.namespace !== HtmlNamespaceKind.Html) continue;
-    if (node.tagName === 'base') {
-      const field = node.attributes.find(attr => attr.rawName.toLowerCase() === 'href');
+    if (node.namespace !== HtmlNamespaceKind.Html || !node.tagName) continue;
+    const tag = runtimeLocalName(node.tagName, node.namespace);
+    if (tag === 'base') {
+      const field = node.attributes.find(attr => runtimeAttributeName(attr.rawName, node.namespace) === 'href');
       if (field) return field.recoveries.length || node.recoveries.length ? open : pathname(field.value, 'index.html');
     }
     // Never use a base tag from a component's template or from inert markup.
-    if (node.tagName === 'html' || node.tagName === 'head') {
+    if (tag === 'html' || tag === 'head') {
       const child = firstBase(node.children);
       if (child) return child;
     }

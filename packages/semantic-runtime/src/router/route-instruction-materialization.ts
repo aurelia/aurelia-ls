@@ -55,6 +55,7 @@ import {
   RuntimeBindingSourceExpressionProjectionKind,
 } from '../observation/runtime-binding-source-expression-context.js';
 import { HtmlAttribute, HtmlElement } from '../template/html-ir.js';
+import { runtimeAttributeName } from '../template/runtime-dom-name.js';
 import {
   HydrateAttributeInstruction,
   InterpolationInstruction,
@@ -3507,8 +3508,7 @@ function hrefClickInterceptionFacts(
   }
   const targetAttribute = hostAttribute(store, site.host, 'target');
   if (targetAttribute != null) {
-    const normalized = targetAttribute.rawValue.trim().toLowerCase();
-    if (normalized.length > 0 && normalized !== '_self') {
+    if (targetAttribute.value.length > 0 && targetAttribute.value !== '_self') {
       facts.push({
         summary: 'The host target disables router click interception unless it equals the runtime window name; semantic-runtime keeps that runtime window-name comparison open.',
         reasonKind: OpenSeamReasonKind.RouterHrefClickInterceptionTargetOpen,
@@ -3567,7 +3567,7 @@ function hostAttribute(
     const attribute = attributeReference.productHandle == null
       ? null
       : store.readProductDetail(TemplateProductDetails.HtmlAttribute, attributeReference.productHandle);
-    if (attribute instanceof HtmlAttribute && attribute.rawName.toLowerCase() === attributeName) {
+    if (attribute instanceof HtmlAttribute && runtimeAttributeName(attribute.rawName, host.namespace) === attributeName) {
       return attribute;
     }
   }

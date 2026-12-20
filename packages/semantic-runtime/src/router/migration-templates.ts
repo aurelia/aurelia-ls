@@ -11,6 +11,7 @@ import {
   HydrateAttributeInstruction, MultiAttrInstruction, PropertyBindingInstruction, SetPropertyInstruction,
 } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
+import { runtimeAttributeName } from '../template/runtime-dom-name.js';
 import {
   resourceLocalCompilerReachableHtmlAttributeProductHandles, resourceLocalTemplateInstructions,
 } from '../template/runtime-resource-ownership.js';
@@ -114,25 +115,23 @@ function inputValue(
 function hostBehavior(
   host: HtmlElementAttributeOwner, kind: RouterResourceInstructionKind, useHref: boolean | null,
 ): Pick<MigrationInput, 'native' | 'reason' | 'excluded'> {
-  const has = (name: string) => host.attributes.some(attr => attr.rawName.toLowerCase() === name);
-  if (host.attributes.some(attr => /^(?:target|download|external|data-external)\./iu.test(attr.rawName))) {
+  const attribute = (name: string) => host.attributes.find(attr => runtimeAttributeName(attr.rawName, host.namespace) === name);
+  const has = (name: string) => attribute(name) != null;
+  if (host.attributes.some(attr => /^(?:target|download|external|data-external)\./u.test(runtimeAttributeName(attr.rawName, host.namespace)))) {
     return { excluded: 'unknown', reason: 'Link interception depends on a bound target, download or external marker.' };
   }
   if (kind === RouterResourceInstructionKind.Href && (has('external') || has('data-external'))) {
     return { excluded: 'not-ours', reason: 'External href is left to the browser.' };
   }
-  if (kind === RouterResourceInstructionKind.Href && host.attributes.some(attr => /^load(?:\.|$)/iu.test(attr.rawName))) {
+  if (kind === RouterResourceInstructionKind.Href && host.attributes.some(attr => /^load(?:\.|$)/u.test(runtimeAttributeName(attr.rawName, host.namespace)))) {
     return { excluded: 'unknown', reason: 'A load resource may own the click while href can still write the address.' };
   }
-  if (kind === RouterResourceInstructionKind.Href) {
-    if (useHref === false) return { native: 'disabled-href' };
-    const native = hrefHostKind(host);
-    if (native !== 'anchor') return { native };
-  }
-  if (host.tagName !== 'a') return { native: 'non-anchor' };
+  if (kind === RouterResourceInstructionKind.Href && useHref === false) return { native: 'disabled-href' };
+  const hostKind = hrefHostKind(host);
+  if (hostKind !== 'anchor') return { native: kind === RouterResourceInstructionKind.Href ? hostKind : 'non-anchor' };
   if (has('external') || has('data-external')) return { native: 'browser' };
   if (has('download')) return { native: 'download' };
-  const target = host.attributes.find(attr => attr.rawName === 'target')?.value;
+  const target = attribute('target')?.value;
   if (target === '_blank') return { native: 'new-window' };
   if (target != null && target !== '_self') return { excluded: 'unknown', reason: 'The current browsing context determines target handling.' };
   return {};
@@ -264,7 +263,7 @@ export function* templateMigrationInputs(
       const other = (pattern: RegExp) => host.attributes.some(attr => attr.productHandle !== handle
         && (pattern.test(attr.rawName) || pattern.test(targets.get(attr.productHandle) ?? '')));
       const customReceiver = receivers(instruction, kind).length !== 0;
-      const customHost = host.tagName === 'a' && customReceiver;
+      const customHost = customReceiver && hrefHostKind(host) === 'anchor';
       const competing = customHost || other(/^(?:\.\.\.|(?:as-element|href|load|onclick|click)(?:\.|$))/iu);
       const interception = customHost ? loadReceiverUncertainty : 'Another attribute may intercept the click or write the same address.';
       const editProblem = index.target === FREEZE_PROFILE && failures.size

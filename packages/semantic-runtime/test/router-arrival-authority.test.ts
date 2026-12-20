@@ -129,19 +129,27 @@ test('cold entry normalizes the base independently of a click and a shell-only c
     app.save('index.html', '<!doctype html><base href="/app/">');
     expect(app.runtime.routerMigrationEdit(pending).value.status).toBe('stale');
     const check = () => {
+      expect(app.edit()).toMatchObject({ status: 'refused', edit: null, reason: expect.stringContaining('Reload') });
       expect(app.row()).toMatchObject({
         before: { href: '/app/jump', address: '/app/app/archive',
           destination: { component: 'Archive' }, reload: { component: 'Shop' } },
         after: { address: '/app/jump', previousAddress: { component: 'Archive' } },
       });
-      expect(app.edit()).toMatchObject({ status: 'refused', edit: null, reason: expect.stringContaining('Reload') });
     };
     check();
-    app.save('index.html', '<html><head><base href="/other/"></head></html>');
+    // HTML element and attribute names are case-insensitive, URL data is not.
+    for (const html of [
+      '<HTML><HEAD><BASE HREF="/app/"></HEAD></HTML>',
+      '<hTmL><HeAd><BaSe HrEf="/app/"><base href="/other/"></HeAd></hTmL>',
+    ]) {
+      app.save('index.html', html);
+      check();
+    }
+    app.save('index.html', '<HTML><Head><BASE HREF="/Other/"></Head></HTML>');
     app.save('app.ts', script(".customize({basePath:'/app/index.html'})"));
     check();
     app.save('app.ts', script());
-    expect(app.row().before?.address).toBe('/other/app/archive');
+    expect(app.row().before?.address).toBe('/Other/app/archive');
     expect(app.edit().status).toBe('proposed');
     app.save('index.html', '<base href="./">');
     expect(app.row().status).toBe('unknown');
