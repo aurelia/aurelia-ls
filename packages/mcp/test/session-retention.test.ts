@@ -155,6 +155,38 @@ test('one multi-project workspace releases cold app graphs only after the last c
   }
 }, 90_000);
 
+test('queued readers, cache controls and retirement keep the descriptor requested at submission', async () => {
+  const { registry, workspace, read, retained, dispose } = fixture();
+  const selector = workspace(0);
+  const started = signal(), resume = signal();
+  try {
+    await read(0);
+    await read(1);
+    const barrier = registry.clearAnalysisCache(undefined, {}, async () => {
+      started.resolve();
+      await resume.promise;
+    });
+    await Promise.race([started.promise, barrier]);
+    const operations = Promise.all([
+      registry.run(selector, ({ runtime }, descriptor) => {
+        runtime.summary();
+        return descriptor.workspaceRoot;
+      }),
+      registry.overview(selector, {}, value => value.sessions[0]?.workspaceDescriptor.workspaceRoot),
+      registry.clearAnalysisCache(selector, {}, value => value.sessions[0]?.workspaceDescriptor.workspaceRoot),
+      registry.dispose(selector),
+    ]);
+    // Another request reuses the same mutable object while every call waits.
+    selector.workspaceRoot = workspace(1).workspaceRoot;
+    resume.resolve();
+    await barrier;
+    const root = path.normalize(workspace(0).workspaceRoot);
+    expect(await operations).toEqual([root, root, root, true]);
+    expect(await retained(0)).toBe(0);
+    expect(await retained(1)).toBe(1);
+  } finally { resume.resolve(); await dispose(); }
+}, 60_000);
+
 test('dispose retires only the exact descriptor; an explicit failure does not poison a replacement', async () => {
   const { registry, workspace, read, retained, dispose } = fixture();
   const first = workspace(0);
@@ -228,6 +260,26 @@ test('shutdown attempts every retirement and stays closed on both immediate and 
     await dispose().catch(() => {});
   }
 }, 60_000);
+
+test('lazy cache projectors remain inside the process gate until their own resolution', async () => {
+  const registry = new SemanticRuntimeSessionRegistry();
+  // Start, but do not await, the nested writer. Letting it queue behind
+  // its own unfinished projection would otherwise deadlock this test.
+  let nested: Promise<string>;
+  const project = (): PromiseLike<string> => ({
+    then(resolve, reject) {
+      nested = registry.clearAnalysisCache(undefined, {}, () => 'nested writer');
+      return Promise.resolve('outer').then(resolve, reject);
+    },
+  });
+  try {
+    for (const operation of ['overview', 'clearAnalysisCache'] as const) {
+      expect(await registry[operation](undefined, {}, project)).toBe('outer');
+      await expect(nested!).rejects.toMatchObject({ code: 'AURELIA_MCP_SESSION_REGISTRY_REENTRANT_OPERATION' });
+    }
+    expect(await registry.clearAnalysisCache(undefined, {}, () => 'later')).toBe('later');
+  } finally { await registry.disposeAll(); }
+});
 
 test('queued readers run together, but a waiting writer is a barrier for the next reader even after rejection', async () => {
   const registry = new SemanticRuntimeSessionRegistry();

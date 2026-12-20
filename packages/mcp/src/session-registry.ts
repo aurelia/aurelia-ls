@@ -2,10 +2,10 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   clearSemanticRuntimeProcessTypeSystemCache,
   ManagedSemanticWorkspaceSession,
-  normalizeSemanticRuntimeOptions,
+  semanticRuntimeOptionsForWorkspaceDescriptor,
   readSemanticRuntimeMemorySample,
   semanticWorkspaceDescriptorForRuntimeOptions,
-  semanticRuntimeWorkspaceDescriptorKey,
+  semanticWorkspaceDescriptorKey,
   semanticRuntimeProcessTypeSystemCacheOverview,
   type ManagedSemanticWorkspaceOperationContext,
   type ManagedSemanticWorkspaceAnalysisCacheClearOutcome,
@@ -62,9 +62,8 @@ export class SemanticRuntimeSessionRegistry {
     operation: SemanticRuntimeSessionOperation<TResult>,
   ): Promise<TResult> {
     this.assertOpen();
-    return this.gate.runShared(async () => {
-      this.assertOpen();
-      const entry = this.entry(options);
+    return this.schedule('shared', options, descriptor => {
+      const entry = this.entry(descriptor!);
       return this.borrow(entry, 'query', () => entry.session.run((context) => operation(context, entry.descriptor)));
     });
   }
@@ -75,17 +74,17 @@ export class SemanticRuntimeSessionRegistry {
     project: SemanticRuntimeSessionRegistryProjector<SemanticRuntimeSessionRegistryOverview, TResult>,
   ): Promise<TResult> {
     this.assertOpen();
-    return this.gate.runShared(async () => {
-      this.assertOpen();
-      const selection = this.selection(options);
+    const snapshot = { ...request };
+    return this.schedule('shared', options, async descriptor => {
+      const selection = this.selection(descriptor);
       const totalSessions = this.sessions.size;
       const sessions = await Promise.all(selection.entries.map((entry) =>
-        this.borrow(entry, 'inspect', () => inspectSession(entry, request))));
+        this.borrow(entry, 'inspect', () => inspectSession(entry, snapshot))));
       const process: SemanticRuntimeSessionRegistryProcessOverview = {
         cacheScope: 'process',
         authority: 'semantic-runtime-process',
         typeSystemDependencyCache: semanticRuntimeProcessTypeSystemCacheOverview({
-          rowLimit: request.rowLimit,
+          rowLimit: snapshot.rowLimit,
         }),
         processMemory: readSemanticRuntimeMemorySample(),
       };
@@ -112,10 +111,9 @@ export class SemanticRuntimeSessionRegistry {
     project: SemanticRuntimeSessionRegistryProjector<SemanticRuntimeSessionRegistryClearResult, TResult>,
   ): Promise<TResult> {
     this.assertOpen();
-    return this.gate.runExclusive(async () => {
-      this.assertOpen();
-      const selection = this.selection(options);
-      const requestedPolicy = request.typeSystemDependencyCacheClearPolicy ?? 'preserve';
+    const requestedPolicy = request.typeSystemDependencyCacheClearPolicy ?? 'preserve';
+    return this.schedule('exclusive', options, async descriptor => {
+      const selection = this.selection(descriptor);
       const sessions: SemanticRuntimeSessionClearSummary[] = [];
 
       for (const entry of selection.entries) {
@@ -169,10 +167,8 @@ export class SemanticRuntimeSessionRegistry {
 
   dispose(options: SemanticRuntimeSessionRegistryOptions): Promise<boolean> {
     this.assertOpen();
-    return this.gate.runExclusive(async () => {
-      this.assertOpen();
-      const normalized = normalizeManagedSessionOptions(options);
-      const key = semanticRuntimeWorkspaceDescriptorKey(normalized);
+    return this.schedule('exclusive', options, async descriptor => {
+      const key = semanticWorkspaceDescriptorKey(descriptor!);
       const entry = this.sessions.get(key);
       if (entry == null) {
         return false;
@@ -210,19 +206,31 @@ export class SemanticRuntimeSessionRegistry {
     return this.disposal;
   }
 
-  private entry(options: SemanticRuntimeSessionRegistryOptions): SemanticRuntimeSessionEntry {
-    const normalized = normalizeManagedSessionOptions(options);
-    const key = semanticRuntimeWorkspaceDescriptorKey(normalized);
+  private async schedule<T>(
+    mode: RegistryGateMode,
+    options: SemanticRuntimeSessionRegistryOptions | undefined,
+    operation: (descriptor: SemanticWorkspaceDescriptor | null) => Promise<T>,
+  ): Promise<T> {
+    // Capture the caller's selection, not the current entry. The request may
+    // wait for another reader or writer, which may retire that very session.
+    const descriptor = options == null ? null : managedDescriptor(options);
+    const admitted = () => {
+      this.assertOpen();
+      return operation(descriptor);
+    };
+    return mode === 'shared' ? this.gate.runShared(admitted) : this.gate.runExclusive(admitted);
+  }
+
+  private entry(descriptor: SemanticWorkspaceDescriptor): SemanticRuntimeSessionEntry {
+    const key = semanticWorkspaceDescriptorKey(descriptor);
     const existing = this.sessions.get(key);
     if (existing != null) {
       return existing;
     }
-    const descriptor = semanticWorkspaceDescriptorForRuntimeOptions(normalized);
     const opened: SemanticRuntimeSessionEntry = {
       key,
-      options: normalized,
       descriptor,
-      session: new ManagedSemanticWorkspaceSession(normalized),
+      session: new ManagedSemanticWorkspaceSession(semanticRuntimeOptionsForWorkspaceDescriptor(descriptor)),
       readers: 0,
       warm: false,
     };
@@ -282,16 +290,14 @@ export class SemanticRuntimeSessionRegistry {
     }
   }
 
-  private selection(options: SemanticRuntimeSessionRegistryOptions | undefined): SemanticRuntimeSessionSelection {
-    if (options == null) {
+  private selection(descriptor: SemanticWorkspaceDescriptor | null): SemanticRuntimeSessionSelection {
+    if (descriptor == null) {
       return {
         descriptor: null,
         entries: [...this.sessions.values()].sort(compareSessionEntries),
       };
     }
-    const normalized = normalizeManagedSessionOptions(options);
-    const descriptor = semanticWorkspaceDescriptorForRuntimeOptions(normalized);
-    const selected = this.sessions.get(semanticRuntimeWorkspaceDescriptorKey(normalized));
+    const selected = this.sessions.get(semanticWorkspaceDescriptorKey(descriptor));
     return {
       descriptor,
       entries: selected == null ? [] : [selected],
@@ -307,7 +313,6 @@ export class SemanticRuntimeSessionRegistry {
 
 interface SemanticRuntimeSessionEntry {
   readonly key: string;
-  readonly options: SemanticRuntimeSessionRegistryOptions;
   readonly descriptor: SemanticWorkspaceDescriptor;
   readonly session: ManagedSemanticWorkspaceSession;
   readers: number;
@@ -560,9 +565,7 @@ function compareSessionEntries(left: SemanticRuntimeSessionEntry, right: Semanti
   return left.key.localeCompare(right.key);
 }
 
-function normalizeManagedSessionOptions(
-  options: SemanticRuntimeSessionRegistryOptions,
-): SemanticRuntimeSessionRegistryOptions {
+function managedDescriptor(options: SemanticRuntimeSessionRegistryOptions): SemanticWorkspaceDescriptor {
   const unchecked = options as SemanticRuntimeOptions;
   if (unchecked.storeKey !== undefined) {
     throw new TypeError('MCP semantic workspace registries own their private store namespaces; do not supply storeKey.');
@@ -570,13 +573,7 @@ function normalizeManagedSessionOptions(
   if (unchecked.projectInputAuthority !== undefined) {
     throw new TypeError('MCP semantic workspace registries own their project input authority; do not supply projectInputAuthority.');
   }
-  const normalized = normalizeSemanticRuntimeOptions(options);
-  const {
-    storeKey: _storeKey,
-    projectInputAuthority: _projectInputAuthority,
-    ...registryOptions
-  } = normalized;
-  return registryOptions;
+  return semanticWorkspaceDescriptorForRuntimeOptions(options);
 }
 
 function detachJsonValue<TValue>(value: TValue): TValue {

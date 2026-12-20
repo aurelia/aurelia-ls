@@ -93,14 +93,15 @@ export class AureliaMcpSemanticRuntimeAdapter {
     input: AureliaMcpWorkspaceOverviewInput,
     project: AureliaMcpResponseProjector<SemanticRuntimeAnswer<unknown>, TResult>,
   ): Promise<TResult> {
+    const projectPage = input.projectPage == null ? undefined : { ...input.projectPage };
     return this.answerWorkspace(aureliaMcpToolNames.workspaceOverview, input, context => expertWorkspace(context.runtime.summary({
-      projectPage: input.projectPage ?? undefined,
+      projectPage,
       pagePolicy: MCP_PAGE_POLICY,
     })), project);
   }
 
   async projectConfigurations<TResult>(
-    input: AureliaMcpProjectConfigurationsInput,
+    submitted: AureliaMcpProjectConfigurationsInput,
     project: AureliaMcpResponseProjector<SemanticRuntimeAnswer<
       SemanticNativeProjectConfigurationsResult | SemanticProjectConfigurationDiagnosticsResult
       | SemanticBuildProfile | AureliaMcpFrameworkReview | AureliaMcpRouterMigration
@@ -109,16 +110,15 @@ export class AureliaMcpSemanticRuntimeAdapter {
     // This operation can queue behind a refresh. Bind the read and its
     // advertised next call to the same selectors, including nested source
     // and workspace fields, even if a direct caller reuses the input object.
-    const snapshot = input.view === 'router-migration' || input.view === 'framework' || input.view === 'packages'
-      ? structuredClone(input) : input;
-    const { view, projectKey, compareTo, packageName } = snapshot;
+    const input = structuredClone(submitted);
+    const { view, projectKey, compareTo, packageName } = input;
     if (packageName != null && view !== 'packages') throw new TypeError('Use packageName with view=packages.');
-    const migration = routerMigrationRequest(snapshot);
+    const migration = routerMigrationRequest(input);
     if (migration != null) {
       return this.answerWorkspace(
         aureliaMcpToolNames.projectConfigurations,
-        snapshot,
-        context => projectRouterMigration(context, snapshot, migration, MCP_PAGE_POLICY),
+        input,
+        context => projectRouterMigration(context, input, migration, MCP_PAGE_POLICY),
         project,
       );
     }
@@ -135,20 +135,20 @@ export class AureliaMcpSemanticRuntimeAdapter {
         }
         return this.answerWorkspace(
           aureliaMcpToolNames.projectConfigurations,
-          snapshot,
+          input,
           context => {
             const result = pageFrameworkReport(context.runtime.frameworkReport({
               projectKey, compareTo, inquiryProfile: 'mcp-orientation',
-            }), snapshot.page, MCP_PAGE_POLICY, view === 'packages' ? { view, packageName } : 'review');
+            }), input.page, MCP_PAGE_POLICY, view === 'packages' ? { view, packageName } : 'review');
             const page = result.page;
             if (!page || !isFrameworkReviewPage(result.value)) return result;
             const navigationCall = compareTo === FREEZE_PROFILE && !page.cursor ? {
               name: aureliaMcpToolNames.projectConfigurations,
-              arguments: { ...snapshot, view: 'router-migration' as const, page: { size: 0 } },
+              arguments: { ...input, view: 'router-migration' as const, page: { size: 0 } },
             } : null;
             const nextCall = page.nextCursor ? {
               name: aureliaMcpToolNames.projectConfigurations,
-              arguments: { ...snapshot, page: { size: page.size || 10, cursor: page.nextCursor } },
+              arguments: { ...input, page: { size: page.size || 10, cursor: page.nextCursor } },
             } : null;
             if (!nextCall && !navigationCall) return result;
             return { ...result, value: { ...result.value, ...(nextCall ? { nextCall } : {}),
@@ -256,9 +256,10 @@ export class AureliaMcpSemanticRuntimeAdapter {
   }
 
   async appQueryBatch<TResult>(
-    input: AureliaMcpAppQueryBatchInput,
+    submitted: AureliaMcpAppQueryBatchInput,
     project: AureliaMcpResponseProjector<SemanticRuntimeAnswer<unknown>, TResult>,
   ): Promise<TResult> {
+    const input = structuredClone(submitted);
     return this.answerWorkspace(
       aureliaMcpToolNames.appQueryBatch,
       input,
@@ -400,25 +401,28 @@ export class AureliaMcpSemanticRuntimeAdapter {
     query: SemanticAppQuery & Pick<SemanticRuntimeAppQueryRequest, 'analysisDepth'>,
     project: AureliaMcpResponseProjector<SemanticRuntimeAnswer<unknown>, TResult>,
   ): Promise<TResult> {
-    return this.answerWorkspace(toolName, input, (context) => {
-      const queryWithSelectors = queryWithSourceFilePathSelector(query, input.sourceFilePath);
-      return context.runtime.answerAppQuery({
-        ...queryWithSelectors,
-        projectKey: input.projectKey ?? undefined,
-        sourceFilePath: input.sourceFilePath ?? undefined,
-        // The issuing projection can be shallower than the ordinary catalog
-        // minimum. Let SR choose the implicit depth, as it does for batches.
-        analysisDepth: queryWithSelectors.analysisDepth ?? input.analysisDepth ?? undefined,
-        applicationEntrypointPolicy: input.applicationEntrypointPolicy ?? undefined,
-        includeAuthoringTemplates: input.includeAuthoringTemplates ?? undefined,
-        authoringTemplateSourceFiles: input.authoringTemplateSourceFiles ?? undefined,
-        authoringTemplateLimit: input.authoringTemplateLimit ?? undefined,
-        continuationIntents: queryWithSelectors.continuationIntents ?? input.continuationIntents ?? undefined,
-        inquiryProfile: 'mcp-orientation',
-        appRetention: input.appRetention ?? pagingRetention([queryWithSelectors]),
-        pagePolicy: MCP_PAGE_POLICY,
-      }).then(answer => expertQuery(queryWithSelectors.kind, answer));
-    }, project);
+    // Resolve the envelope and nested selectors before queueing. A later
+    // request can reuse the same cursor, file list or page object.
+    const queryWithSelectors = queryWithSourceFilePathSelector(query, input.sourceFilePath);
+    const request = structuredClone({
+      ...queryWithSelectors,
+      projectKey: input.projectKey ?? undefined,
+      sourceFilePath: input.sourceFilePath ?? undefined,
+      // The issuing projection can be shallower than the ordinary catalog
+      // minimum. Let SR choose the implicit depth, as it does for batches.
+      analysisDepth: queryWithSelectors.analysisDepth ?? input.analysisDepth ?? undefined,
+      applicationEntrypointPolicy: input.applicationEntrypointPolicy ?? undefined,
+      includeAuthoringTemplates: input.includeAuthoringTemplates ?? undefined,
+      authoringTemplateSourceFiles: input.authoringTemplateSourceFiles ?? undefined,
+      authoringTemplateLimit: input.authoringTemplateLimit ?? undefined,
+      continuationIntents: queryWithSelectors.continuationIntents ?? input.continuationIntents ?? undefined,
+      inquiryProfile: 'mcp-orientation',
+      appRetention: input.appRetention ?? pagingRetention([queryWithSelectors]),
+      pagePolicy: MCP_PAGE_POLICY,
+    } satisfies SemanticRuntimeAppQueryRequest);
+    return this.answerWorkspace(toolName, input,
+      context => context.runtime.answerAppQuery(request).then(answer => expertQuery(request.kind, answer)),
+      project);
   }
 
   private answerWorkspace<TValue, TResult>(

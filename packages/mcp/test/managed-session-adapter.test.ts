@@ -80,6 +80,34 @@ describe('managed MCP workspace operations', () => {
     }
   });
 
+  it('keeps queued discovery, single and batch selectors independent of the next adapter call', async () => {
+    const adapter = managedAdapter();
+    const page = { size: 0 };
+    const scope = { workspaceRoot, excludedWorkspaceRoots: ['old'] };
+    const single = { ...scope, queryKind: 'source-files' as const, page };
+    const batch = { ...scope, queries: [{ kind: 'source-files' as const, page }] };
+    const pending = Promise.all([
+      adapter.workspaceOverview({ ...scope, projectPage: page }, projectDetachedAureliaMcpResponse),
+      adapter.appQuery(single, projectDetachedAureliaMcpResponse),
+      adapter.appQueryBatch(batch, projectDetachedAureliaMcpResponse),
+    ]);
+    // Reuse the same input objects before the registry gate admits the reads.
+    scope.excludedWorkspaceRoots[0] = 'new';
+    page.size = 2;
+    batch.queries.push({ kind: 'source-files', page });
+    const [discovery, answer, many] = await pending;
+    const none = { returnedRows: 0, nextCursor: expect.any(String) };
+    expect(discovery.value.page).toMatchObject(none);
+    expect(answer.value.page).toMatchObject(none);
+    expect(many.value.value).toMatchObject({ rows: [{ answer: { page: none } }] });
+    for (const result of [discovery, answer, many]) {
+      expect(result.workspaceDescriptor?.excludedWorkspaceRoots).toEqual([path.join(workspaceRoot, 'old')]);
+    }
+    const next = await adapter.appQuery(single, projectDetachedAureliaMcpResponse);
+    expect(next.workspaceDescriptor?.excludedWorkspaceRoots).toEqual([path.join(workspaceRoot, 'new')]);
+    expect(next.value.page?.returnedRows).toBe(2);
+  });
+
   it('reports the requested batch depth when the same app-world-free rows are reused', async () => {
     const adapter = managedAdapter();
     for (const analysisDepth of ['runtime-topology', 'binding-observation', 'runtime-topology'] as const) {
