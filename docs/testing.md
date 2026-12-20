@@ -98,6 +98,25 @@ Keep those expectations independent.
 4. **Reverse and minimize.** Restore the owner and draft separately. Reduce an escaped fault to a small owner-level
    regression. Retain the larger history when it protects an additional interaction.
 
+### Put an edit in the middle of a request
+
+An inlay hint can say exactly the right thing in the wrong place. Start with
+`<input value.bind="label">`. The editor asks where to put `: twoWay`. Before
+the server answers, insert a comment at the front of the line and change
+`label` to a missing property. The binding is still two-way, but its name
+has moved. Which version did the server read?
+
+The [stdio test](../packages/language-server/test/integration/lsp-stress.test.ts)
+holds the client's reply to `workspace/configuration`. While the hint is
+waiting, the client sends the edit and asks for diagnostics. The missing
+property in that **second** response proves the server has seen the change.
+Now release the settings reply. The original request must fail with
+`ContentModified`, not return a hint from the new line. A fresh request
+after restoring the input must put the hint just after `value.bind`.
+
+The order comes from the protocol, not a sleep. Repeat with a close and
+reopen at the same version number to catch a guard that compares only versions.
+
 ## Challenge the check
 
 Keep a working control beside the smallest change that should fail. Examples: misspell just the second

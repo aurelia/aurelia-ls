@@ -255,6 +255,12 @@ version, content digest, URI identity, and real path before applying one
 `WorkspaceEdit`, which gives the user one undo unit. Generic LSP clients do not
 automatically receive those VS Code transaction guarantees.
 
+Two open buffers can name the same file. The latest one can answer a read,
+but it cannot prove the other buffer has no references. The server checks
+for competing buffers in the affected project even when the proposed edits
+don't touch that file. Otherwise, hiding the last template use could turn a
+cross-language rename into a seemingly safe TypeScript-only one.
+
 Quick Fixes likewise re-plan from the current document before returning an edit.
 Native diagnostic suppression is a VS Code presentation choice: exactly owned
 templates may move to `aurelia-html`, which also suppresses legitimate embedded
