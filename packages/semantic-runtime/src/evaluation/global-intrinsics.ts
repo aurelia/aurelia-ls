@@ -294,7 +294,7 @@ function stringGlobalCall(
   argumentValues: readonly EvaluationValue[],
   node: ts.Node | null,
 ): StaticGlobalIntrinsicEvaluation {
-  const text = stringCoercionText(argumentValues[0] ?? EvaluationUndefined);
+  const text = argumentValues.length === 0 ? '' : stringCoercionText(argumentValues[0]!);
   return text == null
     ? runtimeOpen('String(...) argument depends on a runtime value.')
     : value(new EvaluationStringValue(text, node));
@@ -304,10 +304,10 @@ function numberGlobalCall(
   argumentValues: readonly EvaluationValue[],
   node: ts.Node | null,
 ): StaticGlobalIntrinsicEvaluation {
-  const number = numberCoercion(argumentValues[0] ?? EvaluationUndefined);
-  return number == null
+  const primitive = argumentValues.length === 0 ? 0 : primitiveHostValue(argumentValues[0]!);
+  return primitive === unknownPrimitiveHostValue
     ? runtimeOpen('Number(...) argument depends on a runtime value.')
-    : value(new EvaluationNumberValue(number, node));
+    : value(new EvaluationNumberValue(Number(primitive), node));
 }
 
 function booleanGlobalCall(
@@ -377,7 +377,8 @@ function dateEpochMilliseconds(
   argumentValue: EvaluationValue,
 ): number | null {
   if (argumentValue.kind === EvaluationValueKind.Number) {
-    return Number.isFinite(argumentValue.value) ? argumentValue.value : null;
+    const epoch = new Date(argumentValue.value).getTime();
+    return Number.isFinite(epoch) ? epoch : null;
   }
   if (argumentValue.kind !== EvaluationValueKind.String) {
     return null;
@@ -387,12 +388,12 @@ function dateEpochMilliseconds(
     const year = Number(dateOnly[1]);
     const month = Number(dateOnly[2]);
     const day = Number(dateOnly[3]);
-    const epoch = Date.UTC(year, month - 1, day);
-    const parsed = new Date(epoch);
+    // Date.UTC treats years 0–99 as offsets from 1900. ISO dates don't.
+    const parsed = new Date(argumentValue.value);
     return parsed.getUTCFullYear() === year
       && parsed.getUTCMonth() === month - 1
       && parsed.getUTCDate() === day
-      ? epoch
+      ? parsed.getTime()
       : null;
   }
   if (!/\dT.*(?:Z|[+-]\d{2}:\d{2})$/.test(argumentValue.value)) {
@@ -553,6 +554,7 @@ function arrayGlobalMemberCall(
 ): StaticGlobalIntrinsicEvaluation {
   switch (memberName) {
     case 'isArray':
+      if (unknownType(argumentValues[0])) return runtimeOpen('Array.isArray(...) argument type is unresolved.');
       return value(new EvaluationBooleanValue(argumentValues[0]?.kind === EvaluationValueKind.Array, node));
     case 'of':
       return value(new EvaluationArrayValue(argumentValues.map((argument) =>
@@ -572,10 +574,12 @@ function numberGlobalMemberCall(
 ): StaticGlobalIntrinsicEvaluation {
   switch (memberName) {
     case 'isFinite':
+      if (unknownType(argumentValues[0])) return runtimeOpen('Number.isFinite(...) argument type is unresolved.');
       return argumentValues[0]?.kind === EvaluationValueKind.Number
         ? value(new EvaluationBooleanValue(Number.isFinite(argumentValues[0].value), node))
         : value(new EvaluationBooleanValue(false, node));
     case 'isNaN':
+      if (unknownType(argumentValues[0])) return runtimeOpen('Number.isNaN(...) argument type is unresolved.');
       return value(new EvaluationBooleanValue(argumentValues[0]?.kind === EvaluationValueKind.Number && Number.isNaN(argumentValues[0].value), node));
     case 'parseFloat':
       return parseNumberGlobalCall('Number.parseFloat', argumentValues, (text) => Number.parseFloat(text), node);
@@ -935,12 +939,13 @@ function evaluationValueFromHostValue(
   }
 }
 
+function unknownType(value: EvaluationValue | undefined): boolean {
+  return value?.kind === EvaluationValueKind.Unknown || value?.kind === EvaluationValueKind.BoundaryValue;
+}
+
+/** Unlike explicit Number(...), implicit ToNumber throws on a bigint. */
 function numberCoercion(value: EvaluationValue): number | null {
-  const primitive = primitiveHostValue(value);
-  if (primitive === unknownPrimitiveHostValue) {
-    return null;
-  }
-  return Number(primitive);
+  return isEvaluationPrimitiveValue(value) ? Number(readEvaluationPrimitive(value)) : null;
 }
 
 const unknownPrimitiveHostValue = Symbol('semantic-runtime:unknown-primitive-host-value');

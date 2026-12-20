@@ -55,7 +55,8 @@ export function evaluateStringCall(
   if (argumentRead.kind === 'open') {
     return argumentRead.value;
   }
-  const source = argumentRead.evidence[0]?.value ?? EvaluationUndefined;
+  const source = argumentRead.evidence[0]?.value;
+  if (source == null) return new EvaluationStringValue('', call);
   if (isBoundaryEvaluationValue(source)) {
     return boundaryIntrinsicCallValue(source, 'String', call);
   }
