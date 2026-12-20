@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
 
+import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
@@ -60,7 +61,7 @@ test('watch count review follows admitted service reads and collection owners, n
   });
   try {
     const projectKey = runtime.workspace.projects[0]!.projectKey;
-    for (const compareTo of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const) {
+    for (const compareTo of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', 'master-af62886741', FREEZE_PROFILE] as const) {
       const proposed = runtime.frameworkReport({ projectKey, compareTo }).value.proposed!;
       const sites = proposed.observations.filter(row => row.rule === 'collection-count-resubscribe' && row.filePath === file);
       const closed = sites.filter(row => row.state === 'known');
@@ -71,6 +72,7 @@ test('watch count review follows admitted service reads and collection owners, n
       expect(new Set(closed.map(row => row.start)).size).toBe(closed.length);
       expect(closed.every(row => row.value === (compareTo === '2.0.0-rc.2' ? 'enabled' : 'disabled'))).toBe(true);
       expect(closed.every(row => row.message.includes('last subscriber'))).toBe(true);
+      expect(closed.every(row => row.message.includes('can miss') === (compareTo === '2.0.0-rc.2'))).toBe(true);
       expect(sites.filter(row => row.state === 'unknown')).toMatchObject([
         { start: code.lastIndexOf('selected.size'), message: expect.stringContaining('mutable') },
       ]);

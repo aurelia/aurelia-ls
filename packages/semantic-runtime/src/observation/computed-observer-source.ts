@@ -4,7 +4,7 @@ import type {
   ProductHandle,
   ProvenanceHandle,
 } from '../kernel/handles.js';
-import {
+import type {
   ComputedObservationDependencyMode,
 } from './computed-observation.js';
 import type { RuntimeExpressionAccessUse } from '../runtime-expression/runtime-expression-access-use.js';
@@ -61,6 +61,8 @@ export class ComputedObserverSource {
     readonly observedDependencies: readonly ComputedObserverObservedDependency[],
     readonly sourceAddressHandle: AddressHandle | null,
     readonly provenanceHandle: ProvenanceHandle | null = null,
+    /** A verified decorator normalized the configured function to a dependency list. */
+    readonly normalizedSelector = false,
   ) {}
 
   toReference(): ComputedObserverSourceReference {

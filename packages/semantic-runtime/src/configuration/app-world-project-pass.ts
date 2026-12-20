@@ -9,7 +9,7 @@ import { collectConstructorObservations } from '../template/constructor-observat
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
-import { collectCountSites } from '../observation/collection-count-sites.js';
+import { collectCollectionSites } from '../observation/collection-count-sites.js';
 import { observeCompositionRules } from '../observation/rc-compose.js';
 import { collectElementDefineTypeSites } from '../observation/rc-compose-types.js';
 import { collectDecoratorTypeSites } from '../observation/rc-decorator-types.js';
@@ -477,7 +477,7 @@ export class AureliaAppWorldProjectEmission {
           ...collectNativeTextObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
-          ...collectCountSites(this.store, resource, dir, this.computedObserverSources),
+          ...collectCollectionSites(this.store, resource, dir, this.computedObserverSources),
           ...collectLinkedElseObservations(this.store, resource, dir),
           ...collectOptionalAncestorObservations(this.store, resource, dir),
         ]),
