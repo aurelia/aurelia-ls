@@ -191,7 +191,7 @@ function resourceDefinitionDefineKindForExpression(
   }
   const receiver = expression.expression;
   if (ts.isIdentifier(receiver)) {
-    switch (bindings.aureliaDecoratorImportedNames.get(receiver.text)) {
+    switch (bindings.aureliaDecoratorImportedNames.get(bindings.local(receiver))) {
       case "CustomElement":
         return "customElement";
       case "CustomAttribute":
@@ -203,7 +203,7 @@ function resourceDefinitionDefineKindForExpression(
   if (
     ts.isPropertyAccessExpression(receiver) &&
     ts.isIdentifier(receiver.expression) &&
-    bindings.aureliaDecoratorNamespaces.has(receiver.expression.text)
+    bindings.aureliaDecoratorNamespaces.has(bindings.local(receiver.expression))
   ) {
     switch (receiver.name.text) {
       case "CustomElement":

@@ -2,22 +2,29 @@ import ts from "typescript";
 
 import { declarationInitializer, propertyNameText, unwrapExpression } from "../../source/semantic-surface/index.js";
 
+type LocalKey = string | ts.Symbol | ts.Identifier;
+
 /** Source-file-local Aurelia imports shared by workspace and public-plugin architecture lenses. */
 export class AureliaSourceImports {
-  readonly aureliaImportedNames = new Map<string, string>();
-  readonly aureliaNamespaces = new Set<string>();
-  readonly aureliaDecoratorImportedNames = new Map<string, string>();
-  readonly aureliaDecoratorNamespaces = new Set<string>();
-  readonly aureliaKernelImportedNames = new Map<string, string>();
-  readonly aureliaKernelNamespaces = new Set<string>();
+  readonly aureliaImportedNames = new Map<LocalKey, string>();
+  readonly aureliaNamespaces = new Set<LocalKey>();
+  readonly aureliaDecoratorImportedNames = new Map<LocalKey, string>();
+  readonly aureliaDecoratorNamespaces = new Set<LocalKey>();
+  readonly aureliaKernelImportedNames = new Map<LocalKey, string>();
+  readonly aureliaKernelNamespaces = new Set<LocalKey>();
   hasRouterPackageImport = false;
-  readonly routerIdentifiers = new Set<string>();
-  readonly routerImportedNames = new Map<string, string>();
-  readonly routerNamespaces = new Set<string>();
+  readonly routerImportedNames = new Map<LocalKey, string>();
+  readonly routerNamespaces = new Set<LocalKey>();
   readonly routerReceivers: AureliaReceiverSet;
   readonly containerReceivers: AureliaReceiverSet;
 
-  constructor(checker?: ts.TypeChecker) {
+  // Compare local bindings, not the spelling or the re-exported target. A
+  // parameter called "resolve" must not acquire an unrelated import's role.
+  local(name: ts.Identifier): LocalKey {
+    return this.checker === undefined ? name.text : this.checker.getSymbolAtLocation(name) ?? name;
+  }
+
+  constructor(private readonly checker?: ts.TypeChecker) {
     this.routerReceivers = new AureliaReceiverSet(checker);
     this.containerReceivers = new AureliaReceiverSet(checker);
   }
@@ -26,11 +33,48 @@ export class AureliaSourceImports {
 /** Identities admitted from a receiver declaration or direct assignment in one source file. */
 export class AureliaReceiverSet {
   readonly #keys = new Set<string | ts.Symbol>();
+  readonly #writes = new Map<string | ts.Symbol, { assignment: ts.BinaryExpression; scope: ts.Node; matches: boolean }[]>();
   constructor(private readonly checker?: ts.TypeChecker) {}
 
   has(expression: ts.Expression): boolean {
     const key = this.key(expression);
-    return key !== undefined && this.#keys.has(key);
+    if (key === undefined) return false;
+    let known = this.#keys.has(key);
+    const writes = this.#writes.get(key);
+    if (!writes) return known;
+    // Source order is useful only within a single invocation. A write in a
+    // sibling method isn't a reaching definition just because it comes first.
+    const scope = enclosingInvocation(expression);
+    // Account for constructor-initialized fields even when the method is
+    // declared before the constructor. Don't borrow another method's writes.
+    if (ts.isMethodDeclaration(scope)) {
+      for (const write of writes) {
+        if (ts.isConstructorDeclaration(write.scope) && write.scope.parent === scope.parent &&
+            ts.isPropertyAccessExpression(write.assignment.left) &&
+            write.assignment.left.expression.kind === ts.SyntaxKind.ThisKeyword &&
+            ts.isExpressionStatement(write.assignment.parent) && write.assignment.parent.parent === write.scope.body) {
+          known = write.matches;
+        }
+      }
+    }
+    for (const { assignment, matches, scope: owner } of writes) {
+      if (assignment.end > expression.pos || owner !== scope) continue;
+      const statement = assignment.parent;
+      const direct = ts.isExpressionStatement(statement) &&
+        (ts.isBlock(statement.parent) || ts.isSourceFile(statement.parent)) &&
+        statement.parent.pos <= expression.pos && expression.end <= statement.parent.end;
+      known = direct ? matches : known && matches;
+    }
+    return known;
+  }
+
+  recordWrite(assignment: ts.BinaryExpression, matches: boolean): void {
+    const key = this.key(assignment.left);
+    if (key === undefined) return;
+    const writes = this.#writes.get(key);
+    const write = { assignment, scope: enclosingInvocation(assignment), matches };
+    if (writes) writes.push(write);
+    else this.#writes.set(key, [write]);
   }
 
   add(expression: ts.Expression): void {
@@ -53,6 +97,12 @@ export class AureliaReceiverSet {
     // Loose scripts inventoried outside the admitted Program supply syntax only.
     return this.checker === undefined ? name.text : this.checker.getSymbolAtLocation(name);
   }
+}
+
+function enclosingInvocation(node: ts.Node): ts.Node {
+  let scope: ts.Node = node;
+  while (!ts.isSourceFile(scope) && !ts.isFunctionLike(scope)) scope = scope.parent;
+  return scope;
 }
 
 export type ReceiverDeclaration =
@@ -79,16 +129,16 @@ export function readAureliaSourceImportsInto(
 
     if (isAureliaBootstrapPackageSpecifier(specifier)) {
       if (statement.importClause?.name !== undefined) {
-        bindings.aureliaImportedNames.set(statement.importClause.name.text, "Aurelia");
+        bindings.aureliaImportedNames.set(bindings.local(statement.importClause.name), "Aurelia");
       }
       if (namedBindings !== undefined && ts.isNamespaceImport(namedBindings)) {
-        bindings.aureliaNamespaces.add(namedBindings.name.text);
+        bindings.aureliaNamespaces.add(bindings.local(namedBindings.name));
       }
       if (namedBindings !== undefined && ts.isNamedImports(namedBindings)) {
         for (const element of namedBindings.elements) {
           const importedName = (element.propertyName ?? element.name).text;
           if (importedName === "Aurelia") {
-            bindings.aureliaImportedNames.set(element.name.text, importedName);
+            bindings.aureliaImportedNames.set(bindings.local(element.name), importedName);
           }
         }
       }
@@ -96,13 +146,13 @@ export function readAureliaSourceImportsInto(
 
     if (isAureliaDecoratorPackageSpecifier(specifier)) {
       if (namedBindings !== undefined && ts.isNamespaceImport(namedBindings)) {
-        bindings.aureliaDecoratorNamespaces.add(namedBindings.name.text);
+        bindings.aureliaDecoratorNamespaces.add(bindings.local(namedBindings.name));
       }
       if (namedBindings !== undefined && ts.isNamedImports(namedBindings)) {
         for (const element of namedBindings.elements) {
           const importedName = (element.propertyName ?? element.name).text;
           if (isAureliaDecoratorExportName(importedName)) {
-            bindings.aureliaDecoratorImportedNames.set(element.name.text, importedName);
+            bindings.aureliaDecoratorImportedNames.set(bindings.local(element.name), importedName);
           }
         }
       }
@@ -110,13 +160,13 @@ export function readAureliaSourceImportsInto(
 
     if (isAureliaKernelApiPackageSpecifier(specifier)) {
       if (namedBindings !== undefined && ts.isNamespaceImport(namedBindings)) {
-        bindings.aureliaKernelNamespaces.add(namedBindings.name.text);
+        bindings.aureliaKernelNamespaces.add(bindings.local(namedBindings.name));
       }
       if (namedBindings !== undefined && ts.isNamedImports(namedBindings)) {
         for (const element of namedBindings.elements) {
           const importedName = (element.propertyName ?? element.name).text;
           if (isAureliaKernelApiExportName(importedName)) {
-            bindings.aureliaKernelImportedNames.set(element.name.text, importedName);
+            bindings.aureliaKernelImportedNames.set(bindings.local(element.name), importedName);
           }
         }
       }
@@ -128,14 +178,14 @@ export function readAureliaSourceImportsInto(
         continue;
       }
       if (ts.isNamespaceImport(namedBindings)) {
-        bindings.routerNamespaces.add(namedBindings.name.text);
+        bindings.routerNamespaces.add(bindings.local(namedBindings.name));
         continue;
       }
       for (const element of namedBindings.elements) {
         const importedName = (element.propertyName ?? element.name).text;
         if (isRouterExportName(importedName)) {
-          bindings.routerIdentifiers.add(element.name.text);
-          bindings.routerImportedNames.set(element.name.text, importedName);
+
+          bindings.routerImportedNames.set(bindings.local(element.name), importedName);
         }
       }
     }
@@ -158,8 +208,8 @@ export function collectAureliaServiceReceivers(sourceFile: ts.SourceFile, bindin
         bindings.routerReceivers.add(node.name);
       }
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      if (bindings.containerReceivers.has(node.right)) bindings.containerReceivers.add(node.left);
-      if (isRouterReceiverValueExpression(node.right, bindings)) bindings.routerReceivers.add(node.left);
+      bindings.containerReceivers.recordWrite(node, bindings.containerReceivers.has(node.right));
+      bindings.routerReceivers.recordWrite(node, isRouterReceiverValueExpression(node.right, bindings));
     }
     ts.forEachChild(node, visit);
   };
@@ -202,10 +252,10 @@ function readCommonJsRequireDeclarationInto(
 
   if (ts.isIdentifier(declaration.name)) {
     if (requireRead.propertyName === null) {
-      admitCommonJsNamespaceBinding(bindings, declaration.name.text, requireRead.specifier);
+      admitCommonJsNamespaceBinding(bindings, bindings.local(declaration.name), requireRead.specifier);
       return;
     }
-    admitCommonJsNamedBinding(bindings, declaration.name.text, requireRead.propertyName, requireRead.specifier);
+    admitCommonJsNamedBinding(bindings, bindings.local(declaration.name), requireRead.propertyName, requireRead.specifier);
     return;
   }
 
@@ -222,7 +272,7 @@ function readCommonJsRequireDeclarationInto(
     if (importedName === null) {
       continue;
     }
-    admitCommonJsNamedBinding(bindings, element.name.text, importedName, requireRead.specifier);
+    admitCommonJsNamedBinding(bindings, bindings.local(element.name), importedName, requireRead.specifier);
   }
 }
 
@@ -304,7 +354,7 @@ function readCommonJsRequireCall(
 
 function admitCommonJsNamespaceBinding(
   bindings: AureliaSourceImports,
-  localName: string,
+  localName: LocalKey,
   specifier: string,
 ): void {
   if (isAureliaBootstrapPackageSpecifier(specifier)) {
@@ -324,7 +374,7 @@ function admitCommonJsNamespaceBinding(
 
 function admitCommonJsNamedBinding(
   bindings: AureliaSourceImports,
-  localName: string,
+  localName: LocalKey,
   importedName: string,
   specifier: string,
 ): void {
@@ -340,7 +390,7 @@ function admitCommonJsNamedBinding(
   if (isAureliaRouterPackageSpecifier(specifier)) {
     bindings.hasRouterPackageImport = true;
     if (isRouterExportName(importedName)) {
-      bindings.routerIdentifiers.add(localName);
+
       bindings.routerImportedNames.set(localName, importedName);
     }
   }
@@ -354,11 +404,11 @@ export function aureliaDecoratorExportNameForExpression(
     return null;
   }
   if (ts.isIdentifier(expression)) {
-    return bindings.aureliaDecoratorImportedNames.get(expression.text) ?? null;
+    return bindings.aureliaDecoratorImportedNames.get(bindings.local(expression)) ?? null;
   }
   return ts.isPropertyAccessExpression(expression) &&
     ts.isIdentifier(expression.expression) &&
-    bindings.aureliaDecoratorNamespaces.has(expression.expression.text) &&
+    bindings.aureliaDecoratorNamespaces.has(bindings.local(expression.expression)) &&
     isAureliaDecoratorExportName(expression.name.text)
     ? expression.name.text
     : null;
@@ -370,16 +420,16 @@ export function isAureliaKernelReference(
   bindings: AureliaSourceImports,
 ): boolean {
   if (ts.isIdentifier(expression)) {
-    return bindings.aureliaKernelImportedNames.get(expression.text) === exportName;
+    return bindings.aureliaKernelImportedNames.get(bindings.local(expression)) === exportName;
   }
   if (ts.isPropertyAccessExpression(expression)) {
     return ts.isIdentifier(expression.expression) &&
-      bindings.aureliaKernelNamespaces.has(expression.expression.text) &&
+      bindings.aureliaKernelNamespaces.has(bindings.local(expression.expression)) &&
       expression.name.text === exportName;
   }
   if (ts.isQualifiedName(expression)) {
     return ts.isIdentifier(expression.left) &&
-      bindings.aureliaKernelNamespaces.has(expression.left.text) &&
+      bindings.aureliaKernelNamespaces.has(bindings.local(expression.left)) &&
       expression.right.text === exportName;
   }
   return false;
@@ -421,12 +471,12 @@ export function isAureliaConstructorReference(
   bindings: AureliaSourceImports,
 ): boolean {
   if (ts.isIdentifier(expression)) {
-    return bindings.aureliaImportedNames.get(expression.text) === "Aurelia";
+    return bindings.aureliaImportedNames.get(bindings.local(expression)) === "Aurelia";
   }
   return ts.isPropertyAccessExpression(expression) &&
     expression.name.text === "Aurelia" &&
     ts.isIdentifier(expression.expression) &&
-    bindings.aureliaNamespaces.has(expression.expression.text);
+    bindings.aureliaNamespaces.has(bindings.local(expression.expression));
 }
 
 export function isAureliaReceiverEntityName(
@@ -434,10 +484,10 @@ export function isAureliaReceiverEntityName(
   bindings: AureliaSourceImports,
 ): boolean {
   if (ts.isIdentifier(name)) {
-    return bindings.aureliaImportedNames.get(name.text) === "Aurelia";
+    return bindings.aureliaImportedNames.get(bindings.local(name)) === "Aurelia";
   }
   return ts.isIdentifier(name.left) &&
-    bindings.aureliaNamespaces.has(name.left.text) &&
+    bindings.aureliaNamespaces.has(bindings.local(name.left)) &&
     name.right.text === "Aurelia";
 }
 
@@ -449,12 +499,12 @@ export function isImportedRouterDecorator(
     return false;
   }
   if (ts.isIdentifier(expression)) {
-    return bindings.routerImportedNames.get(expression.text) === "route";
+    return bindings.routerImportedNames.get(bindings.local(expression)) === "route";
   }
   return ts.isPropertyAccessExpression(expression) &&
     expression.name.text === "route" &&
     ts.isIdentifier(expression.expression) &&
-    bindings.routerNamespaces.has(expression.expression.text);
+    bindings.routerNamespaces.has(bindings.local(expression.expression));
 }
 
 export function isImportedRouterConfigurationExpression(
@@ -462,12 +512,12 @@ export function isImportedRouterConfigurationExpression(
   bindings: AureliaSourceImports,
 ): boolean {
   if (ts.isIdentifier(expression)) {
-    return bindings.routerImportedNames.get(expression.text) === "RouterConfiguration";
+    return bindings.routerImportedNames.get(bindings.local(expression)) === "RouterConfiguration";
   }
   return ts.isPropertyAccessExpression(expression) &&
     expression.name.text === "RouterConfiguration" &&
     ts.isIdentifier(expression.expression) &&
-    bindings.routerNamespaces.has(expression.expression.text);
+    bindings.routerNamespaces.has(bindings.local(expression.expression));
 }
 
 export function isRouterReceiverReference(
@@ -475,16 +525,16 @@ export function isRouterReceiverReference(
   bindings: AureliaSourceImports,
 ): boolean {
   if (ts.isIdentifier(expression)) {
-    return isRouterReceiverExportName(bindings.routerImportedNames.get(expression.text) ?? "");
+    return isRouterReceiverExportName(bindings.routerImportedNames.get(bindings.local(expression)) ?? "");
   }
   if (ts.isPropertyAccessExpression(expression)) {
     return ts.isIdentifier(expression.expression) &&
-      bindings.routerNamespaces.has(expression.expression.text) &&
+      bindings.routerNamespaces.has(bindings.local(expression.expression)) &&
       isRouterReceiverExportName(expression.name.text);
   }
   if (ts.isQualifiedName(expression)) {
     return ts.isIdentifier(expression.left) &&
-      bindings.routerNamespaces.has(expression.left.text) &&
+      bindings.routerNamespaces.has(bindings.local(expression.left)) &&
       isRouterReceiverExportName(expression.right.text);
   }
   return false;

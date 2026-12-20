@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { PagedRowFamily } from '../dist/inquiry/paged-row-family.js';
+import { answerWorkspaceArchitecture } from '../dist/inquiry/runtime/workspace-architecture-lenses.js';
 import { createInMemoryApi } from '../dist/inquiry/runtime/api.js';
 import { createDefaultInquiryWorld } from '../dist/inquiry/runtime/world.js';
 import { readAllPagedRows } from '../dist/scripts/script-output.js';
@@ -100,4 +101,85 @@ test('self-analysis counts the declared methods and functions used across a barr
   } finally {
     project.dispose();
   }
+});
+
+test('workspace surfaces distinguish the imported token, receiver and write in effect at a call', t => {
+  const root = mkdtempSync(path.join(tmpdir(), 'atlas-receiver-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const files = path.join(root, 'app', 'src');
+  mkdirSync(files, { recursive: true });
+  writeFileSync(path.join(root, 'app/tsconfig.json'), JSON.stringify({
+    compilerOptions: { target: 'ES2022', module: 'esnext', moduleResolution: 'bundler', strict: true },
+    include: ['src']
+  }));
+  writeFileSync(path.join(files, 'api.d.ts'), `
+    declare module '@aurelia/kernel' {
+      export const resolve: <T>(token: T) => T;
+      export interface IContainer { get(key: unknown): unknown }
+      export const IContainer: IContainer;
+    }
+    declare module '@aurelia/router' {
+      export interface IRouter { load(s: string): void }
+      export const IRouter: IRouter;
+    }
+  `);
+  const source = `import { resolve, IContainer } from '@aurelia/kernel';
+    import { IRouter as Token } from '@aurelia/router';
+    import * as kernel from '@aurelia/kernel';
+    import * as routing from '@aurelia/router';
+    const real = resolve(Token);
+    real.load('real');
+    function shadow(resolve: (x: typeof Token) => typeof Token) {
+      const wrong = resolve(Token);
+      wrong.load('other-resolver');
+    }
+    function otherToken(Token: typeof routing.IRouter) {
+      resolve(Token).load('other-token');
+    }
+    function otherNamespace(kernel: typeof import('@aurelia/kernel')) {
+      kernel.resolve(routing.IRouter).load('other-namespace');
+    }
+    class Screen {
+      private router;
+      constructor() { this.router = resolve(Token); }
+      open() {
+        this.router.load('constructed');
+        this.router = {load(_s: string) {}};
+        this.router.load('later');
+      }
+    }
+    function use(flag: boolean) {
+      let router = {load(_s: string) {}};
+      router.load('too-early');
+      router = kernel.resolve(routing.IRouter);
+      router.load('first');
+      const alias = router;
+      router = {load(_s) {}};
+      router.load('overwritten');
+      alias.load('alias');
+      if (flag) router = real;
+      router.load('uncertain');
+      router = real;
+      router.load('restored');
+      let container = resolve(IContainer);
+      container.get(Token);
+      container = {get(_k) {}};
+      container.get('not-DI');
+    }`;
+  writeFileSync(path.join(files, 'calls.ts'), source);
+  const project = createSourceProject({ repoRoot: root, packages: [
+    { id: 'sample', packageName: 'sample', rootPath: 'app', tsconfigPath: 'app/tsconfig.json' }
+  ] });
+  try {
+    const file = project.ownedSourceFilesForPackage('sample').find(f => f.fileName.endsWith('calls.ts'));
+    assert.deepEqual(project.program.getSemanticDiagnostics(file).map(issue => issue.messageText), []);
+    const calls = mechanism => answerWorkspaceArchitecture({
+      lens: 'workspace.architecture', locus: { kind: 'repo' },
+      projection: 'surfaces', filters: { mechanism }, budget: { rows: 100 }
+    }, project).value.surfaces.map(row => source.split('\n')[row.source.start.line].trim());
+    assert.deepEqual(calls('router.load'), [
+      "real.load('real');", "this.router.load('constructed');", "router.load('first');", "alias.load('alias');", "router.load('restored');"
+    ]);
+    assert.deepEqual(calls('container.get'), ['container.get(Token);']);
+  } finally { project.dispose(); }
 });

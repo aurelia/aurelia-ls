@@ -425,7 +425,7 @@ function pluginSurfacesForNode(
 
   if (
     ts.isIdentifier(node) &&
-    bindings.routerImportedNames.has(node.text) &&
+    bindings.routerImportedNames.size > 0 && bindings.routerImportedNames.has(bindings.local(node)) &&
     !isInsideImportDeclaration(node) &&
     !isInsideCommonJsRequireDeclaration(node)
   ) {

@@ -850,9 +850,7 @@ function collectAureliaReceiverBindings(
       bindings.aureliaReceivers.add(node.name);
     }
     if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      if (isAureliaReceiverValueExpression(node.right, bindings)) {
-        bindings.aureliaReceivers.add(node.left);
-      }
+      bindings.aureliaReceivers.recordWrite(node, isAureliaReceiverValueExpression(node.right, bindings));
     }
     ts.forEachChild(node, visit);
   };
@@ -1319,7 +1317,7 @@ function routerRowsForNode(
   }
   if (
     ts.isIdentifier(node) &&
-    bindings.routerIdentifiers.has(node.text) &&
+    bindings.routerImportedNames.size > 0 && bindings.routerImportedNames.has(bindings.local(node)) &&
     !isInsideImportDeclaration(node) &&
     !isInsideCommonJsRequireDeclaration(node)
   ) {
@@ -1829,7 +1827,7 @@ function isAureliaBootstrapExpression(
   }
   if (ts.isIdentifier(expression)) {
     return bindings.aureliaReceivers.has(expression) ||
-      bindings.aureliaImportedNames.get(expression.text) === "Aurelia";
+      bindings.aureliaImportedNames.get(bindings.local(expression)) === "Aurelia";
   }
   if (
     ts.isPropertyAccessExpression(expression) &&
@@ -1840,7 +1838,7 @@ function isAureliaBootstrapExpression(
   if (
     ts.isPropertyAccessExpression(expression) &&
     ts.isIdentifier(expression.expression) &&
-    bindings.aureliaNamespaces.has(expression.expression.text) &&
+    bindings.aureliaNamespaces.has(bindings.local(expression.expression)) &&
     expression.name.text === "Aurelia"
   ) {
     return true;
