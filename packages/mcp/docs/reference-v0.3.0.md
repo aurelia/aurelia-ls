@@ -408,10 +408,12 @@ Check `structuredContent.value.value.editReview`:
 - `proposed`: inspect the exact `edit.source`, `oldText`, `newText`,
   `preserves`, `tradeoffs`, and `manualChecks`. Each placement compares the
   original source and the trial (`editedBefore`, `editedAfter`,
-  `editedLegacy`: active RC.2, corrected proposal, proposal with legacy
-  URL entry). These are static predictions, not live navigation results.
+  `editedLegacy`: active RC.2, chosen target, target with legacy URL
+  entry). The target is the corrected snapshot on published 0.4.0.
+  Source builds also support the freeze. These are static predictions,
+  not live navigation results.
 
-For example, `load="route: reports"` and `router.load({ component: 'reports' })`
+In the 0.4.0 example, `load="route: reports"` and `router.load({ component: 'reports' })`
 can preserve Archive at `/archive` while a previously copied `/reports`
 opens Report under the proposal. A valid route, a component name alone or
 an empty changed filter doesn't prove the original intent was preserved.

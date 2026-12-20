@@ -82,6 +82,21 @@ test('strict stdio: installed and comparison claims remain independent across a 
     expect(revisions[0]).not.toBe(revisions[1]);
     expect(revisions[0]).toBe(revisions[2]);
 
+    // Both comparisons describe the same cursor. A text client needs
+    // their distinct targets and outcomes, not two identical site labels.
+    const queries = ['redesign-2595', 'freeze-5ca34bb1f0'].map(routerComparison => ({
+      kind: 'template-cursor-info', cursor: cursor(0), routerComparison,
+    }));
+    const compared = await ask<SemanticRuntimeAppQueryBatchResult>('app_query_batch', { queries });
+    for (const [index, row] of compared.answer.value.rows.entries()) {
+      const { routerComparison } = row.answer.value as SemanticTemplateCursorInfoResult;
+      expect(routerComparison?.target).toBe(queries[index]!.routerComparison);
+      expect(routerComparison?.status).toBe('changed');
+      expect(compared.text).toContain(routerComparison!.hoverLines[0]);
+    }
+    expect(compared.text).toContain('Archive (id) → Report (path)');
+    expect(compared.text).not.toContain('#2595 preview 5ca34bb1f0');
+
     app.save('app.html', parameterLinks);
     const link = { kind: 'template-cursor-info', cursor: cursor(0), ...preview };
     const { answer: batch } = await ask<SemanticRuntimeAppQueryBatchResult>('app_query_batch', { queries: [link] });
