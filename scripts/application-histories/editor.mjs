@@ -56,7 +56,7 @@ async function apply(world, view, editor, action) {
   await editor.send('workspace/didChangeWatchedFiles', { changes: paths.map(file => ({ uri: uri(file), type: 2 })) });
 }
 
-async function inspect(world, view, editor, open, issues) {
+async function inspect(world, view, editor, open, closedVersion, issues) {
   const input = observeDispatch(world);
   view.validate(input);
   const row = { ...input, pinned: open?.provider ?? null, draft: open?.draft ?? false };
@@ -64,10 +64,11 @@ async function inspect(world, view, editor, open, issues) {
   const active = await editor.ask('aurelia/checkActiveFile', editor.params(world.main));
   row.main = active.status;
   if (active.status !== 'checked' || active.owner.projectKey !== 'dispatch-counter') return 'main:lost-owner';
-  // Absence is observable too. A close or restart must not leave the old
-  // document available under a reused editor version.
+  // Ask for the version that could actually be left behind. A wrong
+  // version would also be stale with the draft still open.
   if (!open) {
-    const status = await editor.ask('aurelia/checkActiveFile', { uri: uri(view.file), documentVersion: 1 });
+    row.requestedVersion = closedVersion;
+    const status = await editor.ask('aurelia/checkActiveFile', { uri: uri(view.file), documentVersion: closedVersion });
     row.status = status.status;
     return row.status === 'stale' ? null : 'closed:claimed';
   }
@@ -121,9 +122,13 @@ export async function replay(steps) {
   const evidence = [];
   const invalid = () => ({ status: 'invalid', evidence });
   let editor, open;
+  let closedVersion = 1;
   try {
     const view = presentation(world);
     for (const action of steps) {
+      if (open && (action === 'restart' || action === 'close')) {
+        closedVersion = editor.params(view.file).documentVersion;
+      }
       if (action === 'restart') {
         await editor?.close();
         editor = open = undefined;
@@ -159,7 +164,7 @@ export async function replay(steps) {
         await editor.send('textDocument/didClose', { textDocument: { uri: uri(view.file) } });
         open = undefined;
       } else if (action === 'inspect') {
-        const problem = await inspect(world, view, editor, open, evidence);
+        const problem = await inspect(world, view, editor, open, closedVersion, evidence);
         if (problem) return { status: 'fail', signature: 'editor:' + problem, evidence };
       } else {
         await apply(world, view, editor, action);
