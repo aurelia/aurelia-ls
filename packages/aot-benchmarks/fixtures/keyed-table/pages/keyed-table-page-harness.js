@@ -43,7 +43,7 @@ export async function runKeyedTableBenchmarkPage(operationId) {
   performance.mark(`${operationId}-end`);
 
   const usedJSHeapSizeBytes = performance.memory?.usedJSHeapSize;
-  assertOutcome(operationId, benchmark, before, readTable());
+  assertOutcome(operationId, before, readTable());
   if (usedJSHeapSizeBytes !== undefined) window.usedJSHeapSizeBytes = usedJSHeapSizeBytes;
   performance.measure(operationId, `${operationId}-start`, `${operationId}-end`);
 }
@@ -160,7 +160,8 @@ function readTable() {
   return { rows, nodes };
 }
 
-function assertOutcome(operationId, benchmark, before, after) {
+export function assertOutcome(operationId, before, after) {
+  const benchmark = operations[operationId];
   if (after.rows.length !== benchmark.resultCount) {
     throw new Error(`${operationId} rendered ${after.rows.length} rows instead of ${benchmark.resultCount}.`);
   }
@@ -181,14 +182,32 @@ function assertOutcome(operationId, benchmark, before, after) {
     }
   };
 
+  if (benchmark.law === 'swap' || benchmark.law === 'remove' || benchmark.law === 'append') {
+    const labels = new Map(before.rows.map((row) => [row.id, row.label]));
+    for (const { id, label } of after.rows) {
+      if (labels.has(id) && labels.get(id) !== label) {
+        throw new Error(`${operationId} changed the label of retained row ${id}.`);
+      }
+    }
+  }
+  const assertNewCohort = (rows) => {
+    let previous = maximumId(before);
+    for (const row of rows) {
+      if (row.id <= previous) throw new Error(`${operationId} did not create a monotonic id cohort.`);
+      previous = row.id;
+    }
+  };
+
   switch (benchmark.law) {
     case 'create':
-      if (before.rows.length !== 0 || after.rows.some((row) => row.id <= maximumId(before))) {
+      assertNewCohort(after.rows);
+      if (before.rows.length !== 0) {
         throw new Error(`${operationId} did not create a monotonic id cohort.`);
       }
       break;
     case 'replace':
-      if (after.rows.some((row) => row.id <= maximumId(before)) || [...before.nodes.values()].some((node) => node.isConnected)) {
+      assertNewCohort(after.rows);
+      if ([...before.nodes.values()].some((node) => node.isConnected)) {
         throw new Error(`${operationId} retained part of the replaced cohort.`);
       }
       break;
@@ -223,7 +242,8 @@ function assertOutcome(operationId, benchmark, before, after) {
         throw new Error(`${operationId} replaced or reordered the original cohort.`);
       }
       const appended = after.rows.slice(before.rows.length);
-      if (appended.length !== 1_000 || appended.some((row) => row.id <= maximumId(before) || before.nodes.has(row.id))) {
+      assertNewCohort(appended);
+      if (appended.length !== 1_000) {
         throw new Error(`${operationId} did not append one monotonic 1,000-row cohort.`);
       }
       break;

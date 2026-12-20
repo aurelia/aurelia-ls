@@ -190,7 +190,7 @@ const keyedTableAuthoredSources: readonly AuthoredSourceIdentity[] = [
 ];
 
 const keyedTableHarnessFiles: readonly AuthoredSourceIdentity[] = [
-  source('packages/aot-benchmarks/fixtures/keyed-table/pages/keyed-table-page-harness.js', 'cb7ea20596dc39b1bdcc011a6841261ee8bd6668c8e361900c193185e57332e5'),
+  source('packages/aot-benchmarks/fixtures/keyed-table/pages/keyed-table-page-harness.js', '94d7dcba389b64b34997c5acee867e19307bce4f9cbd3119d2bc9fc58e5df256'),
   source('packages/aot-benchmarks/fixtures/keyed-table/pages/operation.html', 'bae02eb9a7cc61c7144eb401a030f2325d84f4e99f55f3aba341896cefb96b66'),
 ];
 
@@ -394,17 +394,33 @@ export function keyedTableBrowserOracle(request: KeyedTableOracleRequest): Keyed
     }
   };
 
-  switch (request.operation.identityLaw) {
+  const law = request.operation.identityLaw;
+  if (law === 'preserve-and-swap' || law === 'preserve-survivors' || law === 'append') {
+    const labels = new Map(before.map((row) => [row.id, row.label]));
+    for (const { id, label } of after) {
+      if (labels.has(id) && labels.get(id) !== label) {
+        throw new Error(`${request.operation.id} changed the label of retained row ${id}.`);
+      }
+    }
+  }
+  const assertNewCohort = (rows: readonly KeyedTableDomRow[]): void => {
+    let previous = state.greatestObservedId;
+    for (const row of rows) {
+      if (row.id <= previous) throw new Error(`${request.operation.id} did not create a globally monotonic id cohort.`);
+      previous = row.id;
+    }
+  };
+
+  switch (law) {
     case 'create': {
-      if (before.length !== 0 || after.some((row) => row.id <= state.greatestObservedId)) {
+      assertNewCohort(after);
+      if (before.length !== 0) {
         throw new Error(`${request.operation.id} did not create a new globally monotonic id cohort.`);
       }
       break;
     }
     case 'replace': {
-      if (after.some((row) => row.id <= state.greatestObservedId)) {
-        throw new Error(`${request.operation.id} reused an id from the replaced cohort.`);
-      }
+      assertNewCohort(after);
       for (const node of state.nodes.values()) {
         if (node.isConnected) throw new Error(`${request.operation.id} retained a replaced DOM row.`);
       }
@@ -454,10 +470,8 @@ export function keyedTableBrowserOracle(request: KeyedTableOracleRequest): Keyed
         }
       }
       const appended = after.slice(before.length);
-      if (
-        appended.length !== 1_000
-        || appended.some((row) => row.id <= state.greatestObservedId || state.nodes.has(row.id))
-      ) {
+      assertNewCohort(appended);
+      if (appended.length !== 1_000) {
         throw new Error(`${request.operation.id} did not append one new globally monotonic 1,000-row cohort.`);
       }
       break;
