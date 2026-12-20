@@ -10,7 +10,7 @@ import { appendHotClient } from "./hot-client.js";
 import { AotViteError } from "./aot-vite-error.js";
 import { createTemplateAssetResolver } from "./template-assets.js";
 import { checkCompilerPackages } from "./compiler-target.js";
-import { WatchInputs, runtimeStyleInputs } from "./watch-inputs.js";
+import { WatchInputs, runtimeStyleInputs, watchResourceResolution } from "./watch-inputs.js";
 import { ResourceImports } from "./resource-imports.js";
 import {
   isAotTemplateId,
@@ -405,8 +405,13 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
 
       const state = registry.for(this.environment);
       const session = await requireBuildSession(state, sourcePath);
-      await state.resourceImports.verify(session, sourcePath, id, server != null,
-        specifier => this.resolve(specifier, id, { skipSelf: true }));
+      await state.resourceImports.verify(session, sourcePath, id, server != null, async specifier => {
+        const target = await this.resolve(specifier, id, { skipSelf: true });
+        if (state.watchFile && target && !target.external) {
+          watchResourceResolution(sourcePath, specifier, target.id, this.environment.config.resolve.extensions, state.watchFile);
+        }
+        return target;
+      });
       if (session.transformSource == null) {
         return null;
       }

@@ -212,6 +212,32 @@ function nextBuild(watcher, label) {
   });
 }
 
+test('an earlier extension candidate invalidates a selected name import and its removal repairs the same watcher', async t => {
+  const app = await stage(t);
+  const lane = preset(app, 'dist');
+  const watcher = await lane.run({});
+  try {
+    const initial = await nextBuild(watcher, 'initial keys.ts');
+    if (initial.code === 'ERROR') throw initial.error;
+    const first = await inspect(app, lane);
+    const competing = nextBuild(watcher, 'create earlier keys.js');
+    await app.edit('keys.js', "export const key='stomp';");
+    const rejected = await competing;
+    assert.equal(rejected.code, 'ERROR');
+    assert.match(rejected.error.message, /Cannot verify resource '\.\/keys'.*keys\.ts.*keys\.js/);
+    assert.equal(lane.provider.evidence(), null);
+    assert.equal(lane.delivered.count, 1);
+    const repair = nextBuild(watcher, 'remove competing keys.js');
+    await app.edit('keys.js', null);
+    const repaired = await repair;
+    if (repaired.code === 'ERROR') throw repaired.error;
+    assert.deepEqual(await inspect(app, lane), first);
+    assert.equal(lane.delivered.count, 2);
+  } finally {
+    await watcher.close();
+  }
+});
+
 test('one Vite watcher follows template and registration inputs, repairs failures, and matches cold output', async t => {
   const app = await stage(t);
   const lane = preset(app, 'dist');

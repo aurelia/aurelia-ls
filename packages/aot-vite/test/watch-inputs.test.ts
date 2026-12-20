@@ -6,7 +6,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runtimeStyleInputs, WatchInputs } from "../src/watch-inputs.js";
+import { runtimeStyleInputs, watchResourceResolution, WatchInputs } from "../src/watch-inputs.js";
 
 vi.mock("node:fs", async importOriginal => {
   const fs = await importOriginal<typeof import("node:fs")>();
@@ -31,6 +31,24 @@ describe("AOT negative watch inputs", () => {
     vi.mocked(watch).mockReset();
     vi.useRealTimers();
     rmSync(root, { recursive: true, force: true });
+  });
+
+  it("observes only the earlier extension candidates of a direct resource edge", () => {
+    const candidates = (specifier: string, selected: string) => {
+      const observed: string[] = [];
+      watchResourceResolution(join(root, 'owner.ts'), specifier, join(root, selected), ['.js', '.ts', '.jsx'],
+        file => observed.push(relative(root, file)));
+      return observed;
+    };
+    expect(candidates('./keys', 'keys.ts')).toEqual(['keys', 'keys.js', 'keys.ts']);
+    expect(candidates('./keys', 'keys.js')).toEqual(['keys', 'keys.js']);
+    expect(candidates('./keys.ts', 'keys.ts')).toEqual(['keys.ts']);
+    expect(candidates('./keys.js', 'keys.ts')).toEqual(['keys.js', 'keys.ts']);
+    expect(candidates('./keys', 'unrelated.ts')).toEqual([]);
+    expect(candidates('pkg', 'pkg.js')).toEqual([]);
+    writeFileSync(join(root, "keys.js"), "export const key='other';");
+    expect(() => candidates('./keys', 'keys.ts')).toThrow(/earlier candidate.*keys\.js/);
+    expect(candidates('./keys.ts', 'keys.ts')).toEqual(['keys.ts']);
   });
 
   it("rearms on nested creation, ignores a sibling and retires the signal on close", async () => {

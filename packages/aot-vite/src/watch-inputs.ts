@@ -4,9 +4,39 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AotViteError } from "./aot-vite-error.js";
 import { conventionsEntry } from "./compiler-target.js";
+import { sourcePathKey } from "./framework-links.js";
 import type { AotConventionOptions } from "./contracts.js";
 
 const fromAdapter = createRequire(import.meta.url);
+
+/** Only earlier candidates of an admitted relative edge can supersede its file.
+ * The selected target also matters when resolution fails before Vite loads it. */
+export function watchResourceResolution(
+  importer: string,
+  specifier: string,
+  resolved: string,
+  extensions: readonly string[],
+  add: (file: string) => void,
+): void {
+  if (!/^\.{1,2}\//u.test(specifier) || /[?#\0]/u.test(specifier)) return;
+  const stem = resolve(dirname(importer), specifier);
+  const target = sourcePathKey(resolved);
+  const candidates = [stem, ...extensions.map(extension => stem + extension)];
+  // Vite can serve ./keys.ts for an explicit ./keys.js.
+  if (/\.[cm]?jsx?$/iu.test(stem)) candidates.splice(1, 0, stem.replace(/j(sx?)$/iu, "t$1"));
+  const selected = candidates.findIndex(file => sourcePathKey(file) === target);
+  if (selected < 0) return; // A custom resolver, alias or barrel is not extension selection.
+  for (const [index, candidate] of candidates.slice(0, selected + 1).entries()) {
+    add(candidate);
+    // Vite can keep returning the old cached target on the next watch cycle
+    // even though a clean build will take the newly created file instead.
+    if (index < selected && isFile(candidate)) {
+      throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY",
+        `Cannot verify resource '${specifier}' from '${importer}' in watch mode. Vite resolved '${resolved}' despite earlier candidate '${candidate}'. Use an explicit source extension or remove the ambiguity.`,
+        importer);
+    }
+  }
+}
 
 /** Match the official HTML loader's file-pair search, including earlier candidates that are absent today. */
 export function runtimeStyleInputs(html: string, options?: AotConventionOptions): readonly string[] {

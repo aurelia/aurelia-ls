@@ -76,9 +76,17 @@ An otherwise unidentified module, even under an absolute path, counts as a copy 
 its transformed code matches a retained standard entry exactly. This is not a general detector
 for repackaged JS, runtime externals or scripts loaded separately by a host page.
 
-### Source-shipped package registrations
+### Resource imports and mutable metadata
 
-The semantic provider identifies direct JavaScript resource imports that contributed to a compiled registration.
+The semantic provider identifies resource imports and script operands used in selected metadata. For example,
+given `import { fields } from './ids'` and `bindables: fields`, the evaluator and Vite must select the same
+file. An `ids.js` sibling, package browser map or alias can change that decision. An alias resolving to the
+admitted source is fine. One-shot output also rechecks admitted source bytes before publishing, not the
+contents of every unrelated script.
+Watch mode follows earlier extension candidates for directly resolved relative imports. If a new
+`ids.js` would win a clean resolution but Vite still returns a cached `ids.ts`, the watcher refuses
+the ambiguous edge. Remove the conflicting file or use the intended explicit extension.
+
 The adapter checks the consuming module's resolution, validates the selected source through the ordinary source
 transform, then checks the production module graph and retained import bindings. File normalization is for
 source ownership only: two live IDs for one compiled package source can supply distinct constructors.
@@ -90,6 +98,11 @@ equivalence proof for arbitrary plugin rewrites to executable JavaScript.
 Use the direct package entry. If an alias, package condition, barrel, external or optimized dependency prevents
 verification, align the build and semantic inputs or use JIT. The development adapter skips installed
 `node_modules` source transforms and does not claim support for those compiled package entries.
+
+Initialize static `$au` metadata before patch application. AOT requests the definition immediately after the
+class; JIT may request it later. Detected module-level writes to the selected header or its arrays after the
+class are refused, including writes through a resolved alias. Keep runtime-dependent lists and metadata that
+can change through opaque calls on JIT. This check is not a proof of arbitrary JavaScript effects.
 
 ### Static URLs in HTML
 
@@ -126,6 +139,8 @@ bridge instead carries its resource payload claim directly, so the payload
 resolves even when the HTML graph is visited before the owning source transform.
 A later matching source claim is idempotent and a conflicting digest/variant
 fails closed. Neither claimed artifact path falls through to JIT generation.
+Do not also consume a compiled template-value bridge as a string from another module. If the consumer
+needs the original source text rather than processed loader output, import it separately with `?raw`.
 
 An explicit `compilationMode: 'compatible'` allows the semantic provider to return a `runtime` template disposition
 before module claiming. The adapter routes that original HTML through the official `.$au.ts` production loader,
