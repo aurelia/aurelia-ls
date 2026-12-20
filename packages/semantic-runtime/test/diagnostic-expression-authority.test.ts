@@ -77,6 +77,32 @@ test('empty binding diagnostics select only the authored target, including at EO
   } finally { app.dispose(); }
 });
 
+test('keyed reads warn at the literal only for a closed missing property', async () => {
+  const markup = [
+    '<p>${user["nmae"]} ${user[\'nmae\'].length} ${user?.["nmae"]} ${user["nm&#97;e"]}</p>',
+    '<p>${user["name"]} ${user[field]} ${user["na"+"me"]} ${dict["nmae"]}</p>',
+    '<p>${anyUser["nmae"]} ${mix["name"]} ${items[0]} ${items["0"]}</p>',
+    '<input value.bind="user[\'nmae\']"><input value.from-view="user[\'nmae\']">',
+  ].join('\n');
+  const app = await openComponent(markup, `export class App {
+    user = { name:'Moon' };
+    field = 'name';
+    dict: Record<string, string> = {};
+    anyUser: any;
+    mix: { name: string } | { title: string } = { title: 'a' };
+    items = ['a'];
+  }`);
+  try {
+    const rows = app.diagnostics();
+    const warnings = rows.filter(row => row.diagnosticKind === 'missing-expression-member');
+    expect(warnings.map(row => [row.severity, row.selectedMemberName, row.suggestion?.actionKind,
+      row.source!.start, markup.slice(row.source!.start!, row.source!.end!)]))
+      .toEqual(Array.from(markup.split('\n')[0]!.matchAll(/['"]nm(?:a|&#97;)e['"]/g),
+        m => ['warning', 'nmae', undefined, m.index, m[0]]));
+    expect(rows.filter(row => row.diagnosticKind === 'binding-source-assignment-strictness')).toHaveLength(2);
+  } finally { app.dispose(); }
+});
+
 test.each(['ts', 'js'])('an open %s call receiver is not a missing declaration', async (extension) => {
   const markup = [
     '<button disabled.bind="!canSave()" click.trigger="save()">Save</button>',

@@ -145,6 +145,7 @@ import {
 import {
   CheckerTypeMemberKind,
   CheckerTypeProjectionOrigin,
+  CheckerTypeShapeKind,
   type CheckerTypeMember,
   type CheckerTypeReference,
   checkerIndexedAccessSupportsString,
@@ -238,6 +239,7 @@ import {
   cursorDiagnosticRows,
   expressionParseErrorDiagnostic,
   missingExpressionRootDiagnostic,
+  missingLiteralMemberDiagnostic,
   openRepeatLocalDiagnostic,
   runtimeBindingIssueDiagnostic,
   runtimeBindingBehaviorIssueDiagnostic,
@@ -265,8 +267,11 @@ import {
 } from '../template/template-expression-selection.js';
 import {
   RuntimeExpressionAccessForm,
+  RuntimeExpressionAccessRole,
+  RuntimeExpressionAccessTargetResolution,
   type RuntimeExpressionAccessUse,
 } from '../runtime-expression/runtime-expression-access-use.js';
+import { RuntimeExpressionHotDetails } from '../runtime-expression/product-details.js';
 import {
   TemplateTypeSystemOverlayBuilder,
   type TemplateTypeSystemOverlayEmission,
@@ -437,6 +442,7 @@ type TemplateDiagnosticOriginFields = Pick<SemanticTemplateDiagnosticRow, 'phase
 interface ExpressionMemberDiagnosticSite {
   readonly span: ExpressionMemberAccessSpan;
   readonly parse: TemplateExpressionParse;
+  readonly missingKey?: { readonly name: string; readonly owner: CheckerTypeReference };
 }
 
 interface ExpressionRootDiagnosticSite {
@@ -2412,6 +2418,14 @@ function templateDiagnosticRowsForMemberSite(
   context: TemplateDiagnosticsScanContext,
 ): readonly SemanticTemplateDiagnosticRow[] {
   const span = site.span;
+  if (site.missingKey) {
+    const diagnostic = missingLiteralMemberDiagnostic(site.missingKey.name, site.missingKey.owner);
+    return templateDiagnosticRowForDiagnostic(store, selection, diagnostic, {
+      siteKind: TemplateCompletionSiteKind.ExpressionMember,
+      valueSiteKind: site.parse.site.siteKind,
+      template: { compilationLane: selection.lane, source: describeAddress(store, selection.sourceAddressHandle) },
+    }, source.sourcePath, site, context, null);
+  }
   const offset = span.nameSpan.start + Math.floor((span.nameSpan.end - span.nameSpan.start) / 2);
   if (offset < 0 || offset > source.text.length) {
     return [];
@@ -2440,7 +2454,11 @@ function templateDiagnosticRowsForMemberSite(
     null,
   );
   return cursorInfo.diagnostics.flatMap((diagnostic) =>
-    templateDiagnosticRowForDiagnostic(store, selection, diagnostic, cursorInfo, source.sourcePath, site, context, cursorContext.query.bindingScopeProductHandle)
+    templateDiagnosticRowForDiagnostic(store, selection, diagnostic, {
+      siteKind: cursorInfo.siteKind,
+      valueSiteKind: cursorInfo.valueSite?.siteKind ?? null,
+      template: cursorInfo.template,
+    }, source.sourcePath, site, context, cursorContext.query.bindingScopeProductHandle)
   );
 }
 
@@ -2448,7 +2466,7 @@ function templateDiagnosticRowForDiagnostic(
   store: KernelStore,
   selection: TemplateCompletionResourceSelection,
   diagnostic: SemanticTemplateCursorDiagnosticRow,
-  cursorInfo: SemanticTemplateCursorInfoResult,
+  location: Pick<SemanticTemplateDiagnosticRow, 'siteKind' | 'valueSiteKind' | 'template'>,
   filePath: string,
   site: ExpressionMemberDiagnosticSite,
   context: TemplateDiagnosticsScanContext,
@@ -2481,9 +2499,7 @@ function templateDiagnosticRowForDiagnostic(
       span.subjectSpan,
       diagnostic.selectedMemberName,
     ),
-    siteKind: cursorInfo.siteKind,
-    valueSiteKind: cursorInfo.valueSite?.siteKind ?? null,
-    template: cursorInfo.template,
+    ...location,
   };
   if (diagnostic.diagnosticKind === 'weak-expression-member-owner'
     && diagnostic.missingInputs.includes('expression-member-owner-type:missing-slot-type') && row.diagnosticRelations == null) {
@@ -3617,6 +3633,15 @@ function expressionMemberDiagnosticSites(
   const sites: ExpressionMemberDiagnosticSite[] = [];
   const seen = new Set<string>();
   for (const parse of resourceLocalEffectiveTemplateExpressionParses(store, resource)) {
+    if (ExpressionParseResultInspector.hasCanonicalAst(parse.result)) {
+      const uses = runtimeExpressionAccessUsesForTemplateExpression(resource, parse.productHandle);
+      for (const use of uses) {
+        if (use.accessForm !== RuntimeExpressionAccessForm.Keyed
+          || use.targetResolution !== RuntimeExpressionAccessTargetResolution.Missing) continue;
+        const missing = missingLiteralMemberSite(store, parse, use, uses);
+        if (missing) sites.push(missing);
+      }
+    }
     for (const span of ExpressionParseResultInspector.memberAccessSpans(parse.result)) {
       const key = `${span.subjectKind}:${span.subjectSpan.start}:${span.subjectSpan.end}:${span.nameSpan.start}:${span.nameSpan.end}`;
       if (seen.has(key)) {
@@ -3635,6 +3660,39 @@ function expressionMemberDiagnosticSites(
     || left.span.subjectSpan.start - right.span.subjectSpan.start
     || left.span.subjectSpan.end - right.span.subjectSpan.end
   );
+}
+
+/** Computed access isn't a dot token or an edit location. A literal can
+ * nevertheless denote an absent property. Require the rendered read to
+ * have resolved as missing; writes have their own assignment diagnostic. */
+function missingLiteralMemberSite(
+  store: KernelStore,
+  parse: TemplateExpressionParse,
+  use: RuntimeExpressionAccessUse,
+  uses: readonly RuntimeExpressionAccessUse[],
+): ExpressionMemberDiagnosticSite | null {
+  if (!use.occurrenceHandle || !use.scopeProductHandle || use.lexicalLocal || use.callbackScopeDepth
+    || uses.some(other => other.occurrenceHandle === use.occurrenceHandle
+      && (other.role !== RuntimeExpressionAccessRole.Read
+        || other.targetResolution !== RuntimeExpressionAccessTargetResolution.Missing))) return null;
+  const node = store.readHotDetail(RuntimeExpressionHotDetails.TemplateAccessOccurrence, use.occurrenceHandle)?.expression;
+  if (node?.$kind !== 'AccessKeyed' || node.object.$kind !== 'AccessScope'
+    || node.key.$kind !== 'PrimitiveLiteral' || typeof node.key.value !== 'string'
+    || !node.key.value || /^\d+$/.test(node.key.value)) return null;
+  const scope = store.productDetails.read(ConfigurationProductDetails.BindingScope, use.scopeProductHandle);
+  const owner = scope?.locate(node.object.name.name, node.object.ancestor).slot?.targetType;
+  // A property missing from a union's common surface may still exist on one arm.
+  if (!owner || owner.origin === CheckerTypeProjectionOrigin.Open
+    || (owner.shapeKind !== CheckerTypeShapeKind.Object && owner.shapeKind !== CheckerTypeShapeKind.Interface
+      && owner.shapeKind !== CheckerTypeShapeKind.Class)) return null;
+  if (owner.productHandle && checkerTypeShapeHasUnresolvedBase(
+    store.productDetails.read(TypeSystemProductDetails.TypeShape, owner.productHandle),
+  )) return null;
+  return {
+    parse,
+    span: { subjectKind: 'template-member-access', subjectSpan: node.span, nameSpan: node.key.span },
+    missingKey: { name: node.key.value, owner },
+  };
 }
 
 function templateSourceText(

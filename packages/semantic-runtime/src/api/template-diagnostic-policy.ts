@@ -53,6 +53,7 @@ import { checkerTypeShapeHasUnresolvedBase } from '../type-system/checker-relate
 import {
   CheckerTypeMemberKind,
   CheckerTypeShapeKind,
+  type CheckerTypeReference,
 } from '../type-system/type-shape.js';
 import {
   RuntimeAstFrameworkErrorCode,
@@ -1899,6 +1900,20 @@ function emptyOwnerDiagnostic(
       valueTypeSource: expectedValueTypeDisplay == null ? null : expectedValueTypeSource,
     },
   );
+}
+
+/** A quoted key is a read-site advisory, not a declaration or rename target. */
+export function missingLiteralMemberDiagnostic(
+  name: string,
+  owner: CheckerTypeReference,
+): SemanticTemplateCursorDiagnosticRow {
+  return {
+    ...missingMemberDiagnostic(null, name, owner.shapeKind, null, null, null),
+    summary: `Key ${JSON.stringify(name)} is not projected on the owner type. Check the property name and the type of the receiver.`,
+    ownerTypeDisplay: owner.display,
+    ownerTypeOrigin: owner.origin,
+    suggestion: null,
+  };
 }
 
 function missingMemberDiagnostic(

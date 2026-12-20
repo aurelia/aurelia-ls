@@ -529,6 +529,11 @@ checks without an app cohort retain that coverage gap even with zero rows or the
 It is not a claim that the plugins registered, that the app failed to run or that another method named `register`
 is involved.
 
+Template type projection can report an advisory at a quoted literal key when a direct scope receiver has a
+closed object, class or interface shape and every rendered use is a missing read. Computed keys, dictionaries,
+numeric indices, callback locals and union receivers are not inferred missing from that check. Writes keep their
+assignment diagnostic. The quoted literal range is not a declaration action or edit authorization.
+
 `AttributeInterpretationExplanation` is the projection-only compiler companion for one exact top-level authored HTML
 attribute name. The cursor must fall inside the exact name span; attribute values, expression tokens, and secondary
 inline multi-binding names do not select this V1 query. Equally specific app-runtime or authoring compiler contexts
