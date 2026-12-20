@@ -83,9 +83,11 @@ async function inspect(world, view, editor, open, closedVersion, issues) {
   row.definitions = definitions?.length ?? 0;
   if (open.provider !== input.provider) {
     if (check.status !== 'stale' || row.definitions) return 'moved:borrowed-target';
-    // During disconnection there may be no project to own a notice.
-    if (input.provider === 'detached') return null;
-    if (row.codes?.length === 1 && row.codes[0] === 'retargeted-open-document') return null;
+    // Disconnection may leave no project to own a notice. Neither an old
+    // author diagnostic nor a new provider's findings belong to this draft.
+    if (input.provider === 'detached' && row.codes?.length === 0) return null;
+    if (row.codes?.length === 1 && row.codes[0] === 'retargeted-open-document'
+      && report.items[0].severity === 3 && report.items[0].source === 'aurelia') return null;
     return open.draft ? 'moved:lost-draft' : 'moved:lost-buffer';
   }
 

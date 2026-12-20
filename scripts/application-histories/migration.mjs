@@ -42,10 +42,14 @@ function sites(file) {
   });
 }
 
-function matches(rows, file, expected) {
+// The two authored reads here are unchanged between RC.2 and this
+// preview. Don't accept identical missing readings on both pages.
+export function matches(rows, file, expected) {
   return rows?.length === expected.length && expected.every(({ rule, start, end }, i) => {
     const row = rows[i];
-    return row.rule === rule && row.source?.filePath && path.resolve(row.source.filePath) === file
+    return row.rule === rule && row.status === 'unchanged'
+      && typeof row.before === 'string' && row.before.trim().length > 0 && row.before === row.after
+      && row.source?.filePath && path.resolve(row.source.filePath) === file
       && row.source.start === start && row.source.end === end;
   });
 }
@@ -54,6 +58,23 @@ function matches(rows, file, expected) {
 // previous provider's rule reading. Compare facts, not transient IDs.
 function sameReading(actual, current) {
   return actual.status === current.status && actual.before === current.before && actual.after === current.after;
+}
+
+// An invalid cursor isn't necessarily a stale one. An invented or malformed
+// cursor would never have exercised a change to the original issuer's inputs.
+export function issuedNextPage(request, answer) {
+  const { page, nextCall } = answer;
+  const cursor = nextCall?.arguments?.page?.cursor;
+  return typeof cursor === 'string' && cursor.length > 0 && cursor === page?.nextCursor
+    && page.size === request.arguments.page.size && nextCall.arguments.page.size === page.size
+    && page.returnedRows === answer.rows.length && !page.cursorProblem;
+}
+
+export function expiredPage(request, answer) {
+  const { page } = answer;
+  return answer.result === 'invalid' && page?.cursorProblem?.kind === 'stale'
+    && page.cursor === request.arguments.page.cursor && !page.nextCursor && page.returnedRows === 0
+    && !answer.rows?.length && !answer.nextCall;
 }
 
 /** Follow actual issued pages, including when a link stops selecting the
@@ -69,14 +90,15 @@ export async function replay(steps) {
     client ??= await connect(world.root);
     const reply = await client.callTool(input);
     if (reply.isError || !reply.structuredContent?.value) throw new Error('Migration request did not produce an answer');
-    const { result, selection, value } = reply.structuredContent.value;
+    const { result, selection, value, page } = reply.structuredContent.value;
     evidence.push({ action, provider, active: state.provider, input: state.digest, result, selection,
+      cursorProblem: page?.cursorProblem?.kind ?? null,
       rules: value.rows?.map(row => ({
         rule: row.rule, status: row.status,
         source: row.source?.filePath === views.day ? 'day' : row.source?.filePath === views.night ? 'night' : 'other',
       })) ?? [], more: !!value.nextCall });
     if (observeDispatch(world).digest !== state.digest) throw new Error('Application changed during a read');
-    return { result, selection, ...value };
+    return { ...value, result, selection, page };
   }
   try {
     for (const action of steps) {
@@ -100,7 +122,7 @@ export async function replay(steps) {
           return fail('hold:wrong-source');
         }
         const next = answer.nextCall;
-        if (!next?.arguments?.page?.cursor || next.name !== first.name
+        if (!issuedNextPage(first, answer) || next.name !== first.name
           || next.arguments.filePath !== file || next.arguments.workspaceRoot !== world.root
           || next.arguments.compareTo !== first.arguments.compareTo || next.arguments.view !== first.arguments.view
           || next.arguments.area !== first.arguments.area
@@ -117,7 +139,7 @@ export async function replay(steps) {
           if (fresh.result !== 'answered' || fresh.selection !== 'absent' || fresh.rows?.length || fresh.nextCall) {
             return fail('inactive:unexpected-evidence');
           }
-          if (page && (page.result !== 'invalid' || page.rows?.length || page.nextCall)) {
+          if (page && !expiredPage(held.next, page)) {
             return fail(page.result === 'answered' && page.selection === 'absent'
               ? 'orphaned-cursor:answered-absent' : 'orphaned-cursor:continued');
           }
@@ -131,7 +153,7 @@ export async function replay(steps) {
         if (!page) continue;
         // A restored workspace can retire a cursor, even when a fresh
         // request returns identical sites. Never silently restart a page.
-        if (page.result === 'invalid' && held.changed && !page.rows?.length && !page.nextCall) continue;
+        if (held.changed && expiredPage(held.next, page)) continue;
         if (page.result !== 'answered' || page.nextCall || !matches(page.rows, file, expected.slice(1))) {
           return fail('page:wrong-continuation');
         }
