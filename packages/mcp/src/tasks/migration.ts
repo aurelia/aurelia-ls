@@ -116,18 +116,6 @@ export function migrationTask(
   const { active, target, counts, limitations, areas } = report;
   const file = filePath && canonicalTypeSystemPath(filePath);
   const inFile = file ? rows.filter(row => row.source && canonicalTypeSystemPath(row.source.filePath) === file) : rows;
-  // An external template can be observed through this app without being
-  // admitted as an authored file. Validate before applying status and area.
-  if (filePath && !inFile.length && !context.runtime.authoredSourceOwnership({
-    sourceFilePath: filePath, inquiryProfile: 'mcp-orientation',
-  }).value.owners.some(owner => owner.projectKey === projectKey)) {
-    const summary = 'No authored source or migration observation in this project. Check filePath and the consuming projectKey.';
-    return {
-      answer: { ...answer, selection: Selection.Absent, coverage: Coverage.NotApplicable, summary,
-        value: { projectKey, filePath, nextCall: null } },
-      text: summary,
-    };
-  }
   const atOffset = offset == null ? inFile
     : inFile.filter(row => row.source && row.source.start <= offset && offset < row.source.end);
   const selected = atOffset.filter(row => (!rowId || row.id === rowId)
@@ -146,6 +134,19 @@ export function migrationTask(
       answer: { ...answer, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
         summary, page: window.page, value: { projectKey, target, nextCall: null } },
       text: oneLine(summary + ' Repeat the comparison without a cursor or finding ID.'),
+    };
+  }
+  // An external template can be observed through this app without being
+  // admitted as an authored file. Validate the cursor *first*: if a link
+  // moved, a held page is invalid, not a fresh observation of absence.
+  if (filePath && !inFile.length && !context.runtime.authoredSourceOwnership({
+    sourceFilePath: filePath, inquiryProfile: 'mcp-orientation',
+  }).value.owners.some(owner => owner.projectKey === projectKey)) {
+    const summary = 'No authored source or migration observation in this project. Check filePath and the consuming projectKey.';
+    return {
+      answer: { ...answer, selection: Selection.Absent, coverage: Coverage.NotApplicable, summary,
+        value: { projectKey, filePath, nextCall: null } },
+      text: summary,
     };
   }
   const pin = { ...taskWorkspace(input), projectKey, compareTo };
