@@ -378,7 +378,7 @@ function refuseCodeAction(
 ): void {
   logger.warn(`[codeAction] '${title}' was not applied because ${reason}`);
   void vscode.window.showWarningMessage(
-    `Aurelia code action was not applied because ${reason}. ${recovery}`,
+    `Aurelia code action was not applied because ${reason}${reason.endsWith(".") ? "" : "."} ${recovery}`,
   );
 }
 

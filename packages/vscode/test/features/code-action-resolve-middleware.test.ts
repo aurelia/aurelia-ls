@@ -356,6 +356,9 @@ describe("code-action resolve middleware", () => {
       expect(value?.command).toBeUndefined();
       expect(next).not.toHaveBeenCalled();
       expect(h.showWarningMessage).toHaveBeenCalledTimes(outcome === "silent before request" ? 0 : 1);
+      if (outcome === "dirty plain text") {
+        expect(h.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("recheck. Request the code action again."));
+      }
       if (outcome === "unknown target") expect(h.logger.warn).toHaveBeenCalledWith(expect.stringContaining("workspace session changed"));
       if (outcome === "closed" || outcome === "dirty plain text" || outcome === "silent before request") {
         expect(h.rawClient.sendRequest).not.toHaveBeenCalled();
