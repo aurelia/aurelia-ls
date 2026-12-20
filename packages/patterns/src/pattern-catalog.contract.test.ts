@@ -506,7 +506,7 @@ function patternTitleTailQuery(title: string): string {
     .join(' ');
 }
 
-test('the convention-based navigation recipes supply their own views and outlets', () => {
+void test('the convention-based navigation recipes supply their own views and outlets', () => {
   const cases: Record<string, string[]> = {
     'router.navigation-links': ['workspace-shell', 'project-list-route', 'project-detail-route', 'settings-route'],
     'router.active-navigation': ['workspace-shell', 'workspace-nav', 'project-list-route', 'reports-route', 'settings-route', 'admin-route'],
@@ -523,7 +523,7 @@ test('the convention-based navigation recipes supply their own views and outlets
   }
 });
 
-test('cache guidance needs scoped positive evidence, not comments or a different page', () => {
+void test('cache guidance needs scoped positive evidence, not comments or a different page', () => {
   const pattern = getAureliaPatternExample('service.fetch-cache-policy')!;
   const profile = getPatternEvidenceProfile(pattern.patternId)!;
   const response = 'aurelia-packages/fetch-client/response-types.md';

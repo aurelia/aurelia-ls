@@ -395,7 +395,7 @@ Testing value converters directly keeps formatting behavior covered.
   };
 }
 
-test('only author-facing documents can be searched and fetched, including unlisted pages', () => {
+void test('only author-facing documents can be searched and fetched, including unlisted pages', () => {
   const authorGuide = 'developer-guides/developing-with-ai/agents-md-template.md';
   const base = docsFixture('# More');
   const corpus = {
@@ -417,7 +417,7 @@ test('only author-facing documents can be searched and fetched, including unlist
   assert.equal(corpus.markdownDocuments.length, 3);
 });
 
-test('docs reads honor small positive budgets across prose and fences, not just entire documents', () => {
+void test('docs reads honor small positive budgets across prose and fences, not just entire documents', () => {
   const documentPath = 'router/sample.md';
   const corpus = docsFixture('# Intro\nA\n```ts\n📚BC\n```\n## More\nXYZ');
   for (const [maxChars, expected] of [[1, 'A'], [2, 'A'], [3, 'A📚'], [4, 'A📚B'], [5, 'A📚BC']] as const) {
