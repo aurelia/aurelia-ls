@@ -8,6 +8,7 @@ import { visitExpressionAstNodes } from '../expression/parse-result-inspection.j
 import type { KernelStore } from '../kernel/store.js';
 import { notificationDecorator } from '../observation/notification-decorator.js';
 import type { TemplateCompilableResourceDefinition } from '../resources/resource-definition.js';
+import { ResourceRegistryDependencyKind } from '../resources/resource-reference.js';
 import { hasOpenWatchMetadata, isWatchOnlyDefinitionSeam, type WatchDefinition } from '../resources/watch-definition.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
@@ -91,6 +92,32 @@ export function notificationRename(
     const forwarded: ts.Decorator[] = [];
     const inspected = new Set<WatchDefinition>();
     const message = (what: string) => `Cannot prove how ${what} would observe '${oldName}' after the rename.`;
+
+    // The dependency list already selected the effective hooks (including
+    // inheritance and replacement). Look up handlers on the *receiver*;
+    // a handler need not be declared alongside the observed field.
+    for (const resource of definitions) for (const hook of resource.dependencies) {
+      const kind = hook.registryKind === ResourceRegistryDependencyKind.ChildrenLifecycleHooks ? '@children'
+        : hook.registryKind === ResourceRegistryDependencyKind.SlottedLifecycleHooks ? '@slotted' : null;
+      const field = hook.localName;
+      if (!kind || !field) continue;
+      const callback = hook.contentCallback ?? `${field}Changed`;
+      if (hook.contentCallback === null) {
+        if (oldName === field || oldName === callback || newName === callback) result.uncertain = message(`${kind} callback options`);
+        continue;
+      }
+      if (oldName === callback || newName === callback) {
+        result.conflict = `Renaming '${oldName}' would disconnect or capture the ${kind} callback '${callback}' on '${resource.name}'.`;
+      }
+      if (oldName !== field) continue;
+      result.participates = true;
+      if (hook.contentCallback !== undefined) continue;
+      if (lookup(callback)) {
+        result.conflict = `Renaming '${field}' alone could disconnect the ${kind} callback '${callback}' on '${resource.name}'.`;
+      } else if (newName != null && lookup(`${newName}Changed`)) {
+        result.conflict = `Renaming '${field}' would attach the ${kind} callback '${newName}Changed' on '${resource.name}'.`;
+      }
+    }
 
     // A watch key is an Aurelia expression, not a TypeScript string reference.
     // Edit only a direct, unescaped single-name argument. A constant, shared

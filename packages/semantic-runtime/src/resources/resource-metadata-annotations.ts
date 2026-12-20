@@ -6,6 +6,7 @@ import {
 } from '../evaluation/expression-reader.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import { EvaluationValueKind } from '../evaluation/values.js';
+import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import { StaticCallableTarget } from '../evaluation/function-execution.js';
 import {
   CustomElementCaptureDefinition,
@@ -299,9 +300,10 @@ function readCustomElementDependencyMetadataAnnotations(
             replacement ? `@${kind} replaces the previous observer on ${name}.${property}.`
               : `The observer for ${name}.${property} stays local. Other fields retain their inherited observers.`);
         }
+        const callback = contentCallback(source, decorator);
         const dependency = kind === 'children'
-          ? frameworkRegistryDependency(ResourceRegistryDependencyKind.ChildrenLifecycleHooks, 'ChildrenLifecycleHooks', property)
-          : frameworkRegistryDependency(ResourceRegistryDependencyKind.SlottedLifecycleHooks, 'SlottedLifecycleHooks', property);
+          ? frameworkRegistryDependency(ResourceRegistryDependencyKind.ChildrenLifecycleHooks, 'ChildrenLifecycleHooks', property, callback)
+          : frameworkRegistryDependency(ResourceRegistryDependencyKind.SlottedLifecycleHooks, 'SlottedLifecycleHooks', property, callback);
         const hook = { dependency, decorator };
         fields.set(property, hook);
         ordered.push(hook);
@@ -311,10 +313,25 @@ function readCustomElementDependencyMetadataAnnotations(
   return mode === 'enabled' ? [...fields.values()] : ordered;
 }
 
+function contentCallback(context: ResourceRecognitionContext, decorator: ts.Decorator): string | null | undefined {
+  const expression = unwrapExpression(decorator.expression);
+  const options = ts.isCallExpression(expression) ? expression.arguments[0] : null;
+  if (!options || ts.isStringLiteralLike(options)) return undefined;
+  const read = context.expressionReader.readObjectProperty(options, 'callback');
+  if (read.abruptCompletion || read.openSeams.length) return null;
+  const value = read.value;
+  if (!value || value.kind === EvaluationValueKind.Undefined || value.kind === EvaluationValueKind.Null) {
+    const config = context.expressionReader.evaluateExpression(options).value;
+    return config?.kind === EvaluationValueKind.Object || config?.kind === EvaluationValueKind.String ? undefined : null;
+  }
+  return readStaticStringValue(value) || null;
+}
+
 function frameworkRegistryDependency(
   registryKind: ResourceRegistryDependencyKind,
   keyName: string,
   localName: string,
+  callback: string | null | undefined,
 ): ResourceDependencyReference {
   return new ResourceDependencyReference(
     null,
@@ -323,6 +340,9 @@ function frameworkRegistryDependency(
     localName,
     ResourceDependencyReferenceKind.Registry,
     registryKind,
+    null,
+    null,
+    callback,
   );
 }
 

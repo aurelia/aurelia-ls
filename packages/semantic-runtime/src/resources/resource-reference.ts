@@ -101,6 +101,8 @@ export class ResourceDependencyReference {
     readonly cssModulesInput: ResourceCssModulesRegistryInput | null = null,
     /** Source-resolved module namespace and per-import registration aliases from the HTML preprocessor. */
     readonly htmlModule: HtmlModuleDependency | null = null,
+    /** Content observer callback: omitted derives from localName, null is open, a string is pinned. */
+    readonly contentCallback?: string | null,
   ) {}
 }
 

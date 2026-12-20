@@ -10,6 +10,41 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = path.join(root, 'src/app.html');
 const script = path.join(root, 'src/app.ts');
 
+test('effective children and slotted hooks keep their concrete callback even across inheritance', async () => {
+  const viewText = '<i>Child</i><b>${items.length} ${badges.length} ${count}</b>';
+  const f = await fixture(viewText, `count = 0;
+    @slot('i') badges: unknown[] = [];
+    itemsChanged() { this.count++; } badgesChanged() { this.count++; }
+    entriesChanged() {} report() {}`,
+    "import {children as kids, slotted as slot} from 'aurelia'; class Base { @kids('i') items: unknown[] = []; }");
+  try {
+    const inherited = f.model.replace('class App {','class App extends Base {');
+    await f.change(script,inherited);
+    for (const [field,kind] of [['items','children'],['badges','slotted']]) {
+      for (const [file,marker] of [[script,field+':'],[view,field+'.length'],[script,field+'Changed()']]) {
+        for (const dest of [undefined, 'newItems']) {
+          const r = f.plan(file,marker,dest);
+          expect(r, marker + ': ' + r.displayText).toMatchObject({reason:'name-conflict',edits:[]});
+          expect(r.displayText).toContain('@'+kind);
+        }
+      }
+    }
+    expect(f.plan(script,'count =','tally').edits).toHaveLength(4);
+    const explicit = inherited.replace("@kids('i')","@kids({query:'i',callback:'report'})");
+    await f.change(script,explicit);
+    expect(f.plan(script,'items:', 'newItems').edits.map(e=>e.oldText)).toEqual(['items','items']);
+    expect(f.plan(script,'report()', 'newHandler')).toMatchObject({reason:'name-conflict',edits:[]});
+    const unobserved = inherited.replace('itemsChanged()', 'earlier()');
+    await f.change(script,unobserved);
+    expect(f.plan(script,'items:', 'newItems').edits).toHaveLength(2);
+    expect(f.plan(script,'items:', 'entries')).toMatchObject({reason:'name-conflict',edits:[]});
+    expect(f.plan(script,'report()', 'itemsChanged')).toMatchObject({reason:'name-conflict',edits:[]});
+    await f.change(script,inherited);
+    expect(f.plan(script,'items:', 'newItems').edits).toEqual([]);
+  } finally { f.dispose(); }
+}, 90_000);
+
+
 test('checker-linked escaped reads and finite key aliases cannot disappear behind a complete TypeScript family', async () => {
   const fields = String.raw`count = 3; amount = 5; price = 7; total = 11;
     read() { const key = "price"; return this.co\u0075nt + this["am\u006funt"] + this[key] + this["total"]; }`;
