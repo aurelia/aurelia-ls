@@ -22,9 +22,12 @@ const kernel = ['@aurelia/kernel'];
 const observation = [runtime];
 const vite = ['@aurelia/vite-plugin'];
 const validation = ['@aurelia/validation'];
+const validationHtml = ['@aurelia/validation-html'];
+const fetchClient = ['@aurelia/fetch-client'];
 const dialog = ['@aurelia/dialog'];
 const virtual = ['@aurelia/ui-virtualization'];
 const compatibility = ['@aurelia/compat-v1'];
+const plugins = new Set<readonly string[]>([translation, validation, validationHtml, fetchClient, dialog, virtual, compatibility]);
 
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
@@ -54,9 +57,16 @@ const rules = {
   'vite-standard-decorators': [vite, 'Offer a separate standard decorator transform before Oxc (#2449).'],
   'validation-typed-rules': [validation, 'Retain stronger property and object types in validation rules (#2389).'],
   'validation-email-deprecated': [validation, 'Deprecate PropertyRule.email() (#2387).'],
+  'validation-message-key': [validation, 'Keep protected _messageKey writes visible to production validation rules (#2618).'],
+  'validation-object-results': [validationHtml, 'Keep separate results for objects sharing a property and rule (#2602).'],
+  'validation-object-trigger': [validationHtml, 'Scope change-after-first-validation triggers to each object (#2602).'],
+  'fetch-retry': [fetchClient, 'Skip aborted requests and restrict default retries to idempotent methods (#2554).'],
+  'fetch-body-content-type': [fetchClient, 'Let form and URL-encoded bodies supply Content-Type ahead of defaults (#2555).'],
   'dialog-when-closed': [dialog, 'Preserve dialog result types through whenClosed overloads (#2412).'],
+  'dialog-cancel-target': [dialog, 'Ignore cancel events from descendants of the standard dialog (#2579).'],
   'virtual-repeat-gap': [virtual, 'Account for static gaps in virtual-repeat (#2409).'],
   'virtual-repeat-observation': [virtual, 'Use a dedicated virtual repeater and observe inner collection changes (#2410).'],
+  'virtual-repeat-detach': [virtual, 'Deactivate virtual rows on detach and dispose them with the repeater (#2573).'],
   'router.context': [router, 'Support IContextRouter and explicit current-context paths (#2368, #2369).'],
   'router.eager-loading': [router, 'Support eager route loading (#2355).'],
   'router.load-receiver': [router, 'Set a string on the custom element\'s load target (#2391).'],
@@ -114,9 +124,16 @@ const rc0 = {
   'vite-standard-decorators': false,
   'validation-typed-rules': false,
   'validation-email-deprecated': false,
+  'validation-message-key': false,
+  'validation-object-results': false,
+  'validation-object-trigger': false,
+  'fetch-retry': false,
+  'fetch-body-content-type': false,
   'dialog-when-closed': false,
+  'dialog-cancel-target': false,
   'virtual-repeat-gap': false,
   'virtual-repeat-observation': false,
+  'virtual-repeat-detach': false,
   'router.context': false,
   'router.eager-loading': false,
   'router.load-receiver': false,
@@ -208,6 +225,9 @@ const master = {
   'array-result-reconnect': true,
   'router.lazy-factory': true,
   'i18n-text': true,
+  'fetch-retry': true,
+  'dialog-cancel-target': true,
+  'virtual-repeat-detach': true,
 };
 const originalRedesign = {
   'router.context': true,
@@ -228,7 +248,13 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
   '2.0.0-rc.1': rc1,
   '2.0.0-rc.2': rc2,
   'master-af62886741': master,
-  'freeze-5ca34bb1f0': { ...master, ...originalRedesign, 'router.disabled-href-literal': true },
+  'freeze-5ca34bb1f0': {
+    ...master, ...originalRedesign, 'router.disabled-href-literal': true,
+    'validation-message-key': true,
+    'validation-object-results': true,
+    'validation-object-trigger': true,
+    'fetch-body-content-type': true,
+  },
   'redesign-2595': originalRedesign,
   'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
 };
@@ -254,8 +280,7 @@ function declarationRule(id: RuleId): boolean {
 // request is still evidence of demand, even if its owner cannot be proved.
 function relevantRule(id: RuleId, packages: readonly SemanticFrameworkPackage[]): boolean {
   const [owners] = rules[id];
-  if (owners !== translation && owners !== validation && owners !== dialog && owners !== virtual && owners !== compatibility
-    && owners !== kernel && !id.startsWith('vite-')) return true;
+  if (!plugins.has(owners) && owners !== kernel && !id.startsWith('vite-')) return true;
   return owners.some(name => packages.some(row => (row.kind !== 'type' || declarationRule(id))
     && (row.name === name || row.specifier === name)));
 }
@@ -299,7 +324,7 @@ function selectRule(
 ): SemanticFrameworkRule {
   const [owners] = rules[id];
   const role = owners === router ? 'router' : toolingRule(id) ? 'tooling'
-    : owners === translation || owners === validation || owners === dialog || owners === virtual || owners === compatibility ? 'other'
+    : plugins.has(owners) ? 'other'
     : owners === kernel || owners === observation || declarationRule(id) ? 'service' : 'compiler';
   const effective = isRouterRedesignProfile(profile) && role !== 'router'
     ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
