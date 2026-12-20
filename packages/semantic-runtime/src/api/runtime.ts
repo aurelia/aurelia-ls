@@ -2331,6 +2331,7 @@ export class SemanticRuntime {
         const profilesRequested = includeAppProfile || includeAppQueryClaimProfiles;
         const appSummary = profilesRequested ? app.cacheSummary(8, false, transaction.token) : null;
         return appQueryBatchAnswer(rows, plan, {
+          shape: app.analysisShape(),
           profilesRequested,
           appProfile: includeAppProfile ? appSummary?.profile ?? null : null,
           appQueryClaimProfiles: includeAppQueryClaimProfiles ? appSummary?.queryClaimProfiles ?? [] : [],
@@ -3689,16 +3690,19 @@ function countRowsKeyDisplay(rows: readonly { readonly key: string; readonly cou
 function appQueryBatchAnswer(
   rows: SemanticRuntimeAppQueryBatchResult['rows'],
   plan?: SemanticAppOpenPlan,
-  opened?: Pick<SemanticRuntimeAppQueryBatchResult, 'appProfile' | 'appQueryClaimProfiles'> & { profilesRequested: boolean },
+  opened?: Pick<SemanticRuntimeAppQueryBatchResult, 'appProfile' | 'appQueryClaimProfiles'> & {
+    shape: ReturnType<SemanticApp['analysisShape']>;
+    profilesRequested: boolean;
+  },
 ): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
-  const app = opened ? plan : undefined;
+  const app = opened?.shape;
   const batch = {
     projectKey: plan?.project.projectKey ?? null,
-    analysisDepth: plan?.analysisDepth ?? null,
+    analysisDepth: app?.analysisDepth ?? plan?.analysisDepth ?? null,
     applicationEntrypointPolicy: app?.applicationEntrypointPolicy ?? null,
     templateAnalysisBreadth: app?.templateAnalysisBreadth ?? null,
     includeAuthoringTemplates: app?.includeAuthoringTemplates ?? false,
-    authoringTemplateSourceFileCount: app?.authoringTemplateSourceFiles.length ?? 0,
+    authoringTemplateSourceFileCount: app?.authoringTemplateSourceFileCount ?? 0,
     authoringTemplateLimit: app ? app.authoringTemplateLimit : 0,
     queryCount: rows.length,
     rows,
@@ -3710,7 +3714,7 @@ function appQueryBatchAnswer(
     ? `Answered ${rows.length} pre-app-world query claim(s) without selecting a project or opening an app epoch.`
     : !app
       ? `Answered ${rows.length} app-world-free query claim(s) for '${plan.project.projectKey}' without opening an app epoch.`
-      : `Answered ${rows.length} routed app query claim(s) for '${app.project.projectKey}' at analysisDepth='${app.analysisDepth}'.`;
+      : `Answered ${rows.length} routed app query claim(s) for '${plan.project.projectKey}' at analysisDepth='${app.analysisDepth}'.`;
   const result = answer(
     SemanticRuntimeAnswerResult.Answered,
     summary,
@@ -3735,7 +3739,9 @@ function appQueryBatchDisplayText(
         + `templateAnalysis=${input.templateAnalysisBreadth ?? 'none'}; appWorld=${input.appWorldOpened ? 'opened' : 'not opened'}.`,
   ];
   if (input.includeAuthoringTemplates) {
-    lines.push(`Authoring templates: included ${input.authoringTemplateSourceFileCount} selected source file(s).`);
+    lines.push(input.authoringTemplateSourceFileCount === 0
+      ? 'Authoring graph: project-wide selection.'
+      : `Authoring graph: ${input.authoringTemplateSourceFileCount} selected source file(s).`);
   }
   // Sample exception labels and omission reasons independently: the only
   // affected diagnostic might follow eight invalid children. No child
@@ -4535,6 +4541,19 @@ export class SemanticApp {
     );
   }
 
+  /** @internal A retained graph can exceed the batch minimum. Report the
+   * issuing graph without collecting optional profiling data. */
+  analysisShape() {
+    const {
+      analysisDepth, applicationEntrypointPolicy, templateAnalysisBreadth,
+      includeAuthoringTemplates, authoringTemplateSourceFileCount, authoringTemplateLimit,
+    } = this.cacheRequest;
+    return {
+      analysisDepth, applicationEntrypointPolicy, templateAnalysisBreadth,
+      includeAuthoringTemplates, authoringTemplateSourceFileCount, authoringTemplateLimit,
+    };
+  }
+
   private cacheSummaryFromEmission(
     emission: AureliaAppWorldProjectEmission,
     rowLimit: number,
@@ -4554,13 +4573,8 @@ export class SemanticApp {
     }
     return {
       projectKey: this.project.projectKey,
-      analysisDepth: this.cacheRequest.analysisDepth,
-      applicationEntrypointPolicy: this.cacheRequest.applicationEntrypointPolicy,
-      templateAnalysisBreadth: this.cacheRequest.templateAnalysisBreadth,
-      includeAuthoringTemplates: this.cacheRequest.includeAuthoringTemplates,
+      ...this.analysisShape(),
       includeCompilerOccurrencePrecedents: this.cacheRequest.includeCompilerOccurrencePrecedents,
-      authoringTemplateSourceFileCount: this.cacheRequest.authoringTemplateSourceFileCount,
-      authoringTemplateLimit: this.cacheRequest.authoringTemplateLimit,
       profile: {
         inquiryProfile: emission.profile.inquiryProfile,
         totalMilliseconds: roundMilliseconds(emission.profile.totalMilliseconds),

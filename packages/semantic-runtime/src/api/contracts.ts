@@ -1056,6 +1056,8 @@ export interface SemanticRuntimeAppQueryBatchAnswerRow {
   readonly answer: SemanticRuntimeAnswer<unknown>;
 }
 
+/** For an app-world batch the analysis fields describe the graph that answered,
+ * not the requested minimum. Reusing a wider graph does not widen child selectors. */
 export interface SemanticRuntimeAppQueryBatchResult {
   /** Null when every child query is runtime-static and no project selection was needed. */
   readonly projectKey: string | null;
@@ -1070,6 +1072,7 @@ export interface SemanticRuntimeAppQueryBatchResult {
   readonly templateAnalysisBreadth: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}` | null;
   readonly displayText: string;
   readonly includeAuthoringTemplates: boolean;
+  /** Zero with authoring enabled means project-wide selection, not zero compiled templates. */
   readonly authoringTemplateSourceFileCount: number;
   readonly authoringTemplateLimit: number | null;
   readonly queryCount: number;

@@ -47,6 +47,42 @@ function checkMembers(answer: SemanticRuntimeAnswer<unknown>, names: string[], f
     .toEqual(names.map(name => ['missing-expression-member', filePath, markup.indexOf(name), markup.indexOf(name) + name.length]));
 }
 
+test('a warm batch reports the actual diagnostic graph, including broader authoring scope and depth', async () => {
+  const { root, dispose } = project(true);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const shared = { appRetention: 'retain-app', templateAnalysisBreadth: 'app-aggregate',
+    includeAuthoringTemplates: true, inquiryProfile: 'mcp-orientation' } as const;
+  const ask = () => runtime.answerAppQueries({
+    ...shared, analysisDepth: 'runtime-topology', authoringTemplateSourceFiles: ['shelf.html'], authoringTemplateLimit: 1,
+    queries: [{ kind: 'summary' }, { kind: 'app-overview', diagnosticPageSize: 10 }],
+  });
+  const narrow = { analysisDepth: 'runtime-topology', authoringTemplateSourceFileCount: 1, authoringTemplateLimit: 1 };
+  const full = { analysisDepth: 'binding-observation', authoringTemplateSourceFileCount: 0, authoringTemplateLimit: null };
+  try {
+    expect((await ask()).value).toMatchObject(narrow);
+    const all = await runtime.openApp({ ...shared, analysisDepth: 'binding-observation' });
+    checkMembers(all.ask(diagnostics('alpha.html')), ['total'], 'alpha.html');
+    checkMembers(all.ask(diagnostics('shelf.html')), ['caption']);
+    for (const result of [await ask(), await ask()]) {
+      expect(all.isCurrent()).toBe(true);
+      expect(result.value.rows.map(row => row.answer.analysisDepth)).toEqual([full.analysisDepth, full.analysisDepth]);
+      expect(result.value).toMatchObject(full);
+      expect(result.analysisDepth).toBe(full.analysisDepth);
+      expect(result.summary).toContain(full.analysisDepth);
+      expect(result.value.displayText).toContain('analysisDepth=binding-observation');
+      expect(result.value.displayText).toContain('Authoring graph: project-wide selection.');
+    }
+    // The issuing graph has both errors. A file-scoped child still has only one.
+    const scoped = await runtime.answerAppQueries({
+      ...shared, queries: [diagnostics('shelf.html')], authoringTemplateLimit: 1,
+    });
+    expect(scoped.value).toMatchObject(full);
+    checkMembers(scoped.value.rows[0]!.answer, ['caption']);
+    runtime.sessionAnalysisCacheClear();
+    expect((await ask()).value).toMatchObject(narrow);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
 test('diagnostic coverage follows the owners compiled for the issuing generation, not the requested cap', async () => {
   const { root, dispose } = project();
   const runtime = await createSemanticRuntime({ workspaceRoot: root });
