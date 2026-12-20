@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -6,7 +7,7 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { expect, test } from 'vitest';
 import type { SemanticRuntimeAnswer } from '@aurelia-ls/semantic-runtime';
 import { routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
-import { server } from './support/entries.js';
+import { cli, server } from './support/entries.js';
 
 type Call = { name: string; arguments: Record<string, unknown> };
 type Actions = { nextCall: Call; recheckCall: Call; configurationCall: Call };
@@ -94,6 +95,11 @@ test('file inquiries show rejected scope and a usable configuration call, withou
       expect(result.text).toContain('rejected');
       if (call.name === 'aurelia_check') expect(result.page?.totalRows).toBe(0);
       if (call === plan) {
+        expect(result).toMatchObject({ coverage: 'open', value: {
+          reason: 'source-not-editable', status: 'not-available', edits: [], nextCall: null, recheckCall: null,
+        } });
+        expect(result.text).toContain('No edit plan.');
+        expect(result.text).not.toContain('Proposed edits');
         expect((await ask(result.value.configurationCall)).value).toMatchObject({
           view: 'configuration', applicationState: 'rejected', appliedExcludedSourceRootDirs: [],
         });
@@ -110,4 +116,44 @@ test('file inquiries show rejected scope and a usable configuration call, withou
     const repeat = await ask(usable.value.recheckCall);
     expect(repeat.value).toMatchObject({ configurationCall: usable.value.configurationCall, editCount: 2 });
   });
+}, 90_000);
+
+test('expert CLI: a lost source boundary withholds both rename paths but not reference reads', async () => {
+  const app = routerReviewApp();
+  try {
+    mkdirSync(path.join(app.root, 'generated'));
+    app.save('app.ts', script);
+    app.save(filePath, html);
+    const cursor = { filePath, line: 1, character: 6 };
+    const queries = [
+      { kind: 'template-rename', cursor, newName: 'note' },
+      { kind: 'template-rename-from-typescript', newName: 'note',
+        cursor: { filePath: 'app.ts', line: 2, character: script.split('\n')[2]!.indexOf('message') + 1 } },
+      { kind: 'template-references', cursor, page: { size: 2 } },
+    ];
+    const requests = [
+      { name: 'app-query', arguments: { workspaceRoot: app.root, queryKind: 'template-rename', cursor, newName: 'note' } },
+      { name: 'app-query-batch', arguments: { workspaceRoot: app.root, queries } },
+    ];
+    for (const [invalid, roots] of [[true, [false]], [false, ['build']]] as const) {
+      app.save(config, JSON.stringify({ version: 1, authoredSources: { excludedRoots: roots } }));
+      const output = execFileSync(process.execPath, [cli, '--expert', '--jsonl'], {
+        encoding: 'utf8', windowsHide: true, input: requests.map(row => JSON.stringify(row) + '\n').join(''),
+      });
+      const [single, batch] = output.trimEnd().split(/\r?\n/).map(line => JSON.parse(line).value);
+      const [fromTemplate, fromScript, refs] = batch.value.rows;
+      expect(refs.answer).toMatchObject({ result: 'answered', selection: 'exact', value: { rows: expect.any(Array) } });
+      expect(refs.answer.value.rows.length).toBeGreaterThan(0);
+      for (const answer of [single, fromTemplate.answer, fromScript.answer]) {
+        expect(answer.result).toBe('answered');
+        if (invalid) {
+          expect(answer).toMatchObject({ coverage: 'open', summary: expect.stringContaining(config),
+            value: { status: 'not-available', edits: [], reason: 'source-not-editable' } });
+        } else {
+          expect(answer.value.status).toBe('available');
+          expect(answer.value.edits).toHaveLength(2);
+        }
+      }
+    }
+  } finally { app.dispose(); }
 }, 90_000);
