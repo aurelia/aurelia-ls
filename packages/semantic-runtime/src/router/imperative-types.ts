@@ -17,6 +17,8 @@ export interface ImperativeOwner {
 }
 
 export interface ImperativeReceiver {
+  /** View-model members actually consulted along the alias / injection chain. */
+  readonly serviceMembers?: readonly string[];
   readonly receiver: 'IRouter' | 'IContextRouter' | 'IRouteContext';
   readonly context?: 'root' | 'parent';
   readonly deferred?: true;
@@ -79,6 +81,8 @@ export type ImperativeCallContract =
   | { readonly kind: 'open'; readonly reason: string; readonly state?: boolean; readonly transition?: boolean };
 
 export interface ImperativeNavigationInput extends ImperativeOwner {
+  /** Consulted receiver and explicit context fields on this owner. */
+  readonly serviceMembers?: readonly string[];
   readonly source: ImperativeNavigationSource;
   readonly text: string;
   readonly kind: 'imperative' | 'guard';

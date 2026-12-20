@@ -140,6 +140,7 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
   if (input.native === 'disabled-href') return changed
     ? 'With useHref disabled this proposal stops rewriting href. The browser, not the router, owns the click.'
     : 'This target retains href rewriting even with router interception disabled.';
+  if (!changed && input.bindingError) return input.bindingError;
   if (!changed) return before.outcome.disposition === 'no-match'
     ? 'Neither interpretation finds a path or fallback. This is a pre-existing miss.'
     : 'The evaluated outcome is the same in this placement.';
@@ -183,7 +184,8 @@ function reasonFor(input: MigrationInput, before: Effect, after: Effect, changed
 export function navigationProviderProblem(index: MigrationContexts, input: MigrationInput): string | null {
   return input.options == null ? null : index.hasLocalRegistry(input.placement, input.ownerIdentity)
     ? 'A local dependency registry may override the router or context in this component tree. Check its DI provider.'
-    : input.options.registrationProblem ?? index.providerProblem(input.options);
+    : input.options.registrationProblem ?? index.providerProblem(input.options)
+      ?? index.serviceInputProblem(input.placement, input.ownerIdentity, input.call?.serviceMembers);
 }
 
 function assess(
@@ -283,7 +285,7 @@ function proposal(review: MigrationReview): Proposal | null {
   const { input, before } = review;
   if (review.row.status !== 'changed' || before?.attempt.kind !== 'match' || input.value.kind !== 'string'
     || input.native != null || input.bound || input.companionParams || input.compound || generator(input)
-    || input.queryParams != null) return null;
+    || input.queryParams != null || input.bindingError) return null;
   const token = input.value.value;
   if (!/^[\w-]+(?:\/[\w-]+)*(?:@[\w-]+)?$/u.test(token)) return null;
   if (before.attempt.destination.match === 'id' && input.slot !== 'route' && input.slot !== 'href') {

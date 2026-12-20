@@ -189,7 +189,7 @@ export function bindNavigationCall(
   return {
     argument,
     context: {
-      ...context, needsHydratedContext: scoped.needsHydratedContext,
+      ...context, needsHydratedContext: scoped.needsHydratedContext, serviceMembers: scoped.serviceMembers,
       kernelManifest: scoped.kernelManifest ?? shape.receiver.kernelManifest,
     },
     contract: { ...contract, context: scoped.context },
@@ -229,6 +229,8 @@ export function projectNavigationCall(
   }
   return {
     ...site, ...context, ownership: 'router', value,
+    serviceMembers: context.serviceMembers == null ? receiver?.serviceMembers
+      : [...context.serviceMembers, ...receiver?.serviceMembers ?? []],
     reason: owner.receiverOverride
       ? 'An inherited command can use an overridden service. Verify the receiver and context on this owner.'
       : context.reason ?? (value.kind === 'unknown' ? value.reason : null),

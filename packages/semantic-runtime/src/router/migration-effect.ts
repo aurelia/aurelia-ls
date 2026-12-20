@@ -633,6 +633,9 @@ export function evaluate(
     ? 'The redesign is already active. For a release baseline, review the original source with published RC packages and the installed profile.'
     : 'No supported router version is proved at this registration.');
   if (options.registrationProblem != null) return unknown(options.registrationProblem);
+  if (input.bindingError) {
+    return effect({ kind: 'invalid', reason: input.bindingError }, 'compile-error', input.bindingError);
+  }
   const unsupportedEager = options.useEagerLoading && (inventory || preview || scope.parent || generator(input)
     || input.slot === 'route' || input.queryParams || input.value.kind !== 'string'
     || !/^[\w-]+(?:\/[\w-]+)+$/u.test(input.value.value));

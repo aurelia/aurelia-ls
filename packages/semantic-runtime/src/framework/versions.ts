@@ -137,6 +137,8 @@ export interface SemanticFrameworkPlacement {
 
 /** A site selected by the semantic owner. Absolute path and half-open UTF-16 offsets. */
 export interface SemanticFrameworkObservation {
+  /** Optional comparison-only consequence, never part of site or value identity. */
+  readonly impact?: string;
   readonly placement?: SemanticFrameworkPlacement;
   /** This selected let spelling can be compared but cannot establish rename authority. */
   readonly unverifiedTarget?: true;
