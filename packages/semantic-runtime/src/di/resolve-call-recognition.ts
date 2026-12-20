@@ -17,7 +17,7 @@ import {
   isClassMemberWithExpressionChildren,
   type ClassMemberWithExpressionChildren,
 } from '../type-system/ts-class-member.js';
-import { readAureliaResolverWrapperCall } from './resolver-wrapper-recognition.js';
+import { readAureliaResolverWrapperCall, type DiAureliaResolverWrapperKind } from './resolver-wrapper-recognition.js';
 import { isImportedValue } from '../evaluation/import-bindings.js';
 import {
   readNullishKeyArguments,
@@ -60,6 +60,8 @@ export class DiResolveCallSite {
     readonly sourceNode: ts.CallExpression,
     /** Program-owned unwrapped key expression, when directly authored. */
     readonly keyExpression: ts.Expression | null,
+    /** Resolver that supplied the unwrapped key, verified against its declaration. */
+    readonly keyWrapperKind: DiAureliaResolverWrapperKind | null,
   ) {}
 }
 
@@ -227,7 +229,8 @@ function recordDiResolveCallSite(
     return;
   }
   const argument = node.arguments[0] == null ? null : unwrapExpression(node.arguments[0]);
-  const keyExpression = argument == null ? null : readAureliaResolverWrapperCall(context.typeSystem, argument)?.innerExpression ?? argument;
+  const wrapper = argument == null ? null : readAureliaResolverWrapperCall(context.typeSystem, argument);
+  const keyExpression = wrapper?.innerExpression ?? argument;
   const target = resolveKeyTarget(
     context.typeSystem.checker,
     keyExpression,
@@ -257,6 +260,7 @@ function recordDiResolveCallSite(
     target.importKind,
     node,
     keyExpression,
+    wrapper?.wrapperKind ?? null,
   ));
 }
 

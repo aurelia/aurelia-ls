@@ -1,3 +1,4 @@
+import path from 'node:path';
 import ts from 'typescript';
 import { SourceSpanRole } from '../kernel/address.js';
 import type {
@@ -39,6 +40,7 @@ import {
   ResourceIssuePublisher,
 } from './resource-issue-publication.js';
 import { notificationDecorator } from '../observation/notification-decorator.js';
+import { hasMetadataDecoratorOwner, readDecoratorCalleeName } from './resource-field-readers.js';
 import type { ResourceRecognitionContext } from './resource-recognition-context.js';
 import { ResourceTargetReference } from './resource-reference.js';
 import {
@@ -128,17 +130,9 @@ export function readWatches(
         WatchContributionKind.DefinitionObject,
       )
       : []),
-    ...readDecoratorWatches(store, context, publisher, `${local}:decorator`, targetClass, ownerIdentityHandle, provenanceHandle),
+    ...readDecoratorWatches(store, context, publisher, `${local}:decorator`, chain, ownerIdentityHandle, provenanceHandle),
     ...readStaticWatches(store, context, publisher, `${local}:static`, chain, ownerIdentityHandle, provenanceHandle),
   ];
-  // Method decorators register on the first instance's constructor, not on
-  // every derived type. Type.watches, below, instead uses normal static lookup.
-  if (targetClass != null && chain.slice(1).some(base => base.members.some(member =>
-    ts.isMethodDeclaration(member) && !hasStaticModifier(member)
-    && ts.getDecorators(member)?.some(decorator => watchDecoratorCall(context.readNodeContext(base), decorator) != null)
-  ))) {
-    reads.push(openWatchEntry('Inherited method watch registration depends on construction order.', targetClass));
-  }
   return watchReadFromEntries(reads);
 }
 
@@ -173,61 +167,137 @@ function readDecoratorWatches(
   context: ResourceRecognitionContext,
   publisher: ResourceIssuePublisher,
   local: string,
-  targetClass: ts.ClassLikeDeclarationBase | null,
+  chain: readonly ts.ClassLikeDeclarationBase[],
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
 ): readonly WatchEntryRead[] {
-  if (targetClass == null) {
-    return [];
+  const target = chain[0];
+  if (!target) return [];
+  const entries: WatchEntryRead[] = [];
+  const baseFirst = context.watchInheritance === 'enabled';
+  // Watch.getDefinitions walks own metadata base first. This is additive,
+  // unlike the normal static lookup of Type.watches, even across a class
+  // with no own decorators.
+  for (let depth = chain.length - 1; depth >= 0; --depth) {
+    const owner = chain[depth]!;
+    const inherited = owner !== target;
+    const source = context.readAdmittedNodeContext(owner);
+    const prefix = inherited ? `${local}:base:${depth}` : local;
+    const read = (member: ts.ClassElement | null) => {
+      const node = member ?? owner;
+      if (!ts.canHaveDecorators(node)) return;
+      const decorators = ts.getDecorators(node);
+      if (!decorators) return;
+      // Stacked decorators apply bottom-up. Keep the legacy projection
+      // order where registration still runs from instance initializers.
+      for (let i = 0; i < decorators.length; ++i) {
+        const index = baseFirst ? decorators.length - 1 - i : i;
+        const decorator = decorators[index]!;
+        const call = decorator.expression;
+        if (!ts.isCallExpression(call)) continue;
+        const types = (source ?? context).typeSystem;
+        const kind = types && notificationDecorator(types, call.expression);
+        if (kind === 'other' || kind === 'observable' || kind === 'wrapped-observable') continue;
+        if (kind == null && !decoratorCallNamed(decorator, 'watch')) continue;
+        if (inherited && member && (!ts.isMethodDeclaration(member) || hasStaticModifier(member))) continue;
+        if (!source || kind === 'open' || kind === 'wrapped-watch' || (kind == null && inherited)) {
+          entries.push(openWatchEntry('Cannot close a possible watch through a decorator wrapper or unavailable source.', decorator));
+          continue;
+        }
+        if (inherited) {
+          const state = observeWatchRegistration(context, decorator, owner, target, member ? 'method' : 'class');
+          if (state !== 'enabled') {
+            if (state === 'unknown') entries.push(openWatchEntry('Inherited watch ownership is not established.', decorator));
+            else if (member) entries.push(openWatchEntry('Inherited method watch registration depends on construction order.', decorator));
+            continue;
+          }
+        } else if (kind === 'watch' && !member && chain.length > 1) {
+          const base = decoratedResourceBase(context, chain);
+          if (base) observeWatchRegistration(context, decorator, owner, base, 'subclass');
+        }
+        entries.push(member
+          ? readMethodWatchDecorator(store, source, publisher, `${prefix}:member:${memberName(member) ?? member.pos}:${index}`,
+            call, member, target, inherited, ownerIdentityHandle, provenanceHandle)
+          : readClassWatchDecorator(store, source, publisher, `${prefix}:class:${index}`,
+            call, owner, target, ownerIdentityHandle, provenanceHandle));
+      }
+    };
+    if (!baseFirst) read(null);
+    for (const member of owner.members) read(member);
+    if (baseFirst) read(null);
   }
-  return [
-    ...readClassWatchDecorators(store, context, publisher, `${local}:class`, targetClass, ownerIdentityHandle, provenanceHandle),
-    ...targetClass.members.flatMap((member) =>
-      readMemberWatchDecorators(store, context, publisher, `${local}:member`, member, targetClass, ownerIdentityHandle, provenanceHandle)
-    ),
-  ];
+  return entries;
 }
 
-function readClassWatchDecorators(
-  store: KernelStore,
-  context: ResourceRecognitionContext,
-  publisher: ResourceIssuePublisher,
-  local: string,
-  targetClass: ts.ClassLikeDeclarationBase,
-  ownerIdentityHandle: IdentityHandle | null,
-  provenanceHandle: ProvenanceHandle,
-): readonly WatchEntryRead[] {
-  const decorators = ts.canHaveDecorators(targetClass) ? ts.getDecorators(targetClass) ?? [] : [];
-  return decorators
-    .map((decorator, index) => readClassWatchDecorator(store, context, publisher, `${local}:${index}`, decorator, targetClass, ownerIdentityHandle, provenanceHandle))
-    .filter((entry): entry is WatchEntryRead => entry != null);
-}
-
-function readMemberWatchDecorators(
-  store: KernelStore,
-  context: ResourceRecognitionContext,
-  publisher: ResourceIssuePublisher,
-  local: string,
-  member: ts.ClassElement,
-  targetClass: ts.ClassLikeDeclarationBase,
-  ownerIdentityHandle: IdentityHandle | null,
-  provenanceHandle: ProvenanceHandle,
-): readonly WatchEntryRead[] {
-  const name = memberName(member);
-  if (!ts.canHaveDecorators(member)) {
-    return [];
+// In the legacy decorator, isElementType/isAttributeType can reach
+// an already defined base before the subclass initializer.
+function decoratedResourceBase(context: ResourceRecognitionContext, chain: readonly ts.ClassLikeDeclarationBase[]) {
+  for (const candidate of chain.slice(1)) {
+    const source = context.readAdmittedNodeContext(candidate);
+    if (!source || !ts.canHaveDecorators(candidate)) continue;
+    for (const item of ts.getDecorators(candidate) ?? []) {
+      if (!ts.isCallExpression(item.expression)) continue;
+      const name = readDecoratorCalleeName(item, source);
+      if (name === 'customElement' || name === 'customAttribute') return candidate;
+    }
   }
-  return (ts.getDecorators(member) ?? [])
-    .map((decorator, index) => readMethodWatchDecorator(store, context, publisher, `${local}:${name ?? member.pos}:${index}`, decorator, member, targetClass, name, ownerIdentityHandle, provenanceHandle))
-    .filter((entry): entry is WatchEntryRead => entry != null);
+  return null;
 }
 
-function watchDecoratorCall(context: ResourceRecognitionContext, decorator: ts.Decorator) {
-  if (!ts.isCallExpression(decorator.expression)) return null;
-  const kind = context.typeSystem && notificationDecorator(context.typeSystem, decorator.expression.expression);
-  if (kind == null) return decoratorCallNamed(decorator, 'watch');
-  if (kind === 'wrapped-watch' || kind === 'open') return 'open' as const;
-  return kind === 'watch' ? decorator.expression : null;
+type WatchOrigin = 'method' | 'class' | 'subclass';
+type WatchInheritance = ResourceRecognitionContext['watchInheritance'];
+
+/** Compare registration, not callback execution. A decorator can have
+ * several independently located receivers, including same-named classes. */
+function observeWatchRegistration(
+  context: ResourceRecognitionContext,
+  decorator: ts.Decorator,
+  owner: ts.ClassLikeDeclarationBase,
+  receiver: ts.ClassLikeDeclarationBase,
+  origin: WatchOrigin,
+): WatchInheritance {
+  const declaring = context.readAdmittedNodeContext(owner);
+  const receiving = context.readAdmittedNodeContext(receiver);
+  const state = declaring && receiving && declaring.metadataOwner === context.metadataOwner
+    && receiving.metadataOwner === context.metadataOwner && declaring.watchInheritance === context.watchInheritance
+    && receiving.watchInheritance === context.watchInheritance && hasMetadataDecoratorOwner(declaring, decorator)
+    && hasResourceDecoratorOwner(receiving, receiver) ? context.watchInheritance : 'unknown';
+  const label = receiver.name?.text ?? 'the receiving class';
+  const site = receiver.name ?? receiver;
+  const file = (node: ts.Node) => path.resolve(context.projectRootDir ?? '', node.getSourceFile().fileName);
+  const filePath = file(site);
+  const [value, message] = watchRegistration(state, origin, owner.name?.text ?? 'the declaring class', label);
+  context.frameworkObservations.push({
+    rule: 'watch-inheritance', filePath: file(decorator), start: decorator.getStart(), end: decorator.end,
+    placement: { key: JSON.stringify([filePath, site.getStart(), site.end]), label, filePath, start: site.getStart(), end: site.end },
+    value, message, state: state === 'unknown' ? 'unknown' : 'known',
+  });
+  return state;
+}
+
+function hasResourceDecoratorOwner(context: ResourceRecognitionContext, receiver: ts.ClassLikeDeclarationBase): boolean {
+  if (!ts.canHaveDecorators(receiver)) return true;
+  for (const decorator of ts.getDecorators(receiver) ?? []) {
+    const name = readDecoratorCalleeName(decorator, context);
+    if ((name === 'customElement' || name === 'customAttribute' || name === 'templateController')
+      && !hasMetadataDecoratorOwner(context, decorator)) return false;
+  }
+  return true;
+}
+
+function watchRegistration(state: WatchInheritance, origin: WatchOrigin, owner: string, receiver: string): [string, string] {
+  if (state === 'unknown') return ['unknown', `Cannot verify a shared watch implementation for ${owner} and ${receiver}.`];
+  if (origin === 'subclass') {
+    return state === 'enabled'
+      ? ['isolated', `The class @watch on ${owner} is not added to the base definition of ${receiver}.`]
+      : ['may-leak', `The class @watch on ${owner} can also be added to the base definition of ${receiver}. Check for an unavailable callback (AUR0506).`];
+  }
+  if (state === 'enabled') {
+    return ['inherited', `${receiver} inherits the ${origin} @watch on ${owner} before its own watches, independent of construction order.`];
+  }
+  return origin === 'method'
+    ? ['first-instance', `The first instance's constructor receives this method @watch on ${owner}. ${receiver} can miss it.`]
+    : ['not-inherited', `${receiver} does not inherit this class @watch on ${owner}.`];
 }
 
 function readClassWatchDecorator(
@@ -235,16 +305,12 @@ function readClassWatchDecorator(
   context: ResourceRecognitionContext,
   publisher: ResourceIssuePublisher,
   local: string,
-  decorator: ts.Decorator,
+  call: ts.CallExpression,
+  owner: ts.ClassLikeDeclarationBase,
   targetClass: ts.ClassLikeDeclarationBase,
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
-): WatchEntryRead | null {
-  const call = watchDecoratorCall(context, decorator);
-  if (call === 'open') return openWatchEntry('Cannot close a possible watch through a decorator wrapper.', decorator);
-  if (call == null) {
-    return null;
-  }
+): WatchEntryRead {
   const expressionIssue = readWatchNullConfigIssue(
     store,
     context,
@@ -265,7 +331,7 @@ function readClassWatchDecorator(
     `${local}:callback`,
     call.arguments[1] ?? null,
     call,
-    targetClass,
+    owner,
     ownerIdentityHandle,
     provenanceHandle,
   );
@@ -282,7 +348,7 @@ function readClassWatchDecorator(
     call.arguments[2] ?? null,
     call,
     targetClass,
-    WatchContributionKind.Decorator,
+    owner === targetClass ? WatchContributionKind.Decorator : WatchContributionKind.InheritedMetadata,
     ownerIdentityHandle,
     provenanceHandle,
   );
@@ -293,18 +359,14 @@ function readMethodWatchDecorator(
   context: ResourceRecognitionContext,
   publisher: ResourceIssuePublisher,
   local: string,
-  decorator: ts.Decorator,
+  call: ts.CallExpression,
   member: ts.ClassElement,
   targetClass: ts.ClassLikeDeclarationBase,
-  methodName: string | null,
+  inherited: boolean,
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
-): WatchEntryRead | null {
-  const call = watchDecoratorCall(context, decorator);
-  if (call == null) {
-    return null;
-  }
-  if (call === 'open') return openWatchEntry('Cannot close a possible watch through a decorator wrapper.', decorator);
+): WatchEntryRead {
+  const methodName = memberName(member);
   if (methodName == null) return openWatchEntry('The watched callback has a computed name.', member);
   if (!ts.isMethodDeclaration(member) || hasStaticModifier(member)) {
     return publishWatchIssueEntry(
@@ -342,11 +404,16 @@ function readMethodWatchDecorator(
     publisher,
     local,
     call.arguments[0] ?? null,
-    watchMethodNameExpression(methodName, callbackSource?.addressHandle ?? null),
+    // A method decorator captures this declaration's function. A subclass
+    // member with the same name is not the callback.
+    inherited
+      ? new WatchCallbackDefinition(WatchCallbackKind.Function, null, new ResourceTargetReference(
+        null, callbackSource?.addressHandle ?? null, methodName, null, context.moduleKey))
+      : watchMethodNameExpression(methodName, callbackSource?.addressHandle ?? null),
     call.arguments[1] ?? null,
     call,
     targetClass,
-    WatchContributionKind.Decorator,
+    inherited ? WatchContributionKind.InheritedMetadata : WatchContributionKind.Decorator,
     ownerIdentityHandle,
     provenanceHandle,
     callbackSource?.records ?? [],

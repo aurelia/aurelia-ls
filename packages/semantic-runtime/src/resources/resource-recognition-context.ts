@@ -8,7 +8,8 @@ import type { AddressHandle, EvidenceHandle } from '../kernel/handles.js';
 import type { StaticModuleEvaluationResult } from '../evaluation/module-evaluation-result.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { SourceFileAdmission } from '../boot/frames.js';
-import type { SemanticFrameworkRule } from '../framework/versions.js';
+import type { SemanticFrameworkObservation, SemanticFrameworkRule } from '../framework/versions.js';
+import type { ResourceMetadataSelection } from '../framework/app-framework.js';
 import type { HtmlPackageExports } from './html-package-imports.js';
 
 /** Source-local recognition contexts for graph-linked modules inside one project pass. */
@@ -40,6 +41,9 @@ export class ResourceRecognitionContextIndex {
 
 /** Inputs shared by resource recognizers for one evaluated source module. */
 export class ResourceRecognitionContext {
+  readonly frameworkObservations: SemanticFrameworkObservation[] = [];
+  readonly watchInheritance: SemanticFrameworkRule['state'];
+  readonly metadataOwner: string | null;
   /** Generic TypeScript expression reader for this module evaluation. */
   readonly expressionReader: StaticEvaluationExpressionReader;
   readonly exportedClassesOnly: boolean;
@@ -73,7 +77,10 @@ export class ResourceRecognitionContext {
     /** Only rules reached through the selected conventions transform for this source. */
     conventionRules: readonly SemanticFrameworkRule[] = [],
     readonly templatePackageExports?: (template: SourceFileAdmission, specifier: string, aliased: boolean) => HtmlPackageExports | null,
+    readonly metadata?: ResourceMetadataSelection,
   ) {
+    this.metadataOwner = metadata?.metadataOwner ?? null;
+    this.watchInheritance = metadata?.watchInheritance ?? 'unknown';
     this.conventionExport = conventionRules.find(rule => rule.id === 'conventions-export')?.state ?? 'unknown';
     this.conventionStaticAu = conventionRules.find(rule => rule.id === 'conventions-static-au')?.state ?? 'unknown';
     this.exportedClassesOnly = providerExportedClassesOnly || this.conventionExport === 'enabled';

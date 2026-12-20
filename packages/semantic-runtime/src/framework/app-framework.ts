@@ -10,7 +10,8 @@ import type { KernelStoreReadView } from '../kernel/store.js';
 import type { RouterOptionsModel } from '../router/model.js';
 import type { FrameworkPackageGraph } from './installed-packages.js';
 import { viteRemapFor, type ViteRemap } from '../resources/vite-resolution.js';
-import { frameworkRules, selectFramework, withRegisteredRouter } from './release-rules.js';
+import { frameworkRules, resourceMetadataRules, selectFramework, withRegisteredRouter } from './release-rules.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
   frameworkRuleEnabled,
   type SemanticFrameworkPackage,
@@ -25,6 +26,68 @@ export interface AppFrameworkContexts {
   readonly roots: ReadonlyMap<AppRoot, readonly SemanticFrameworkRule[]>;
 }
 
+function annotateImports(graph: FrameworkPackageGraph, remaps: readonly ViteRemap[]) {
+  // Keep the original graph identities for closure selection. Reuse a
+  // single annotated edge in each app root and the project projection.
+  const mapped = new Map<SemanticFrameworkPackage, SemanticFrameworkPackage>();
+  if (remaps.length) {
+    for (const edge of graph.packages) {
+      if (edge.kind === 'type' || edge.role === 'tooling') continue;
+      const alias = viteRemapFor(remaps, edge.specifier);
+      if (alias) mapped.set(edge, Object.freeze({ ...edge, ...alias }));
+    }
+  }
+  return (rows: readonly SemanticFrameworkPackage[]) =>
+    mapped.size ? rows.map(row => mapped.get(row) ?? row) : rows;
+}
+
+/** Decorator metadata belongs to the runtime-html instance that supplies
+ * the decorator, not necessarily the compiler selected by an app root. */
+export function resourceMetadataForSource(
+  graph: FrameworkPackageGraph,
+  profile: SemanticFrameworkProfile,
+  base: SemanticFrameworkProfile,
+  remaps: readonly ViteRemap[],
+) {
+  const entries = annotateImports(graph, remaps)(graph.packages)
+    .filter(row => row.kind !== 'type' && row.role === 'compiler'
+      && (row.specifier === 'aurelia' || row.specifier === '@aurelia/runtime-html'));
+  const byImporter = new Map<string, SemanticFrameworkPackage[]>();
+  for (const row of entries) {
+    const key = canonicalTypeSystemPath(row.importer);
+    const list = byImporter.get(key);
+    if (list) list.push(row);
+    else byImporter.set(key, [row]);
+  }
+  function select(rows: readonly SemanticFrameworkPackage[]) {
+    const owners = new Set(rows.filter(row => row.name === '@aurelia/runtime-html')
+      .map(row => row.runtimeFile ?? row.manifest));
+    const uncertain = rows.some(row => row.viteRemap || row.viteAliasRisk || row.status !== 'resolved');
+    const owner = !uncertain && owners.size === 1 ? owners.values().next().value : null;
+    return {
+      metadataOwner: owner ? canonicalTypeSystemPath(owner) : null,
+      ...resourceMetadataRules(profile, rows, base),
+    };
+  }
+  const project = select(entries);
+  const singleOwner = project.metadataOwner != null;
+  const fallback = { ...project, singleOwner };
+  return (file: string) => {
+    const imports = byImporter.get(canonicalTypeSystemPath(file));
+    if (!imports) return fallback;
+    const closure = [...imports];
+    for (const row of imports) {
+      const target = row.runtimeFile ?? row.resolvedFile;
+      if (row.name === 'aurelia' && target) {
+        closure.push(...byImporter.get(canonicalTypeSystemPath(target)) ?? []);
+      }
+    }
+    return { ...select(closure), singleOwner };
+  };
+}
+
+export type ResourceMetadataSelection = ReturnType<ReturnType<typeof resourceMetadataForSource>>;
+
 /** Join the actual facade's constructor to its importing module. A decorated component in a
  * different package does not select the compiler for the app that renders it. */
 export function selectAppFramework(
@@ -38,18 +101,7 @@ export function selectAppFramework(
   remaps: readonly ViteRemap[] = [],
 ): AppFrameworkContexts {
   const active = project.projectConfiguration.frameworkProfile;
-  // Keep the original graph identities for closure selection. Reuse a
-  // single annotated edge in each app root and the project projection.
-  const mapped = new Map<SemanticFrameworkPackage, SemanticFrameworkPackage>();
-  if (remaps.length) {
-    for (const edge of graph.packages) {
-      if (edge.kind === 'type' || edge.role === 'tooling') continue;
-      const alias = viteRemapFor(remaps, edge.specifier);
-      if (alias) mapped.set(edge, Object.freeze({ ...edge, ...alias }));
-    }
-  }
-  const annotate = (rows: readonly SemanticFrameworkPackage[]) =>
-    mapped.size ? rows.map(row => mapped.get(row) ?? row) : rows;
+  const annotate = annotateImports(graph, remaps);
   const packagesByRoot = new Map<AppRoot, readonly SemanticFrameworkPackage[]>();
   const roots = new Map<AppRoot, readonly SemanticFrameworkRule[]>();
   const selected = new Set<SemanticFrameworkPackage>();
