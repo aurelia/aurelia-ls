@@ -1,28 +1,17 @@
-import { cpSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
+import type { CodeAction, LocationLink } from "vscode-languageserver/node";
+import { assignmentHistory } from "../../../../scripts/application-histories/assignments.mjs";
+import { stageAssignments } from "../../../../scripts/application-histories/stage-assignments.mjs";
 import {
-  changeDocument, createFixture, fileUri, initialize, openDocument, positionAt, startServer, waitForExit,
+  changeDocument, createFixture, fileUri, initialize, observeDiagnosticRefreshes, openDocument, positionAt,
+  startServer, waitForExit,
 } from "./helpers/lsp-harness.js";
 
-const seed = path.resolve(import.meta.dirname, "../../../../fixtures/projects-and-milestones");
-const conventions = path.resolve(import.meta.dirname,
-  "../../../semantic-runtime/fixtures/pressure/app-pattern-convention-minimal-app/vite.config.ts");
-
 function stageProject() {
-  // Keep the curated app's checkout-relative Aurelia dependencies when staging outside the repo.
-  const config = JSON.parse(readFileSync(path.join(seed, "tsconfig.json"), "utf8"));
-  const paths: Record<string, string[]> = config.compilerOptions.paths;
-  for (const [name, targets] of Object.entries(paths)) {
-    paths[name] = targets.map(target => realpathSync(path.resolve(seed, target)).replaceAll("\\", "/"));
-  }
-  const root = createFixture({
-    "index.html": readFileSync(path.join(seed, "index.html"), "utf8"),
-    "package.json": readFileSync(path.join(seed, "package.json"), "utf8"),
-    "tsconfig.json": JSON.stringify(config),
-    "vite.config.ts": readFileSync(conventions, "utf8"),
-  });
-  cpSync(path.join(seed, "src"), path.join(root, "src"), { recursive: true });
+  const root = createFixture({});
+  stageAssignments(root);
   return root;
 }
 
@@ -105,3 +94,117 @@ test("explicit pulls follow a closed owner change through a dirty assignment for
     rmSync(root, { recursive: true, force: true });
   }
 }, 120_000);
+
+test("watched saves retire a held repair and move diagnostics across the assignment list and detail independently", async () => {
+  const root = stageProject();
+  const read = (file: string) => readFileSync(path.join(root, file), "utf8");
+  const list = "src/routes/task-item-list-route.html";
+  const detail = "src/routes/task-item-detail-route.html";
+  const review = "src/routes/review-item-list-route.html";
+  const owner = "src/routes/task-item-list-route.ts";
+  const dependency = "src/task-item-browse-state.ts";
+  const history = assignmentHistory(read);
+  const documents = new Map([list, detail, review].map(file => [
+    file, { text: read(file), uri: fileUri(root, file), version: 1, resultId: undefined as string | undefined },
+  ]));
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(root);
+  const signals = observeDiagnosticRefreshes();
+  const method = "projectLabelForTaskItem";
+  let held: CodeAction | undefined;
+  try {
+    await initialize(connection, child, getStderr, root, { diagnostics: signals });
+    for (const doc of documents.values()) openDocument(connection, doc.uri, "html", doc.text);
+
+    for (const { id, saved, drafts } of history) {
+      const cursor = signals.events.length;
+      const changes = [];
+      for (const file of [list, detail, owner, dependency]) {
+        if (read(file) !== saved[file]) {
+          writeFileSync(path.join(root, file), saved[file]);
+          changes.push({ uri: fileUri(root, file), type: 2 });
+        }
+        const doc = documents.get(file);
+        const text = drafts[file] ?? saved[file];
+        if (doc && doc.text !== text) {
+          doc.text = text;
+          changeDocument(connection, doc.uri, text, ++doc.version);
+        }
+      }
+      if (changes.length) await connection.sendNotification("workspace/didChangeWatchedFiles", { changes });
+      // Nothing should need to query the project to trigger a refresh. In the
+      // owner and dependency steps no visible document version has changed.
+      if (id !== "initial") {
+        const events = await signals.waitForRefreshAfter(cursor);
+        if (id === "owner" || id === "dependency") {
+          expect(events).toContainEqual(expect.objectContaining({
+            kind: "analysisChanged",
+            params: expect.objectContaining({ changedSourceUris: [fileUri(root, id === "owner" ? owner : dependency)] }),
+          }));
+        }
+      }
+
+      for (const [file, doc] of documents) {
+        const expected = [];
+        if (file === list) {
+          if (id === "owner") expected.push("title");
+          if (["draft", "owner", "repair"].includes(id)) expected.push("previewMissing");
+          if (id === "dependency") expected.push(method);
+        }
+        if (file === detail && (id === "dependency" || id === "list")) expected.push(method);
+        const report = await pullDiagnosticReport(doc.uri, doc.resultId);
+        doc.resultId = report.resultId;
+        const items = report.kind === "full" ? report.items : report.retainedItems;
+        expect(items, id + " " + file).toHaveLength(expected.length);
+        for (const name of expected) expect(items).toContainEqual(expect.objectContaining(missingMember(doc.text, name)));
+      }
+
+      if (id === "owner") {
+        const doc = documents.get(list)!;
+        const at = positionAt(doc.text, doc.text.indexOf(binding) + binding.indexOf("title"));
+        const actions = await connection.sendRequest<CodeAction[]>("textDocument/codeAction", {
+          textDocument: { uri: doc.uri }, range: { start: at, end: at }, context: { diagnostics: [] },
+        });
+        held = actions.find(action => action.title.includes("title"));
+        expect(held).toBeDefined();
+        const current = await connection.sendRequest<CodeAction>("codeAction/resolve", held);
+        expect(current.edit?.documentChanges).toMatchObject([{
+          textDocument: { uri: fileUri(root, owner) }, edits: [{ newText: expect.stringContaining("title") }],
+        }]);
+      }
+      if (id === "repair" || id === "restore") {
+        const resolved = await connection.sendRequest<CodeAction>("codeAction/resolve", held);
+        expect(resolved.edit).toBeUndefined();
+        expect(resolved.data).toMatchObject({ semanticRuntime: { resolve: {
+          refusal: { kind: "semanticPlanNoLongerMatches" },
+        } } });
+      }
+      if (id === "initial" || id === "complete" || id === "restore") {
+        // A quiet file isn't enough: navigation must return to the exact declaration.
+        for (const file of [list, review]) {
+          const doc = documents.get(file)!;
+          const name = file === list && id === "complete" ? "topic" : "title";
+          const start = doc.text.indexOf('value.bind="' + name + '"');
+          expect(start).toBeGreaterThan(0);
+          const targets = await connection.sendRequest<LocationLink[]>("textDocument/definition", {
+            textDocument: { uri: doc.uri }, position: positionAt(doc.text, start + binding.indexOf("title")),
+          });
+          const script = file.replace(/\.html$/, ".ts");
+          const text = read(script);
+          const field = text.indexOf(name + ": string");
+          expect(field).toBeGreaterThan(0);
+          expect(targets).toMatchObject([{
+            targetUri: fileUri(root, script),
+            targetSelectionRange: { start: positionAt(text, field), end: positionAt(text, field + name.length) },
+          }]);
+        }
+      }
+    }
+    for (const [file, text] of Object.entries(history[0].saved)) expect(read(file)).toBe(text);
+    expect(read(review)).toBe(documents.get(review)!.text);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 180_000);
