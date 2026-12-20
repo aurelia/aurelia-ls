@@ -1,6 +1,7 @@
-import { copyFileSync, cpSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { filesUnder } from '../release-hosts/install.mjs';
 
 const seed = fileURLToPath(new URL('../../fixtures/projects-and-milestones/', import.meta.url));
 const conventions = new URL(
@@ -20,5 +21,12 @@ export function stageAssignments(root) {
   writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify(config));
   for (const file of ['index.html', 'package.json']) copyFileSync(path.join(seed, file), path.join(root, file));
   copyFileSync(conventions, path.join(root, 'vite.config.ts'));
-  cpSync(path.join(seed, 'src'), path.join(root, 'src'), { recursive: true });
+  // Node 22 on Windows can put a recursive copy in a different directory
+  // when the destination name contains a non-BMP character.
+  const source = path.join(seed, 'src');
+  for (const relative of filesUnder(source)) {
+    const target = path.join(root, 'src', relative);
+    mkdirSync(path.dirname(target), { recursive: true });
+    copyFileSync(path.join(source, relative), target);
+  }
 }

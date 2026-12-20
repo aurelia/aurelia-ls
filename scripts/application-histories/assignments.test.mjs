@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -9,9 +9,12 @@ import { stageAssignments } from './stage-assignments.mjs';
 const read = file => readFileSync(new URL('../../fixtures/projects-and-milestones/' + file, import.meta.url), 'utf8');
 
 test('relocation keeps the same models, views and framework dependencies', t => {
-  const root = mkdtempSync(path.join(tmpdir(), 'assignment history-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const parent = mkdtempSync(path.join(tmpdir(), 'assignment history-'));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+  const root = path.join(parent, 'Team 🚲');
+  mkdirSync(root);
   stageAssignments(root);
+  assert.deepEqual(readdirSync(parent), ['Team 🚲']);
   const staged = file => readFileSync(path.join(root, file), 'utf8');
   assert.deepEqual(assignmentHistory(staged), assignmentHistory(read));
   assert.match(staged('vite.config.ts'), /@aurelia\/vite-plugin/);
