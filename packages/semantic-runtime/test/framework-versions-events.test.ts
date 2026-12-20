@@ -225,3 +225,23 @@ test('possible listener reads use the receiver, not every same-spelled identifie
       .toEqual(['no-aurelia-references', undefined, []]);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
+
+test('a possible captured listener belongs to the calling scope before the child is hydrated', async () => {
+  const source = script.replace('export class Other', `
+    @customElement({ name: 'child-box', capture: target => target === 'click', template: '<button ...$attrs></button>' })
+    export class Child`).replace("name: 'desk-app', template", "name: 'desk-app', dependencies: [Child], template");
+  const html = '<div repeat.for="hold of cards"><child-box click.trigger:left.stop.prevent="$parent.hold()"></child-box></div>';
+  const runtime = await open(html, '', 'installed', '', undefined, source);
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
+    const rename = (offset: number) => {
+      const lines = source.slice(0, offset).split('\n');
+      return app.ask({
+        kind: SemanticAppQueryKind.TemplateRenameFromTypeScript, newName: 'pause',
+        cursor: { filePath: component, offset, line: lines.length - 1, character: lines.at(-1)!.length },
+      }).value as SemanticTemplateRenameResult;
+    };
+    expect(rename(source.lastIndexOf('hold()') + 1).editBlocker).toBe('listener-target-unverified');
+    expect(rename(source.indexOf('hold()') + 1).reason).toBe('no-aurelia-references');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
