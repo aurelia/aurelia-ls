@@ -139,6 +139,7 @@ import { orderCompilerInstructionsForElement } from './compiler-instruction-orde
 import { TemplateSpecialAttributeName } from './special-attribute-source.js';
 import { isRuntimeLetElement, runtimeAttributeName, runtimeElementResourceName } from './runtime-dom-name.js';
 import { compilerRootTemplateElement } from './compiler-root-template.js';
+import { LocalBindableNames } from './local-bindable-names.js';
 import {
   BindingCommandLoweringState,
   type BindingCommandLowering,
@@ -149,6 +150,7 @@ import type { TemplateValueSiteEmission } from './value-site-materializer.js';
 import {
   TemplateCompilerIssueKind,
   TemplateCompilerIssuePhase,
+  TemplateCompilerIssueRelatedInformation,
   type TemplateCompilerIssue,
 } from './compiler-issue.js';
 import { TemplateCompilerIssuePublisher } from './compiler-issue-publication.js';
@@ -493,6 +495,7 @@ class CompiledTemplateAssemblyState {
     message: string,
     frameworkErrorCode: string | null,
     addressHandle: AddressHandle | null,
+    relatedInformation: readonly TemplateCompilerIssueRelatedInformation[] = [],
   ): void => {
     const publication = this.issuePublisher.publish(
       `compiled-template:${this.input.localKey}:assembly:${local}`,
@@ -503,6 +506,8 @@ class CompiledTemplateAssemblyState {
       message,
       frameworkErrorCode,
       addressHandle,
+      'error',
+      relatedInformation,
     );
     this.issues.push(publication.issue);
     this.records.push(...publication.records);
@@ -1642,8 +1647,7 @@ class CompiledTemplateInstructionTraversal {
 
   private recordLocalBindableIssues(template: HtmlElement, localName: string): void {
     const bindables = this.bindableElements(template.children);
-    const properties = new Set<string>();
-    const attributes = new Set<string>();
+    const occupied = LocalBindableNames.forRules<HtmlAttribute>(this.input.compilerReads.world.frameworkRules);
     for (const bindable of bindables) {
       if (!this.isDirectRootElement(bindable, template.children)) {
         this.assemblyState.addCompilerIssue(
@@ -1656,8 +1660,7 @@ class CompiledTemplateInstructionTraversal {
         );
       }
       const propertyAttribute = this.attributeForElement(bindable, 'name');
-      const property = propertyAttribute?.rawValue ?? null;
-      if (property == null) {
+      if (propertyAttribute == null) {
         this.assemblyState.addCompilerIssue(
           `local-bindable-name-missing:${bindable.productHandle}`,
           bindable.identityHandle,
@@ -1669,25 +1672,20 @@ class CompiledTemplateInstructionTraversal {
         continue;
       }
       const attributeField = this.attributeForElement(bindable, 'attribute');
-      const attribute = attributeField?.rawValue ?? null;
-      const duplicateAttribute = attribute != null && attributes.has(attribute);
-      const duplicateProperty = properties.has(property);
-      if (duplicateAttribute || duplicateProperty) {
+      const duplicate = occupied.add(propertyAttribute.value, attributeField?.value ?? null, propertyAttribute, attributeField);
+      if (duplicate) {
+        const first = duplicate.first.valueAddressHandle ?? duplicate.first.sourceAddressHandle;
         this.assemblyState.addCompilerIssue(
           `local-bindable-duplicate:${bindable.productHandle}`,
           bindable.identityHandle,
           TemplateCompilerIssueKind.LocalTemplateBindableDuplicate,
-          `Template compilation error: Bindable property and attribute needs to be unique; found property: ${property}, attribute: ${attribute ?? '(none)'}.`,
+          `Template compilation error: ${duplicate.message}`,
           TemplateCompilerFrameworkErrorCode.CompilerLocalElementBindableDuplicate,
-          duplicateAttribute
-            ? attributeField?.valueAddressHandle ?? attributeField?.sourceAddressHandle ?? bindable.sourceAddressHandle
-            : propertyAttribute?.valueAddressHandle ?? propertyAttribute?.sourceAddressHandle ?? bindable.sourceAddressHandle,
+          duplicate.second.valueAddressHandle ?? duplicate.second.sourceAddressHandle ?? bindable.sourceAddressHandle,
+          first == null ? [] : [new TemplateCompilerIssueRelatedInformation(
+            `First declaration in local element "${localName}".`, first,
+          )],
         );
-      } else {
-        if (attribute != null) {
-          attributes.add(attribute);
-        }
-        properties.add(property);
       }
     }
   }
@@ -1714,7 +1712,8 @@ class CompiledTemplateInstructionTraversal {
           continue;
         }
         result.push(node);
-        visit(node.children);
+        // The contents of another HTML template are a separate fragment.
+        if (node.namespace !== HtmlNamespaceKind.Html || node.tagName.toLowerCase() !== 'template') visit(node.children);
       }
     };
     visit(rootReferences);

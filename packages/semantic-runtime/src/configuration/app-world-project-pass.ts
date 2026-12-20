@@ -7,6 +7,8 @@ import { collectI18nObservations } from '../i18n/translation-observations.js';
 import { collectKeyMappingObservations } from '../template/key-mapping-observations.js';
 import { collectConstructorObservations } from '../template/constructor-observations.js';
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
+import { collectLocalBindableObservations } from '../template/local-bindable-observations.js';
+import { collectCompilerApiSites } from '../observation/compiler-api-sites.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
 import { collectHydrationSites, collectLifecycleSites, collectPortalCallbackTypeSites } from '../observation/lifecycle-sites.js';
@@ -471,6 +473,7 @@ export class AureliaAppWorldProjectEmission {
           this.preTemplate.serviceRoots.sourceApiRoots.resolveCallSites),
         ...collectObservableSites(this.typeSystem, this.preTemplate.framework),
         ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
+        ...collectCompilerApiSites(this.typeSystem, this.preTemplate.framework),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
         ...collectPortalCallbackTypeSites(this.typeSystem, this.preTemplate.framework),
@@ -485,6 +488,7 @@ export class AureliaAppWorldProjectEmission {
           ...collectKeyMappingObservations(this.store, resource, dir),
           ...collectConstructorObservations(this.store, resource, dir),
           ...collectNativeTextObservations(this.store, resource, dir),
+          ...collectLocalBindableObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
           ...collectLifecycleSites(this.store, resource, dir),

@@ -120,6 +120,9 @@ const rules = {
   'ancestor-missing-read': [[runtime], 'Handle absent named ancestor reads according to strictness (#2471).'],
   'linked-else': [[compiler, html], 'Continue a conditional chain through a linked else and if (#2453).'],
   'native-text': [[compiler, html], 'Bind interpolated native textarea and title content as text (#2563).'],
+  'local-bindable-attributes': [[compiler], 'Reject duplicate effective attributes on local elements (#2621).'],
+  'compiler-result-types': [[compiler], 'Reflect skipped compilation and flat host instructions in compiler declarations (#2620).'],
+  'plugin-instructions': [[compiler], 'Recognize numeric plugin instructions outside the core range (#2619).'],
   'repeat-array-adjacent-of': [[parser], 'Assign array repeat locals even without spaces around of.'],
   'constructor-terminator': [[parser], 'Accept a bare constructor before the end of an argument list.'],
   'optional-ancestor': [[parser, runtime], 'Guard the optional ancestor at its authored depth (#2471).'],
@@ -229,6 +232,9 @@ const rc0 = {
   'repeat-object-reactivity': false,
   'linked-else': false,
   'native-text': false,
+  'local-bindable-attributes': false,
+  'compiler-result-types': false,
+  'plugin-instructions': false,
   'repeat-array-adjacent-of': false,
   'constructor-terminator': false,
   'optional-ancestor': false,
@@ -384,6 +390,9 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
     'observed-record-keys': true,
     'hydration-nested-targets': true,
     'with-view-reattach': true,
+    'local-bindable-attributes': true,
+    'compiler-result-types': true,
+    'plugin-instructions': true,
   },
   'redesign-2595': originalRedesign,
   'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
@@ -510,7 +519,7 @@ function selectRule(
   const [owners] = rules[id];
   const role = owners === router ? 'router' : toolingRule(id) ? 'tooling'
     : owners === preprocess || plugins.has(owners) ? 'other'
-    : owners === kernel || owners === observation || declarationRule(id) ? 'service' : 'compiler';
+    : owners === kernel || owners === observation || declarationRule(id) || id === 'plugin-instructions' ? 'service' : 'compiler';
   const effective = isRouterRedesignProfile(profile) && role !== 'router'
     ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
   let enabled: boolean | undefined;
