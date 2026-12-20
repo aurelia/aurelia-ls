@@ -109,7 +109,15 @@ test('equal versions do not prove one installation; aliases and conditional entr
   };
   const cjs = { ...esm, specifier: 'compiler-alias', mode: 'require' as const, runtimeFile: path.resolve('a/index.cjs') };
   const other = { ...esm, manifest: path.resolve('b/package.json'), runtimeFile: path.resolve('b/index.mjs') };
-  const single = selectFramework('installed', [esm, cjs, { ...other, kind: 'type', version: '2.0.0-rc.1' }]);
+  const single = selectFramework('installed', [esm, cjs]);
+  const mixedTypes = selectFramework('installed', [esm, cjs, { ...other, kind: 'type', version: '2.0.0-rc.1' }]);
+  expect(mixedTypes.summary).not.toContain('multiple physical');
+  expect(mixedTypes.summary).not.toContain('Mixed');
+  // The other package affects the declaration claim, not either runtime entry.
+  expect(mixedTypes.rules.filter((rule, i) => rule.state !== single.rules[i]?.state)).toEqual([
+    expect.objectContaining({ id: 'compiler-result-types', state: 'unknown' }),
+  ]);
+  expect(single.rules.find(rule => rule.id === 'compiler-result-types')?.state).toBe('disabled');
   expect(single.summary).not.toContain('multiple physical');
   expect(single.summary).not.toContain('Mixed');
   expect(single.summary).toContain('runtime module identity');
