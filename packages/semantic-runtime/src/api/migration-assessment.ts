@@ -133,11 +133,11 @@ const guides = new Map<string, Guide>([
     'A hidden branch can produce an unhandled rejection even if its final text looks correct after reopening.',
     'Hide the view with the promise pending, then resolve or reject it. Check for unhandled rejections and reopen the view.']],
   ['if-dispose-uncached', ['templates', 'Disposal of an uncached branch',
-    'Closing an uncached branch can now run cleanup that did not run before.',
+    'Deactivation and disposal are separate. Check whether closing this branch disposes its children.',
     'Hide, reopen and stop the app. Check child disposal and subscription counts, including asynchronous teardown.']],
   ['hydrate-lifecycle', ['services', 'Hydration startup and teardown',
-    'Hydration can now dispatch au-started, expose a running application and respond to stop(). Manual root teardown can conflict with that lifecycle.',
-    'After hydrate, check the host, isRunning and event counts. Test await au.stop(true) before disposal. Verify cleanup on rollback separately.']],
+    'Who owns teardown depends on whether hydration starts the application.',
+    'Check isRunning and au-started after hydrate. Verify which operation deactivates the root before disposal.']],
   ['hydration-nested-targets', ['bindings', 'Targets inside nested hydrated views',
     'Hydration can wire a following field to the wrong input even if the first render looks correct.',
     'Round-trip the actual markup and scope. Edit nested and following inputs independently; inspect both model values, then update each from the model.']],
@@ -149,7 +149,7 @@ const guides = new Map<string, Guide>([
     'Move between two targets, log the callback arguments and check the final DOM. Repeat with a move requested from a callback.']],
   ['with-view-reattach', ['templates', 'Reopening a with view',
     'An unbound draft can survive reopening and be submitted for a different record. Replacing the model while visible is a separate case.',
-    'Enter a draft, hide the branch, select another record and reopen. Check the submitted record and draft. Bind record-specific fields to the model.']],
+    'Enter a draft, hide the branch, select another record and reopen. Check the submitted record and draft. For a nested portal, check the callback receiver as well as its arguments.']],
   ['repeat-row-reattach', ['templates', 'Reopening repeated rows',
     'A retained row can preserve child state even when the displayed text matches a freshly created row.',
     'Reopen the same rows, then replace or reorder them while hidden. Check identities and subscriptions, not only text.']],
@@ -169,10 +169,10 @@ const guides = new Map<string, Guide>([
     'Method decorator signatures can check new and previous values against the observed type.',
     'Type-check the callback parameters and check how the method is called. The signature does not establish delivery timing.']],
   ['element-define-types', ['declarations', 'Custom element define types',
-    'The obsolete define member disappears from the view-model type. It was not a runtime lifecycle callback.',
+    'The view-model declarations differ on the obsolete define member. It is not a runtime lifecycle callback.',
     'Check indexed access types and view-model property reads with the target declarations.']],
   ['compose-flush-mode', ['templates', 'Composition scheduling',
-    'The composition can consume a value that the nested component used to receive. Async composition can batch changes.',
+    'A value intended for the nested component can be consumed by the composition itself. Async composition can batch changes.',
     'Check the inner component’s inputs and activation order when the model changes. Test any dynamically chosen mode.']],
   ['self-reference-warning', ['templates', 'Recursive component warning',
     'A top-level reference to the same component may trigger a development warning, not a production rejection.',
@@ -184,7 +184,7 @@ const guides = new Map<string, Guide>([
     'An explicit empty list can stop dependency discovery for a computed getter.',
     'Change a dependency after first render. Confirm whether the getter should track it.']],
   ['observation-watch-immediate', ['bindings', 'Watch subscription',
-    'Skipping the first callback need not delay observation. Later updates may now invoke the callback.',
+    'With immediate: false, skipping the initial callback and delaying the subscription have different effects on the first write.',
     'Check callback counts before and after the first write, explicit start and disposal.']],
   ['computed-deep-cycle', ['bindings', 'Deep observation',
     'A cyclic object graph can overflow the stack on older runtimes. The type alone does not establish a cycle.',
@@ -518,11 +518,36 @@ const batchPeerGuide: Guide = ['bindings', 'Second reader of an array index duri
   'An input can display an interim item while an edit changes the restored item. Switching versions is not a proven fix.',
   'Keep the other reader active. Open this binding in an inner batch, restore the original item before the outer batch ends, then compare the display and saved records. Repeat in separate steps.'];
 
+// A target-specific next step needs one confirmed pair. Read the semantic
+// values, not the order of the profiles: either endpoint can be "installed".
+function lifecycleChange(rule: string, before: string, after: string) {
+  if (before === 'disabled' && after === 'enabled') {
+    if (rule === 'hydrate-lifecycle') return {
+      why: 'The application owns the hydrated root. Tearing down the root directly can leave the application running.',
+      review: 'Check for one au-started event. After hydration, await au.stop(true) before au.dispose() and verify the host is empty.',
+    };
+    if (rule === 'if-dispose-uncached') return {
+      why: 'Closing the branch disposes the view. Manual cleanup could run twice.',
+    };
+  }
+  if (before === 'enabled' && after === 'disabled') {
+    if (rule === 'hydrate-lifecycle') return {
+      why: 'Hydration bypasses application startup. Calling stop() alone can leave the root active.',
+      review: 'Check for code waiting on au-started. After hydration, await root.deactivate() before root.dispose() and verify the host is empty.',
+    };
+    if (rule === 'if-dispose-uncached') return {
+      why: 'A child subscription released only on disposal can remain active after this branch closes.',
+    };
+  }
+  return undefined;
+}
+
 function siteRow(id: string, site: Site): SemanticMigrationRow {
   const { active, target, source, rule, beforeChanges, afterChanges, equal } = site;
   const peer = rule === 'array-index-resubscribe'
     && [...active, ...target].every(row => row.value === 'nested-batch-peer');
-  const [area, title, consequence, review] = peer ? batchPeerGuide : guide(rule);
+  const [area, title, consequence, check] = peer ? batchPeerGuide : guide(rule);
+  let review = check;
   const multiple = active.length > 1 || target.length > 1;
   let status: SemanticMigrationStatus;
   let why: string;
@@ -538,7 +563,9 @@ function siteRow(id: string, site: Site): SemanticMigrationRow {
     why = 'The observations do not cover the same number of contexts. A site-wide comparison is unresolved.';
   } else if (beforeChanges > 0 && beforeChanges === afterChanges && beforeChanges + equal.length === active.length) {
     status = 'changed';
-    why = consequence;
+    const change = multiple ? undefined : lifecycleChange(rule, active[0]!.value, target[0]!.value);
+    why = change?.why ?? consequence;
+    review = change?.review ?? check;
   } else if (equal.length === active.length) {
     status = 'unchanged';
     why = peer ? consequence : 'The observed semantic values match. This does not establish compatibility beyond this rule and site.';

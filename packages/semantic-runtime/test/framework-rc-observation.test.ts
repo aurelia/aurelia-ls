@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
 
+import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { selectFramework } from '../src/framework/release-rules.js';
 import type { SemanticFrameworkSelection } from '../src/framework/versions.js';
@@ -77,7 +78,21 @@ test('the verified observation contracts change independently across RCs and pre
     const projectKey = project.projectKey;
     const baseline = runtime.frameworkReport({ projectKey }).value.active;
     for (const [index, compareTo] of (['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const).entries()) {
-      const proposed = runtime.frameworkReport({ projectKey, compareTo }).value.proposed!;
+      const report = runtime.frameworkReport({ projectKey, compareTo });
+      const proposed = report.value.proposed!;
+      if (index === 0) {
+        const start = code.indexOf("this.service.watch(this, 'value', () => {}, { immediate: false })");
+        const watch = assessFrameworkMigration(report).rows.filter(row => row.rule === 'observation-watch-immediate' && row.source);
+        expect(watch).toHaveLength(2);
+        expect(watch.find(row => row.source!.start === start)).toMatchObject({
+          status: 'changed',
+          before: expect.stringContaining('subscribes at creation'),
+          after: expect.stringContaining('until run()'),
+          why: expect.stringContaining('delaying the subscription'),
+          review: expect.stringContaining('first write'),
+        });
+        expect(watch.find(row => row.source!.start !== start)?.status).toBe('unknown');
+      }
       const sites = proposed.observations.filter(row => ids.includes(row.rule));
       const snippets = (rule: string) => sites.filter(row => row.rule === rule)
         .map(row => sources.get(row.filePath)?.slice(row.start, row.end));

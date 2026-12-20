@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 
-import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
+import { assessFrameworkMigration, type SemanticMigrationRow } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { FREEZE_PROFILE, type SemanticFrameworkProfile } from '../src/framework/versions.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
@@ -72,6 +72,31 @@ async function open(frozen = false) {
   return { runtime, overlay, compare };
 }
 
+// Anchor both sides independently of the analyzer. A syntactically valid
+// report can still direct the user to the wrong file or the wrong teardown.
+function checkHydration(rows: readonly SemanticMigrationRow[], throughStart: boolean) {
+  const started = expect.stringContaining('emits au-started');
+  const standalone = expect.stringContaining('outside start');
+  const start = script.indexOf('hydrate(config)');
+  const located = rows.filter(row => row.rule === 'hydrate-lifecycle' && row.source?.start === start);
+  expect(located).toEqual([expect.objectContaining({
+    source: { filePath: entry, start, end: start + 'hydrate'.length },
+    status: 'changed',
+    before: throughStart ? standalone : started,
+    after: throughStart ? started : standalone,
+    why: expect.stringContaining(throughStart ? 'owns the hydrated root' : 'stop() alone'),
+    review: expect.stringContaining(throughStart ? 'au.stop(true)' : 'root.deactivate()'),
+  })]);
+  const disposals = rows.filter(row => row.rule === 'if-dispose-uncached');
+  expect(disposals.length).toBeGreaterThan(0);
+  for (const row of disposals) {
+    expect(row.before).toContain(throughStart ? 'without disposing' : 'disposed after deactivation');
+    expect(row.after).toContain(throughStart ? 'disposed after deactivation' : 'without disposing');
+    expect(row.why).toContain(throughStart ? 'twice' : 'remain active');
+    expect(row.review).toContain('subscription');
+  }
+}
+
 test('hydration, portal and retained views use the exact receiver, controller and owning if', async () => {
   const { runtime, overlay, compare } = await open();
   try {
@@ -88,7 +113,7 @@ test('hydration, portal and retained views use the exact receiver, controller an
     expect(starts('repeat-row-reattach')).toEqual([markup.indexOf('repeat.for')]);
     expect(starts('with-view-reattach')).toEqual([markup.indexOf('with.bind'), markup.lastIndexOf('with.bind')]);
     expect(rows.every(row => row.status === 'changed')).toBe(true);
-    expect(rows.find(row => row.rule === 'hydrate-lifecycle')?.after).toContain('au.stop(true)');
+    checkHydration(rows, true);
     expect(rows.find(row => row.rule === 'portal-callback-types')?.before).toContain('as PortalTarget');
     expect(rows.find(row => row.rule === 'portal-callback-types')?.after).toContain('as Element');
     expect(rows.find(row => row.rule === 'hydration-nested-targets')?.before).toContain('If');
@@ -134,6 +159,7 @@ test('rollback preserves the lifecycle distinctions and the frozen self-comparis
     expect(control.every(row => row.status === 'unchanged')).toBe(true);
     for (const target of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const) {
       const rows = compare(target);
+      checkHydration(rows, false);
       expect(rows).toHaveLength(control.length);
       expect(rows.every(row => row.status === 'changed')).toBe(true);
       expect(rows.find(row => row.rule === 'portal-deactivation-target')?.after).toContain('destination');
