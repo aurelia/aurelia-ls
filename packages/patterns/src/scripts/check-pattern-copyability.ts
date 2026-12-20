@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ts from 'typescript';
@@ -6,7 +7,6 @@ import { aureliaPatternExamples } from '../pattern-catalog.js';
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const workspaceRoot = path.resolve(packageRoot, '..', '..');
-const fixtureRoot = path.resolve(workspaceRoot, '.temp', 'pattern-quality-tscheck');
 const aureliaRoot = path.resolve(process.env.AURELIA_FRAMEWORK_ROOT ?? path.join(workspaceRoot, 'aurelia'));
 
 const aureliaTypePaths = {
@@ -34,13 +34,6 @@ for (const [packageName, typePath] of Object.entries(aureliaTypePaths)) {
   }
 }
 
-if (!fixtureRoot.startsWith(path.resolve(workspaceRoot, '.temp') + path.sep)) {
-  throw new Error(`Refusing to clean unexpected fixture root: ${fixtureRoot}`);
-}
-
-rmSync(fixtureRoot, { recursive: true, force: true });
-mkdirSync(fixtureRoot, { recursive: true });
-
 const pathMap = Object.fromEntries(
   Object.entries(aureliaTypePaths).map(([packageName, typePath]) => [
     packageName,
@@ -49,8 +42,17 @@ const pathMap = Object.fromEntries(
 );
 const failures: { patternId: string; output: string }[] = [];
 
-for (const pattern of aureliaPatternExamples) {
-  const projectRoot = path.join(fixtureRoot, pattern.patternId);
+const temp = realpathSync.native(tmpdir());
+if (temp === path.parse(temp).root) throw new Error('Expected a non-root temporary directory.');
+const fixtureRoot = mkdtempSync(path.join(temp, 'aurelia-patterns-'));
+try {
+  for (const pattern of aureliaPatternExamples) checkPattern(pattern);
+} finally {
+  rmSync(fixtureRoot, { recursive: true, force: true });
+}
+
+function checkPattern(pattern: (typeof aureliaPatternExamples)[number]): void {
+  const projectRoot = safePatternDestination(fixtureRoot, pattern.patternId, pattern.patternId);
   const sourceRoot = path.join(projectRoot, 'src');
   mkdirSync(sourceRoot, { recursive: true });
 

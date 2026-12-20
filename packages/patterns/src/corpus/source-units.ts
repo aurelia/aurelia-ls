@@ -103,8 +103,32 @@ function classifySourceUnitRole(language: string, sourceText: string): SourceUni
   return 'unlabeled';
 }
 
+// A fenced note such as "// Don't use response.json() here" can still be
+// useful search text, but it does not demonstrate a JSON read. Only skip
+// leading comments: this is not a parser for arbitrary JS literals.
+function hasScriptBody(source: string): boolean {
+  let text = source.trimStart();
+  while (text.length > 0) {
+    if (text.startsWith('//')) {
+      const end = text.search(/[\r\n\u2028\u2029]/);
+      if (end < 0) return false;
+      text = text.slice(end).trimStart();
+    } else if (text.startsWith('/*')) {
+      const end = text.indexOf('*/', 2);
+      if (end < 0) return false;
+      text = text.slice(end + 2).trimStart();
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
 function extractAffordanceSignals(language: string, sourceText: string): readonly AffordanceSignal[] {
   const normalizedLanguage = normalizeLanguage(language);
+  if ((normalizedLanguage === 'typescript' || normalizedLanguage === 'javascript') && !hasScriptBody(sourceText)) {
+    return [];
+  }
   const text = sourceText;
   const signals = new Map<string, AffordanceSignal>();
   const add = (name: string, reason: string): void => {

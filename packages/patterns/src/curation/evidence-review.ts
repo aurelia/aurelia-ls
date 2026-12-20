@@ -8,7 +8,7 @@ import type {
   SourceUnit
 } from '../corpus/corpus-types.js';
 import { sourceUnitForSourceText, sourceUnitsForDocument } from '../corpus/source-units.js';
-import { buildCorpusSemanticIndex } from '../corpus/semantic-index.js';
+import { buildDocumentSemanticIndex } from '../corpus/semantic-index.js';
 import { officialAureliaDocsUrl } from '../corpus/docs-reference.js';
 import type { AureliaPatternExample } from '../pattern-contract.js';
 import type { PatternAdmissionRecord } from './admission-records.js';
@@ -207,13 +207,13 @@ function buildPatternSemanticCorpusReview(
   profile: PatternEvidenceProfile
 ): PatternSemanticCorpusReview {
   const sourceDocumentPaths = new Set(profile.admission.sourceDocumentPaths);
-  const semanticIndex = buildCorpusSemanticIndex(corpus);
-  const sourceCompanionGroups = semanticIndex.sourceCompanionGroups.filter((group) =>
-    sourceDocumentPaths.has(group.documentPath)
-  );
-  const exampleSets = semanticIndex.exampleSets.filter((exampleSet) =>
-    sourceDocumentPaths.has(exampleSet.documentPath)
-  );
+  // Groups never span documents. Select the profile first so a catalog
+  // review doesn't classify the entire corpus once per pattern.
+  const indexes = corpus.markdownDocuments
+    .filter(document => sourceDocumentPaths.has(document.relativePath))
+    .map(buildDocumentSemanticIndex);
+  const sourceCompanionGroups = indexes.flatMap(index => index.sourceCompanionGroups);
+  const exampleSets = indexes.flatMap(index => index.exampleSets);
   const cautionMessages = semanticCautionMessages(sourceCompanionGroups, exampleSets);
 
   return {

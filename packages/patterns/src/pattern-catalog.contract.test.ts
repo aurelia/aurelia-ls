@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
+import { parseMarkdownDocument } from './corpus/markdown-parser.js';
+import { parseGitBookNavigation } from './corpus/file-system-corpus.js';
 import {
   aureliaPatternExamples,
   getAureliaPatternExample,
@@ -8,6 +10,7 @@ import {
   searchAureliaPatternMenuItems
 } from './pattern-catalog.js';
 import {
+  analyzePatternEvidence,
   aureliaPatternAdmissionRecords,
   aureliaPatternEvidenceProfiles,
   getPatternAdmissionRecord,
@@ -518,4 +521,44 @@ test('the convention-based navigation recipes supply their own views and outlets
       if (name === components[0]) assert.match(view.contents, /<au-viewport\b/);
     }
   }
+});
+
+test('cache guidance needs scoped positive evidence, not comments or a different page', () => {
+  const pattern = getAureliaPatternExample('service.fetch-cache-policy')!;
+  const profile = getPatternEvidenceProfile(pattern.patternId)!;
+  const response = 'aurelia-packages/fetch-client/response-types.md';
+  const client = 'aurelia-packages/fetch-client/setting-up.md';
+  const service = 'essentials/dependency-injection.md';
+  const page = (path: string, code: string) => parseMarkdownDocument(path, '# Example\n```ts\n' + code + '\n```');
+  const read = 'const rows = await response.json();';
+  const corpus = {
+    rootDir: '/docs', files: [], navigation: parseGitBookNavigation('', []),
+    markdownDocuments: [
+      page(client, "import { IHttpClient } from '@aurelia/fetch-client';"),
+      page(service, 'const mode = x => x.singleton(Service);'),
+      page(response, read)
+    ]
+  };
+  const expected = analyzePatternEvidence(corpus, profile, pattern);
+  assert.equal(expected.catalogReview?.status, 'pass');
+  assert.deepEqual(expected.requiredEvidence.map(check => check.documents), [[response], [client], [service]]);
+  const unrelated = page('another.md', read);
+  assert.deepEqual(analyzePatternEvidence({
+    ...corpus, markdownDocuments: [unrelated, ...corpus.markdownDocuments]
+  }, profile, pattern), expected);
+  for (const comment of ['// Do not call response.json()', '/* response.json() */\n// example omitted']) {
+    const contradicted = analyzePatternEvidence({
+      ...corpus, markdownDocuments: [unrelated, ...corpus.markdownDocuments.slice(0, 2), page(response, comment)]
+    }, profile, pattern);
+    assert.equal(contradicted.requiredEvidence[0]?.satisfied, false);
+    assert.equal(contradicted.catalogReview?.status, 'warn');
+  }
+  const rejected = analyzePatternEvidence(corpus, profile, {
+    ...pattern, source: { files: [
+      ...pattern.source.files,
+      { path: 'extra.ts', language: 'ts', contents: 'config.withInterceptor(other);' }
+    ] }
+  });
+  assert.equal(rejected.catalogReview?.status, 'warn');
+  assert.ok(rejected.catalogReview?.messages.some(message => message.includes('deferred first-slice signal: http-interceptor')));
 });
