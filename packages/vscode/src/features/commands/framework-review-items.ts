@@ -180,12 +180,12 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       unchanged: [separator("Matching rule observations")],
       gap: [separator("Rule gaps · no observed site")],
     };
-    for (const { status, area, title, rule, source, placement, excerpt, before, after, why, review: followUp, unverifiedTarget } of review.rows) {
+    for (const { status, area, title, rule, source, placement, excerpt, before, after, why, review: followUp, unverifiedTarget, impact } of review.rows) {
       const where = status === "gap" ? "No observed site" : locate(source);
       // Show both readings together or neither. Clipping off just the new
       // spelling hides the change, and an unresolved site is not a delta.
       const pair = status === "changed" && before && after ? singleLine(`${before} → ${after}`) : "";
-      const lead = pair && pair.length <= 56 ? pair : excerpt ? title : null;
+      const lead = impact ?? (pair && pair.length <= 56 ? pair : excerpt ? title : null);
       const state = { changed: "Changed", unknown: "Unresolved", unchanged: "Unchanged", gap: "Rule gap" }[status];
       groups[status].push({
         label: singleLine(excerpt || title),
@@ -194,6 +194,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
         detail: singleLine(lead ? `${lead} · ${why}` : why),
         explanation: [
           `${state}: ${title} · ${rule} · ${where}`,
+          ...(impact ? [`Active → comparison: ${impact}`] : []),
           ...(unverifiedTarget ? [editCaution] : []),
           ...(placement ? [`Placement: ${placement.label} · ${locate(placement.source)}`] : []),
           `Active · ${reading(active.label, before)}`,

@@ -59,7 +59,7 @@ async function afterApply(
   if (!session.sameOrigin()) return "applied";
   const open = { title: "Open Changed Site" };
   const button = await vscode.window.showInformationMessage(
-    `Changed one router site in ${file.name}. To restore it, open the changed site and Undo once in that editor.`,
+    `Changed one router site in ${file.name}. Recheck after further edits or Undo.`,
     open, retry,
   );
   if (!button || !session.sameOrigin()) return "applied";
@@ -150,7 +150,8 @@ export async function reviewRouterChange(
     const items = routerChangeItems(vscode, change);
     for (;;) {
       const item = await vscode.window.showQuickPick(items, {
-        title: scopeLabel(change), placeHolder: change.status === "proposed"
+        title: change.status === "proposed" ? `${scopeLabel(change)} · Before edit → After edit` : scopeLabel(change),
+        placeHolder: change.status === "proposed"
           ? "Compare each placement or preview the one change · nothing is applied yet"
           : "Review only · no replacement has been proved",
         matchOnDescription: true, matchOnDetail: true,
