@@ -8,6 +8,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimeAppQueryBatchResult,
   type SemanticRuntimeSummary,
+  type SemanticTemplateCursorInfoResult,
 } from '@aurelia-ls/semantic-runtime';
 import { aureliaMcpToolNames as tools } from './tool-contracts.js';
 
@@ -53,14 +54,27 @@ export function expertQuery(kind: SemanticAppQuery['kind'], answer: SemanticRunt
 export function expertBatch(
   answer: SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult>,
 ): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
+  if (answer.result !== Result.Answered) return answer;
   // Most rows (including diagnostics) already carry the issuer's guidance.
   // Copy only the affected path; the adapter still detaches the public DTO.
   let rows: SemanticRuntimeAppQueryBatchResult['rows'][number][] | undefined;
+  const comparisons: string[] = [];
+  let compared = 0;
   for (const [index, row] of answer.value.rows.entries()) {
     const child = expertQuery(row.queryKind, row.answer);
+    // Two targets at the same cursor otherwise have identical batch
+    // summaries. Reuse the issuer's bounded hover, not its full proof.
+    if (row.queryKind === Query.TemplateCursorInfo && child.result === Result.Answered) {
+      const link = (child.value as SemanticTemplateCursorInfoResult | null)?.routerComparison;
+      if (link && ++compared <= 3) comparisons.push(`#${index + 1} routerComparison=${link.target}: ${link.hoverLines.join(' ')}`);
+    }
     if (child === row.answer) continue;
     rows ??= answer.value.rows.slice();
     rows[index] = { ...row, answer: child };
   }
-  return rows ? { ...answer, value: { ...answer.value, rows } } : answer;
+  if (compared > comparisons.length) comparisons.push(`${compared - comparisons.length} more link comparisons in structuredContent.`);
+  if (!rows && !comparisons.length) return answer;
+  const { value } = answer;
+  return { ...answer, value: { ...value, rows: rows ?? value.rows,
+    displayText: [value.displayText, ...comparisons].join('\n') } };
 }
