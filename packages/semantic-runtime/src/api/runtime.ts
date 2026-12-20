@@ -54,7 +54,7 @@ import {
   type SemanticFrameworkSelection,
 } from '../framework/versions.js';
 import {
-  frameworkSelectionIsOpen, projectFrameworkReport,
+  frameworkSelectionIsOpen, projectFrameworkReport, readFrameworkReport, storeFrameworkReport,
   type SemanticFrameworkReport, type SemanticFrameworkReportRequest,
 } from './framework-report.js';
 import { routerFrameworkObservations, type RouterEntryReview } from './router-comparison.js';
@@ -973,14 +973,14 @@ export class SemanticRuntime {
       receipt.observeProjectInputReads(files.readRegisteredInputs());
       const report = projectFrameworkReport(projectKey, project.rootDir, current, target);
       const open = frameworkSelectionIsOpen(current) || (target != null && frameworkSelectionIsOpen(target));
-      return answer(SemanticRuntimeAnswerResult.Answered, report.summary, report, {
+      return answer(SemanticRuntimeAnswerResult.Answered, report.summary, storeFrameworkReport(report), {
         ...COMPLETE_COLLECTION_ANSWER_OPTIONS,
         coverage: project.sourceDiscovery?.truncated ? SemanticRuntimeAnswerCoverage.Truncated
           : open ? SemanticRuntimeAnswerCoverage.Open : SemanticRuntimeAnswerCoverage.Complete,
       });
     });
     // Neither a live selection nor a retained orientation answer may be mutated through a consumer's DTO.
-    return { ...result, value: structuredClone(result.value) };
+    return { ...result, value: readFrameworkReport(result.value) };
   }
 
   /** One active project, assessed under the pinned router rules. A review never changes ordinary diagnostics. */

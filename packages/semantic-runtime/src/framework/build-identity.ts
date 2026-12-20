@@ -146,7 +146,7 @@ export function frameworkDeclarationInspector(inputs: SemanticRuntimeInputReadSc
  * the analyzer resolves the published production entry. Inspect entries
  * within a single package instance, never execute a resolver or bundler. */
 export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal) {
-  const inspected = new Map<string, { variantFiles: readonly string[]; variantIssues?: readonly string[] }>();
+  const inspected = new Map<string, SemanticFrameworkBuild>();
   return (row: SemanticFrameworkPackage): SemanticFrameworkPackage => {
     const { name, version, build, manifest, runtimeFile } = row;
     if (!name || !version || !manifest || !runtimeFile || !build || build.variantFiles || build.variantIssues) return row;
@@ -155,24 +155,24 @@ export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, s
     const reference = build.state === 'matched' ? version
       : build.state === 'conflict' && build.matches.includes(FREEZE_PROFILE) ? FREEZE_PROFILE : null;
     if (!reference) return row;
-    const key = JSON.stringify([manifest, runtimeFile, reference]);
+    // Importer edges stay separate. Identical entry evidence for this
+    // concrete file and interpretation can be retained once per review.
+    const key = JSON.stringify([manifest, runtimeFile, reference, build.state, build.reason]);
     let result = inspected.get(key);
     if (!result) {
       const { files, issues: found } = inspectFiles(inputs, manifest, byPackage.get(name), reference, signal, runtimeFile);
       if (!referenceEntryLayout(inputs.host.readFile(manifest), name, reference)) found.unshift('package.json');
-      result = { variantFiles: Object.freeze(files), ...(found.length ? { variantIssues: Object.freeze(found) } : {}) };
+      result = Object.freeze({
+        ...build, variantFiles: Object.freeze(files),
+        ...(found.length ? {
+          variantIssues: Object.freeze(found),
+          reason: build.reason + ' Entry settings or other files missing or different from '
+            + reference + ': ' + found.join(', ') + '. Check the files selected by the build and dev server.',
+        } : {}),
+      });
       inspected.set(key, result);
     }
-    const issues = result.variantIssues;
-    return Object.freeze({
-      ...row,
-      build: Object.freeze({
-        ...build, ...result,
-        reason: !issues ? build.reason : build.reason + ' Entry settings or other files missing or different from '
-          + reference + ': ' + issues.join(', ')
-          + '. Check the files selected by the build and dev server.',
-      }),
-    });
+    return Object.freeze({ ...row, build: result });
   };
 }
 
