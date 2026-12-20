@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod/v4';
 import { FREEZE_PROFILE } from '@aurelia-ls/semantic-runtime';
-import { nonemptyPath, request, scopeFields, workspaceRoot } from './prompt-scope.js';
+import { nonemptyPath, registerScopedPrompt, request, scopeFields, workspaceRoot } from './prompt-scope.js';
 
 // Keep the published bookmark, not the expert server's workflow or catalog.
 const guideUri = 'aurelia://semantic-runtime/orientation';
@@ -55,7 +55,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
     mimeType: 'text/markdown',
   }, uri => ({ contents: [{ uri: uri.href, mimeType: 'text/markdown', text: guide }] }));
 
-  server.registerPrompt('aurelia_trace_feature', {
+  registerScopedPrompt(server, 'aurelia_trace_feature', {
     title: 'Trace an Aurelia feature',
     description: 'Trace a component or route to its template and source. Give a query or an exact filePath.',
     argsSchema: {
@@ -79,7 +79,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
     ]);
   });
 
-  server.registerPrompt('aurelia_review_migration', {
+  registerScopedPrompt(server, 'aurelia_review_migration', {
     title: 'Review an Aurelia migration',
     description: 'Compare active rules with a target and separate observed changes from gaps. No upgrades or edits.',
     argsSchema: {

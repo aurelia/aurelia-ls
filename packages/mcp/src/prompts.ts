@@ -6,7 +6,7 @@ import {
   aureliaInspectAppFeaturePromptText,
   aureliaOrientWorkspacePromptText,
 } from './orientation.js';
-import { request, scopeFields, workspaceRoot } from './prompt-scope.js';
+import { registerScopedPrompt, request, scopeFields, workspaceRoot } from './prompt-scope.js';
 
 interface PromptScope {
   workspaceRoot?: string;
@@ -27,14 +27,16 @@ function expertPrompt(scope: PromptScope, guidance: string) {
   // its projects later must not silently widen this initial read.
   return request([
     'Start with this workspace scope:',
-    JSON.stringify({ name: 'aurelia_workspace_overview', arguments: { workspaceRoot, projectRootHints, excludedWorkspaceRoots } }),
+    JSON.stringify({ name: 'aurelia_workspace_overview', arguments: {
+      workspaceRoot, projectRootHints, excludedWorkspaceRoots, projectPage: { size: 10 },
+    } }),
     ...(projectKey ? [`Confirm projectKey ${JSON.stringify(projectKey)} before project calls. Do not silently substitute another project.`] : []),
     guidance,
   ]);
 }
 
 export function registerAureliaSemanticRuntimePrompts(server: McpServer): void {
-  server.registerPrompt(
+  registerScopedPrompt(server,
     'aurelia_orient_workspace',
     {
       title: 'Orient To Aurelia Workspace',
@@ -47,7 +49,7 @@ export function registerAureliaSemanticRuntimePrompts(server: McpServer): void {
     args => expertPrompt(args, aureliaOrientWorkspacePromptText(args)),
   );
 
-  server.registerPrompt(
+  registerScopedPrompt(server,
     'aurelia_inspect_app_feature',
     {
       title: 'Inspect Aurelia App Feature',
@@ -62,7 +64,7 @@ export function registerAureliaSemanticRuntimePrompts(server: McpServer): void {
     args => expertPrompt(args, aureliaInspectAppFeaturePromptText(args)),
   );
 
-  server.registerPrompt(
+  registerScopedPrompt(server,
     'aurelia_build_app_feature',
     {
       title: 'Build Aurelia App Feature',

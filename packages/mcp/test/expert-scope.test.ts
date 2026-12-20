@@ -37,14 +37,14 @@ test('specialist prompts preserve workspace limits in a runnable first call', as
       expect(calls).toHaveLength(1);
       const call = JSON.parse(calls[0]!);
       expect(call).toEqual({ name: 'aurelia_workspace_overview', arguments: {
-        workspaceRoot, projectRootHints, excludedWorkspaceRoots,
+        workspaceRoot, projectRootHints, excludedWorkspaceRoots, projectPage: { size: 10 },
       } });
       expect(message.text).toContain('desk');
       const response = await client.callTool(call);
       expect(response.isError).not.toBe(true);
       expect(response.structuredContent).toMatchObject({
         workspaceDescriptor: { excludedWorkspaceRoots: [path.join(workspaceRoot, 'legacy')] },
-        value: { result: 'answered', page: { totalRows: 1 } },
+        value: { result: 'answered', page: { totalRows: 1 }, value: { projects: [{ projectKey: 'desk' }] } },
       });
       await expect(client.getPrompt({ name, arguments: { ...body, ...goal, excludedWorkspaceRoots: 'legacy' } }))
         .rejects.toThrow(/Invalid arguments/u);

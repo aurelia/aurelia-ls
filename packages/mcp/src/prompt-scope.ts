@@ -1,6 +1,19 @@
 import path from 'node:path';
+import type { McpServer, PromptCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod/v4';
 import { oneLine } from './router-migration.js';
+
+// registerPrompt takes a raw shape and constructs a stripping object.
+// Install the strict object on the public prompt registration before
+// serving requests: by callback time a misspelled exclusion is gone.
+export function registerScopedPrompt<Shape extends z.ZodRawShape>(
+  server: McpServer, name: string,
+  config: { title: string; description: string; argsSchema: Shape },
+  callback: PromptCallback<Shape>,
+) {
+  const prompt = server.registerPrompt(name, config, callback);
+  prompt.argsSchema = z.strictObject(config.argsSchema);
+}
 
 export const workspaceRoot = z.string().refine(value => path.isAbsolute(value), 'Expected an absolute workspaceRoot.')
   .describe('Absolute path to the saved workspace.');
