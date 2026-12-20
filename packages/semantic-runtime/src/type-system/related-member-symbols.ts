@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import type { SourceFileRole } from '../kernel/address.js';
 import { checkerPropertySymbol } from './checker-node-helpers.js';
+import { exceptionalMemberTokens } from './related-member-keys.js';
 import { relatedMemberRenameDestinationConflict } from './related-member-rename-destination.js';
 import { canonicalTypeSystemPath } from './source-file-path.js';
 
@@ -269,18 +270,6 @@ interface ExceptionalMemberRead {
   readonly exact: boolean;
 }
 
-interface ExceptionalToken {
-  readonly node: ts.Node;
-  readonly receiver?: ts.Expression;
-  readonly indirect?: boolean;
-  readonly alternatives?: boolean;
-}
-
-// FindAllReferences can miss the same token in both Reference and Rename
-// mode. Keep a sparse index of the other spellings, not another all-symbol
-// index. A reused SourceFile is not authority for an imported key's type.
-const exceptionalByProgram = new WeakMap<ts.Program, WeakMap<ts.SourceFile, Map<string, ExceptionalToken[]>>>();
-
 function exceptionalMemberReads(
   input: TypeSystemRelatedMemberFamilyInput, checker: ts.TypeChecker, name: string, members: readonly ts.Symbol[],
 ): ExceptionalMemberRead[] {
@@ -288,13 +277,9 @@ function exceptionalMemberReads(
   const declarations = new Set(members.flatMap(member => member.declarations ?? []));
   const matches = (symbol: ts.Symbol | null | undefined) => symbol != null &&
     (symbols.has(symbol) || symbol.declarations?.some(declaration => declarations.has(declaration)) === true);
-  let files = exceptionalByProgram.get(input.program);
-  if (!files) exceptionalByProgram.set(input.program, files = new WeakMap());
   const results: ExceptionalMemberRead[] = [];
   for (const file of input.editableSourceFiles) {
-    let tokens = files.get(file);
-    if (!tokens) files.set(file, tokens = exceptionalTokens(checker, file));
-    for (const { node, receiver, indirect, alternatives } of tokens.get(name) ?? []) {
+    for (const { node, receiver, indirect, alternatives } of exceptionalMemberTokens(checker, file, name)) {
       const symbol = ts.isIdentifier(node) && !receiver
         ? relatedMemberSymbolAtLocation(checker, node) : checker.getSymbolAtLocation(node);
       if (receiver) {
@@ -312,34 +297,6 @@ function exceptionalMemberReads(
     }
   }
   return results;
-}
-
-function exceptionalTokens(checker: ts.TypeChecker, file: ts.SourceFile): Map<string, ExceptionalToken[]> {
-  const tokens = new Map<string, ExceptionalToken[]>();
-  const add = (name: string, token: ExceptionalToken) => {
-    const existing = tokens.get(name);
-    if (existing) existing.push(token);
-    else tokens.set(name, [token]);
-  };
-  const visit = (node: ts.Node) => {
-    if (ts.isElementAccessExpression(node)) {
-      const key = node.argumentExpression;
-      if (ts.isStringLiteralLike(key)) add(key.text, { node: key, receiver: node.expression });
-      else if (!ts.isNumericLiteral(key)) {
-        const type = checker.getTypeAtLocation(key);
-        for (const t of type.isUnion() ? type.types : [type]) {
-          if (t.isStringLiteral()) add(t.value, { node: key, receiver: node.expression, indirect: true, alternatives: type.isUnion() });
-        }
-      }
-    } else if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node))
-      && node.end - node.getStart(file) > node.text.length + (ts.isIdentifier(node) ? 0 : 2)
-      && !ts.isElementAccessExpression(node.parent)) {
-      add(node.text, { node });
-    }
-    ts.forEachChild(node, visit);
-  };
-  if (file.text.includes('[') || file.text.includes('\\')) visit(file);
-  return tokens;
 }
 
 function relatedMemberReferenceSites(
