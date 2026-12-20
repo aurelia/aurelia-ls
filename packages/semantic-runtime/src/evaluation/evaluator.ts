@@ -81,7 +81,7 @@ import {
   type StaticInvocationDispatch,
   type StaticInvocationEvaluation,
 } from './invocation.js';
-import { StaticModuleEvaluationResult } from './module-evaluation-result.js';
+import { StaticModuleEvaluationResult, StaticModuleWrites, type StaticModuleWrite } from './module-evaluation-result.js';
 import { openConditionalWrites } from './conditional-writes.js';
 import {
   EvaluationBuiltinIterator,
@@ -562,6 +562,8 @@ export class StaticEvaluator {
   private statementCount = 0;
   private mutationCount = 0;
   private localMutationCount = 0;
+  private moduleStatement?: ts.Statement;
+  private readonly moduleWrites: StaticModuleWrite[] = [];
   private executionBudget = new StaticEvaluationExecutionBudget();
 
   constructor(
@@ -626,12 +628,20 @@ export class StaticEvaluator {
     graph?.retainEnvironment(environment);
 
     let completion: EvaluationCompletion = dependencyCompletion ?? new NormalEvaluationCompletion();
+    let writes: StaticModuleWrites | undefined;
     if (dependencyCompletion == null) {
-      for (const statement of sourceFile.statements) {
-        completion = this.evaluateStatement(statement, environment, moduleKey, 0);
-        if (completion.kind !== EvaluationCompletionKind.Normal) {
-          break;
+      try {
+        for (const statement of sourceFile.statements) {
+          this.moduleStatement = statement;
+          completion = this.evaluateStatement(statement, environment, moduleKey, 0);
+          if (completion.kind !== EvaluationCompletionKind.Normal) {
+            break;
+          }
         }
+        if (this.moduleWrites.length) writes = new StaticModuleWrites(this.moduleWrites);
+      } finally {
+        this.moduleStatement = undefined;
+        this.moduleWrites.length = 0;
       }
     }
 
@@ -643,6 +653,7 @@ export class StaticEvaluator {
       this.orderedExecutionTopologySince(0),
       this.policy,
       this.runtimeHost,
+      writes,
     );
   }
 
@@ -2405,7 +2416,7 @@ export class StaticEvaluator {
   private dispatchCall(
     frame: StaticInvocationFrame<ts.CallExpression>,
   ): EvaluationValue {
-    const host = this.intrinsicHost();
+    const host = this.intrinsicHost(frame.node);
     const hosted = this.options.requireClosedSynchronousEffects
       ? this.runtimeHost.closedOperations?.evaluateInvocation?.(frame, host)
       : this.runtimeHost.evaluateInvocation?.(frame, host);
@@ -2734,7 +2745,7 @@ export class StaticEvaluator {
     }
   }
 
-  private intrinsicHost(): StaticIntrinsicEvaluationHost {
+  private intrinsicHost(invocation?: ts.CallExpression): StaticIntrinsicEvaluationHost {
     return {
       openIterator: (source, node, moduleKey) => this.openHostedIterator(source, node, moduleKey),
       requiresClosedSynchronousEffects: () => this.options.requireClosedSynchronousEffects === true,
@@ -2769,7 +2780,7 @@ export class StaticEvaluator {
         this.open(seamKind, summary, node, currentModuleKey, reasonKinds),
       unknown: (reason, node, currentModuleKey, seamKind) =>
         this.unknown(reason, node, currentModuleKey, seamKind),
-      recordMutation: value => this.recordValueMutation(value),
+      recordMutation: value => this.recordValueMutation(value, invocation),
       checkpoint: () => ({
         auditOpenSeamCount: this.auditOpenSeams.length,
         openSeamCount: this.causalOpenSeams.length,
@@ -3450,7 +3461,7 @@ export class StaticEvaluator {
       if (this.writeHostedProperty(receiver, target.name.text, evidence, target, moduleKey)) return;
       if (this.openCandidateWrite(receiver, target.name.text, target, moduleKey)) return;
       if (writeStaticOwnProperty(receiver, target.name.text, value, node, evidence.openSeams) || receiver.kind === EvaluationValueKind.BoundaryValue) {
-        this.recordValueMutation(receiver);
+        this.recordValueMutation(receiver, target, target.name.text);
         return;
       }
       if (receiver.kind === EvaluationValueKind.Unknown) {
@@ -3472,7 +3483,7 @@ export class StaticEvaluator {
       }
       if (name != null) {
         if (writeStaticOwnProperty(receiver, name, value, node, evidence.openSeams)) {
-          this.recordValueMutation(receiver);
+          this.recordValueMutation(receiver, target, name);
           return;
         }
       }
@@ -3529,8 +3540,12 @@ export class StaticEvaluator {
     if (this.options.mutationOwnership?.binding(environment, name)) this.localMutationCount++;
   }
 
-  private recordValueMutation(value?: EvaluationValue): void {
+  private recordValueMutation(value?: EvaluationValue, target?: ts.Expression, name?: string): void {
     this.mutationCount++;
+    if (this.moduleStatement && (value?.kind === EvaluationValueKind.Array
+      || value?.kind === EvaluationValueKind.Object || value?.kind === EvaluationValueKind.Class)) {
+      this.moduleWrites.push({ receiver: value, target, name, statement: this.moduleStatement, ordinal: this.mutationCount });
+    }
     if (value != null && this.options.mutationOwnership?.value(value)) this.localMutationCount++;
   }
 
@@ -3753,6 +3768,9 @@ export class StaticEvaluator {
     this.nextExecutionOrdinal = checkpoint.nextExecutionOrdinal;
     this.statementCount = checkpoint.statementCount;
     this.mutationCount = checkpoint.mutationCount;
+    while (this.moduleWrites.length && this.moduleWrites[this.moduleWrites.length - 1]!.ordinal > this.mutationCount) {
+      this.moduleWrites.pop();
+    }
     this.localMutationCount = checkpoint.localMutationCount ?? 0;
   }
 

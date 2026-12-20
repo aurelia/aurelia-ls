@@ -63,3 +63,31 @@ test('the first definition consumes the static class inputs alongside $au', asyn
   expectLateWrite(await handoff(badge(), "Badge.shadowOptions = { mode: 'open' };"), 'app');
   expectLateWrite(await handoff(badge('', "keys[0] = 'other';", '[]', 'static bindables = keys;')), 'badge');
 }, 60_000);
+
+test.each([
+  ['computed key', "const field = 'bindables';", "Badge.$au[field][0] = 'other';"],
+  ['nested list', 'const index = 0, group = [{ keys }];', "group[index].keys[0] = 'other';"],
+  ['rebound alias', 'let alias = keys;', "alias[0] = 'other'; alias = [];"],
+  ['immediate function', '', "(() => { Badge.$au.shadowOptions = { mode: 'open' }; })();"],
+  ['invoked helper', "function change(meta) { meta.shadowOptions = { mode: 'open' }; }", 'change(Badge.$au);'],
+  ['array intrinsic', "function change(names) { names.splice(0, 1, 'other'); }", 'change(keys);'],
+  ['computed intrinsic', "const method = 'assign';", "Object[method](Badge.$au, { shadowOptions: { mode: 'open' } });"],
+])('a late write uses the receiver at execution, not the last binding: %s', async (_title, before, after) => {
+  expectLateWrite(await handoff(badge(before, after)), 'badge');
+}, 60_000);
+
+test('attribute writes in an imported helper to its caller, not the source position of its body', async () => {
+  const producer = "export function apply(meta) { meta.shadowOptions = { mode: 'open' }; } export const keys = ['caption'];";
+  const setup = "import { apply } from './names';";
+  expectLateWrite(await handoff(badge(), setup + 'apply(Badge.$au);', producer), 'app');
+  const control = await handoff(badge(), setup + "apply({ mode: 'closed' });", producer);
+  expect(control.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+}, 60_000);
+
+test('initialization is not a late write and a final alias does not identify an earlier receiver', async () => {
+  const batch = await handoff(badge(
+    "function change(values) { values[0] = 'other'; } change(keys); let alias = [];",
+    "alias[0] = 'third'; alias = keys; function never() { keys[0] = 'third'; }",
+  ));
+  expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+}, 60_000);

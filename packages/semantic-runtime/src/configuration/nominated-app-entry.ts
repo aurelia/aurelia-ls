@@ -277,6 +277,7 @@ function routeActivationInvocations(
         ]),
         source.evaluation.policy,
         source.evaluation.runtimeHost,
+        source.evaluation.writes,
       ),
       source.unresolvedModules,
       source.origins,

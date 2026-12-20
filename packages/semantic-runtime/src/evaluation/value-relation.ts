@@ -184,7 +184,9 @@ export function evaluationValuesSameValueZero(left: EvaluationValue, right: Eval
   return evaluationSameValueZeroDecision(left, right) === EvaluationValueRelationKind.Match;
 }
 
-function evaluationValueLineageRoot(value: EvaluationValue): object {
+/** Opaque weak-index key for an identity-bearing carrier across session snapshots.
+ * Equality of keys establishes shared lineage, not equality of current contents. */
+export function evaluationValueLineageRoot(value: EvaluationValue): object {
   return evaluationValueLineageRoots.get(value) ?? value;
 }
 

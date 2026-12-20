@@ -133,6 +133,7 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
       ),
       source.policy,
       runtimeHost,
+      source.writes,
     );
   }
 

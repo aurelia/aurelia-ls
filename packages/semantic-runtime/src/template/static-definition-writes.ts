@@ -75,35 +75,51 @@ export function staticDefinitionWrites() {
           return readStaticOwnProperty(receiver, name)?.value ?? null;
         }
 
-        function check(target: ts.Expression, name?: string): string | undefined {
-          const value = reference(target);
-          if (!value) return;
-          const header = [...headers.get(value) ?? []].find(({ declaration, fields }) =>
-            (value.kind !== EvaluationValueKind.Class || name == null || fields.has(name))
-            && (declaration.getSourceFile() !== sourceFile || target.end > declaration.end));
-          if (!header) return;
-          const { declaration } = header;
-          const { line, character } = sourceFile.getLineAndCharacterOfPosition(target.getStart(sourceFile));
-          return `A write at ${sourceFile.fileName}:${line + 1}:${character + 1} may change '${declaration.name?.text ?? '(anonymous)'}.$au' after AOT initializes its definition. Set the metadata in the initializer or use JIT.`;
+        function check(value: EvaluationValue | null, target: ts.Node, name?: string): string | undefined {
+          const owners = value && headers.get(value);
+          if (!owners) return;
+          for (const { declaration, fields } of owners) {
+            if (value.kind === EvaluationValueKind.Class && name != null && !fields.has(name)) continue;
+            if (declaration.getSourceFile() === sourceFile && target.end <= declaration.end) continue;
+            const { line, character } = sourceFile.getLineAndCharacterOfPosition(target.getStart(sourceFile));
+            return `A write at ${sourceFile.fileName}:${line + 1}:${character + 1} may change '${declaration.name?.text ?? '(anonymous)'}.$au' after AOT initializes its definition. Set the metadata in the initializer or use JIT.`;
+          }
+        }
+
+        // Captured at the actual write, before aliases can be rebound. An
+        // executed helper's position is that of its calling statement here.
+        const writes = evaluation.writes;
+        if (writes) {
+          for (const value of headers.keys()) {
+            const sites = writes.lastWrites(value);
+            if (!sites) continue;
+            for (const [name, statement] of sites) {
+              const refusal = check(value, statement, name);
+              if (refusal) return refusal;
+            }
+          }
         }
 
         function visit(node: ts.Node): string | undefined {
           if (ts.isFunctionLike(node) || ts.isTypeNode(node)) return;
           if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-            if (typescriptAccessModeForExpression(node) !== TypeScriptAccessMode.Read || ts.isDeleteExpression(node.parent)) {
-              const refusal = check(node.expression, key(node));
+            // Keep the conservative source check for paths the execution
+            // model left open. Never reinterpret an evaluated assignment
+            // through a different alias in the final module environment.
+            if (typescriptAccessModeForExpression(node) !== TypeScriptAccessMode.Read && !writes?.hasEvaluatedTarget(node)) {
+              const refusal = check(reference(node.expression), node.expression, key(node));
               if (refusal) return refusal;
             }
-            if (ts.isCallExpression(node.parent) && node.parent.expression === node) {
+            if (ts.isCallExpression(node.parent) && node.parent.expression === node && !writes?.hasEvaluatedTarget(node.parent)) {
               const method = key(node);
               if (method && ['splice', 'pop', 'push', 'shift', 'unshift', 'sort', 'reverse', 'copyWithin', 'fill'].includes(method)) {
-                const refusal = check(node.expression, method);
+                const refusal = check(reference(node.expression), node.expression, method);
                 if (refusal) return refusal;
               }
               const target = node.parent.arguments[0];
               if (target && method && ['assign', 'defineProperty', 'defineProperties', 'set', 'deleteProperty'].includes(method)
                 && ts.isIdentifier(node.expression) && ['Object', 'Reflect'].includes(node.expression.text)) {
-                const refusal = check(target);
+                const refusal = check(reference(target), target);
                 if (refusal) return refusal;
               }
             }
