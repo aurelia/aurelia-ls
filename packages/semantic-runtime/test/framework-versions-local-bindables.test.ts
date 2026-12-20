@@ -50,7 +50,11 @@ test('effective local attributes use DOM values but identify the second authored
       }]);
     }
     const issue = await read(html);
-    expect(issue).toMatchObject([{ source: { start, end } }]);
+    const first = html.indexOf('unit-price');
+    expect(issue).toMatchObject([{
+      source: { start, end },
+      relatedInformation: [{ source: { start: first, end: first + 'unit-price'.length } }],
+    }]);
     const pair = (first: string, second: string) => html.replace('name="amount" attribute="unit-price"', first)
       .replace('name="unit&#80;rice"', second);
     const acronym = pair('name="imageURL"', 'name="other" attribute="image-u-r-l"');
