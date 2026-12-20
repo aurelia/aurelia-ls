@@ -39,11 +39,11 @@ const app = Aurelia.app(BoardApp); await app.start();
 window.update = () => { app.root.controller.viewModel.text = 'Changed'; };
 window.ready = true;`);
   const conventions = { include: '**/src/**/*.{ts,js,html}', transformStandardDecorators: true };
-  async function deliver(mode, { alias, edit, plugin } = {}) {
+  async function deliver(mode, { alias, edit, plugin, runtimeConfiguration = 'require-replaceable' } = {}) {
     const semantic = new SemanticAotArtifactProvider();
     let receipt;
     const preset = mode === 'jit' ? official({ ...conventions, useDev: false }) : aureliaAot({
-      conventions, runtimeConfiguration: 'require-replaceable',
+      conventions, runtimeConfiguration,
       provider: { async openBuild(input) {
         const session = await semantic.openBuild(input);
         await edit?.(session);
@@ -322,6 +322,26 @@ test('a static metadata key must select the same binding and honor the module th
   await write('stamp.ts', "import * as ids from './ids';" + badge('ids.names'));
   await both(live);
   await assert.rejects(deliver('strict', { alias }), /Cannot verify resource '\.\/ids'.*stamp\.ts.*ids\.ts.*other\.ts/);
+});
+
+test('a second import resolved by Vite cannot read the compiled template as a string through an alias', async t => {
+  const { write, file, deliver } = await stage(t);
+  // Keep the ordinary runtime. A separate refusal to remove the runtime
+  // compiler would otherwise mask what the compiled bridge actually exports.
+  const options = { alias: { '@views': file('.').replaceAll('\\', '/') }, runtimeConfiguration: 'preserve' };
+  await write('card.html', '<p>${text}</p>');
+  const source = `import {customElement} from 'aurelia';
+import template from './card.html';
+import body from '@views/card.html';
+@customElement({name:'board-app', template})
+export class BoardApp { text='App'; attached(){ window.keys = [typeof body]; } }`;
+  await write('board-app.ts', source);
+  const result = expected(['string'], true);
+  assert.deepEqual(await deliver('jit', options), result);
+  await assert.rejects(deliver('strict', options), /board-app\.ts.*card\.html.*\?raw/);
+  await write('board-app.ts', source.replace('@views/card.html', '@views/card.html?raw'));
+  assert.deepEqual(await deliver('jit', options), result);
+  assert.deepEqual(await deliver('strict', options), result);
 });
 
 test('the restore control changes the consumed definition, not an inert field of a rendered patch', async t => {

@@ -137,6 +137,7 @@ interface VirtualModuleClaim {
 
 interface EnvironmentState {
   readonly resourceImports: ResourceImports;
+  readonly templateValueImports: Map<string, string>;
   devIds?: Map<string, VirtualModuleClaim>;
   readonly runtimeTemplates: Map<string, string>;
   readonly dependencies: Set<string>;
@@ -158,6 +159,7 @@ class EnvironmentBuildRegistry {
     if (state === undefined) {
       state = {
         resourceImports: new ResourceImports(),
+        templateValueImports: new Map(),
         runtimeTemplates: new Map(),
         dependencies: new Set(),
         assetWarnings: [],
@@ -633,6 +635,20 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
           throw new AotViteError("AOT_VITE_SESSION_CONTRACT",
             `The compiled template value belongs to '${child.payload.carrierSourcePath}'. '${importer}' cannot consume '${resolved.id}' as a string. Use an explicit ?raw import for independent text.`,
             resolved.id);
+        }
+        if (child.payload != null) {
+          // A second path may converge on the same DOM bridge only after
+          // Vite resolves aliases. The carrier check sees authored paths,
+          // not this late resolution. Repeated lookups of one edge are fine.
+          const key = sourcePathKey(resolved.id);
+          const previous = state.templateValueImports.get(key);
+          if (previous != null && previous !== unmarkedSource) {
+            throw new AotViteError("AOT_VITE_SESSION_CONTRACT",
+              `Two imports in '${importer}' resolve to the compiled template '${resolved.id}'. `
+              + "Use a single import for the template and an explicit ?raw import for independent text.",
+              resolved.id);
+          }
+          state.templateValueImports.set(key, unmarkedSource);
         }
       }
 

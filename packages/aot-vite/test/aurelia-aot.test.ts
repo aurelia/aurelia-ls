@@ -774,6 +774,39 @@ describe("aureliaAot Vite preset", () => {
     });
   });
 
+  it("checks converging template imports in either order without rejecting repeat resolutions or new builds", async () => {
+    const owner = "C:/app/component.ts";
+    const preset = aureliaAot({ provider: { async openBuild() {
+      return {
+        templateDispositionFor: () => "compiled" as const,
+        async artifactFor({ sourcePath }) {
+          return {
+            ...artifact(sourcePath, "bridge"),
+            payload: {
+              carrierSourcePath: owner, resourceKey: "resource-0", compilerVariantKey: "variant-0",
+              definitionName: "proof-0", payloadSpecifier: "virtual:aurelia-aot/payload/proof-0", payloadDigest: "digest",
+            },
+          };
+        },
+      };
+    } } });
+    const guard = requiredPlugin(preset, "aurelia-aot:guard");
+    const loader = requiredPlugin(preset, "aurelia-aot:artifacts");
+    const context = pluginContext();
+    const id = "C:/app/app.html";
+    context.resolve.mockResolvedValue({ id, external: false, moduleSideEffects: true });
+    const request = (source: string) => invoke(loader, "resolveId", context, toAotTemplateSpecifier(source), owner, {});
+    await invoke(guard, "configResolved", undefined, resolvedConfig());
+    for (const [first, second] of [["./app.html", id], [id, "./app.html"]] as const) {
+      await invoke(loader, "buildStart", context);
+      for (let i = 0; i < 2; i++) await expect(request(first)).resolves.toMatchObject({ id: toAotTemplateSpecifier(id) });
+      await expect(request(second)).rejects.toMatchObject({
+        code: "AOT_VITE_SESSION_CONTRACT", sourcePath: id, message: expect.stringMatching(/component\.ts.*app\.html.*\?raw/),
+      });
+      await invoke(guard, "buildEnd", context, new Error("refused"));
+    }
+  });
+
   it("rejects a template bridge that claims a non-virtual payload", async () => {
     const preset = aureliaAot({
       provider: artifactProvider((sourcePath) => ({
