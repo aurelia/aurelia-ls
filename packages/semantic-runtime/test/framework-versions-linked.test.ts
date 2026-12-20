@@ -140,6 +140,34 @@ test('an app-owned else does not fund a framework observation or a comparison', 
   }
 }, 60_000);
 
+test('a renamed custom controller pair prompts review without assuming built-in runtime hooks', async () => {
+  const pair = '<p otherwise when.bind="b">b</p>';
+  const html = '<p when.bind="b">a</p>' + pair + '<p otherwise>c</p>'
+    + '<p otherwise repeat.for="item of items" when.bind="b">d</p>'
+    + '<section otherwise><p when.bind="b">e</p></section>';
+  const runtime = await open(html, true, `
+    import { CustomAttribute, If, Else, customElement } from '@aurelia/runtime-html';
+    import template from './my-app.html';
+    const When = CustomAttribute.define({ name:'when', isTemplateController:true, bindables:If.$au.bindables },
+      class When extends If {});
+    const Otherwise = CustomAttribute.define({ name:'otherwise', isTemplateController:true, linkTarget:'when' },
+      class Otherwise extends Else {});
+    @customElement({ name: 'my-app', template, dependencies: [When, Otherwise] })
+    export class MyApp { b = false; items = []; }`);
+  try {
+    const report = runtime.frameworkReport({
+      projectKey: runtime.workspace.projects[0]!.projectKey, compareTo: 'installed',
+    }).value;
+    for (const selection of [report.active, report.proposed!]) {
+      expect(selection.observations.filter(row => row.rule === 'linked-else')).toMatchObject([{
+        filePath: file, state: 'unknown', start: html.indexOf('otherwise'),
+        message: expect.stringContaining('runtime link hook'),
+      }]);
+    }
+    expect(report.changes.filter(row => row.rule === 'linked-else')).toEqual([]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
 test('a mixed compiler and runtime pair does not fund a confirmed chain migration', async () => {
   class OlderCompiler extends DeclarationFrameworkHost {
     override readFile(name: string): string | undefined {
