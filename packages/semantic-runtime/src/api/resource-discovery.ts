@@ -1245,8 +1245,6 @@ function resourceHidingRegistrationOpenSeamsForContainers(
 export interface TemplateScopeSelection {
   readonly selection: TemplateResourceCursorSelection;
   readonly candidate: SemanticTemplateResourceScopeCandidate;
-  /** Public-safe semantic discriminator used only when multiple worlds otherwise share one scope key. */
-  readonly scopeFingerprint: string;
 }
 
 /** @internal Project a compiler scope without leaking its kernel identities. */
@@ -1272,16 +1270,20 @@ export function templateScopeSelection(
     semanticSourceReferenceKey(source),
   ]);
   const compilerWorld = compilation.compilerWorld;
-  const scopeIdentityKey = semanticKey('template-resource-scope', [
+  const baseKey = semanticKey('template-resource-scope', [
     templateIdentityKey,
     compilerWorld.world.worldKind,
     semanticSourceReferenceKey(describeAddress(store, compilerWorld.world.sourceAddressHandle)),
     semanticSourceReferenceKey(describeAddress(store, compilerWorld.resourceScope.sourceAddressHandle)),
   ]);
-  const scopeFingerprint = templateScopeFingerprint(store, inventory, compilerWorld.resourceScope);
+  // An owner can stay at the same address while one of its dependency
+  // declarations disappears. Never let a selector for the old winner
+  // select its replacement, even when only one world is visible now.
+  const scopeIdentityKey = semanticKey('template-resource-scope-variant', [
+    baseKey, templateScopeFingerprint(store, inventory, compilerWorld.resourceScope),
+  ]);
   return {
     selection,
-    scopeFingerprint,
     candidate: {
       templateIdentityKey,
       scopeIdentityKey,
@@ -1311,27 +1313,8 @@ function sameDefinitionProduct(
 export function distinctTemplateScopeSelections(
   selections: readonly TemplateScopeSelection[],
 ): readonly TemplateScopeSelection[] {
-  const grouped = new Map<string, TemplateScopeSelection[]>();
-  for (const selection of selections) {
-    const rows = grouped.get(selection.candidate.scopeIdentityKey) ?? [];
-    rows.push(selection);
-    grouped.set(selection.candidate.scopeIdentityKey, rows);
-  }
   const byScope = new Map<string, TemplateScopeSelection>();
-  for (const [baseKey, rows] of grouped) {
-    const byFingerprint = new Map(rows.map((row) => [row.scopeFingerprint, row]));
-    if (byFingerprint.size === 1) {
-      byScope.set(baseKey, rows.at(-1)!);
-      continue;
-    }
-    for (const row of byFingerprint.values()) {
-      const scopeIdentityKey = semanticKey('template-resource-scope-variant', [baseKey, row.scopeFingerprint]);
-      byScope.set(scopeIdentityKey, {
-        ...row,
-        candidate: { ...row.candidate, scopeIdentityKey },
-      });
-    }
-  }
+  for (const row of selections) byScope.set(row.candidate.scopeIdentityKey, row);
   return [...byScope.values()].sort((left, right) =>
     left.candidate.scopeIdentityKey.localeCompare(right.candidate.scopeIdentityKey)
   );

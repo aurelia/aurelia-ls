@@ -99,27 +99,33 @@ const OVERLAP_I18N_RESOURCE_IDENTITY_KEYS = [
   "framework-resource:v1:yGFE27i0AA4ZP_MkERXG5F",
 ] as const;
 
+// The component's own definition is available for recursion. It remains
+// navigable when the winner among its two dependencies changes.
+const LONG_SUFFIX_OWNER = availabilityStateFact("typescript-resource:v1:b079pogsRRexNF_ZxBe0Wk", "app-root");
 const LONG_SUFFIX_BASELINE_AVAILABILITY_ROWS = [
+  LONG_SUFFIX_OWNER,
   availabilityStateFact("typescript-resource:v1:9FI9Lgdc9qpJlcrJE8OVgA", "local"),
   ...OVERLAP_BASE_RESOURCE_IDENTITY_KEYS.map((identityKey) =>
     availabilityStateFact(identityKey, "local")),
 ] as const;
 
 const LONG_SUFFIX_RIGHT_ONLY_AVAILABILITY_ROWS = [
+  LONG_SUFFIX_OWNER,
   availabilityStateFact("typescript-resource:v1:azpBidTgEqjH8hleJeG8v2", "local"),
   ...OVERLAP_BASE_RESOURCE_IDENTITY_KEYS.map((identityKey) =>
     availabilityStateFact(identityKey, "local")),
 ] as const;
 
 const LONG_SUFFIX_AFTER_REMOVAL_AVAILABILITY_ROWS = [
+  LONG_SUFFIX_OWNER,
   ...OVERLAP_BASE_RESOURCE_IDENTITY_KEYS.map((identityKey) =>
     availabilityStateFact(identityKey, "local")),
   availabilityStateFact("typescript-resource:v1:9FI9Lgdc9qpJlcrJE8OVgA", "local"),
 ] as const;
 
 const LONG_SUFFIX_AVAILABILITY_NAVIGATION_FACTS = {
-  rowCount: 28,
-  selectableRowCount: 1,
+  rowCount: 29,
+  selectableRowCount: 2,
   navigationUnavailableIdentityKeys: OVERLAP_BASE_RESOURCE_IDENTITY_KEYS,
   navigationUnavailable: OVERLAP_BASE_RESOURCE_IDENTITY_KEYS.map((identityKey) => ({
     identityKey,
@@ -170,16 +176,16 @@ const OVERLAP_PREFLIGHT_EXPECTATION = [
     "host-alpha",
     "template-source:v1:ydeLXlnc_mBAQZBxX7Utun",
     [
-      ["template-resource-scope:v1:kQWeKrSZ95gLvmXbZfgHGV", true],
-      ["template-resource-scope:v1:sYGd8lgb0DmojJtGcGvScL", false],
+      ["template-resource-scope-variant:v1:4NShGb9sELhKX8di9Me76k", false],
+      ["template-resource-scope-variant:v1:Fn8sz2YrW25wCrNiKwug5d", true],
     ],
   ),
   overlapProjectExpectation(
     "host-beta",
     "template-source:v1:aXAp9VL3Etbnnw5m7uZlUx",
     [
-      ["template-resource-scope:v1:DyenXVI3F4LdZsCEbczI_4", false],
-      ["template-resource-scope:v1:yNEIWOdR2n--gCE9MlTL-T", true],
+      ["template-resource-scope-variant:v1:Rcs6HOIhpFWgvIqNhPXYM3", false],
+      ["template-resource-scope-variant:v1:rZ9MDoECLVYAUWGFjfPWRj", true],
     ],
   ),
 ] as const;
@@ -205,11 +211,13 @@ function overlapProjectExpectation(
     selected: scopes.map(([scopeIdentityKey, includesI18n]) => ({
       selection: "exact",
       scopeIdentityKey,
-      resourceIdentityKeys: includesI18n
-        ? [...OVERLAP_BASE_RESOURCE_IDENTITY_KEYS, ...OVERLAP_I18N_RESOURCE_IDENTITY_KEYS]
-        : [...OVERLAP_BASE_RESOURCE_IDENTITY_KEYS],
-      rowCount: includesI18n ? 35 : 27,
-      selectableRowCount: 0,
+      resourceIdentityKeys: [
+        "typescript-resource:v1:5EsohJa8ZPz7ZfvI5o74H5",
+        ...OVERLAP_BASE_RESOURCE_IDENTITY_KEYS,
+        ...(includesI18n ? OVERLAP_I18N_RESOURCE_IDENTITY_KEYS : []),
+      ],
+      rowCount: includesI18n ? 36 : 28,
+      selectableRowCount: 1,
       navigationUnavailableIdentityKeys: includesI18n
         ? [...OVERLAP_BASE_RESOURCE_IDENTITY_KEYS, ...OVERLAP_I18N_RESOURCE_IDENTITY_KEYS]
         : [...OVERLAP_BASE_RESOURCE_IDENTITY_KEYS],
@@ -1223,6 +1231,10 @@ describe("SemanticRuntimeLspSession", () => {
       longSuffixDuplicates: COMPOSITE_INVENTORY_WITNESS_FACTS.longSuffixDuplicates,
     });
     const initialAvailability = await availability();
+    expect(initialAvailability.value.rows[0]?.resource).toMatchObject({
+      name: "long-suffix-app",
+      sources: { publicName: { path: "host-corpus/long-scent/src/main.ts" } },
+    });
     expect({
       result: initialAvailability.result,
       selection: initialAvailability.selection,
@@ -1255,7 +1267,7 @@ describe("SemanticRuntimeLspSession", () => {
       projectKey: "host-alpha",
       selectedTemplate: {
         templateIdentityKey: "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-        scopeIdentityKey: "template-resource-scope:v1:jrk2dmORqV2AsPAQBBOVBN",
+        scopeIdentityKey: "template-resource-scope-variant:v1:0dKwuntQF7uCnAgWd9xL-e",
         definitionName: "long-suffix-app",
         compilationLane: "app-runtime",
         source: {
@@ -1334,7 +1346,7 @@ describe("SemanticRuntimeLspSession", () => {
       projectKey: "host-alpha",
       selectedTemplate: {
         templateIdentityKey: "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-        scopeIdentityKey: "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+        scopeIdentityKey: "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
         definitionName: "long-suffix-app",
         compilationLane: "app-runtime",
         source: {
@@ -1346,13 +1358,13 @@ describe("SemanticRuntimeLspSession", () => {
       rows: LONG_SUFFIX_RIGHT_ONLY_AVAILABILITY_ROWS,
     });
     const retiredBaselineScopeAvailability = await availability(
-      "template-resource-scope:v1:jrk2dmORqV2AsPAQBBOVBN",
+      "template-resource-scope-variant:v1:0dKwuntQF7uCnAgWd9xL-e",
     );
     expect({
-      requestedScopeIdentityKey: "template-resource-scope:v1:jrk2dmORqV2AsPAQBBOVBN",
+      requestedScopeIdentityKey: "template-resource-scope-variant:v1:0dKwuntQF7uCnAgWd9xL-e",
       response: reproofFacts(retiredBaselineScopeAvailability),
     }).toEqual({
-      requestedScopeIdentityKey: "template-resource-scope:v1:jrk2dmORqV2AsPAQBBOVBN",
+      requestedScopeIdentityKey: "template-resource-scope-variant:v1:0dKwuntQF7uCnAgWd9xL-e",
       response: {
         result: "answered",
         selection: "absent",
@@ -1362,7 +1374,7 @@ describe("SemanticRuntimeLspSession", () => {
         selectedTemplate: null,
         candidates: [{
           templateIdentityKey: "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-          scopeIdentityKey: "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+          scopeIdentityKey: "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
           definitionName: "long-suffix-app",
           compilationLane: "app-runtime",
           source: {
@@ -1397,10 +1409,10 @@ describe("SemanticRuntimeLspSession", () => {
         selection: "exact",
         coverage: "complete",
         projectKey: "host-alpha",
-        displayText: "long-suffix-app: 28 available runtime resource(s).",
+        displayText: "long-suffix-app: 29 available runtime resource(s).",
         selectedTemplate: {
           templateIdentityKey: "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-          scopeIdentityKey: "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+          scopeIdentityKey: "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
           definitionName: "long-suffix-app",
           compilationLane: "app-runtime",
           source: {
@@ -1411,7 +1423,7 @@ describe("SemanticRuntimeLspSession", () => {
         },
         candidates: [{
           templateIdentityKey: "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-          scopeIdentityKey: "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+          scopeIdentityKey: "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
           definitionName: "long-suffix-app",
           compilationLane: "app-runtime",
           source: {
@@ -1485,13 +1497,13 @@ describe("SemanticRuntimeLspSession", () => {
       rightIdentityPresent: false,
     });
     const retiredRightOnlyScopeAvailability = await availability(
-      "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+      "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
     );
     expect({
-      requestedScopeIdentityKey: "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+      requestedScopeIdentityKey: "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
       response: reproofFacts(retiredRightOnlyScopeAvailability),
     }).toEqual({
-      requestedScopeIdentityKey: "template-resource-scope:v1:117AGAh7rKTCWxZX1Ks9NB",
+      requestedScopeIdentityKey: "template-resource-scope-variant:v1:k8BFGC7S1nzFqrypfltxYl",
       response: {
         result: "answered",
         selection: "absent",
@@ -1501,7 +1513,7 @@ describe("SemanticRuntimeLspSession", () => {
         selectedTemplate: null,
         candidates: [{
           templateIdentityKey: "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-          scopeIdentityKey: "template-resource-scope:v1:b_7B4CPaLeGYVX6iYBfdsJ",
+          scopeIdentityKey: "template-resource-scope-variant:v1:xFoWw15ama1DCntk9IIP7X",
           definitionName: "long-suffix-app",
           compilationLane: "app-runtime",
           source: {
@@ -1536,10 +1548,10 @@ describe("SemanticRuntimeLspSession", () => {
         selection: "exact",
         coverage: "complete",
         projectKey: "host-alpha",
-        displayText: "long-suffix-app: 28 available runtime resource(s).",
+        displayText: "long-suffix-app: 29 available runtime resource(s).",
         selectedTemplate: {
           templateIdentityKey: "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-          scopeIdentityKey: "template-resource-scope:v1:b_7B4CPaLeGYVX6iYBfdsJ",
+          scopeIdentityKey: "template-resource-scope-variant:v1:xFoWw15ama1DCntk9IIP7X",
           definitionName: "long-suffix-app",
           compilationLane: "app-runtime",
           source: {
@@ -1550,7 +1562,7 @@ describe("SemanticRuntimeLspSession", () => {
         },
         candidates: [{
           templateIdentityKey: "template-source:v1:Tkv7BxS6oxVmzjOgIRC496",
-          scopeIdentityKey: "template-resource-scope:v1:b_7B4CPaLeGYVX6iYBfdsJ",
+          scopeIdentityKey: "template-resource-scope-variant:v1:xFoWw15ama1DCntk9IIP7X",
           definitionName: "long-suffix-app",
           compilationLane: "app-runtime",
           source: {
@@ -1885,11 +1897,13 @@ describe("SemanticRuntimeLspSession", () => {
       selection: preflight.openAvailability.selection,
       coverage: preflight.openAvailability.coverage,
       rows: preflight.openAvailability.value.rows.length,
+      owner: preflight.openAvailability.value.rows.find(row => row.resource.name === "open-coverage-app")?.resource.identityKey,
     }).toEqual({
       result: "answered",
       selection: "exact",
       coverage: "open",
-      rows: 27,
+      rows: 28,
+      owner: "typescript-resource:v1:V-gCP1whFcd-3Sk_GtH8Mr",
     });
     const guardrailApp = preflight.guardrail.value.rows.find((row) => row.name === "guardrail-app");
     expect(guardrailApp == null ? null : {
@@ -1908,11 +1922,13 @@ describe("SemanticRuntimeLspSession", () => {
       selection: preflight.availability.selection,
       coverage: preflight.availability.coverage,
       rows: preflight.availability.value.rows.length,
+      owner: preflight.availability.value.rows.find(row => row.resource.name === "guardrail-app")?.resource.identityKey,
     }).toEqual({
       result: "answered",
       selection: "exact",
       coverage: "truncated",
-      rows: 27,
+      rows: 28,
+      owner: "typescript-resource:v1:QR1GGbNHIgBozNkhlI0cnW",
     });
     expect({
       result: preflight.guardrail.result,
