@@ -3,6 +3,8 @@ import {
   aureliaArrayMethodSemanticsFor,
 } from '../expression/array-method-semantics.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
+import { isValidEvaluationArrayLength } from './array-value-operations.js';
+import { arrayIndexForPropertyKey } from './enumerable-own-properties.js';
 import { openSeamReasonKindsForEvaluationValue } from './boundary-open-reason.js';
 import type { ModuleEnvironmentRecord } from './environment.js';
 import { readStaticGlobalDataMember } from './global-intrinsics.js';
@@ -22,6 +24,9 @@ import {
   type EvaluationOpenSeam,
 } from './seams.js';
 import {
+  EvaluationArrayElement,
+  EvaluationArrayShape,
+  type EvaluationArrayValue,
   EvaluationBoundaryKind,
   EvaluationBoundaryValue,
   EvaluationBooleanValue,
@@ -36,6 +41,8 @@ import {
   EvaluationUnknownValue,
   EvaluationValueKind,
   evaluationArrayUncertaintySummaries,
+  isEvaluationPrimitiveValue,
+  readEvaluationPrimitive,
   type EvaluationValue,
 } from './values.js';
 import { EvaluationValueEvidence } from './value-pressure.js';
@@ -367,6 +374,10 @@ export function readStaticValueProperty(
   node: ts.Node | null,
   getterReceiver: EvaluationValue = receiver,
 ): StaticValueMemberRead {
+  if (receiver.kind === EvaluationValueKind.Array) {
+    const index = arrayIndexForPropertyKey(propertyName);
+    if (index != null) return readStaticValueElement(receiver, new EvaluationNumberValue(index), node);
+  }
   const property = readStaticOwnProperty(receiver, propertyName);
   // Instance tables include prototype-visible methods. A derived prototype's ordinary constructor shadows
   // a base prototype constructor accessor/method, but not an inherited field (which is an own instance slot).
@@ -660,6 +671,24 @@ export function writeStaticOwnProperty(
   openSeams: readonly EvaluationOpenSeam[],
 ): boolean {
   switch (receiver.kind) {
+    case EvaluationValueKind.Array: {
+      if (name === 'length') {
+        if (!isEvaluationPrimitiveValue(value) || openSeams.length) return false;
+        const length = Number(readEvaluationPrimitive(value)) + 0; // ToUint32 normalizes -0.
+        if (!isValidEvaluationArrayLength(length) || (!receiver.hasExactElementPositions && length !== 0)) return false;
+        receiver.replaceElements(receiver.elements.filter(e => e.runtimeIndex! < length), EvaluationArrayShape.exact(length));
+        return true;
+      }
+      const index = arrayIndexForPropertyKey(name);
+      if (index == null || !receiver.hasExactElementPositions) return false;
+      const expression = ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken
+        ? node.right : ts.isExpression(node) ? node : null;
+      const elements = receiver.elements.filter(e => e.runtimeIndex !== index);
+      elements.push(new EvaluationArrayElement(value, expression, openSeams, index));
+      elements.sort((left, right) => left.runtimeIndex! - right.runtimeIndex!);
+      receiver.replaceElements(elements, EvaluationArrayShape.exact(Math.max(receiver.exactLength!, index + 1)));
+      return true;
+    }
     case EvaluationValueKind.Object:
     case EvaluationValueKind.BoundaryObject:
     case EvaluationValueKind.Function:
@@ -677,6 +706,28 @@ export function writeStaticOwnProperty(
       return false;
     default:
       return false;
+  }
+}
+
+/** Possible assignment: keep unaffected slots exact, never an overwritten candidate as a declaration. */
+export function openArrayWrite(
+  receiver: EvaluationArrayValue,
+  name: string | null,
+  pressure: readonly EvaluationOpenSeam[],
+): void {
+  const index = name == null ? null : arrayIndexForPropertyKey(name);
+  if (index != null && receiver.hasExactElementPositions && index < receiver.exactLength!) {
+    const slot = receiver.elementAtRuntimeIndex(index);
+    if (!slot) {
+      receiver.markUnknownElements(pressure);
+      return;
+    }
+    const unknown = new EvaluationUnknownValue('A possible assignment changes this array slot.', pressure[0]?.node, true);
+    receiver.replaceElements(receiver.elements.map(element => element === slot
+      ? new EvaluationArrayElement(unknown, null, pressure, index)
+      : element));
+  } else if (index != null || name == null || name === 'length') {
+    receiver.replaceElements([], receiver.shape.withUnknownExtent(pressure));
   }
 }
 

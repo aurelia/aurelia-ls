@@ -33,6 +33,44 @@ import {
 import { EvaluationValueEvidence } from '../src/evaluation/value-pressure.js';
 
 describe('evaluation array semantics', () => {
+  test('applies aliased writes at canonical indices with source and sparse length intact', () => {
+    const result = evaluate([
+      "const names = ['a', 'b', 'c']; const alias = names;",
+      "alias.length = '1'; alias[3] = 'end'; names['0'] = 'start';",
+      "names[1] = 'new'; const first = alias['0']; const gap = names[2];",
+      "const empty = ['initial']; empty.length = -0;",
+    ]);
+    const names = requireArray(result, 'names');
+    expect(arrayShape(names)).toEqual({ length: 4, indices: [0, 1, 3] });
+    expect(arrayPrimitiveValues(names)).toEqual(['start', 'new', undefined, 'end']);
+    expect(names.elements.map(e => e.expression?.getText())).toEqual(["'start'", "'new'", "'end'"]);
+    expect(result.environment.readValue('first')).toMatchObject({ value: 'start' });
+    expect(result.environment.readValue('gap')?.kind).toBe(EvaluationValueKind.Undefined);
+    expect(arrayShape(requireArray(result, 'empty'))).toEqual({ length: 0, indices: [] });
+  });
+
+  test.each(['if (unknown) alias[0] = 2', 'unknown && (alias[0] = 2)', 'unknown ? 0 : (alias[0] = 2)'])(
+    'localizes possible writes through aliases and accepts a subsequent exact overwrite: %s', write => {
+      const result = evaluate([
+        'const list = [1, 3]; const alias = list;', write + ';',
+        'const open = list[0]; const unaffected = list[1]; const length = list.length;',
+        'list[0] = 4; const restored = alias[0];',
+      ]);
+      expect(result.environment.readValue('open')?.kind).toBe(EvaluationValueKind.Unknown);
+      expect(result.environment.readValue('unaffected')).toMatchObject({ value: 3 });
+      expect(result.environment.readValue('length')).toMatchObject({ value: 2 });
+      expect(result.environment.readValue('restored')).toMatchObject({ value: 4 });
+    },
+  );
+
+  test.each(['list[unknown] = 2', 'list.length = unknown', 'list.length = -1', 'if (unknown) list.length = 0',
+    'if (unknown) list.splice(0, 1)', 'if (unknown) list[2] = 2'])('opens unresolved array effects: %s', write => {
+    const result = evaluate(['const list = [1]; const untouched = [7];', write + ';', 'const old = list[0];']);
+    expect(requireArray(result, 'list').exactLength).toBeNull();
+    expect(result.environment.readValue('old')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(arrayPrimitiveValues(requireArray(result, 'untouched'))).toEqual([7]);
+  });
+
   test('distinguishes strict equality from SameValueZero', () => {
     const nan = new EvaluationNumberValue(Number.NaN);
     const zero = new EvaluationNumberValue(0);

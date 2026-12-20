@@ -165,6 +165,7 @@ import {
   evaluateStaticElementValue,
   evaluateStaticPropertyAccessFromReceiver,
   evaluateStaticPropertyValue,
+  openArrayWrite,
   readStaticOwnProperty,
   type StaticPropertyAccessEvaluationHost,
   writeStaticOwnProperty,
@@ -1375,6 +1376,20 @@ export class StaticEvaluator {
     return new NormalEvaluationCompletion();
   }
 
+  private invalidateConditionalWrites(
+    branch: ts.IfStatement | ts.Expression,
+    environment: ModuleEnvironmentRecord,
+    moduleKey: string,
+  ): void {
+    openConditionalWrites(branch, environment, openPropertyWrite, (target, subject) => {
+      const checkpoint = this.causalOpenSeams.length;
+      this.open(EvaluationOpenSeamKind.DynamicBranch,
+        `An unresolved branch may change this ${subject}.`, target, moduleKey,
+        [OpenSeamReasonKind.StaticEvaluationDynamicMutation]);
+      return this.openSeamsSince(checkpoint);
+    });
+  }
+
   private evaluateIfStatement(
     statement: ts.IfStatement,
     environment: ModuleEnvironmentRecord,
@@ -1384,13 +1399,7 @@ export class StaticEvaluator {
     const condition = this.evaluateExpression(statement.expression, environment, moduleKey, depth + 1);
     const truthy = readEvaluationTruthiness(condition);
     if (truthy == null) {
-      openConditionalWrites(statement, environment, openPropertyWrite, (target, subject) => {
-        const checkpoint = this.causalOpenSeams.length;
-        this.open(EvaluationOpenSeamKind.DynamicBranch,
-          `An unresolved branch may change this ${subject}.`, target, moduleKey,
-          [OpenSeamReasonKind.StaticEvaluationDynamicMutation]);
-        return this.openSeamsSince(checkpoint);
-      });
+      this.invalidateConditionalWrites(statement, environment, moduleKey);
     }
     if (condition.kind === EvaluationValueKind.BoundaryValue) {
       this.openPathBoundary(
@@ -2917,6 +2926,10 @@ export class StaticEvaluator {
     depth: number,
   ): EvaluationValue {
     const left = this.evaluateExpression(expression.left, environment, moduleKey, depth + 1);
+    if (left.kind === EvaluationValueKind.Unknown || left.kind === EvaluationValueKind.BoundaryValue
+      || (expression.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken && readEvaluationTruthiness(left) == null)) {
+      this.invalidateConditionalWrites(expression.right, environment, moduleKey);
+    }
     if (left.kind === EvaluationValueKind.Unknown) {
       return this.materializeUnknownUse(left, expression, moduleKey, 'Short-circuit expression depended on an open left operand.', EvaluationOpenSeamKind.DynamicBranch);
     }
@@ -3098,6 +3111,10 @@ export class StaticEvaluator {
       condition,
       this.openSeamsSince(conditionPressureCheckpoint),
     );
+    if (readEvaluationTruthiness(condition) == null) {
+      this.invalidateConditionalWrites(expression.whenTrue, environment, moduleKey);
+      this.invalidateConditionalWrites(expression.whenFalse, environment, moduleKey);
+    }
     if (condition.kind === EvaluationValueKind.Unknown) {
       return this.materializeUnknownUse(condition, expression.condition, moduleKey, 'Conditional expression depended on an open condition.', EvaluationOpenSeamKind.DynamicBranch);
     }
@@ -3437,7 +3454,7 @@ export class StaticEvaluator {
         this.materializeUnknownUse(receiver, target.expression, moduleKey, 'Property assignment depended on an open receiver.', EvaluationOpenSeamKind.DynamicMutation);
         return;
       }
-      this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment target is not a supported object property.', target, moduleKey);
+      this.openUnresolvedWrite(receiver, target.name.text, target, moduleKey);
       return;
     }
     if (ts.isElementAccessExpression(target)) {
@@ -3472,10 +3489,16 @@ export class StaticEvaluator {
         this.replayOpenSeams(pressure);
         return;
       }
-      this.open(EvaluationOpenSeamKind.DynamicMutation, 'Element assignment target is not a supported object property.', target, moduleKey);
+      this.openUnresolvedWrite(receiver, name, target, moduleKey);
       return;
     }
     this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment target is not a supported identifier or object property.', target, moduleKey);
+  }
+
+  private openUnresolvedWrite(receiver: EvaluationValue, name: string | null, target: ts.Node, moduleKey: string): void {
+    const checkpoint = this.causalOpenSeams.length;
+    this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment target is not a supported object property.', target, moduleKey);
+    if (receiver.kind === EvaluationValueKind.Array) openArrayWrite(receiver, name, this.openSeamsSince(checkpoint));
   }
 
   /** A pressured receiver cannot authorize a write, but a later projection
@@ -3488,11 +3511,12 @@ export class StaticEvaluator {
   ): boolean {
     if (receiver.kind !== EvaluationValueKind.Unknown) return false;
     const candidate = receiver.retainedCandidate;
-    if (candidate == null || !isEvaluationLocalPropertyCarrier(candidate)) return false;
+    if (candidate == null || !(isEvaluationLocalPropertyCarrier(candidate) || candidate.kind === EvaluationValueKind.Array)) return false;
     const checkpoint = this.causalOpenSeams.length;
     this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment depended on an open receiver.', target, moduleKey);
     const pressure = this.consumeOpenSeamsSince(checkpoint);
-    openPropertyWrite(candidate, name, pressure);
+    if (candidate.kind === EvaluationValueKind.Array) openArrayWrite(candidate, name, pressure);
+    else openPropertyWrite(candidate, name, pressure);
     this.replayOpenSeams(pressure);
     return true;
   }

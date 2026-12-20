@@ -1,10 +1,11 @@
 import ts from 'typescript';
 import { staticBindingNames } from './binding-patterns.js';
 import { EvaluationBindingState, type ModuleEnvironmentRecord } from './environment.js';
+import { arrayIndexForPropertyKey } from './enumerable-own-properties.js';
 import { openConditionalCollectionWrite } from './keyed-collection-operations.js';
 import { readStaticPrimitiveLiteral } from './literals.js';
 import type { EvaluationOpenSeam } from './seams.js';
-import { readStaticOwnProperty } from './property-access.js';
+import { openArrayWrite, readStaticOwnProperty } from './property-access.js';
 import { TypeScriptAccessMode, typescriptAccessModeForExpression, unwrapExpression } from './ts-syntax.js';
 import {
   EvaluationBigIntValue,
@@ -22,7 +23,7 @@ import {
  * Follow local data slots only: never evaluate an operand, getter or callback.
  */
 export function openConditionalWrites(
-  branch: ts.IfStatement,
+  branch: ts.IfStatement | ts.Expression,
   environment: ModuleEnvironmentRecord,
   openProperty: (owner: EvaluationLocalPropertyCarrier, name: string | null, seams: readonly EvaluationOpenSeam[]) => void,
   pressure: (target: ts.Expression, subject: 'property' | 'collection') => readonly EvaluationOpenSeam[],
@@ -44,6 +45,10 @@ export function openConditionalWrites(
     const receiver = receiverOf(node.expression, aliases);
     if (receiver == null) return null;
     if (receiver.kind === EvaluationValueKind.ModuleNamespace) return receiver.exportEntries.get(key)?.value ?? null;
+    if (receiver.kind === EvaluationValueKind.Array) {
+      const index = arrayIndexForPropertyKey(key);
+      return index == null ? null : receiver.elementAtRuntimeIndex(index)?.value ?? null;
+    }
     if (!isEvaluationLocalPropertyCarrier(receiver)) return null;
     const property = readStaticOwnProperty(receiver, key);
     if (!property || (property.node && ts.isAccessor(property.node))) return null;
@@ -81,8 +86,13 @@ export function openConditionalWrites(
     const member = unwrapExpression(call.expression);
     if (!ts.isPropertyAccessExpression(member) && !ts.isElementAccessExpression(member)) return;
     const method = memberName(member);
-    if (method !== 'set' && method !== 'add' && method !== 'delete' && method !== 'clear') return;
     const receiver = receiverOf(member.expression, aliases);
+    if (receiver?.kind === EvaluationValueKind.Array && method != null
+      && ['splice', 'pop', 'push', 'shift', 'unshift', 'sort', 'reverse', 'copyWithin', 'fill'].includes(method)) {
+      openArrayWrite(receiver, null, pressure(call, 'collection'));
+      return;
+    }
+    if (method !== 'set' && method !== 'add' && method !== 'delete' && method !== 'clear') return;
     if (receiver?.kind !== EvaluationValueKind.Map && receiver?.kind !== EvaluationValueKind.Set) return;
     openConditionalCollectionWrite(
       receiver, method, call,
@@ -138,6 +148,8 @@ export function openConditionalWrites(
       const receiver = receiverOf(node.expression, aliases);
       if (receiver && isEvaluationLocalPropertyCarrier(receiver)) {
         openProperty(receiver, memberName(node), pressure(node, 'property'));
+      } else if (receiver?.kind === EvaluationValueKind.Array) {
+        openArrayWrite(receiver, memberName(node), pressure(node, 'collection'));
       }
     }
     ts.forEachChild(node, child => walk(child, aliases));

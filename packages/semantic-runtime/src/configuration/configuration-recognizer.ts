@@ -1172,15 +1172,27 @@ function recognizeStaticRegisterSpread(
   if (read.value?.kind !== EvaluationValueKind.Array) {
     return null;
   }
-  const observations = read.value.elements.flatMap((element) =>
-    element.expression == null
-      ? [registerArgumentObservation(unknownSpreadRegistrationArgument(spread, carrierKind, admissionKind))]
-      : recognizeRegisterArgument(context, element.expression, bindings, admissionKind, carrierKind)
-  );
-  return read.value.mayHaveUnknownElements || read.value.mayHaveUnknownOrder
+  const observations = read.value.elements.flatMap((element) => {
+    if (element.expression == null || element.openSeams.length) {
+      return [registerArgumentObservation(unknownSpreadRegistrationArgument(
+        spread, carrierKind, admissionKind, element.openSeams.flatMap(seam => seam.reasonKinds),
+      ))];
+    }
+    // A write captures its RHS when it runs. The same identifier can have
+    // a different value when the registration is reached.
+    if (element.value.kind === EvaluationValueKind.Class) {
+      const evaluated = recognizeEvaluatedRegistrationValue(context, element.expression, element.value,
+        element.openSeams, bindings, admissionKind, carrierKind, evaluatedValueLocalName(element.value), new Set());
+      if (evaluated != null) return evaluated;
+    }
+    return recognizeRegisterArgument(context, element.expression, bindings, admissionKind, carrierKind);
+  });
+  return !read.value.isDense || read.openSeams.length
     ? [
       ...observations,
-      registerArgumentObservation(unknownSpreadRegistrationArgument(spread, carrierKind, admissionKind)),
+      registerArgumentObservation(unknownSpreadRegistrationArgument(
+        spread, carrierKind, admissionKind, [...read.openSeams, ...read.value.aggregateOpenSeams].flatMap(seam => seam.reasonKinds),
+      )),
     ]
     : observations;
 }
@@ -1264,6 +1276,7 @@ function unknownSpreadRegistrationArgument(
   argument: ts.SpreadElement,
   carrierKind: RegistrationCarrierKind,
   admissionKind: RegistrationAdmissionKind,
+  reasons: readonly OpenSeamReasonKind[] = [],
 ): RegistrationAdmissionObservation {
   return new RegistrationAdmissionObservation(
     carrierKind,
@@ -1278,6 +1291,7 @@ function unknownSpreadRegistrationArgument(
       KernelVocabulary.Registration.OpenSpread.key,
       'Register call contains a spread argument that registration recognition cannot close yet.',
       argument,
+      reasons,
     )],
   );
 }
@@ -2186,11 +2200,11 @@ function isRecognizedRegisterSpread(
   context: ConfigurationRecognitionContext,
   argument: ts.SpreadElement,
 ): boolean {
-  const value = context.expressionReader.evaluateExpression(argument.expression).value;
+  const { value, openSeams } = context.expressionReader.evaluateExpression(argument.expression);
   return value?.kind === EvaluationValueKind.Array
     && (
       aureliaFrameworkRegistrationEvaluationForValue(value) != null
-      || (!value.mayHaveUnknownElements && !value.mayHaveUnknownOrder)
+      || (value.isDense && !openSeams.length && value.elements.every(element => !element.openSeams.length))
     );
 }
 

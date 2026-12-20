@@ -2501,6 +2501,12 @@ function readResourceDependencies(
     return true;
   };
   for (const element of value.elements) {
+    if (element.openSeams.some(seam => seam.reasonKinds.includes(OpenSeamReasonKind.StaticEvaluationDynamicMutation))) {
+      appendConvergenceOpen(open, 'A possible write leaves this dependency open.',
+        element.expression ?? element.openSeams[0]?.node ?? read.node,
+        [OpenSeamReasonKind.ResourceDefinitionDependencyEntryOpen, OpenSeamReasonKind.StaticEvaluationDynamicMutation]);
+      continue;
+    }
     if (keyRemainsOpen(element.value, element.expression)) continue;
     if (element.value.kind === EvaluationValueKind.ModuleNamespace && element.expression != null) {
       const admissions = componentNamespaceRegistrations(
@@ -2612,7 +2618,7 @@ function readResourceDependencies(
     }
     dependencies.push(target);
   }
-  if (value.mayHaveUnknownElements || value.mayHaveUnknownOrder) {
+  if (!value.isDense) {
     const summaries = evaluationArrayUncertaintySummaries(value);
     appendConvergenceOpen(
       open,

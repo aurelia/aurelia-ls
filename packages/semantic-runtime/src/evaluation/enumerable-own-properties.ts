@@ -238,7 +238,7 @@ function compareEnumerablePropertyNames(left: string, right: string): number {
   return rightIndex == null ? -1 : leftIndex - rightIndex;
 }
 
-function arrayIndexForPropertyKey(name: string): number | null {
+export function arrayIndexForPropertyKey(name: string): number | null {
   const value = Number(name);
   return Number.isInteger(value)
       && value >= 0

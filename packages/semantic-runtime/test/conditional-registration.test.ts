@@ -51,7 +51,7 @@ test('a possible replacement is not a plain class admission, but a write to its 
   expect(uncertain?.openSeams[0]?.reasonKinds).toContain(OpenSeamReasonKind.StaticEvaluationDynamicMutation);
 });
 
-test('template availability does not recover an uncertain registration from a compatible TypeScript type', async () => {
+test.each(['map', 'spread', 'array'])('template availability does not recover an uncertain %s registration from a compatible TypeScript type', async kind => {
   const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/resource-registration-component-scopes');
   const src = (name: string) => path.join(workspaceRoot, 'src', name);
   const overlay = new MutableProjectSourceOverlay();
@@ -61,12 +61,20 @@ test('template availability does not recover an uncertain registration from a co
     "import Aurelia from 'aurelia';",
     "import { ComponentScopesApp } from './component-scopes-app';",
     "import { GlobalScopeCard, AOnly, BOnly, DeepOnly } from './resources';",
-    'const cards = new Map<number, typeof GlobalScopeCard>([[1, GlobalScopeCard], [2, BOnly], [3, AOnly]]);',
-    'const alias = cards;',
-    'if (flag) { cards.set(1, AOnly); cards.set(2, BOnly); }',
-    'if (true) cards.set(3, DeepOnly);',
-    'const selected = alias.get(1)!;',
-    'Aurelia.register(selected, alias.get(2)!, alias.get(3)!).app(ComponentScopesApp).start();',
+    ...kind === 'map' ? [
+      'const cards = new Map<number, typeof GlobalScopeCard>([[1, GlobalScopeCard], [2, BOnly], [3, AOnly]]);',
+      'const alias = cards;',
+      'if (flag) { cards.set(1, AOnly); cards.set(2, BOnly); }',
+      'if (true) cards.set(3, DeepOnly);',
+      'const selected = alias.get(1)!;',
+      'Aurelia.register(selected, alias.get(2)!, alias.get(3)!).app(ComponentScopesApp).start();',
+    ] : [
+      'const cards = [GlobalScopeCard, BOnly, AOnly];',
+      'const alias = cards;',
+      'if (flag) alias[0] = AOnly;',
+      'let replacement = DeepOnly; cards[2] = replacement; replacement = AOnly;',
+      `Aurelia.register(${kind === 'spread' ? '...' : ''}cards).app(ComponentScopesApp).start();`,
+    ],
   ].join('\n'));
   const runtime = await createSemanticRuntime({
     workspaceRoot,

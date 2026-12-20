@@ -670,6 +670,11 @@ function readBindableListValue(
   }
   if (value.kind === EvaluationValueKind.Array) {
     const entries = value.elements.map((element, index) => {
+      if (element.openSeams.length) {
+        return bindableReadOpen('Bindable array entry remained open.', new EvaluationRead(
+          element.value, element.expression ?? element.openSeams[0]?.node ?? read.node, element.openSeams,
+        ));
+      }
       const source = sourceSpanEvidenceForNode(store, context, element.expression, `${local}:array:${index}`, SourceSpanRole.Name);
       if (element.value.kind === EvaluationValueKind.String) {
         return bindableEntry(store, context, `${local}:array:${index}`, element.value.value, null, contributionKind, source);
@@ -692,7 +697,7 @@ function readBindableListValue(
       }
       return bindableReadOpen('Bindable array entry did not close to a string or static object.', element.expression);
     });
-    if (value.mayHaveUnknownElements || value.mayHaveUnknownOrder) {
+    if (!value.isDense) {
       return [
         ...entries,
         bindableReadOpen('Bindable array includes open spread, hole, or unknown-order entries.', read),

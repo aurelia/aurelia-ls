@@ -240,7 +240,8 @@ function projectEvaluatedRegistrationValueInner(
             entry.openSeams,
             RegistrationAdmissionKind.RecursiveCarrierEntry,
             RegistrationCarrierKind.RecursiveCarrierEntry,
-            entry.name,
+            value.kind === EvaluationValueKind.Array && entry.value.kind === EvaluationValueKind.Class
+              ? evaluatedValueLocalName(entry.value) : entry.name,
             sourceFactoryProjection,
             activeCarriers,
           )
