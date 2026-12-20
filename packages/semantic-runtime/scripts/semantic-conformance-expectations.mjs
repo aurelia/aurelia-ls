@@ -44,6 +44,10 @@ export function validateQueryExpectation(expectation, location) {
     if (row.sourceField != null && row.source == null && row.sourceText == null) {
       throw new Error(`${path}.sourceField requires source or sourceText.`);
     }
+    if (row.sameDefinitionInWorlds && ((expectation.query?.kind ?? expectation.kind) !== 'resource-visibility'
+      || expectation.query?.options?.detail !== 'handles' || expectation.query?.fetchAllPages === false)) {
+      throw new Error(`${path}.sameDefinitionInWorlds requires resource-visibility with handles across all pages.`);
+    }
   }
 }
 
@@ -69,7 +73,8 @@ const collectionLength = key => key === 'value.rows.length' || key === 'value.ca
 // the matrix deliberately scopes the check to a single transport page.
 export function needsAllPages(expectation) {
   return expectation.query?.fetchAllPages ?? (
-    (expectation.rows ?? []).some(row => row.absent === true || row.count != null || collectionLength(row.rowPath))
+    (expectation.rows ?? []).some(row =>
+      row.absent === true || row.count != null || row.sameDefinitionInWorlds || collectionLength(row.rowPath))
     || comparedPaths(expectation).some(key =>
       wholeValue(key) || collectionLength(key) || key === 'value.rows' || key === 'value.candidates')
   );

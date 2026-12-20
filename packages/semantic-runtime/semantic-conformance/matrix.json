@@ -4864,6 +4864,10 @@
       "coverageIntent": "domain-contract",
       "assertionKind": "query-expectations",
       "sourceFile": "src/effective-definitions-app.html",
+      "compilerWorlds": {
+        "app-root": { "sourceFile": "src/main.ts", "marker": ".app(EffectiveDefinitionsApp)", "token": "EffectiveDefinitionsApp" },
+        "component": { "sourceFile": "src/effective-definitions-app.ts", "startMarker": "@customElement({", "endMarker": "})" }
+      },
       "requirement": "Resource registration projects the framework-effective definition for each target, preserves independent registration key spaces, keeps compiler syntax capabilities app-global and source-honest, and retains exact authored diagnostic and IDE loci.",
       "cases": [
         {
@@ -4926,12 +4930,13 @@
             {
               "name": "resource visibility",
               "query": { "kind": "resource-visibility", "fetchAllPages": true, "options": { "detail": "handles", "page": { "size": 200 } } },
+              "coverage": "complete",
               "rows": [
-                { "fields": { "resourceKind": "custom-element", "name": "decorator-effective" }, "count": 1 },
+                { "fields": { "resourceKind": "custom-element", "name": "decorator-effective" }, "sameDefinitionInWorlds": true },
                 { "fields": { "resourceKind": "custom-element", "name": "static-shadowed" }, "absent": true },
-                { "fields": { "resourceKind": "custom-attribute", "name": "decorator-attribute-effective" }, "count": 1 },
+                { "fields": { "resourceKind": "custom-attribute", "name": "decorator-attribute-effective" }, "sameDefinitionInWorlds": true },
                 { "fields": { "resourceKind": "custom-attribute", "name": "static-attribute-shadowed" }, "absent": true },
-                { "fields": { "resourceKind": "binding-behavior", "name": "decorator-behavior-effective" }, "count": 1 },
+                { "fields": { "resourceKind": "binding-behavior", "name": "decorator-behavior-effective" }, "sameDefinitionInWorlds": true },
                 { "fields": { "resourceKind": "binding-behavior", "name": "static-behavior-shadowed" }, "absent": true }
               ]
             },
@@ -4986,12 +4991,13 @@
             {
               "name": "resource visibility",
               "query": { "kind": "resource-visibility", "fetchAllPages": true, "options": { "detail": "handles", "page": { "size": 200 } } },
+              "coverage": "complete",
               "rows": [
-                { "fields": { "resourceKind": "custom-element", "name": "define-effective" }, "count": 1 },
+                { "fields": { "resourceKind": "custom-element", "name": "define-effective" }, "sameDefinitionInWorlds": true },
                 { "fields": { "resourceKind": "custom-element", "name": "decorator-shadowed" }, "absent": true },
-                { "fields": { "resourceKind": "value-converter", "name": "define-converter-effective" }, "count": 1 },
+                { "fields": { "resourceKind": "value-converter", "name": "define-converter-effective" }, "sameDefinitionInWorlds": true },
                 { "fields": { "resourceKind": "value-converter", "name": "decorator-converter-shadowed" }, "absent": true },
-                { "fields": { "resourceKind": "binding-command", "name": "define-command-effective" }, "count": 1 },
+                { "fields": { "resourceKind": "binding-command", "name": "define-command-effective" }, "sameDefinitionInWorlds": true },
                 { "fields": { "resourceKind": "binding-command", "name": "decorator-command-shadowed" }, "absent": true }
               ]
             }
@@ -5015,8 +5021,9 @@
             {
               "name": "resource visibility",
               "query": { "kind": "resource-visibility", "fetchAllPages": true, "options": { "detail": "handles", "page": { "size": 200 } } },
+              "coverage": "complete",
               "rows": [
-                { "fields": { "resourceKind": "custom-element", "name": "invoked-helper-card" }, "count": 1 }
+                { "fields": { "resourceKind": "custom-element", "name": "invoked-helper-card" }, "sameDefinitionInWorlds": true }
               ]
             },
             {
@@ -5043,6 +5050,7 @@
             {
               "name": "resource visibility",
               "query": { "kind": "resource-visibility", "fetchAllPages": true, "options": { "detail": "handles", "page": { "size": 200 } } },
+              "coverage": "complete",
               "rows": [
                 { "fields": { "resourceKind": "custom-element", "name": "uninvoked-helper-card" }, "absent": true },
                 { "fields": { "resourceKind": "custom-element", "name": "dead-branch-card" }, "absent": true }
@@ -5186,12 +5194,13 @@
             {
               "name": "resource visibility",
               "query": { "kind": "resource-visibility", "fetchAllPages": true, "options": { "detail": "handles", "page": { "size": 200 } } },
+              "coverage": "complete",
               "rows": [
-                { "fields": { "resourceKind": "custom-element", "name": "shared" }, "count": 1 },
-                { "fields": { "resourceKind": "custom-attribute", "name": "shared" }, "count": 1 },
-                { "fields": { "resourceKind": "value-converter", "name": "shared" }, "count": 1 },
-                { "fields": { "resourceKind": "binding-behavior", "name": "shared" }, "count": 1 },
-                { "fields": { "resourceKind": "binding-command", "name": "shared" }, "count": 1 }
+                { "fields": { "resourceKind": "custom-element", "name": "shared" }, "sameDefinitionInWorlds": true },
+                { "fields": { "resourceKind": "custom-attribute", "name": "shared" }, "sameDefinitionInWorlds": true },
+                { "fields": { "resourceKind": "value-converter", "name": "shared" }, "sameDefinitionInWorlds": true },
+                { "fields": { "resourceKind": "binding-behavior", "name": "shared" }, "sameDefinitionInWorlds": true },
+                { "fields": { "resourceKind": "binding-command", "name": "shared" }, "sameDefinitionInWorlds": true }
               ]
             },
             {
@@ -5451,9 +5460,10 @@
             {
               "name": "resource visibility",
               "query": { "kind": "resource-visibility", "cursor": false, "fetchAllPages": true, "options": { "detail": "handles", "page": { "size": 200 } } },
+              "coverage": "complete",
               "rows": [
-                { "fields": { "resourceKind": "attribute-pattern", "name": "DataAttributePattern" }, "count": 1 },
-                { "fields": { "resourceKind": "attribute-pattern", "name": "CreatedAttributePattern" }, "count": 1 }
+                { "fields": { "resourceKind": "attribute-pattern", "name": "DataAttributePattern" }, "sameDefinitionInWorlds": true },
+                { "fields": { "resourceKind": "attribute-pattern", "name": "CreatedAttributePattern" }, "sameDefinitionInWorlds": true }
               ]
             },
             {

@@ -55,6 +55,12 @@ nonnegative number of matches, `atLeast` for a positive minimum and `absent: tru
 such as `countAtLeast` abort matrix preflight rather than falling back to a check for any match. The contents of
 `fields`, `equals`, `catalog` and query `options` remain product-specific.
 
+For `resource-visibility` with `detail: "handles"`, `sameDefinitionInWorlds: true` requires exactly one
+matching row per authored scope listed in the assertion's `compilerWorlds` map (world kind → source locus).
+The world handles must be distinct and the definition handle shared. For example, an app-root registration
+can also be visible in a component's own compilation scope. Two copies of the app-root row would not suffice.
+Use this only for whole-collection checks; shadowing is a separate expectation.
+
 For a paged collection, set `query.fetchAllPages: true` to match across every page of `value.rows` or, for template
 completions, `value.candidates`. A short page need not be the last page. Absence, exact count and collection length
 checks default to all pages, since a match on a later page can invalidate the assertion. Other checks default to the

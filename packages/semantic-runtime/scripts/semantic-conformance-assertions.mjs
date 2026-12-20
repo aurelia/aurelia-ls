@@ -42,6 +42,16 @@ function assertRowsExpectation(answer, rowExpectation, context, label, failures,
       expectOldTextMatchesSource(row, context, failures);
     }
   }
+  if (rowExpectation.sameDefinitionInWorlds) {
+    const worlds = compilerWorldLabels(context);
+    const witness = `${label} ${rowExpectationLabel(rowExpectation, context)}`;
+    expectEqual(matched.map(row => row.compilerWorld).sort(), worlds, `${witness} compiler worlds`, failures);
+    for (const [field, count] of [['compilerWorldProductHandle', worlds.length], ['definitionProductHandle', 1]]) {
+      const handles = matched.map(row => row.handles?.[field]);
+      expect(handles.every(handle => typeof handle === 'string' && handle.length > 0) && new Set(handles).size === count,
+        `${witness} expected ${count} distinct ${field} value(s).`, failures);
+    }
+  }
   if (rowExpectation.note === true && matched.length > 0) {
     notes.push(`${label}: ${matched.length} row(s) matched ${rowExpectationLabel(rowExpectation, context)}`);
   }
@@ -87,6 +97,15 @@ function rowExpectationLabel(rowExpectation, context) {
   }
   const span = spanForSpec(context, rowExpectation.source);
   return [fields, spanLabel(span)].filter(Boolean).join(' at ');
+}
+
+// Match the authored scope owners without pinning offsets or opaque product IDs.
+export function compilerWorldLabels(context) {
+  const entries = Object.entries(context.compilerWorlds ?? {});
+  if (entries.length < 2 || Array.isArray(context.compilerWorlds)) {
+    throw new Error('sameDefinitionInWorlds requires compilerWorlds with at least two authored scope owners.');
+  }
+  return entries.map(([kind, spec]) => `${kind} ${spanLabel(spanForSpec(context, spec))}`).sort();
 }
 
 export function spanForSpec({ fixtureRoot, relativeSourceFile, sourceTextFor }, spec) {

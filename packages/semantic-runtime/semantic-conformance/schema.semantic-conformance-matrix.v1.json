@@ -143,6 +143,7 @@
         "atLeast": { "$ref": "#/$defs/positiveInteger" },
         "absent": { "type": "boolean" },
         "oldTextMatchesSource": { "type": "boolean" },
+        "sameDefinitionInWorlds": { "type": "boolean" },
         "note": { "type": "boolean" }
       },
       "additionalProperties": false
@@ -185,6 +186,11 @@
         "coverageIntent": { "$ref": "#/$defs/coverageIntent" },
         "assertionKind": { "$ref": "#/$defs/assertionKind" },
         "requirement": { "type": "string", "minLength": 1 },
+        "compilerWorlds": {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": { "$ref": "#/$defs/sourceLocus" }
+        },
         "cursor": { "$ref": "#/$defs/sourceLocus" },
         "expectations": {
           "type": "array",

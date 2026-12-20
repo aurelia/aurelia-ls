@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import {
   absoluteFixturePath,
   assertQueryAnswer,
+  compilerWorldLabels,
   expect,
   expectAnswer,
   expectEqual,
@@ -584,6 +585,10 @@ function validateAssertionSourceLoci(assertion) {
       });
     }
     for (const [rowIndex, rowExpectation] of (expectation.rows ?? []).entries()) {
+      if (rowExpectation.sameDefinitionInWorlds) {
+        validate(`expectations[${expectationIndex}].rows[${rowIndex}].sameDefinitionInWorlds`, () =>
+          compilerWorldLabels({ fixtureRoot, relativeSourceFile: defaultSourceFile, sourceTextFor, compilerWorlds: assertion.compilerWorlds }));
+      }
       if (rowExpectation.source != null) {
         validate(`expectations[${expectationIndex}].rows[${rowIndex}].source`, () => {
           spanForSpec({ fixtureRoot, relativeSourceFile: defaultSourceFile, sourceTextFor }, rowExpectation.source);
@@ -658,6 +663,7 @@ function contextForAssertion(assertion) {
     sourceFilePath,
     sourceText,
     sourceTextFor,
+    compilerWorlds: assertion.compilerWorlds,
     relativeSourceFile: assertion.sourceFile,
     cursor: assertion.cursor,
   };

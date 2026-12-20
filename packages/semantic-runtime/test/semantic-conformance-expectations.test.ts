@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { assertQueryAnswer, compilerWorldLabels } from "../scripts/semantic-conformance-assertions.mjs";
 import {
   checkPresentationScope,
   collectAssertionPages,
@@ -8,6 +9,43 @@ import {
 } from "../scripts/semantic-conformance-expectations.mjs";
 
 describe("semantic conformance predicate preflight", () => {
+  test("requires one visible definition at each authored world, not just two rows", () => {
+    const context = {
+      fixtureRoot: "fixture",
+      relativeSourceFile: "app.ts",
+      sourceTextFor: () => "app(Root); define(Card)",
+      compilerWorlds: {
+        "app-root": { marker: "app(Root)", token: "Root" },
+        component: { marker: "define(Card)", token: "Card" },
+      },
+    };
+    const query = { kind: "resource-visibility", options: { detail: "handles" } };
+    const check = { query, rows: [{ fields: { name: "shared" }, sameDefinitionInWorlds: true }] };
+    validateQueryExpectation(check, "case");
+    expect(needsAllPages(check)).toBe(true);
+    for (const invalid of [{ kind: query.kind }, { ...query, fetchAllPages: false }, { ...query, kind: "summary" }]) {
+      expect(() => validateQueryExpectation({ ...check, query: invalid }, "case")).toThrow(/requires resource-visibility/u);
+    }
+    expect(() => compilerWorldLabels({ ...context, compilerWorlds: {} })).toThrow(/two authored scope owners/u);
+    const owner = (compilerWorld: string, compilerWorldProductHandle: string, definitionProductHandle = "definition") => ({
+      name: "shared", compilerWorld, handles: { compilerWorldProductHandle, definitionProductHandle },
+    });
+    const app = owner("app-root app.ts@4..8", "one");
+    const component = owner("component app.ts@18..22", "two");
+    const failures = (...rows: unknown[]) => {
+      const errors: string[] = [];
+      assertQueryAnswer({ result: "answered", value: { rows } }, check, context, "visibility", errors, []);
+      return errors.join("\n");
+    };
+    expect(failures(component, app)).toBe("");
+    expect(failures(app, app)).toContain("compiler worlds");
+    expect(failures(app, component, component)).toContain("compiler worlds");
+    expect(failures(app, owner("component app.ts@17..22", "two"))).toContain("compiler worlds");
+    expect(failures(app, owner(component.compilerWorld, "one"))).toContain("compilerWorldProductHandle");
+    expect(failures(app, owner(component.compilerWorld, "two", "other"))).toContain("definitionProductHandle");
+    expect(failures(app, { ...component, handles: {} })).toContain("definitionProductHandle");
+  });
+
   test("does not mistake an unknown threshold for a presence check", () => {
     const row = { fields: { diagnosticKind: "runtime-renderer-framework-error" } };
     expect(() => validateQueryExpectation({
