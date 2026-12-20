@@ -36,13 +36,16 @@ import {
   type EvaluationObjectValue,
   type EvaluationValue,
 } from '../evaluation/values.js';
-import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import { checkerPropertySymbol, checkerValueImportName } from '../type-system/checker-node-helpers.js';
 import { readOrProjectCheckerTypeMembersInProjection } from '../type-system/checker-type-member-surface.js';
 import { CheckerTypeProjector } from '../type-system/checker-projector.js';
 import { checkerTypeMemberSourceAddressHandle } from '../type-system/checker-type-member-source.js';
 import { TypeSystemProductDetails } from '../type-system/product-details.js';
 import { bindableAttributeNameForProperty } from './bindable-attribute.js';
-import { readDecoratorCalleeName } from './resource-field-readers.js';
+import { hasMetadataDecoratorOwner, readDecoratorCalleeName } from './resource-field-readers.js';
+import { hasResourceDecoratorOwner, observeClassMetadata, sameClass } from './metadata-inheritance.js';
+import { ResourceCarrierKind, ResourceDefinitionKind } from './resource-kind.js';
+import { resourceTargetClassLikeNode } from './resource-observation.js';
 import { ResourceTargetReference } from './resource-reference.js';
 import {
   BindableBindingMode,
@@ -91,6 +94,7 @@ export interface BindableRead {
 }
 
 interface BindableEntryRead {
+  readonly declaration?: ts.Node;
   readonly bindable: BindableDefinition | null;
   readonly contribution: BindableDefinitionContribution | null;
   readonly open: ConvergenceOpen | null;
@@ -249,38 +253,70 @@ export function readBindables(
   const classPrototypeChain = readClassPrototypeChain(context, targetClass);
   const bindableMetadataChain = [...classPrototypeChain].reverse();
   const staticBindables = readNearestStaticClassProperty(classPrototypeChain, 'bindables');
-  const reads = [
-    ...bindableMetadataChain.flatMap((classNode, index) => {
-      const classContext = context.readNodeContext(classNode);
-      return readDecoratorBindables(
-        store,
-        classContext,
-        `${local}:decorator:${index}`,
-        classNode,
-        ownerIdentityHandle,
-        provenanceHandle,
-        classNode === targetClass ? BindableContributionKind.Decorator : BindableContributionKind.InheritedMetadata,
-      );
-    }),
-    ...readBindableListExpression(
-      store,
-      context.readNodeContext(staticBindables),
-      `${local}:static`,
-      staticBindables,
-      provenanceHandle,
-      BindableContributionKind.StaticBindables,
-    ),
-    ...readBindableListValue(store, context, `${local}:definition-object`, readObjectProperty(context.expressionReader, definitionExpression, 'bindables'), provenanceHandle, BindableContributionKind.RuntimePartial),
-  ];
+  const reads: BindableEntryRead[] = [];
+  let baseMetadata: ts.ClassLikeDeclarationBase | undefined;
+  for (const [index, classNode] of bindableMetadataChain.entries()) {
+    const owner = context.readAdmittedNodeContext(classNode);
+    if (!owner || !targetClass) continue;
+    const own = classNode === targetClass;
+    const fields = readDecoratorBindables(store, owner, `${local}:decorator:${index}`, classNode,
+      ownerIdentityHandle, provenanceHandle, own ? BindableContributionKind.Decorator : BindableContributionKind.InheritedMetadata);
+    if (!own) {
+      const declarations = declaredInputs(store, owner, classNode, targetClass, `${local}:inherited:${index}`, provenanceHandle);
+      reads.push(...fields, ...declarations);
+      if (fields.some(field => field.bindable) || declarations.some(field => field.bindable)) baseMetadata = classNode;
+      continue;
+    }
+    if (baseMetadata && context.metadata) {
+      const base = context.readAdmittedNodeContext(baseMetadata);
+      const mode = base && base.metadataOwner === owner.metadataOwner && context.metadataOwner === owner.metadataOwner
+        && hasResourceDecoratorOwner(owner, classNode) ? context.metadata.bindableInheritance : 'unknown';
+      for (const field of fields) {
+        const site = field.declaration;
+        if (!field.bindable || !site || !ts.isDecorator(site)) continue;
+        const parent = baseMetadata.name?.text ?? 'the base';
+        const child = targetClass.name?.text ?? 'this subclass';
+        observeClassMetadata(context, 'bindable-inheritance', site, baseMetadata,
+          hasMetadataDecoratorOwner(owner, site) ? mode : 'unknown',
+          `${child} can add '${field.bindable.name}' to ${parent} metadata. Later definitions can read that shared input.`,
+          `${child} declares '${field.bindable.name}' without changing ${parent} or its other subclasses.`);
+      }
+      if (baseMetadata === classPrototypeChain[1] && mode !== 'unknown') {
+        reads.push(...earlierSiblingInputs(store, owner, baseMetadata, targetClass, mode, local, ownerIdentityHandle, provenanceHandle));
+      }
+    }
+    reads.push(...fields);
+  }
+  const defaults = readBindableListExpression(store, context.readNodeContext(staticBindables), `${local}:static`,
+    staticBindables, provenanceHandle, BindableContributionKind.StaticBindables);
+  const declaration = readObjectProperty(context.expressionReader, definitionExpression, 'bindables');
+  const explicit = readBindableListValue(store, context, `${local}:definition-object`,
+    declaration, provenanceHandle, BindableContributionKind.RuntimePartial);
+  if (targetClass && baseMetadata && declaration?.node && explicit.some(row => row.bindable)
+    && definitionExpression?.parent && ts.isCallExpression(definitionExpression.parent)
+    && ts.isDecorator(definitionExpression.parent.parent)) {
+    const decorator = definitionExpression.parent.parent;
+    const state = hasMetadataDecoratorOwner(context, decorator)
+      && context.readAdmittedNodeContext(baseMetadata)?.metadataOwner === context.metadataOwner
+      ? context.metadata?.bindableInheritance : 'unknown';
+    const child = targetClass.name?.text ?? 'the subclass';
+    const parent = baseMetadata.name?.text ?? 'the base';
+    observeClassMetadata(context, 'bindable-inheritance', declaration.node, baseMetadata, state ?? 'unknown',
+      `Inputs declared on ${child} can change ${parent} metadata and affect later definitions.`,
+      `Inputs declared on ${child} no longer change ${parent} metadata.`);
+  }
+  // Explicit inputs reserve positions before static defaults but still win
+  // over them. Order is observable when spreading into setters.
   const byName = new Map<string, BindableDefinition>();
+  for (const group of [reads, explicit, defaults, explicit]) {
+    for (const { bindable } of group) if (bindable) byName.set(bindable.name, bindable);
+  }
+  reads.push(...defaults, ...explicit);
   const contributions: BindableDefinitionContribution[] = [];
   const open: ConvergenceOpen[] = [];
   const records: KernelStoreRecord[] = [];
   const issues: ResourceIssue[] = [];
   for (const read of reads) {
-    if (read.bindable != null) {
-      byName.set(read.bindable.name, read.bindable);
-    }
     if (read.contribution != null) {
       contributions.push(read.contribution);
     }
@@ -297,6 +333,73 @@ export function readBindables(
     records,
     issues,
   };
+}
+
+const metadataModules = new Set(['aurelia', '@aurelia/runtime-html']);
+
+/** Reuse the base's own recognized definition carrier. Static $au is lazy,
+ * not a declaration simply because the class has that property. */
+function declaredInputs(
+  store: KernelStore, owner: ResourceRecognitionContext, base: ts.ClassLikeDeclarationBase,
+  receiver: ts.ClassLikeDeclarationBase, local: string, provenance: ProvenanceHandle,
+  kind: BindableContributionKind = BindableContributionKind.InheritedMetadata,
+): BindableEntryRead[] {
+  const entries: BindableEntryRead[] = [];
+  for (const observation of owner.readNamedResources()) {
+    const { definition, sourceNode, definitionNode } = observation;
+    if (!definition || (definition.type !== ResourceDefinitionKind.CustomElement
+      && definition.type !== ResourceDefinitionKind.CustomAttribute && definition.type !== ResourceDefinitionKind.TemplateController)) continue;
+    const target = resourceTargetClassLikeNode(definition.target);
+    if (!target || !sameClass(target, base) || !definitionNode || !ts.isExpression(definitionNode)) continue;
+    if (observation.carrierKind === ResourceCarrierKind.Decorator) {
+      if (!ts.isDecorator(sourceNode) || !hasMetadataDecoratorOwner(owner, sourceNode)) continue;
+    } else if (observation.carrierKind === ResourceCarrierKind.DefineCall) {
+      if (!ts.isCallExpression(sourceNode) || !ts.isPropertyAccessExpression(sourceNode.expression)
+        || !ts.isExpressionStatement(sourceNode.parent) || !ts.isSourceFile(sourceNode.parent.parent)
+        || !ts.isObjectLiteralExpression(definitionNode) || definitionNode.properties.some(ts.isSpreadAssignment)
+        || (sourceNode.getSourceFile().fileName === receiver.getSourceFile().fileName && sourceNode.end > receiver.getStart())) continue;
+      const api = owner.typeSystem?.readProgramNode(sourceNode.expression.expression);
+      if (!api || !owner.typeSystem || !['CustomElement', 'CustomAttribute'].includes(
+        checkerValueImportName(api, owner.typeSystem.checker, metadataModules) ?? '')) continue;
+    } else continue;
+    const read = readObjectProperty(owner.expressionReader, definitionNode, 'bindables');
+    if (!read) continue;
+    for (const row of readBindableListValue(store, owner, `${local}:base:${sourceNode.pos}`, read, provenance, kind)) {
+      entries.push({ ...row, declaration: sourceNode });
+    }
+  }
+  return entries;
+}
+
+/** Only earlier, unconditionally evaluated declarations in the same module
+ * prove the order of writes through the base's metadata object. Module graph
+ * iteration order and TypeScript type relationships alone do not. */
+function earlierSiblingInputs(
+  store: KernelStore, context: ResourceRecognitionContext, base: ts.ClassLikeDeclarationBase,
+  receiver: ts.ClassLikeDeclarationBase, mode: 'enabled' | 'disabled', local: string,
+  identity: IdentityHandle | null, provenance: ProvenanceHandle,
+): BindableEntryRead[] {
+  if (!ts.isClassDeclaration(receiver)
+    || !ts.getDecorators(receiver)?.some(d => ['customElement', 'customAttribute'].includes(readDecoratorCalleeName(d, context) ?? ''))) return [];
+  const entries: BindableEntryRead[] = [];
+  for (const candidate of context.earlierSiblings(base, receiver)) {
+    const prefix = `${local}:sibling:${candidate.pos}`;
+    const fields = [
+      ...readDecoratorBindables(store, context, prefix, candidate, identity, provenance, BindableContributionKind.SharedMetadata),
+      ...declaredInputs(store, context, candidate, receiver, prefix, provenance, BindableContributionKind.SharedMetadata),
+    ];
+    for (const entry of fields) {
+      const site = entry.declaration;
+      if (!site || !ts.isDecorator(site) || !entry.bindable || !hasMetadataDecoratorOwner(context, site)) continue;
+      const input = entry.bindable.attribute;
+      const name = receiver.name?.text ?? 'the later component';
+      observeClassMetadata(context, 'bindable-inheritance', site, receiver, mode,
+        `The earlier sibling shares '${input}' with ${name} through base metadata. Check where the binding writes.`,
+        `The sibling no longer supplies '${input}' to ${name}. Check the host and the component separately.`);
+      if (mode === 'disabled') entries.push(entry);
+    }
+  }
+  return entries;
 }
 
 function readClassPrototypeChain(
@@ -325,7 +428,7 @@ function readDecoratorBindables(
   for (const [index, decorator] of (ts.canHaveDecorators(targetClass) ? ts.getDecorators(targetClass) ?? [] : []).entries()) {
     const entry = readClassBindableDecorator(store, context, `${local}:class:${index}`, decorator, ownerIdentityHandle, provenanceHandle, contributionKind);
     if (entry != null) {
-      entries.push(entry);
+      entries.push({ ...entry, declaration: decorator });
     }
   }
   for (const member of targetClass.members) {
@@ -337,7 +440,7 @@ function readDecoratorBindables(
       const memberKey = propertyName ?? `computed@${member.pos}`;
       const entry = readMemberBindableDecorator(store, context, `${local}:member:${memberKey}:${index}`, decorator, member, propertyName, ownerIdentityHandle, provenanceHandle, contributionKind);
       if (entry != null) {
-        entries.push(entry);
+        entries.push({ ...entry, declaration: decorator });
       }
     }
   }
