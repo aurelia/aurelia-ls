@@ -123,25 +123,18 @@ export function evaluateStringAt(
   if (argumentRead.kind === 'open') {
     return argumentRead.value;
   }
-  const index = readStringIndexArgument(argumentRead.evidence, operation === 'at' ? null : 0);
+  const index = readStringIndexArgument(argumentRead.evidence);
   if (index == null) {
     return host.unknown(`String.${operation} index did not reduce to a static number.`, call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
   }
-  const resolved = index < 0 ? receiver.value.length + index : index;
   if (operation === 'charCodeAt') {
-    const code = resolved < 0 || resolved >= receiver.value.length
-      ? Number.NaN
-      : receiver.value.charCodeAt(resolved);
-    return new EvaluationNumberValue(code, call);
+    return new EvaluationNumberValue(receiver.value.charCodeAt(index), call);
   }
   if (operation === 'at') {
     const value = receiver.value.at(index);
     return value == null ? EvaluationUndefined : new EvaluationStringValue(value, call);
   }
-  return new EvaluationStringValue(
-    resolved < 0 || resolved >= receiver.value.length ? '' : receiver.value.charAt(resolved),
-    call,
-  );
+  return new EvaluationStringValue(receiver.value.charAt(index), call);
 }
 
 export function evaluateStringRepeat(
@@ -259,14 +252,12 @@ export function evaluateStringPredicateFromReceiver(
   if (receiver.kind !== EvaluationValueKind.String || search.kind !== EvaluationValueKind.String) {
     return host.unknown(`String.${operation} receiver or search value did not reduce to a known string.`, call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
   }
-  switch (operation) {
-    case 'startsWith':
-      return new EvaluationBooleanValue(receiver.value.startsWith(search.value), call);
-    case 'endsWith':
-      return new EvaluationBooleanValue(receiver.value.endsWith(search.value), call);
-    case 'includes':
-      return new EvaluationBooleanValue(receiver.value.includes(search.value), call);
+  const position = argumentRead.evidence[1]?.value;
+  if (position != null && position.kind !== EvaluationValueKind.Undefined && position.kind !== EvaluationValueKind.Number) {
+    return host.unknown(`String.${operation} position did not reduce to a static number.`, call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
   }
+  const offset = position?.kind === EvaluationValueKind.Number ? position.value : undefined;
+  return new EvaluationBooleanValue(receiver.value[operation](search.value, offset), call);
 }
 
 export function evaluateStringSplit(
@@ -289,7 +280,7 @@ export function evaluateStringSplit(
   const limit = argumentRead.evidence[1] == null
     ? undefined
     : readStringSplitLimit(argumentRead.evidence[1].value);
-  if (argumentRead.evidence[1] != null && limit == null) {
+  if (limit === null) {
     return host.unknown('String.split limit did not reduce to a static number.', call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
   }
   const splitLimit = limit ?? undefined;
@@ -298,7 +289,9 @@ export function evaluateStringSplit(
     return host.unknown('String.split separator did not reduce to a static string or regular expression.', call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
   }
   return new EvaluationArrayValue(
-    parts.map((part) => new EvaluationArrayElement(new EvaluationStringValue(part, call), null)),
+    parts.map((part) => new EvaluationArrayElement(
+      part === undefined ? EvaluationUndefined : new EvaluationStringValue(part, call), null,
+    )),
     call,
   );
 }
@@ -342,7 +335,7 @@ export function splitString(
   node: ts.Node,
   moduleKey: string,
   host: StaticIntrinsicEvaluationHost,
-): readonly string[] | null {
+): readonly (string | undefined)[] | null {
   if (separator.kind === EvaluationValueKind.Undefined) {
     return [value].slice(0, limit);
   }
@@ -367,7 +360,7 @@ export function replaceString(
 ): string | null {
   if (search.kind === EvaluationValueKind.String) {
     return operation === 'replaceAll'
-      ? value.split(search.value).join(replacement)
+      ? value.replaceAll(search.value, replacement)
       : value.replace(search.value, replacement);
   }
   if (search.kind === EvaluationValueKind.RegularExpression) {
@@ -376,7 +369,7 @@ export function replaceString(
       return null;
     }
     if (operation === 'replaceAll' && !search.flags.includes('g')) {
-      return value.replace(new RegExp(search.pattern, `${search.flags}g`), replacement);
+      return null; // replaceAll requires a global expression. Never silently change the flags.
     }
     return value.replace(regexp, replacement);
   }
@@ -387,23 +380,15 @@ export function readStringSplitLimit(value: EvaluationValue): number | undefined
   if (value.kind === EvaluationValueKind.Undefined) {
     return undefined;
   }
-  if (value.kind !== EvaluationValueKind.Number || !Number.isFinite(value.value)) {
-    return null;
-  }
-  return Math.max(0, Math.trunc(value.value));
+  // String.split applies ToUint32, not a non-negative clamp.
+  return value.kind === EvaluationValueKind.Number ? value.value >>> 0 : null;
 }
 
 function readStringIndexArgument(
   arguments_: readonly EvaluationValueEvidence[],
-  missingValue: number | null,
 ): number | null {
   const value = arguments_[0]?.value ?? null;
-  if (value == null) {
-    return missingValue;
-  }
-  if (value.kind === EvaluationValueKind.Undefined && missingValue != null) {
-    return missingValue;
-  }
+  if (value == null || value.kind === EvaluationValueKind.Undefined) return 0;
   return value.kind === EvaluationValueKind.Number && Number.isFinite(value.value)
     ? Math.trunc(value.value)
     : null;
@@ -413,9 +398,7 @@ function readStringRepeatCount(
   arguments_: readonly EvaluationValueEvidence[],
 ): number | null {
   const value = arguments_[0]?.value ?? null;
-  if (value == null) {
-    return null;
-  }
+  if (value == null || value.kind === EvaluationValueKind.Undefined) return 0;
   if (value.kind !== EvaluationValueKind.Number || !Number.isFinite(value.value)) {
     return null;
   }
@@ -440,7 +423,7 @@ function readStringPadFillText(
   arguments_: readonly EvaluationValueEvidence[],
 ): string | null {
   const value = arguments_[1]?.value ?? null;
-  if (value == null) {
+  if (value == null || value.kind === EvaluationValueKind.Undefined) {
     return ' ';
   }
   return stringCoercionText(value);
@@ -455,7 +438,7 @@ function readStringSubstringBound(
   }
   const value = evidence.value;
   if (value.kind === EvaluationValueKind.Undefined) {
-    return 0;
+    return missingValue;
   }
   if (value.kind !== EvaluationValueKind.Number || !Number.isFinite(value.value)) {
     return null;

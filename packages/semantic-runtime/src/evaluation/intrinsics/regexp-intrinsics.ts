@@ -58,31 +58,31 @@ export function evaluateRegExpArguments(
   }
   const patternValue = argumentRead.evidence[0]?.value ?? EvaluationUndefined;
   const flagsValue = argumentRead.evidence[1]?.value ?? null;
-  const pattern = regularExpressionPatternText(patternValue);
-  const flags = flagsValue == null || flagsValue.kind === EvaluationValueKind.Undefined
-    ? patternValue.kind === EvaluationValueKind.RegularExpression ? patternValue.flags : ''
-    : regularExpressionFlagsText(flagsValue);
-  if (pattern == null || flags == null) {
-    return host.unknown(
-      'RegExp pattern or flags did not reduce to a static value.',
-      node,
-      moduleKey,
-      EvaluationOpenSeamKind.DynamicCall,
+  return constructRegularExpression(patternValue, flagsValue, ts.isNewExpression(node), node)
+    ?? host.unknown(
+      'RegExp pattern or flags did not produce a valid static expression.',
+      node, moduleKey, EvaluationOpenSeamKind.DynamicCall,
     );
-  }
-  return new EvaluationRegularExpressionValue(pattern, flags, node);
 }
 
-export function regularExpressionPatternText(value: EvaluationValue): string | null {
-  if (value.kind === EvaluationValueKind.RegularExpression) {
-    return value.pattern;
+/** Both expression languages consume the constructed source and normalized
+ * flag order, not the strings initially passed to RegExp. */
+export function constructRegularExpression(
+  input: EvaluationValue,
+  options: EvaluationValue | null,
+  construct: boolean,
+  node: ts.Node | null,
+): EvaluationRegularExpressionValue | null {
+  const inherit = options == null || options.kind === EvaluationValueKind.Undefined;
+  const original = input.kind === EvaluationValueKind.RegularExpression ? input : null;
+  if (!construct && original && inherit) return original;
+  const pattern = original?.pattern ?? (input.kind === EvaluationValueKind.Undefined ? '' : stringCoercionText(input));
+  const flags = inherit ? original?.flags ?? '' : stringCoercionText(options);
+  if (pattern == null || flags == null) return null;
+  try {
+    const expression = new RegExp(pattern, flags);
+    return new EvaluationRegularExpressionValue(expression.source, expression.flags, node);
+  } catch {
+    return null;
   }
-  if (value.kind === EvaluationValueKind.Undefined) {
-    return '';
-  }
-  return stringCoercionText(value);
-}
-
-export function regularExpressionFlagsText(value: EvaluationValue): string | null {
-  return stringCoercionText(value);
 }

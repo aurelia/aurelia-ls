@@ -7,8 +7,9 @@ import {
   evaluateStaticGlobalMemberCall, readStaticGlobalDataMember,
 } from '../src/evaluation/global-intrinsics.js';
 import {
-  EvaluationArrayValue, EvaluationBigIntValue,
+  EvaluationArrayElement, EvaluationArrayShape, EvaluationArrayValue, EvaluationBigIntValue,
   EvaluationBoundaryKind, EvaluationBoundaryValue, EvaluationNumberValue,
+  EvaluationObjectProperty, EvaluationObjectPropertyPresence, EvaluationObjectPropertyState, EvaluationObjectValue,
   EvaluationStringValue, EvaluationUndefined, EvaluationUnknownValue,
   type EvaluationValue,
 } from '../src/evaluation/values.js';
@@ -121,6 +122,59 @@ test('URI encoding distinguishes the full address, an individual parameter and i
   }
 });
 
+test('JSON serialization preserves sparse positions, aliases and space without resolving hooks to plain data', () => {
+  const read = evaluate(`
+    const row = {qty: 1};
+    const selected = [row,,row, undefined];
+    const printed = JSON.stringify({selected, debug: undefined}, null, 2);
+    const roundTrip = JSON.parse(printed);
+    const summary = roundTrip.selected.length;
+    const archived = JSON.stringify(new Date("2024-01-02"));
+    const retained = JSON.stringify([NaN, Infinity, null, false, "=", 1]);
+    const excluded = JSON.stringify(undefined);
+  `);
+  const row = { qty: 1 };
+  expect(read('printed')).toMatchObject({ value: JSON.stringify({ selected: [row,,row, undefined] }, null, 2) });
+  expect(read('summary')).toMatchObject({ value: 4 });
+  expect(read('archived')).toMatchObject({ value: '"2024-01-02T00:00:00.000Z"' });
+  expect(read('retained')).toMatchObject({ value: '[null,null,null,false,"=",1]' });
+  expect(read('excluded')).toBe(EvaluationUndefined);
+  for (const expression of [
+    'JSON.stringify({ price: 4 }, (k, v) => k === "price" ? v * 3 : v)',
+    'JSON.stringify({ price: 4, qty: 2 }, ["qty"])',
+    'JSON.parse(\'{"price":4}\', (k, v) => k === "price" ? v * 3 : v)',
+    'JSON.stringify({ toJSON() { return 12; } })',
+    'JSON.stringify(1n)',
+  ]) {
+    expect(evaluate('const pending = ' + expression + ';')('pending'), expression).toMatchObject({ kind: 'unknown' });
+  }
+});
+
+test('JSON keeps data keys and UTF-16 values, but not conditional, overwritten or cyclic state', () => {
+  const payload = '{"2":true,"1":null,"__proto__":"user label","notes":["🛒",2.5]}';
+  const parsed = member('JSON', 'parse', text(payload));
+  if (parsed?.kind !== 'value') throw new Error('expected a JSON value');
+  expect(member('JSON', 'stringify', parsed.value, EvaluationUndefined, text('  ')))
+    .toMatchObject(value(JSON.stringify(JSON.parse(payload), null, '  ')));
+  expect(member('JSON', 'parse', text('{'))).toMatchObject(open);
+  expect(member('JSON', 'parse', unknown)).toMatchObject(open);
+  expect(member('JSON', 'stringify', parsed.value, EvaluationUndefined, unknown)).toMatchObject(open);
+  const data = new EvaluationObjectValue(new Map(), false);
+  for (const property of [
+    new EvaluationObjectProperty('label', text('A'), null, EvaluationObjectPropertyState.Open),
+    new EvaluationObjectProperty('label', text('A'), null, EvaluationObjectPropertyState.Closed,
+      [], EvaluationObjectPropertyPresence.Conditional),
+    new EvaluationObjectProperty('label', data, null, EvaluationObjectPropertyState.Closed),
+  ]) {
+    data.properties.set('label', property);
+    expect(member('JSON', 'stringify', data)).toMatchObject(open);
+  }
+  const sparse = new EvaluationArrayValue([new EvaluationArrayElement(number(7), null, [], 2)], null, EvaluationArrayShape.exact(4));
+  expect(member('JSON', 'stringify', sparse)).toMatchObject(value('[null,null,7,null]'));
+  sparse.markUnknownExtent([]);
+  expect(member('JSON', 'stringify', sparse)).toMatchObject(open);
+});
+
 test('Math and native data slots are independent of ambient time, random values and lookalike receivers', () => {
   for (const method of [
     'abs', 'acos', 'asin', 'atan', 'atan2', 'ceil', 'cos', 'exp', 'floor', 'log',
@@ -145,4 +199,88 @@ test('Math and native data slots are independent of ambient time, random values 
   expect(evaluateStaticGlobalAccess('orderForm')).toBeNull();
   expect(evaluateStaticGlobalMemberCall(new EvaluationBoundaryValue(EvaluationBoundaryKind.HostEnvironment, 'vendor.Number'),
     'parseInt', [text('42')])).toBeNull();
+});
+
+test('RegExp literals, constructors and calls produce comparable sources or an open result', () => {
+  const read = evaluate(`
+    const postal = new RegExp("a/b", "mi");
+    const lookup = postal.source;
+    const mode = postal.flags;
+    const blank = RegExp("").source;
+    const inherit = new RegExp(postal).flags;
+    const replace = RegExp(postal, "g").flags;
+    const invalid = RegExp("[");
+    const invalidMode = new RegExp("a", "ii");
+  `);
+  expect(read('lookup')).toMatchObject({ value: /a\/b/.source });
+  expect(read('mode')).toMatchObject({ value: 'im' });
+  expect(read('blank')).toMatchObject({ value: '(?:)' });
+  expect(read('inherit')).toMatchObject({ value: 'im' });
+  expect(read('replace')).toMatchObject({ value: 'g' });
+  expect(read('invalid')).toMatchObject({ kind: 'unknown' });
+  expect(read('invalidMode')).toMatchObject({ kind: 'unknown' });
+  for (const invoke of [evaluateStaticGlobalCall, evaluateStaticGlobalConstructor]) {
+    expect(invoke('RegExp', [text('a/b'), text('mi')])).toMatchObject({
+      kind: 'value', value: { pattern: /a\/b/.source, flags: 'im' },
+    });
+    expect(invoke('RegExp', [])).toMatchObject({ kind: 'value', value: { pattern: '(?:)', flags: '' } });
+    for (const args of [[unknown], [text('x'), unknown], [text('x'), text('gg')], [text('[')]]) {
+      expect(invoke('RegExp', args)).toMatchObject(open);
+    }
+  }
+});
+
+test('substring, padding, searching and indexing keep method-specific optional-argument semantics', () => {
+  const read = evaluate(`
+    const address = '/tenant/42';
+    const prefix = address.startsWith("tenant", 1);
+    const suffix = address.endsWith("tenant", 7);
+    const includes = address.includes("tenant", 3);
+    const defaultEnd = address.endsWith("42", undefined);
+    const key = address.substring(8, undefined);
+    const padded = key.padStart(4, undefined);
+    const char = key.charAt(-1);
+    const code = key.charCodeAt(-1);
+    const last = key.at(-1);
+    const missing = key.at(3);
+    const reversed = key.substring(1, 0);
+    const caption = key.padEnd(3, '!');
+    const empty = key.repeat();
+    const tooMuch = key.repeat(1001);
+    const invalid = key.repeat(-1);
+  `);
+  for (const [name, expected] of Object.entries({
+    prefix: true, suffix: true, includes: false, defaultEnd: true, key: '42', padded: '  42',
+    char: '', code: NaN, last: '2', reversed: '4', caption: '42!', empty: '',
+  })) expect(read(name), name).toMatchObject({ value: expected });
+  expect(read('missing')).toMatchObject({ kind: 'undefined' });
+  expect(read('tooMuch')).toMatchObject({ kind: 'unknown' });
+  expect(read('invalid')).toMatchObject({ kind: 'unknown' });
+});
+
+test('string replacement keeps substitution syntax; splits keep absent captures and unsigned limits', () => {
+  const read = evaluate(`
+    const all = 'item,part'.replaceAll(',', '[$&]');
+    const edges = 'ab'.replaceAll('', '+');
+    const regex = 'p1,p2'.replaceAll(/p(\\d)/g, 'q$1');
+    const invalid = 'p1,p2'.replaceAll(/p(\\d)/, 'q$1');
+    const split = 'a,b|c'.split(/(,)|(\\|)/);
+    const end = 'a,b'.split(',', -1);
+    const defaultLimit = 'a,b'.split(',', undefined);
+    const none = 'a,b'.split(undefined, 0);
+  `);
+  expect(read('all')).toMatchObject({ value: 'item[,]part' });
+  expect(read('edges')).toMatchObject({ value: '+a+b+' });
+  expect(read('regex')).toMatchObject({ value: 'q1,q2' });
+  expect(read('invalid')).toMatchObject({ kind: 'unknown' });
+  for (const [key, expected] of [
+    ['end', ['a', 'b']], ['defaultLimit', ['a', 'b']], ['none', []],
+    ['split', ['a', ',', undefined, 'b', undefined, '|', 'c']],
+  ] as const) {
+    const result = read(key);
+    if (result?.kind !== 'array') throw new Error('expected ' + key + ' to resolve to an array');
+    expect(result.elements.map(element => element.value), key).toMatchObject(
+      expected.map(token => token === undefined ? { kind: 'undefined' } : { kind: 'string', value: token }),
+    );
+  }
 });

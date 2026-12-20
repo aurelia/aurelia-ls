@@ -14,15 +14,13 @@ import {
   EvaluationBoundaryObjectValue,
   EvaluationBoundaryValue,
   EvaluationDateValue,
-  EvaluationMapEntry,
   EvaluationMapValue,
   EvaluationNullValue,
   EvaluationNumberValue,
   EvaluationObjectProperty,
+  EvaluationObjectPropertyPresence,
   EvaluationObjectPropertyState,
   EvaluationObjectValue,
-  EvaluationRegularExpressionValue,
-  EvaluationSetElement,
   EvaluationSetValue,
   EvaluationStringValue,
   EvaluationUndefined,
@@ -43,10 +41,7 @@ import {
   setEvaluationMapEntry,
 } from './keyed-collection-operations.js';
 import { EvaluationValueEvidence } from './value-pressure.js';
-import {
-  regularExpressionFlagsText,
-  regularExpressionPatternText,
-} from './intrinsics/regexp-intrinsics.js';
+import { constructRegularExpression } from './intrinsics/regexp-intrinsics.js';
 import { stringCoercionText } from './intrinsics/shared.js';
 
 export const enum StaticGlobalIntrinsicEvaluationKind {
@@ -168,7 +163,7 @@ export function evaluateStaticGlobalCall(
     case StaticEvaluationGlobalName.BigInt:
       return bigIntGlobalCall(argumentValues, node);
     case StaticEvaluationGlobalName.RegExp:
-      return regexpGlobalCall(argumentValues, node);
+      return regexpGlobalCall(argumentValues, false, node);
     case StaticEvaluationGlobalName.Array:
       return arrayConstructorValue(argumentValues, node);
     case StaticEvaluationGlobalName.IsNaN:
@@ -215,7 +210,7 @@ export function evaluateStaticGlobalConstructor(
     case StaticEvaluationGlobalName.Array:
       return arrayConstructorValue(argumentValues, node);
     case StaticEvaluationGlobalName.RegExp:
-      return regexpGlobalCall(argumentValues, node);
+      return regexpGlobalCall(argumentValues, true, node);
     case StaticEvaluationGlobalName.Set:
       return setConstructorValue(argumentValues, node);
     case StaticEvaluationGlobalName.Map:
@@ -340,21 +335,15 @@ function bigIntGlobalCall(
 
 function regexpGlobalCall(
   argumentValues: readonly EvaluationValue[],
+  construct: boolean,
   node: ts.Node | null,
 ): StaticGlobalIntrinsicEvaluation {
-  const pattern = regularExpressionPatternText(argumentValues[0] ?? EvaluationUndefined);
-  const flags = argumentValues[1] == null || argumentValues[1].kind === EvaluationValueKind.Undefined
-    ? argumentValues[0]?.kind === EvaluationValueKind.RegularExpression ? argumentValues[0].flags : ''
-    : regularExpressionFlagsText(argumentValues[1]);
-  if (pattern == null || flags == null) {
-    return runtimeOpen('RegExp(...) pattern or flags depend on runtime values.');
-  }
-  try {
-    new RegExp(pattern, flags);
-  } catch {
-    return runtimeOpen('RegExp(...) pattern or flags throw for the statically known values.');
-  }
-  return value(new EvaluationRegularExpressionValue(pattern, flags, node));
+  const expression = constructRegularExpression(
+    argumentValues[0] ?? EvaluationUndefined, argumentValues[1] ?? null, construct, node,
+  );
+  return expression == null
+    ? runtimeOpen('RegExp(...) pattern or flags did not produce a valid static expression.')
+    : value(expression);
 }
 
 function dateConstructorValue(
@@ -483,23 +472,36 @@ function jsonGlobalMemberCall(
 ): StaticGlobalIntrinsicEvaluation {
   switch (memberName) {
     case 'parse': {
+      const reviver = argumentValues[1];
+      if (reviver && !isEvaluationPrimitiveValue(reviver)) {
+        return runtimeOpen('JSON.parse(...) may transform or delete properties through a reviver.');
+      }
       const text = argumentValues[0];
       if (text?.kind !== EvaluationValueKind.String) {
         return runtimeOpen('JSON.parse(...) input depends on a runtime value.');
       }
       try {
-        return value(evaluationValueFromHostValue(JSON.parse(text.value), node));
+        return value(parsedJsonValue(JSON.parse(text.value), node));
       } catch {
         return runtimeOpen('JSON.parse(...) throws for the statically known input.');
       }
     }
     case 'stringify': {
-      const hostValue = argumentValues[0] == null ? undefined : hostValueFromEvaluationValue(argumentValues[0]);
+      const [, replacer, space] = argumentValues;
+      if (replacer && !isEvaluationPrimitiveValue(replacer)) {
+        return runtimeOpen('JSON.stringify(...) may transform or filter properties through a replacer.');
+      }
+      if (space && !isEvaluationPrimitiveValue(space)) {
+        return runtimeOpen('JSON.stringify(...) indentation depends on a runtime value.');
+      }
+      const indent = space?.kind === EvaluationValueKind.Number || space?.kind === EvaluationValueKind.String
+        ? space.value : undefined;
+      const hostValue = jsonData(argumentValues[0] ?? EvaluationUndefined);
       if (hostValue === unknownHostValue) {
         return runtimeOpen('JSON.stringify(...) input depends on a runtime value.');
       }
       try {
-        const text = JSON.stringify(hostValue);
+        const text = JSON.stringify(hostValue, null, indent);
         return value(text === undefined ? EvaluationUndefined : new EvaluationStringValue(text, node));
       } catch {
         return runtimeOpen('JSON.stringify(...) throws for the statically known input.');
@@ -845,97 +847,69 @@ function mathNumberOperation(
 
 const unknownHostValue = Symbol('semantic-runtime:unknown-host-value');
 
-function hostValueFromEvaluationValue(
-  value: EvaluationValue,
-): unknown {
-  switch (value.kind) {
-    case EvaluationValueKind.Undefined:
-      return undefined;
-    case EvaluationValueKind.Null:
-      return null;
-    case EvaluationValueKind.Boolean:
-    case EvaluationValueKind.Number:
-    case EvaluationValueKind.String:
-      return value.value;
-    case EvaluationValueKind.BigInt:
-      return BigInt(value.text.endsWith('n') ? value.text.slice(0, -1) : value.text);
-    case EvaluationValueKind.Date:
-      return new Date(value.epochMilliseconds);
-    case EvaluationValueKind.Array: {
-      if (value.mayHaveUnknownElements || value.mayHaveUnknownOrder) {
-        return unknownHostValue;
-      }
-      const elements = value.elements.map((element) => hostValueFromEvaluationValue(element.value));
-      return elements.some((element) => element === unknownHostValue) ? unknownHostValue : elements;
-    }
-    case EvaluationValueKind.Object: {
-      if (value.mayHaveUnknownProperties) {
-        return unknownHostValue;
-      }
-      const object: Record<string, unknown> = {};
-      for (const property of value.properties.values()) {
-        const propertyValue = hostValueFromEvaluationValue(property.value);
-        if (propertyValue === unknownHostValue) {
-          return unknownHostValue;
+/** Only closed, bounded data can be handed to JSON.stringify. Limit the
+ * expanded tree (aliases can repeat); a cycle must not exhaust the stack. */
+function jsonData(root: EvaluationValue): unknown {
+  let remaining = DefaultStaticEvaluationGuardrails.maxStatements;
+  function project(input: EvaluationValue, depth: number): unknown {
+    if (depth > DefaultStaticEvaluationGuardrails.maxExpressionDepth) return unknownHostValue;
+    if (isEvaluationPrimitiveValue(input)) return readEvaluationPrimitive(input);
+    switch (input.kind) {
+      case EvaluationValueKind.Date:
+        return new Date(input.epochMilliseconds);
+      case EvaluationValueKind.Array: {
+        const length = input.exactLength;
+        if (length == null || !input.hasExactElementPositions || length > remaining) return unknownHostValue;
+        remaining -= length;
+        // A hole consumes a position and serializes as null, not as a missing row.
+        const items = new Array<unknown>(length);
+        for (const element of input.elements) {
+          if (element.runtimeIndex == null || element.openSeams.length) return unknownHostValue;
+          const item = project(element.value, depth + 1);
+          if (item === unknownHostValue) return item;
+          items[element.runtimeIndex] = item;
         }
-        object[property.name] = propertyValue;
+        return items;
       }
-      return object;
+      case EvaluationValueKind.Object: {
+        if (input.mayHaveUnknownProperties || input.propertyOrderOpenSeams.length
+          || input.properties.size > remaining) return unknownHostValue;
+        remaining -= input.properties.size;
+        // Parsed JSON can have an ordinary data property named "__proto__".
+        const record: Record<string, unknown> = Object.create(null);
+        for (const property of input.properties.values()) {
+          if (property.state !== EvaluationObjectPropertyState.Closed
+            || property.presence !== EvaluationObjectPropertyPresence.Present
+            || property.openSeams.length || property.presenceOpenSeams.length) return unknownHostValue;
+          const item = project(property.value, depth + 1);
+          if (item === unknownHostValue) return item;
+          record[property.name] = item;
+        }
+        return record;
+      }
+      default:
+        return unknownHostValue;
     }
-    default:
-      return unknownHostValue;
   }
+  return project(root, 0);
 }
 
-function evaluationValueFromHostValue(
-  hostValue: unknown,
-  node: ts.Node | null,
-): EvaluationValue {
-  if (hostValue === undefined) {
-    return EvaluationUndefined;
-  }
-  if (hostValue === null) {
-    return new EvaluationNullValue(node);
-  }
-  switch (typeof hostValue) {
-    case 'boolean':
-      return new EvaluationBooleanValue(hostValue, node);
-    case 'number':
-      return new EvaluationNumberValue(hostValue, node);
-    case 'bigint':
-      return new EvaluationBigIntValue(`${hostValue}n`, node);
-    case 'string':
-      return new EvaluationStringValue(hostValue, node);
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+/** No reviver runs, so parsed values are JSON, not arbitrary host objects. */
+function parsedJsonValue(data: JsonValue, node: ts.Node | null): EvaluationValue {
+  if (data === null) return new EvaluationNullValue(node);
+  switch (typeof data) {
+    case 'boolean': return new EvaluationBooleanValue(data, node);
+    case 'number': return new EvaluationNumberValue(data, node);
+    case 'string': return new EvaluationStringValue(data, node);
     case 'object':
-      if (Array.isArray(hostValue)) {
-        return new EvaluationArrayValue(hostValue.map((element) =>
-          new EvaluationArrayElement(evaluationValueFromHostValue(element, node), null)
-        ), node);
+      if (Array.isArray(data)) {
+        return new EvaluationArrayValue(data.map(item => new EvaluationArrayElement(parsedJsonValue(item, node), null)), node);
       }
-      if (hostValue instanceof Set) {
-        return new EvaluationSetValue([...hostValue].map((element) =>
-          new EvaluationSetElement(evaluationValueFromHostValue(element, node), null)
-        ), node);
-      }
-      if (hostValue instanceof Map) {
-        return new EvaluationMapValue([...hostValue.entries()].map(([key, entry]) =>
-          new EvaluationMapEntry(
-            evaluationValueFromHostValue(key, node),
-            evaluationValueFromHostValue(entry, node),
-            null,
-            null,
-          )
-        ), node);
-      }
-      if (hostValue instanceof Date) {
-        return new EvaluationDateValue(hostValue.getTime(), node);
-      }
-      return new EvaluationObjectValue(new Map(Object.entries(hostValue as Record<string, unknown>).map(([key, entry]) => [
-        key,
-        new EvaluationObjectProperty(key, evaluationValueFromHostValue(entry, node), node, EvaluationObjectPropertyState.Closed),
+      return new EvaluationObjectValue(new Map(Object.entries(data).map(([key, item]) => [
+        key, new EvaluationObjectProperty(key, parsedJsonValue(item, node), node, EvaluationObjectPropertyState.Closed),
       ])), false, node);
-    default:
-      return new EvaluationBoundaryValue(EvaluationBoundaryKind.HostEnvironment, typeof hostValue, node);
   }
 }
 
