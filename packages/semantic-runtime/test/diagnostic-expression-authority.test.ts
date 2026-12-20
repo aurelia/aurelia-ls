@@ -49,6 +49,34 @@ async function openComponent(markup: string, model: string, js = false) {
   };
 }
 
+test('empty binding diagnostics select only the authored target, including at EOF', async () => {
+  const markup = [
+    '<input title.bind="" id="x">',
+    '<input title.bind>',
+    '<input title.bind="title">',
+    '<div title.attr=""></div>',
+    '<input aria-label.bind="" id="x">',
+    '<input aria-label.bind>',
+    '<input bad-name.bind="">',
+    '<span>Never edit me 😀</span>',
+    '<input bad-name.two-way>',
+    '<input title.bind="badName">',
+    '<input other.from-view="">',
+    '<input value.bind="">',
+  ].join('\r\n');
+  const app = await openComponent(markup, "export class App { title = 'Hi'; ariaLabel = 'Input'; }");
+  try {
+    const missing = app.diagnostics().filter(row => row.diagnosticKind === 'missing-expression-member');
+    expect(missing.map(row => [row.source!.start, markup.slice(row.source!.start!, row.source!.end!)])).toEqual([
+      [markup.indexOf('bad-name'), 'bad-name'],
+      [markup.lastIndexOf('bad-name'), 'bad-name'],
+      [markup.indexOf('badName'), 'badName'],
+      [markup.indexOf('other'), 'other'],
+      [markup.indexOf('value'), 'value'],
+    ]);
+  } finally { app.dispose(); }
+});
+
 test.each(['ts', 'js'])('an open %s call receiver is not a missing declaration', async (extension) => {
   const markup = [
     '<button disabled.bind="!canSave()" click.trigger="save()">Save</button>',

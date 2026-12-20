@@ -1,8 +1,10 @@
 import { type SemanticClaim } from '../kernel/claim.js';
 import {
   SourceSpanRole,
-  type SourceSpanAddress,
+  SourceSpanAddress,
 } from '../kernel/address.js';
+import { sourceSpanAddressForAddress, sourceSpanAddressForSite } from '../kernel/source-address.js';
+import { camelCaseSourceBoundaries } from '../strings.js';
 import {
   type OpenSeam,
   OpenSeamReasonKind,
@@ -536,6 +538,7 @@ class CommandLoweringExecutionContext implements BindingCommandBuildContext {
     readonly commandReference: BindingCommandLowering['command'],
     readonly bindable: TemplateBindableReference | null,
     readonly expressionParseContext: ExpressionParseContext | null = null,
+    readonly pendingTarget: SourceSpanAddress | null = null,
   ) {
     this.valueSitePublisher = new TemplateValueSitePublisher(store);
   }
@@ -611,8 +614,12 @@ class CommandLoweringExecutionContext implements BindingCommandBuildContext {
     const index = this.expressionIndex++;
     const siteLocal = `${this.local}:value-site:${index}`;
     const parseLocal = `${this.local}:expression-parse:${index}`;
+    // Built-in property, attribute and state commands can infer a name from
+    // the target. An empty quoted value is not a buffer for that generated text.
+    const implicit = !sourceSpan && this.syntax.rawValue === '' && expression.length > 0;
+    const anchor = implicit ? this.inferredNameAnchor(parseLocal, expression) : null;
     const expressionSource = sourceSpan == null
-      ? { handle: info.expressionSourceAddressHandle, records: [] }
+      ? anchor ?? { handle: implicit ? null : info.expressionSourceAddressHandle, records: [] }
       : sourceAddressForRuntimeExpressionSpan(
           this.store,
           `${parseLocal}:source`,
@@ -639,7 +646,9 @@ class CommandLoweringExecutionContext implements BindingCommandBuildContext {
       `${this.command.name}:${entryFamily}`,
       info.buildInputProductHandle,
       (result) => `${this.command.name}:${result.kind}`,
-      sourceSpan == null ? this.expressionParseContext : { baseSpan: sourceSpan },
+      sourceSpan != null ? { baseSpan: sourceSpan }
+        : implicit ? runtimeExpressionParseContextForSourceSpanAddress(this.store, anchor?.address ?? null) ?? null
+        : this.expressionParseContext,
     ));
     if (publication.parse == null || publication.result == null) {
       throw new Error('Binding command expression parsing must publish an expression parse.');
@@ -650,6 +659,17 @@ class CommandLoweringExecutionContext implements BindingCommandBuildContext {
     this.sites.push(site);
     this.parses.push(parse);
     return new CommandParsePublication(site, parse, result);
+  }
+
+  private inferredNameAnchor(local: string, expression: string) {
+    const target = this.pendingTarget ?? sourceSpanAddressForAddress(this.store, this.syntax.targetSourceAddressHandle);
+    if (!target) return null;
+    const offsets = this.syntax.target === expression
+      ? target.decodedOffsets
+      : camelCaseSourceBoundaries(this.syntax.target).map(index => target.decodedOffsets?.[index] ?? target.start + index);
+    return sourceSpanAddressForSite(this.store, local, {
+      sourceFileAddressHandle: target.fileHandle, start: target.start, end: target.end, decodedOffsets: offsets,
+    }, SourceSpanRole.SyntheticAnchor);
   }
 }
 
@@ -1394,6 +1414,9 @@ export class BindingCommandLoweringMaterializer {
       closedCommandReference,
       materializedSegment.sourceAddressHandle,
       runtimeExpressionParseContextForSourceSpanAddress(this.store, materializedSegment.sourceAddressRecord) ?? null,
+      // Segment part addresses are published in this same lowering batch.
+      materializedSegment.records.find((row): row is SourceSpanAddress =>
+        row instanceof SourceSpanAddress && row.handle === materializedSegment.targetSourceAddressHandle) ?? null,
     );
     const commandResult = multiBindingCommandBuildResult(loweringResult);
     frame.recordCommandExecution(loweringResult, commandResult.instructions);
@@ -1523,6 +1546,7 @@ export class BindingCommandLoweringMaterializer {
     commandReference: BindingCommandLowering['command'] = classification?.bindingCommand ?? commandMatch.executable.toReference(),
     expressionSourceAddressHandle: AddressHandle | null = attribute.valueAddressHandle ?? buildInput.sourceAddressHandle,
     expressionParseContext: ExpressionParseContext | null = null,
+    pendingTarget: SourceSpanAddress | null = null,
   ): OpenLoweringResult {
     const executable = commandMatch.executable;
     if (executable.executionKind !== BindingCommandExecutionKind.BuiltIn || commandMatch.handler == null) {
@@ -1548,6 +1572,7 @@ export class BindingCommandLoweringMaterializer {
       commandReference,
       bindable,
       expressionParseContext,
+      pendingTarget,
     );
     const buildInfo = new BindingCommandBuildInfo(
       buildInput.node,

@@ -5,7 +5,24 @@ export function runtimeClassNames(value: string): readonly string[] {
 
 /** Aurelia kernel word boundaries shared by binding targets and conventional resource names. */
 export function camelCase(input: string): string {
-  return baseCase(input, (char, separator) => separator ? char.toUpperCase() : char.toLowerCase());
+  return baseCase(input, camelCaseChar);
+}
+
+function camelCaseChar(char: string, separator: boolean): string {
+  return separator ? char.toUpperCase() : char.toLowerCase();
+}
+
+/** UTF-16 boundaries in the input for a nonempty inferred binding name.
+ * The outer boundaries include any discarded leading and trailing separators. */
+export function camelCaseSourceBoundaries(input: string): number[] {
+  const boundaries = [0];
+  baseCase(input, (char, separator, index) => {
+    const mapped = camelCaseChar(char, separator);
+    for (let i = 0; i < mapped.length; i++) boundaries.push(index + 1);
+    return mapped;
+  });
+  if (boundaries.length > 1) boundaries[boundaries.length - 1] = input.length;
+  return boundaries;
 }
 
 export function kebabCase(input: string): string {
@@ -14,7 +31,7 @@ export function kebabCase(input: string): string {
 
 function baseCase(
   input: string,
-  map: (char: string, separator: boolean) => string,
+  map: (char: string, separator: boolean, index: number) => string,
 ): string {
   let separator = false;
   let output = '';
@@ -40,7 +57,7 @@ function baseCase(
     if (!separator && output.length > 0 && kind === CharKind.Upper) {
       separator = previous === CharKind.Lower || currentKind === CharKind.Lower;
     }
-    output += map(char, separator);
+    output += map(char, separator, index);
     separator = false;
     previousKind = kind;
   }
