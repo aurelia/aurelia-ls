@@ -1,7 +1,9 @@
 import {
+  DiagnosticSeverity,
   ErrorCodes,
   ResponseError,
   type CancellationToken,
+  type Diagnostic,
   type DocumentDiagnosticParams,
   type DocumentDiagnosticReport,
 } from "vscode-languageserver/node";
@@ -23,7 +25,7 @@ import {
   mapSemanticProjectConfigurationDiagnostics,
   mapSemanticRuntimeAppDiagnostics,
 } from "../mapping/lsp-types.js";
-import { matchesRequestedVersion, runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
+import { hasPresentationConflict, matchesRequestedVersion, runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
 import { buildProfileDiagnostics } from "./build-profile.js";
 
 const DIAGNOSTIC_PRESENTATION_SCHEMA = "lsp-document-diagnostics/v3";
@@ -38,11 +40,15 @@ async function documentDiagnostics(
   params: DocumentDiagnosticParams,
   token: CancellationToken,
 ): Promise<DocumentDiagnosticReport> {
+  // A diagnostic pull has no version. The requested buffer can disagree with
+  // the compiler's input even when they have the same canonical URI and version.
+  // Cache this notice separately so a healthy report can't mask the conflict.
+  const conflict = hasPresentationConflict(ctx, params.textDocument.uri);
   return runSemanticRuntimeDiagnosticRequest(ctx, token, {
     uri: params.textDocument.uri,
     identifier: params.identifier ?? null,
     previousResultId: params.previousResultId ?? null,
-    projectionKey: DIAGNOSTIC_PRESENTATION_SCHEMA,
+    projectionKey: conflict ? DIAGNOSTIC_PRESENTATION_SCHEMA + ":conflict" : DIAGNOSTIC_PRESENTATION_SCHEMA,
   }, async (operation, setStage) => {
     const document = operation.documents.ensureProgramDocument(params.textDocument.uri);
     if (document == null) {
@@ -50,6 +56,7 @@ async function documentDiagnostics(
     }
 
     if (isNativeProjectConfiguration(ctx, document.uri)) {
+      if (conflict) return [conflictingDocumentNotice()];
       setStage("configuration");
       const answer = await operation.projectConfigurationDiagnostics(document.uri);
       setStage("mapping");
@@ -89,6 +96,7 @@ async function documentDiagnostics(
     if (ownership.value.owners.length !== 1) {
       return [];
     }
+    if (conflict) return [conflictingDocumentNotice()];
 
     setStage("analysis");
     const answer = await operation.appDiagnostics(document);
@@ -103,6 +111,15 @@ async function documentDiagnostics(
     }
     return mapped.value;
   });
+}
+
+/** A stable conflict calls for neither a cancellation retry nor a clean bill of health. */
+function conflictingDocumentNotice(): Diagnostic {
+  return {
+    source: "aurelia", severity: DiagnosticSeverity.Information, code: "conflicting-open-document",
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+    message: "Two open documents disagree about this file. Close the duplicate so Aurelia can check this buffer.",
+  };
 }
 
 /** Both readers use the same presentation and native-client policy. Only

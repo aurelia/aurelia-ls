@@ -28,7 +28,16 @@ import {
 export type SemanticRuntimeDocumentAdmissionFailure =
   | "outside-workspace"
   | "not-authored"
-  | "ambiguous";
+  | "ambiguous"
+  | "conflicting-presentation";
+
+/** A standard unversioned read can name the selected presentation, an
+ * identical buffer or a sole normalized URI. With conflicting text a third
+ * spelling does not tell us which buffer supplied the request. */
+export function hasPresentationConflict(ctx: ServerContext, uri: string): boolean {
+  const others = ctx.conflictingPresentations(uri);
+  return others.length > 0 && (others.includes(uri) || !ctx.documents.get(uri));
+}
 
 /** A canonicalized request may name a sole equivalent presentation. It
  * cannot borrow a different buffer's version while both are open. */

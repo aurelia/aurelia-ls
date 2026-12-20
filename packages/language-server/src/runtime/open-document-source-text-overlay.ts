@@ -111,6 +111,21 @@ export class OpenDocumentSourceTextOverlay implements
       : null;
   }
 
+  /** Equivalent URI spellings can stay open with different text. Only
+   * project coordinates onto a buffer that agrees with the selected input. */
+  conflictingPresentations(uri: string): readonly string[] {
+    const bucket = this.documentsByCanonicalKey.get(this.documentUris.key(uri));
+    if (!bucket || bucket.aliases.size < 2) return [];
+    const selected = bucket.current.document;
+    const conflicts: string[] = [];
+    for (const { document } of bucket.aliases.values()) {
+      if (document !== selected && (document.languageId !== selected.languageId || document.getText() !== selected.getText())) {
+        conflicts.push(document.uri);
+      }
+    }
+    return conflicts;
+  }
+
   readFile(fileName: string): string | undefined {
     const direct = this.openDocumentForFileName(fileName);
     if (direct) return this.retargeted(direct) ? undefined : direct.getText();

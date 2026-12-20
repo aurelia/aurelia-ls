@@ -166,7 +166,10 @@ test("closing either presentation URI restores the remaining buffer or disk diag
       await open(uri, disk.replace("missingLifecycle", "existing"));
       await expectExplicitClear(pullDiagnosticReport, uri);
       await open(alias, disk);
-      await expectDiagnostic(pullDiagnosticReport, uri, "missingLifecycle");
+      // The alias is the current compiler input. Its missing member is not
+      // present in the other buffer, so its coordinates must not be copied.
+      await expectDiagnostic(pullDiagnosticReport, alias, "missingLifecycle");
+      await expectPresentationNotice(pullDiagnosticReport, uri);
       await close(closeOriginalFirst ? uri : alias);
       if (closeOriginalFirst) await expectDiagnostic(pullDiagnosticReport, alias, "missingLifecycle");
       else await expectExplicitClear(pullDiagnosticReport, uri);
@@ -180,6 +183,82 @@ test("closing either presentation URI restores the remaining buffer or disk diag
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 }, 45_000);
+
+async function expectPresentationNotice(
+  pull: ReturnType<typeof startServer>["pullDiagnosticReport"],
+  uri: string,
+  previous?: string,
+) {
+  const result = await pull(uri, previous);
+  expect(result).toMatchObject({
+    kind: "full",
+    items: [{
+      code: "conflicting-open-document", severity: 3, source: "aurelia",
+      message: expect.stringMatching(/close/i),
+      range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+    }],
+  });
+  return result.resultId;
+}
+
+test("a second presentation cannot lend its clean report or its symbol to another open buffer", async () => {
+  const root = createLifecycleFixture();
+  const { connection, child, dispose, getStderr, pullDiagnosticReport: pull } = startServer(root);
+  const a = fileUri(root, "src/components/lifecycle-card.html");
+  const b = a.replace("lifecycle-card.html", "%6Cifecycle-card.html");
+  const normalized = a.replace("lifecycle-card.html", "l%69fecycle-card.html");
+  const missing = "<template>${mistaken}</template>";
+  const valid = missing.replace("mistaken", "existing");
+  const open = (uri: string, text: string) => connection.sendNotification("textDocument/didOpen", {
+    textDocument: { uri, languageId: "html", version: 1, text },
+  });
+  const position = { line: 0, character: missing.indexOf("mistaken") + 1 };
+  const lookup = (uri: string) => connection.sendRequest("textDocument/definition", { textDocument: { uri }, position });
+  const refreshes = observeDiagnosticRefreshes();
+  try {
+    await initialize(connection, child, getStderr, root, { diagnostics: refreshes });
+    await open(a, missing);
+    const broken = await expectDiagnostic(pull, a, "mistaken");
+    await open(b, valid);
+    await expectExplicitClear(pull, b);
+    const conflict = await expectPresentationNotice(pull, a, broken.resultId);
+    expect(await pull(a, conflict)).toMatchObject({ kind: "unchanged", resultId: conflict });
+    const neither = await expectPresentationNotice(pull, normalized);
+    for (const uri of [a, normalized]) {
+      expect(await lookup(uri)).toBeNull();
+      expect(await connection.sendRequest("textDocument/hover", { textDocument: { uri }, position })).toBeNull();
+      expect(await connection.sendRequest("textDocument/semanticTokens/full", { textDocument: { uri } }))
+        .toEqual({ data: [] });
+    }
+    const selected = await lookup(b);
+    expect(selected).toMatchObject([{ targetUri: fileUri(root, "src/components/lifecycle-card.ts") }]);
+    // Only the losing buffer changes here. The selected text stays identical,
+    // yet a previous conflict report has to retire, including under a third URI.
+    const cursor = refreshes.events.length;
+    await connection.sendNotification("textDocument/didChange", {
+      textDocument: { uri: a, version: 2 }, contentChanges: [{ text: valid }],
+    });
+    await refreshes.waitForRefreshAfter(cursor);
+    await expectExplicitClear(pull, a, conflict);
+    await expectExplicitClear(pull, normalized, neither);
+    expect(await lookup(normalized)).toEqual(selected);
+
+    await connection.sendNotification("textDocument/didChange", {
+      textDocument: { uri: b, version: 2 }, contentChanges: [{ text: missing }],
+    });
+    await expectDiagnostic(pull, b, "mistaken");
+    const again = await expectPresentationNotice(pull, normalized);
+    const closing = refreshes.events.length;
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: a } });
+    await refreshes.waitForRefreshAfter(closing);
+    await expectDiagnostic(pull, normalized, "mistaken", again);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}, 60_000);
 
 function createLifecycleFixture(): string {
   return createAureliaAppFixture({

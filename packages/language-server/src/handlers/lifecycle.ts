@@ -42,7 +42,7 @@ const MAX_ANALYSIS_REFRESH_WAIT_MS = 1_000;
 
 interface LifecycleRefreshState {
   readonly tasks: Set<Promise<unknown>>;
-  readonly openDocumentEffectiveValues: Map<string, { readonly text: string | undefined }>;
+  readonly openDocumentEffectiveValues: Map<string, { readonly text: string | undefined; readonly conflicts?: readonly string[] }>;
   /** null means movement outside the synchronized event set; no exact URI list can cover this wave. */
   pendingAnalysisChangedSourceUris: Map<string, string> | null;
   lifecycleRegistered: boolean;
@@ -442,8 +442,12 @@ function synchronizedDocumentValueChanged(
   const key = ctx.documentUris.key(uri);
   const previous = state.openDocumentEffectiveValues.get(key)
     ?? { text: editorComparableWorkspaceHostText(ctx, filePath) };
-  state.openDocumentEffectiveValues.set(key, { text });
-  return previous.text !== text;
+  // A losing buffer can be edited back into agreement (or closed) without
+  // changing the text seen by the compiler. Its old notice still needs a refresh.
+  const conflicts = ctx.conflictingPresentations(uri);
+  state.openDocumentEffectiveValues.set(key, { text, conflicts });
+  return previous.text !== text || (previous.conflicts?.length ?? 0) !== conflicts.length
+    || conflicts.some((alias) => !previous.conflicts?.includes(alias));
 }
 
 function closedDocumentValueChanged(
@@ -460,9 +464,7 @@ function closedDocumentValueChanged(
   const remaining = ctx.openWorkspaceDocument(uri);
   const document = remaining == null ? null : ctx.documents.get(remaining.uri);
   if (document != null) {
-    const text = document.getText();
-    state.openDocumentEffectiveValues.set(key, { text });
-    return previous !== text;
+    return synchronizedDocumentValueChanged(ctx, uri, filePath, document.getText());
   }
   state.openDocumentEffectiveValues.delete(key);
   return previous !== editorComparableWorkspaceHostText(ctx, filePath);

@@ -51,7 +51,10 @@ test("one retained session never chooses an edit by presentation order, includin
     // Both buffers use version 1. The second replaces the only use of
     // label at exactly the same range, and the repair would edit only app.ts.
     openDocument(connection, other, "html", html.replace("label", "idref"));
-    expect((await pullDiagnostics(source, 30_000)).map(row => row.code)).toEqual(["missing-expression-member"]);
+    expect(await pullDiagnostics(other, 30_000)).toMatchObject([
+      { code: "missing-expression-member", message: expect.stringContaining("total") },
+    ]);
+    expect(await pullDiagnostics(source, 30_000)).toMatchObject([{ code: "conflicting-open-document" }]);
     await expect(prepare()).rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed, message: expect.stringContaining("shared.html") });
     await expect(rename()).rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed });
     for (const name of [undefined, "caption"]) {

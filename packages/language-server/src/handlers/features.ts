@@ -77,6 +77,7 @@ import {
 } from "../protocol.js";
 import { handleSemanticTokensFull } from "./semantic-tokens.js";
 import {
+  hasPresentationConflict,
   runSemanticRuntimeDocumentRequest,
   runSemanticRuntimeRequest,
   type SemanticRuntimeDocumentAdmissionFailure,
@@ -618,10 +619,8 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
     const uri = params.textDocument.uri;
     const assertCurrent = capturePresentation(ctx, uri);
     const target = await hoverRouterComparison(ctx, uri, token);
-    return documentRequest(ctx, "hover", token, uri, () => null, (guard) => {
-      assertCurrent();
-      return handleHover(ctx, params, guard, target);
-    });
+    return documentRequest(ctx, "hover", token, uri, () => null,
+      (guard) => handleHover(ctx, params, guard, target), assertCurrent);
   });
   ctx.connection.onDefinition((params, token) => documentRequest(ctx, "definition", token, params.textDocument.uri,
     () => null,
@@ -632,21 +631,24 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
   ctx.connection.onDocumentHighlight((params, token) => documentRequest(ctx, "documentHighlight", token, params.textDocument.uri,
     () => null,
     (guard) => handleDocumentHighlight(ctx, params, guard)));
-  const unavailableRename = (_operation: SemanticRuntimeLspOperation, failure: SemanticRuntimeDocumentAdmissionFailure) => {
+  const unavailableRename = (uri: string) => (_operation: SemanticRuntimeLspOperation, failure: SemanticRuntimeDocumentAdmissionFailure) => {
+    if (failure === "conflicting-presentation") {
+      throw new ResponseError(LSPErrorCodes.RequestFailed, `Multiple open documents disagree about ${uri}. Close the duplicate and retry the rename.`);
+    }
     if (failure === "ambiguous") {
       throw new ResponseError(LSPErrorCodes.RequestFailed, "Multiple Aurelia projects own this source. Rename is unsafe.");
     }
     return null;
   };
   ctx.connection.onPrepareRename((params, token) => documentRequest(ctx, "prepareRename", token, params.textDocument.uri,
-    unavailableRename,
+    unavailableRename(params.textDocument.uri),
     async guard => {
       const reason = await editInputProblem(ctx, guard, { origin: params.textDocument.uri });
       if (reason) throw new ResponseError(LSPErrorCodes.RequestFailed, reason);
       return handlePrepareRename(ctx, params, guard);
     }));
   ctx.connection.onRenameRequest((params, token) => documentRequest(ctx, "rename", token, params.textDocument.uri,
-    unavailableRename,
+    unavailableRename(params.textDocument.uri),
     async guard => {
       const edit = await handleRename(ctx, params, guard);
       if (edit) {
@@ -704,10 +706,8 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
     if (!enabled && !token.isCancellationRequested) {
       return null;
     }
-    return documentRequest(ctx, "inlayHints", token, uri, () => null, (operation) => {
-      assertCurrent();
-      return handleInlayHints(ctx, params, operation);
-    });
+    return documentRequest(ctx, "inlayHints", token, uri, () => null,
+      (operation) => handleInlayHints(ctx, params, operation), assertCurrent);
   });
 
 
@@ -724,6 +724,7 @@ function documentRequest<T>(
   uri: string,
   whenUnavailable: (operation: SemanticRuntimeLspOperation, failure: SemanticRuntimeDocumentAdmissionFailure) => T | Promise<T>,
   handler: (operation: SemanticRuntimeLspOperation) => T | Promise<T>,
+  assertCurrent?: () => void,
 ): Promise<T> {
   // Standard LSP document requests carry no Aurelia project selector. Multiple exact owners must therefore fall back
   // neutrally; project-aware custom requests use their own wrapper and preserve the candidate set for user selection.
@@ -733,7 +734,12 @@ function documentRequest<T>(
     token,
     uri,
     whenUnavailable,
-    handler,
+    (operation) => {
+      assertCurrent?.();
+      return hasPresentationConflict(ctx, uri)
+        ? whenUnavailable(operation, "conflicting-presentation")
+        : handler(operation);
+    },
     { requireExactProjectOwner: true },
   );
 }

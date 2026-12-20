@@ -115,6 +115,7 @@ function createInlayRegistrationHarness(operationOverrides: Record<string, unkno
     documents: { get: () => undefined },
     openWorkspaceDocument: () => null,
     competingSourceUris: () => [],
+    conflictingPresentations: () => [],
     documentUris,
     logger: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     ownsDocument: vi.fn(() => true),

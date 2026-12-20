@@ -440,6 +440,7 @@ test("a delayed configuration reply cannot move a hint range or hover onto anoth
     openDocument(connection, uri, "html", html);
     const healthy = { position: positionAt(html, html.indexOf("value.bind") + "value.bind".length), label: ": twoWay" };
     let update: (() => void | Promise<void>) | undefined;
+    let diagnosticUri = uri;
     const readings: string[][] = [];
     connection.onRequest("workspace/configuration", async ({ items }: { items: { section: string }[] }) => {
       const move = update;
@@ -448,7 +449,7 @@ test("a delayed configuration reply cannot move a hint range or hover onto anoth
         await move();
         // A second consumer reaches the new buffer before the old request
         // enters semantic admission. Use a request, never a timer, as barrier.
-        const diagnostics = await pullDiagnostics(uri, 30_000);
+        const diagnostics = await pullDiagnostics(diagnosticUri, 30_000);
         readings.push(diagnostics.map(({ range }) => textForRange(changed, range)));
       }
       return items.map(({ section }) => section === "aurelia.inlayHints.bindingMode" ? true : null);
@@ -462,8 +463,12 @@ test("a delayed configuration reply cannot move a hint range or hover onto anoth
     };
     await expect(hints()).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
     expect(await hints()).toMatchObject([healthy]);
+    // Ask about the buffer that contains ghost. A pull through the first
+    // spelling now correctly reports a conflict rather than borrowing ghost.
+    diagnosticUri = alias;
     update = () => openDocument(connection, alias, "html", changed, 2);
     await expect(hover()).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
+    expect(await pullDiagnostics(uri, 30_000)).toMatchObject([{ code: "conflicting-open-document" }]);
     await close(alias);
     expect(await hover()).not.toBeNull();
     expect(readings).toEqual([["ghost"], [], ["ghost"]]);

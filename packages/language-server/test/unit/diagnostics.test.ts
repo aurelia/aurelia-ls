@@ -99,6 +99,7 @@ function createDiagnosticHarness(programDocument: TextDocument | null = document
       },
     },
     documentUris,
+    conflictingPresentations: () => [],
     semanticRuntime: {
       runDiagnosticRequest,
     },
