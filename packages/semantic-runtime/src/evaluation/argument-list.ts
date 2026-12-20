@@ -219,7 +219,7 @@ function spreadArgumentElements(
   /** Whether ECMAScript is known to continue with later authored arguments. */
   readonly canContinueArguments: boolean;
 } {
-  const projection = host.projectHostedIterable?.(value, node) ?? evaluationIteratorProjection(value, node);
+  const projection = host.projectHostedIterable?.(value, node) ?? evaluationIteratorProjection(value, node, host.maxSpreadIterations);
   if (projection == null) {
     return {
       kind: 'open',

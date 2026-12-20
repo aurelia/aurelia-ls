@@ -2832,7 +2832,7 @@ function readCssModulesRegistryInput(
       const read = context.expressionReader.evaluateExpression(argument.expression);
       const projection = read.value == null
         ? null
-        : evaluationIteratorProjection(read.value, argument);
+        : evaluationIteratorProjection(read.value, argument, context.evaluation.policy.guardrails.maxLoopIterations);
       if (
         projection == null
         || (projection.shape.exactLength ?? projection.elements.length)

@@ -383,18 +383,18 @@ export function evaluateArrayFrom(
   if (hostedIterator == null && isBoundaryEvaluationValue(source)) {
     return boundaryIntrinsicCallValue(source, 'Array.from', call);
   }
-  const sourceElements = hostedIterator == null ? arrayFromSourceElements(source, call) : null;
+  const sourceElements = hostedIterator == null ? evaluationIteratorProjection(source, call, host.guardrails.maxLoopIterations) : null;
   if (hostedIterator == null && sourceElements == null) {
     return host.unknown('Array.from source did not reduce to a known iterable or array-like value.', call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
-  }
-  if (sourceElements != null && (!sourceElements.shape.hasExactPositions || sourceElements.shape.exactLength == null)) {
-    return host.unknown('Array.from source iteration order did not close statically.', call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
   }
   if (sourceElements?.shape.exactLength != null && sourceElements.shape.exactLength > host.guardrails.maxLoopIterations) {
     return host.unknown('Array.from source exceeds the static iteration guardrail.', call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
   }
+  if (sourceElements != null && (!sourceElements.shape.hasExactPositions || sourceElements.shape.exactLength == null)) {
+    return host.unknown('Array.from source iteration order did not close statically.', call, moduleKey, EvaluationOpenSeamKind.DynamicCall);
+  }
   const mapperEvidence = arguments_[1] ?? null;
-  if (mapperEvidence == null) {
+  if (mapperEvidence == null || (mapperEvidence.value.kind === EvaluationValueKind.Undefined && !mapperEvidence.openSeams.length)) {
     const projection = hostedIterator == null ? sourceElements! : drainEvaluationIterator(hostedIterator, host.guardrails.maxLoopIterations);
     if (!projection.shape.hasExactPositions) {
       host.replayOpenSeams(projection.shape.aggregateOpenSeams);
@@ -466,16 +466,6 @@ export function evaluateArrayFrom(
       index,
     ));
   }
-}
-
-export function arrayFromSourceElements(
-  source: EvaluationValue,
-  node: ts.Node,
-): {
-  readonly elements: readonly EvaluationArrayElement[];
-  readonly shape: EvaluationArrayShape;
-} | null {
-  return evaluationIteratorProjection(source, node);
 }
 
 export function evaluateArrayMap(

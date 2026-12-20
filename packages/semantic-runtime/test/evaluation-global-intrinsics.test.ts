@@ -2,6 +2,8 @@ import ts from 'typescript';
 import { expect, test } from 'vitest';
 
 import { StaticEvaluator } from '../src/evaluation/evaluator.js';
+import { evaluationIteratorProjection } from '../src/evaluation/iterator-projection.js';
+import { DefaultStaticEvaluationGuardrails, StaticEvaluationPolicy } from '../src/evaluation/policy.js';
 import {
   evaluateStaticGlobalAccess, evaluateStaticGlobalCall, evaluateStaticGlobalConstructor,
   evaluateStaticGlobalMemberCall, readStaticGlobalDataMember,
@@ -9,7 +11,8 @@ import {
 import {
   EvaluationArrayElement, EvaluationArrayShape, EvaluationArrayValue, EvaluationBigIntValue,
   EvaluationBoundaryKind, EvaluationBoundaryValue, EvaluationNumberValue,
-  EvaluationObjectProperty, EvaluationObjectPropertyPresence, EvaluationObjectPropertyState, EvaluationObjectValue,
+  EvaluationNullValue, EvaluationObjectProperty, EvaluationObjectPropertyPresence,
+  EvaluationObjectPropertyState, EvaluationObjectValue,
   EvaluationStringValue, EvaluationUndefined, EvaluationUnknownValue,
   type EvaluationValue,
 } from '../src/evaluation/values.js';
@@ -283,4 +286,127 @@ test('string replacement keeps substitution syntax; splits keep absent captures 
       expected.map(token => token === undefined ? { kind: 'undefined' } : { kind: 'string', value: token }),
     );
   }
+});
+
+test('iteration limits apply to logical positions, before holes become undefined elements', () => {
+  const sparse = new EvaluationArrayValue([new EvaluationArrayElement(text('end'), null, [], 2)], null,
+    EvaluationArrayShape.exact(3));
+  const small = evaluationIteratorProjection(sparse, null, 3)!;
+  expect(small.shape.hasExactPositions).toBe(true);
+  expect(small.elements.map(item => item.value)).toEqual([EvaluationUndefined, EvaluationUndefined, text('end')]);
+  const large = evaluationIteratorProjection(sparse, null, 2)!;
+  expect(large.elements).toHaveLength(0);
+  expect(large.shape.exactLength).toBe(3);
+  expect(large.shape.hasExactPositions).toBe(false);
+  expect(evaluationIteratorProjection(text('🛒a'), null, 2)?.elements.map(item => item.value))
+    .toEqual([text('🛒'), text('a')]);
+  expect(evaluationIteratorProjection(text('🛒ab'), null, 2)).toMatchObject({
+    elements: [], shape: { exactLength: 3, hasExactElements: false },
+  });
+  const source = ts.createSourceFile('order.ts', `
+    const orders = Array(3);
+    const spread = ['before', ...orders, 'after'];
+    const passed = Math.max(...orders);
+    const copy = Array.from(orders);
+    const unique = new Set(orders);
+    const lookup = new Map(orders);
+    const labels = Object.fromEntries(orders);
+    const initials = Array.from('🛒a', (item, i) => item + i);
+    const blank = Array.from(Array(2), undefined);
+  `, ts.ScriptTarget.Latest, true);
+  const limited = new StaticEvaluationPolicy([], { ...DefaultStaticEvaluationGuardrails, maxLoopIterations: 2 });
+  const { environment } = new StaticEvaluator(limited).evaluateSourceFile(source);
+  const spread = environment.readValue('spread');
+  if (spread?.kind !== 'array') throw new Error('expected retained array shape');
+  expect(spread.exactLength).toBe(5);
+  expect(spread.mayHaveUnknownElements).toBe(true);
+  expect(spread.elements).toMatchObject([
+    { runtimeIndex: null, value: { value: 'before' } }, { runtimeIndex: null, value: { value: 'after' } },
+  ]);
+  for (const key of ['passed', 'copy', 'unique', 'lookup', 'labels']) {
+    expect(environment.readValue(key), key).toMatchObject({ kind: 'unknown' });
+  }
+  expect(environment.readValue('initials')).toMatchObject({
+    elements: [{ value: { value: '🛒0' } }, { value: { value: 'a1' } }],
+  });
+  expect(environment.readValue('blank')).toMatchObject({
+    elements: [{ value: { kind: 'undefined' } }, { value: { kind: 'undefined' } }],
+  });
+});
+
+test('binding constructors preserve duplicate-key order, holes, property enumeration and missing entries', () => {
+  function known(result: ReturnType<typeof member>) {
+    if (result?.kind !== 'value') throw new Error('expected a closed value');
+    return result.value;
+  }
+  const items = (...values: EvaluationValue[]) => known(member('Array', 'of', ...values));
+  const pairs = items(items(text('sku'), number(2)), items(text('price')), items(text('sku'), number(5)));
+  const lookup = known(evaluateStaticGlobalConstructor('Map', [pairs]));
+  const tags = known(evaluateStaticGlobalConstructor('Set', [text('🛒a🛒')]));
+  for (const iterable of [lookup, tags]) {
+    expect(evaluationIteratorProjection(iterable, null, 1)).toMatchObject({
+      elements: [], shape: { exactLength: 2, hasExactElements: false },
+    });
+  }
+  const encode = (input: EvaluationValue) => member('JSON', 'stringify', input);
+  expect(encode(known(member('Array', 'from', lookup)))).toMatchObject(value('[["sku",5],["price",null]]'));
+  expect(encode(known(member('Array', 'from', tags, EvaluationUndefined)))).toMatchObject(value('["🛒","a"]'));
+  expect(evaluateStaticGlobalConstructor('Map', [items(number(3))])).toMatchObject(open);
+  for (const name of ['Map', 'Set']) {
+    expect(evaluateStaticGlobalConstructor(name, [new EvaluationNullValue()])).toMatchObject({ value: { exactSize: 0 } });
+    expect(evaluateStaticGlobalConstructor(name, [unknown])).toMatchObject(open);
+  }
+  const record = known(member('JSON', 'parse', text('{"label":"L","4":true}')));
+  expect(known(evaluateStaticGlobalConstructor('Object', [record]))).toBe(record);
+  expect(encode(known(member('Object', 'keys', record)))).toMatchObject(value('["4","label"]'));
+  expect(encode(known(member('Object', 'values', record)))).toMatchObject(value('[true,"L"]'));
+  expect(encode(known(member('Object', 'entries', record)))).toMatchObject(value('[["4",true],["label","L"]]'));
+  const holes = known(evaluateStaticGlobalCall('Array', [number(3)]));
+  expect(encode(known(member('Object', 'keys', holes)))).toMatchObject(value('[]'));
+  expect(encode(known(member('Array', 'from', holes)))).toMatchObject(value('[null,null,null]'));
+  expect(evaluateStaticGlobalConstructor('Array', [number(2.5)])).toMatchObject(open);
+  expect(evaluateStaticGlobalConstructor('Array', [unknown])).toMatchObject(open);
+  expect(member('Array', 'from', holes, unknown)).toMatchObject(open);
+  const over = known(evaluateStaticGlobalCall('Array', [number(DefaultStaticEvaluationGuardrails.maxLoopIterations + 1)]));
+  expect(member('Array', 'from', over)).toMatchObject(open);
+  for (const name of ['Map', 'Set']) expect(evaluateStaticGlobalConstructor(name, [over])).toMatchObject(open);
+});
+
+test('type tags distinguish collections from their input arrays without calling application toString', () => {
+  const read = evaluate(`
+    const date = new Date(0);
+    const row = { toString() { return 'wrong'; } };
+    const regular = /id/;
+    const fromApi = Promise.resolve(3);
+    class Widget {}
+    const widget = new Widget();
+    const getId = () => 'A';
+    const ids = Array("A");
+    const cache = new Map();
+    const rare = new WeakMap();
+    const uniques = new Set(ids);
+    const active = new WeakSet();
+    const missing = undefined, empty = null, count = 2, price = 3n, name = "A", ready = true;
+  `);
+  const tagger = new EvaluationBoundaryValue(EvaluationBoundaryKind.HostEnvironment, 'Object.prototype.toString');
+  for (const [name, tag] of Object.entries({
+    date: 'Date', row: 'Object', regular: 'RegExp', fromApi: 'Promise', Widget: 'Function',
+    widget: 'Object', getId: 'Function', ids: 'Array', cache: 'Map', rare: 'WeakMap', uniques: 'Set',
+    active: 'WeakSet', missing: 'Undefined', empty: 'Null', count: 'Number', price: 'BigInt', name: 'String', ready: 'Boolean',
+  })) {
+    const item = read(name);
+    if (!item) throw new Error('missing ' + name);
+    expect(evaluateStaticGlobalMemberCall(tagger, 'call', [item]), name).toMatchObject(value('[object ' + tag + ']'));
+  }
+  expect(evaluateStaticGlobalMemberCall(tagger, 'call', [unknown])).toMatchObject(open);
+  expect(evaluateStaticGlobalMemberCall(text('Object.prototype.toString'), 'call', [number(3)])).toBeNull();
+  expect(evaluateStaticGlobalConstructor('Object', [])).toMatchObject({ kind: 'value', value: { kind: 'object' } });
+  expect(evaluateStaticGlobalConstructor('Object', [number(3)])).toMatchObject(open);
+  expect(evaluateStaticGlobalConstructor('String', [number(3)])).toMatchObject(open);
+  expect(evaluateStaticGlobalCall('Map', [])).toMatchObject(open);
+  expect(evaluateStaticGlobalCall('JSON', [])).toMatchObject(open);
+  expect(member('Array', 'from', unknown)).toMatchObject(open);
+  expect(evaluateStaticGlobalCall('Array', [text('3')])).toMatchObject({ kind: 'value', value: {
+    elements: [{ value: { value: '3' } }],
+  } });
 });

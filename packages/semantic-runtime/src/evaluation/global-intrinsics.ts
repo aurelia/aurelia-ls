@@ -596,7 +596,7 @@ function arrayFromGlobalCall(
   argumentValues: readonly EvaluationValue[],
   node: ts.Node | null,
 ): StaticGlobalIntrinsicEvaluation {
-  if (argumentValues.length > 1) {
+  if (argumentValues[1] && argumentValues[1].kind !== EvaluationValueKind.Undefined) {
     return runtimeOpen('Array.from(...) mapper execution requires the syntax-aware intrinsic host.');
   }
   const source = argumentValues[0] ?? EvaluationUndefined;
@@ -673,6 +673,9 @@ function arrayConstructorValue(
   argumentValues: readonly EvaluationValue[],
   node: ts.Node | null,
 ): StaticGlobalIntrinsicEvaluation {
+  if (argumentValues.length === 1 && unknownType(argumentValues[0])) {
+    return runtimeOpen('A single Array argument could be a length or an element.');
+  }
   if (argumentValues.length === 1 && argumentValues[0]?.kind === EvaluationValueKind.Number) {
     return isValidEvaluationArrayLength(argumentValues[0].value)
       ? value(new EvaluationArrayValue([], node, EvaluationArrayShape.exact(argumentValues[0].value)))
@@ -692,11 +695,11 @@ function setConstructorValue(
     return value(new EvaluationSetValue([], node));
   }
   const projection = evaluationIteratorProjection(iterable, node);
+  if (projection?.shape.exactLength != null && projection.shape.exactLength > DefaultStaticEvaluationGuardrails.maxLoopIterations) {
+    return runtimeOpen('Set constructor iterable exceeds the static iteration guardrail.');
+  }
   if (projection == null || !projection.shape.hasExactPositions || projection.shape.exactLength == null) {
     return runtimeOpen('Set constructor iterable depends on runtime iterable semantics.');
-  }
-  if (projection.shape.exactLength > DefaultStaticEvaluationGuardrails.maxLoopIterations) {
-    return runtimeOpen('Set constructor iterable exceeds the static iteration guardrail.');
   }
   const result = new EvaluationSetValue([], node);
   for (const element of projection.elements) {
@@ -718,11 +721,11 @@ function mapConstructorValue(
     return value(new EvaluationMapValue([], node));
   }
   const projection = evaluationIteratorProjection(iterable, node);
+  if (projection?.shape.exactLength != null && projection.shape.exactLength > DefaultStaticEvaluationGuardrails.maxLoopIterations) {
+    return runtimeOpen('Map constructor iterable exceeds the static iteration guardrail.');
+  }
   if (projection == null || !projection.shape.hasExactPositions || projection.shape.exactLength == null) {
     return runtimeOpen('Map constructor iterable depends on runtime iterable semantics.');
-  }
-  if (projection.shape.exactLength > DefaultStaticEvaluationGuardrails.maxLoopIterations) {
-    return runtimeOpen('Map constructor iterable exceeds the static iteration guardrail.');
   }
   const result = new EvaluationMapValue([], node);
   for (const element of projection.elements) {

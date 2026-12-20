@@ -3,6 +3,7 @@ import type ts from 'typescript';
 import {
   evaluationArrayIteratorElements,
 } from './array-value-operations.js';
+import { DefaultStaticEvaluationGuardrails } from './policy.js';
 import {
   compactEvaluationOpenSeams,
   type EvaluationOpenSeam,
@@ -22,7 +23,8 @@ import {
   type EvaluationValue,
 } from './values.js';
 
-/** Positional projection produced by fully draining one modeled built-in iterator. */
+/** Positional projection of a modeled iterator. Over budget, retain the
+ * known extent without claiming to have drained the elements. */
 export class EvaluationIteratorProjection {
   constructor(
     readonly elements: readonly EvaluationArrayElement[],
@@ -194,18 +196,19 @@ export class EvaluationBuiltinIterator {
   }
 
   private nextString(value: string): EvaluationIteratorStep {
-    const characters = [...value];
-    if (this.nextIndex >= characters.length) {
+    const point = value.codePointAt(this.nextIndex);
+    if (point == null) {
       return new EvaluationIteratorStep(EvaluationIteratorStepKind.Done);
     }
-    const runtimeIndex = this.nextIndex++;
+    const character = String.fromCodePoint(point);
+    this.nextIndex += character.length;
     return new EvaluationIteratorStep(
       EvaluationIteratorStepKind.Value,
       new EvaluationArrayElement(
-        new EvaluationStringValue(characters[runtimeIndex]!, this.node),
+        new EvaluationStringValue(character, this.node),
         null,
         [],
-        runtimeIndex,
+        this.yieldedCount++,
       ),
     );
   }
@@ -215,24 +218,23 @@ export class EvaluationBuiltinIterator {
 export function evaluationIteratorProjection(
   source: EvaluationValue,
   node: ts.Node | null,
+  maxIterations = DefaultStaticEvaluationGuardrails.maxLoopIterations,
 ): EvaluationIteratorProjection | null {
   switch (source.kind) {
     case EvaluationValueKind.Array: {
+      // Check the logical length *before* producing one value per hole.
+      if (source.exactLength != null && source.exactLength > maxIterations) {
+        return new EvaluationIteratorProjection([], source.shape.withUnknownElements([]));
+      }
       const elements = evaluationArrayIteratorElements(source) ?? source.elements.map((element) =>
         element.withRuntimeIndex(null)
       );
-      return new EvaluationIteratorProjection(elements, EvaluationArrayShape.from({
-        exactLength: source.exactLength,
-        hasExactElements: source.shape.hasExactElements,
-        hasExactOrder: source.shape.hasExactOrder,
-        uncertainties: source.uncertainties,
-        extentOpenSeams: source.extentOpenSeams,
-        elementOpenSeams: source.elementOpenSeams,
-        orderOpenSeams: source.orderOpenSeams,
-      }));
+      return new EvaluationIteratorProjection(elements, source.shape);
     }
     case EvaluationValueKind.Set:
-      return source.weak ? null : keyedIteratorProjection(
+      if (source.weak) return null;
+      if (source.exactSize != null && source.exactSize > maxIterations) return keyedIteratorProjection([], source);
+      return keyedIteratorProjection(
         source.elements
           .filter((element) => element.state !== EvaluationKeyedCollectionEntryState.Deleted)
           .map((element, runtimeIndex) => setIteratorElement(
@@ -245,7 +247,9 @@ export function evaluationIteratorProjection(
         source,
       );
     case EvaluationValueKind.Map:
-      return source.weak ? null : keyedIteratorProjection(
+      if (source.weak) return null;
+      if (source.exactSize != null && source.exactSize > maxIterations) return keyedIteratorProjection([], source);
+      return keyedIteratorProjection(
         source.entries
           .filter((entry) => entry.state !== EvaluationKeyedCollectionEntryState.Deleted)
           .map((entry, runtimeIndex) => mapIteratorElement(
@@ -259,15 +263,20 @@ export function evaluationIteratorProjection(
         source,
       );
     case EvaluationValueKind.String: {
-      const elements = [...source.value].map((character, runtimeIndex) =>
-        new EvaluationArrayElement(
-          new EvaluationStringValue(character, node),
-          null,
-          [],
-          runtimeIndex,
-        )
-      );
-      return new EvaluationIteratorProjection(elements, EvaluationArrayShape.exact(elements.length));
+      // Count code points, not code units. A spread still needs the exact
+      // offset of any following argument even when the elements stay open.
+      const elements: EvaluationArrayElement[] = [];
+      let length = 0;
+      for (const character of source.value) {
+        if (length < maxIterations) {
+          elements.push(new EvaluationArrayElement(new EvaluationStringValue(character, node), null, [], length));
+        }
+        ++length;
+      }
+      const shape = EvaluationArrayShape.exact(length);
+      return length > maxIterations
+        ? new EvaluationIteratorProjection([], shape.withUnknownElements([]))
+        : new EvaluationIteratorProjection(elements, shape);
     }
     default:
       return null;

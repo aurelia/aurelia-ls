@@ -282,8 +282,8 @@ export function iterableEntriesForObjectFromEntries(
   readonly openSeams: readonly EvaluationOpenSeam[];
   readonly orderOpenSeams: readonly EvaluationOpenSeam[];
 } | null {
-  const projection = evaluationIteratorProjection(source, call);
-  if (projection == null) {
+  const projection = evaluationIteratorProjection(source, call, host.guardrails.maxLoopIterations);
+  if (projection == null || (projection.shape.exactLength != null && projection.shape.exactLength > host.guardrails.maxLoopIterations)) {
     return null;
   }
   const entries: ObjectFromEntriesEntry[] = [];

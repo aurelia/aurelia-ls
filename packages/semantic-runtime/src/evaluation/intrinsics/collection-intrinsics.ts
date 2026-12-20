@@ -63,7 +63,7 @@ export function evaluateSetConstructor(
   if (iterable.kind === EvaluationValueKind.Undefined || iterable.kind === EvaluationValueKind.Null) {
     return new EvaluationSetValue([], expression, undefined, weak);
   }
-  const projection = evaluationIteratorProjection(iterable, expression);
+  const projection = evaluationIteratorProjection(iterable, expression, host.guardrails.maxLoopIterations);
   if (projection == null) {
     return host.unknown(
       `${weak ? 'WeakSet' : 'Set'} constructor source is not a modeled iterable.`,
@@ -74,16 +74,9 @@ export function evaluateSetConstructor(
   }
   if (!projection.shape.hasExactPositions || projection.shape.exactLength == null) {
     replayIteratorPressure(projection.shape.aggregateOpenSeams, host);
+    const overBudget = projection.shape.exactLength != null && projection.shape.exactLength > host.guardrails.maxLoopIterations;
     return host.unknown(
-      `${weak ? 'WeakSet' : 'Set'} constructor iterable membership or order did not close.`,
-      expression,
-      moduleKey,
-      EvaluationOpenSeamKind.DynamicCall,
-    );
-  }
-  if (projection.shape.exactLength > host.guardrails.maxLoopIterations) {
-    return host.unknown(
-      `${weak ? 'WeakSet' : 'Set'} constructor iterable exceeds the static iteration guardrail.`,
+      `${weak ? 'WeakSet' : 'Set'} constructor iterable ${overBudget ? 'exceeds the static iteration guardrail' : 'membership or order did not close'}.`,
       expression,
       moduleKey,
       EvaluationOpenSeamKind.DynamicCall,
@@ -140,7 +133,7 @@ export function evaluateMapConstructor(
   if (iterable.kind === EvaluationValueKind.Undefined || iterable.kind === EvaluationValueKind.Null) {
     return new EvaluationMapValue([], expression, undefined, weak);
   }
-  const projection = evaluationIteratorProjection(iterable, expression);
+  const projection = evaluationIteratorProjection(iterable, expression, host.guardrails.maxLoopIterations);
   if (projection == null) {
     return host.unknown(
       `${weak ? 'WeakMap' : 'Map'} constructor source is not a modeled iterable.`,
@@ -151,16 +144,9 @@ export function evaluateMapConstructor(
   }
   if (!projection.shape.hasExactPositions || projection.shape.exactLength == null) {
     replayIteratorPressure(projection.shape.aggregateOpenSeams, host);
+    const overBudget = projection.shape.exactLength != null && projection.shape.exactLength > host.guardrails.maxLoopIterations;
     return host.unknown(
-      `${weak ? 'WeakMap' : 'Map'} constructor iterable membership or order did not close.`,
-      expression,
-      moduleKey,
-      EvaluationOpenSeamKind.DynamicCall,
-    );
-  }
-  if (projection.shape.exactLength > host.guardrails.maxLoopIterations) {
-    return host.unknown(
-      `${weak ? 'WeakMap' : 'Map'} constructor iterable exceeds the static iteration guardrail.`,
+      `${weak ? 'WeakMap' : 'Map'} constructor iterable ${overBudget ? 'exceeds the static iteration guardrail' : 'membership or order did not close'}.`,
       expression,
       moduleKey,
       EvaluationOpenSeamKind.DynamicCall,

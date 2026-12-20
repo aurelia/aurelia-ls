@@ -158,7 +158,7 @@ export function evaluateStaticArrayLiteral(
         continue;
       }
       const directPressure = unretainedEvaluationOpenSeams(spread, host.openSeamsSince(checkpoint));
-      const projection = hostedProjection ?? evaluationIteratorProjection(spread, element);
+      const projection = hostedProjection ?? evaluationIteratorProjection(spread, element, host.maxArrayIterations());
       if (projection == null) {
         exactLength = null;
         hasExactElements = false;
