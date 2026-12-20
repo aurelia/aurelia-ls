@@ -36,6 +36,8 @@ export interface SemanticMigrationProfile {
 }
 
 export interface SemanticMigrationRow {
+  /** A concise effect for one confirmed before/after pair. */
+  readonly impact?: string;
   /** Scoped to the exact analysis basis, project and direction of comparison. */
   readonly id: string;
   readonly area: SemanticMigrationArea;
@@ -522,6 +524,7 @@ function siteRow(id: string, site: Site): SemanticMigrationRow {
   if (omit.length) why += ' Matching readings omitted: ' + omit.length + '.';
   return {
     id, area, status, rule, source, ...(site.placement ? { placement: site.placement } : {}),
+    ...(status === 'changed' && !multiple && target[0]?.impact ? { impact: target[0].impact } : {}),
     ...(active.some(row => row.unverifiedTarget) ? { unverifiedTarget: true } : {}),
     title, before: readings(active, omit), after: readings(target, omit), why, review,
   };

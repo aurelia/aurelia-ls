@@ -1,4 +1,5 @@
 import { expect, test } from 'vitest';
+import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
 import { declarations, linkedRouterReviewApp } from './support/router-review-app.js';
@@ -23,6 +24,12 @@ test('freeze trials use the target compiler, preserve prior links separately and
     const query = { projectKey, target, inquiryProfile: 'lsp-cursor' } as const;
     const { rows, revision } = runtime.routerMigration(query).value;
     const row = rows.find(row => row.text === 'load="reports"')!;
+    const report = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: target }));
+    const at = (text: string) => report.rows.find(r => r.rule === 'router.link'
+      && r.source?.start === rows.find(row => row.text === text)!.source.start);
+    expect(at('load="reports"')?.impact).toBe('Click: Archive → Report · same href');
+    expect(at('load="route: reports"')?.impact).toBe('Click: Archive · href /reports → /archive');
+    expect(report.rows.some(r => r.status !== 'changed' && r.impact)).toBe(false);
     expect(row).toMatchObject({
       status: 'changed', before: { href: '/reports', address: '/archive' },
       after: { address: '/reports', previousHref: { component: 'Report' }, previousAddress: { component: 'Archive' } },
@@ -74,6 +81,7 @@ test('active freeze binds path as the primary, rejects path plus route, and reso
     const reverse = runtime.frameworkReport({ projectKey, compareTo: rc2 }).value;
     expect(reverse.active.profile).toBe(target);
     expect(reverse.active.observations.some(row => row.rule === 'router.link' && row.value.includes('/items/42'))).toBe(true);
+    expect(reverse.changes.some(row => row.before?.includes('/items/42') && row.after?.includes('AUR0707'))).toBe(true);
     expect(runtime.frameworkReport({ projectKey, compareTo: target }).value.changes).toHaveLength(0);
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 120_000);
@@ -118,3 +126,46 @@ test('a miss on a page with no outlet cancels on the freeze rather than trying t
     } finally { frozen.retireWorkspaceIncarnation(); }
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 120_000);
+
+test('a failed release binding can acquire a destination but never authorize a repair or hide a local namesake', async () => {
+  const app = linkedRouterReviewApp();
+  app.save('app.html', `<a load="path: items/:id; params.bind: {id:'42'}">Item</a>
+    <a load="reports">Reports</a><au-viewport></au-viewport>`);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const { rows, revision } = runtime.routerMigration({ projectKey, target }).value;
+    expect(rows.filter(row => row.text.startsWith('load="path:'))).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      status: 'changed', before: { disposition: 'compile-error', summary: expect.stringContaining('AUR0707') },
+      after: { address: '/items/42', destination: { parameters: { id: '42' } } },
+    });
+    const proposal = runtime.routerMigrationEdit({ projectKey, target, revision, siteId: rows[1]!.siteId }).value;
+    expect(proposal.status).toBe('refused');
+    expect(proposal.reason).toContain('non-bindable');
+    app.save('app.ts', declarations.replace('@route(', `@customAttribute({name:'load',bindables:['path','params']})
+      class OwnLoad {}
+      @route(`).replace("name:'router-app', template", "name:'router-app', dependencies:[OwnLoad], template"));
+    expect(runtime.routerMigration({ projectKey, target }).value.rows[0]?.status).toBe('not-ours');
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 120_000);
+
+test('query-only navigation and browser interception change without promising a live destination', async () => {
+  const app = linkedRouterReviewApp();
+  app.save('app.html', '<a load="?page=2">More</a><a download load="reports">Save</a><au-viewport></au-viewport>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const report = runtime.frameworkReport({ projectKey, compareTo: target }).value;
+    expect(report.changes.find(row => row.rule === 'router.query-only')).toMatchObject({
+      before: expect.stringContaining('default route'), after: expect.stringContaining('keeps the displayed page'),
+    });
+    expect(report.changes.find(row => row.rule === 'router.native-click')).toMatchObject({
+      before: expect.stringContaining('intercept'), after: expect.stringContaining('browser handles'),
+    });
+    const rows = runtime.routerMigration({ projectKey, target }).value.rows;
+    expect(rows[0]?.status).toBe('unknown');
+    expect(rows[1]?.after?.destination).toBeNull();
+    expect(rows.some(row => row.alternatives.length)).toBe(false);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 90_000);

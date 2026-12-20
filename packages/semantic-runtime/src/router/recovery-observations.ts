@@ -8,7 +8,7 @@ import { imperativeServiceProblem } from './imperative.js';
 import { completeCall } from './imperative-context.js';
 import { NavigationImports } from './imperative-imports.js';
 import { createImperativeOwnerReader, imperativeSource, type NavigationProgram } from './imperative-owners.js';
-import { createImperativeReceiverReader } from './imperative-receivers.js';
+import { createRouterServiceReader } from './imperative-receivers.js';
 import type { ImperativeNavigationSource } from './imperative-types.js';
 import { routerInterpretation } from './interpretation.js';
 import type { MigrationContexts } from './migration-context.js';
@@ -85,7 +85,7 @@ export function routerRecoveryObservations(
   const { app, signal } = index;
   const observations: SemanticFrameworkObservation[] = [];
   const overrides = new Map<RouterOptionsModel, boolean>();
-  const read = createImperativeReceiverReader(app, signal, program.sources, true);
+  const read = createRouterServiceReader(app, signal, program.sources);
   let owners: ReturnType<typeof createImperativeOwnerReader> | undefined;
   type Service = NonNullable<ReturnType<typeof read>>;
 
@@ -138,6 +138,7 @@ export function routerRecoveryObservations(
         }
         options = placement.options;
         for (const service of services) {
+          reason ??= index.serviceInputProblem(placement, owner.ownerIdentity, service.serviceMembers);
           reason ??= service.reason ?? (service.contract ? 'The caller supplies the router; verify the active service.' : null);
           if (service.receiver === 'IRouterEvents') {
             if (!overrides.has(options)) overrides.set(options, eventOverride(index, options));

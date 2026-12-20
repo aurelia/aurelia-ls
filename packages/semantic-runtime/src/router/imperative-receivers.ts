@@ -108,17 +108,20 @@ function constructorAssignment(write: ts.Expression): ts.Expression | null {
  * registration and the router version used to interpret the call. */
 export function createImperativeReceiverReader(
   app: AureliaAppWorldProjectEmission, signal?: AbortSignal, sources?: readonly ts.SourceFile[],
-): (receiver: ts.Expression) => ImperativeReceiver | null;
+): (receiver: ts.Expression) => ImperativeReceiver | null {
+  const read = createRouterServiceReader(app, signal, sources);
+  return receiver => {
+    const result = read(receiver);
+    return result?.receiver === 'IRouterEvents' ? null : result;
+  };
+}
+
 /** Only the recovery observer needs the separate event service. Its
  * subscribe() method must never be treated as a navigation operation. */
-export function createImperativeReceiverReader(
-  app: AureliaAppWorldProjectEmission, signal: AbortSignal | undefined, sources: readonly ts.SourceFile[], events: true,
-): (receiver: ts.Expression) => ServiceReceiver | null;
-export function createImperativeReceiverReader(
+export function createRouterServiceReader(
   app: AureliaAppWorldProjectEmission,
   signal?: AbortSignal,
   sources = imperativeSources(app),
-  events = false,
 ): (receiver: ts.Expression) => ServiceReceiver | null {
   const admittedSources = new Set(sources);
   const imports = new NavigationImports(app.typeSystem, admittedSources);
@@ -133,7 +136,7 @@ export function createImperativeReceiverReader(
 
   function fromKey(key: NavigationImport | null): ServiceReceiver | null {
     if (!key) return null;
-    const receiver = events && key.name === 'IRouterEvents' ? key.name : receiverKeys.get(key.name);
+    const receiver = key.name === 'IRouterEvents' ? key.name : receiverKeys.get(key.name);
     return receiver == null ? null : { receiver, routerManifest: key.manifest, reason: key.reason };
   }
 
@@ -234,6 +237,13 @@ export function createImperativeReceiverReader(
     return type == null ? null : fromKey(imports.type(type));
   }
 
+  function viaMember(result: ServiceReceiver | null, name: string | null): ServiceReceiver | null {
+    if (!result || !name || result.serviceMembers?.includes(name)) return result;
+    const tracked = { ...result, serviceMembers: [...result.serviceMembers ?? [], name] };
+    if (lazy.has(result)) lazy.add(tracked);
+    return tracked;
+  }
+
   function declarationReceiver(declaration: ts.Declaration): ServiceReceiver | null {
     if (reading.has(declaration) || reading.size >= DefaultStaticEvaluationGuardrails.maxExpressionDepth) return null;
     reading.add(declaration);
@@ -260,7 +270,7 @@ export function createImperativeReceiverReader(
       const owner = types(variable);
       const type = owner.readProgramTypeAtLocation(variable.initializer);
       const member = type == null ? null : checkerPropertySymbol(owner.checker, type, key.text);
-      return member?.valueDeclaration == null ? null : declarationReceiver(member.valueDeclaration);
+      return member?.valueDeclaration == null ? null : viaMember(declarationReceiver(member.valueDeclaration), key.text);
     }
     if (!ts.isParameter(declaration) && !ts.isPropertyDeclaration(declaration)
       && !ts.isPropertyAccessExpression(declaration) && !ts.isBinaryExpression(declaration)) return null;
@@ -312,6 +322,10 @@ export function createImperativeReceiverReader(
     }
     if (!ts.isIdentifier(node) && node.expression.kind !== ts.SyntaxKind.ThisKeyword) {
       return open(result, 'The service belongs to another object, not necessarily this placement.');
+    }
+    if (ts.isPropertyAccessExpression(node) && !ts.isPrivateIdentifier(node.name)) return viaMember(result, node.name.text);
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+      return viaMember(result, node.argumentExpression.text);
     }
     return result;
   }

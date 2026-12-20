@@ -3,6 +3,7 @@ import { FREEZE_PROFILE } from '../framework/versions.js';
 import { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
+import { TemplateCompilerIssueKind } from '../template/compiler-issue.js';
 import { AttributeClassificationKind } from '../template/attribute-syntax.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import { HtmlNamespaceKind, htmlElementAttributeOwnersByAttributeProduct, type HtmlElementAttributeOwner } from '../template/html-ir.js';
@@ -153,6 +154,9 @@ export function* templateMigrationInputs(
     const reachable = resourceLocalCompilerReachableHtmlAttributeProductHandles(resource);
     const targets = new Map(c.attributeSyntax.syntaxes.map(syntax => [syntax.attribute.productHandle, syntax.target]));
     const classifications = new Map(c.attributeClassification.classifications.map(row => [row.syntaxProductHandle, row]));
+    const failures = new Set(c.bindingCommandLowering.issues.flatMap(issue =>
+      issue.issueKind === TemplateCompilerIssueKind.BindingToNonBindable && issue.sourceAddressHandle != null
+        ? [issue.sourceAddressHandle] : []));
     const selected = new Map<ProductHandle, HydrateAttributeInstruction>();
     const instructions = resourceLocalTemplateInstructions(resource);
     const receivers = createLoadReceiverReader(instructions);
@@ -180,7 +184,25 @@ export function* templateMigrationInputs(
       const classification = classifications.get(syntax.productHandle);
       const open = !reachable.has(handle) || classification?.classificationKind === AttributeClassificationKind.Captured
         || classification?.classificationKind === AttributeClassificationKind.Open;
+      const segments = c.bindingCommandLowering.multiBindingSegments.filter(row => row.attribute.productHandle === handle);
       if (instruction == null || kind == null || open) {
+        // AUR0707 terminates lowering before hydrate-attribute exists. A
+        // selected framework resource plus its exact failed segment still
+        // establishes why a frozen path binding cannot start on a release.
+        if (!open && options && target.identityHandle != null && !instruction
+          && selectedRouterAttribute(store, classification?.resource?.toReference() ?? null) === RouterResourceInstructionKind.Load
+          && segments.some(row => row.bindable == null && row.targetSourceAddressHandle != null
+            && failures.has(row.targetSourceAddressHandle) && /^path(?:\.|$)/u.test(row.rawName))) {
+          const bindingError = 'AUR0707: path is not a bindable on this load attribute. The template cannot compile.';
+          let reached = false;
+          for (const placement of index.owners.get(target.identityHandle) ?? []) {
+            if (placement.options !== options) continue;
+            reached = true;
+            yield { ...base, slot: 'primary', context: 'owner', placement, bindingError,
+              editProblem: bindingError, value: openValue(bindingError) };
+          }
+          if (reached) continue;
+        }
         const reason = open ? 'Captured, unreachable or recovered attribute; check the receiving template.'
           : instruction != null || classification?.bindable != null ? 'A local resource or bindable owns this attribute.'
           : 'No router resource was selected for this attribute in the active compiler scope.';
@@ -188,7 +210,6 @@ export function* templateMigrationInputs(
           excluded: open ? 'gap' : 'not-ours', reason };
         continue;
       }
-      const segments = c.bindingCommandLowering.multiBindingSegments.filter(row => row.attribute.productHandle === handle);
       const slot = kind === RouterResourceInstructionKind.Href ? 'href'
         : segments.some(row => row.bindable?.reference.name === 'route') ? 'route' : 'primary';
       const companionParams = segments.some(row => row.bindable?.reference.name === 'params');
@@ -242,7 +263,9 @@ export function* templateMigrationInputs(
       const customHost = host.tagName === 'a' && customReceiver;
       const competing = customHost || other(/^(?:\.\.\.|(?:as-element|href|load|onclick|click)(?:\.|$))/iu);
       const interception = customHost ? loadReceiverUncertainty : 'Another attribute may intercept the click or write the same address.';
-      const editProblem = host.namespace !== HtmlNamespaceKind.Html || host.element.recoveries.length > 0
+      const editProblem = index.target === FREEZE_PROFILE && failures.size
+        ? 'This template has a non-bindable target. Resolve its compiler errors before changing a link.'
+        : host.namespace !== HtmlNamespaceKind.Html || host.element.recoveries.length > 0
         ? 'The link is not an ordinary, unrecovered HTML anchor.'
         : competing || other(/^(?:external|data-external|target|download)(?:\.|$)/iu)
           ? interception
@@ -260,7 +283,7 @@ export function* templateMigrationInputs(
       for (const [placement, occurrences] of grouped) {
         const value = frozenLoad && (targetsSeen !== 1 || (slot === 'route'
           && segments.some(row => row.bindable?.reference.name === 'path')))
-          ? openValue('Use exactly one path or route. Supplying both prevents the router from generating a link.')
+          ? openValue('Use exactly one path or route. Supplying both values prevents a link (AUR3412); check any live bindings.')
           : dynamic ? openValue('The bound value may change before navigation. Check the live target and parameters.')
           : frozenLoad ? frozenTarget(slot, literal, targetExpression, parameters, companionParams)
           : inputValue(occurrences, companionParams ? null : literal);
