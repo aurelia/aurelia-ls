@@ -193,6 +193,11 @@ The default package assurance runs twenty complementary scenarios (eighteen stri
   and numeric-model form channels, async review loading and creation, and object-model selection through a matcher.
   After saving an assignment, it checks both its project label and the selected project's assignment list in the same session.
   Its AOT build must emit exactly the shell plus its eight route resources. Registration breadth remains provisional.
+  The [assignment history](test/assignment-history.mjs) follows the same form through saved changes
+  in one production watcher. Changing just the class can still produce “Assignment saved.” while the
+  row has no title. A later change breaks the project label without losing the assignment itself.
+  Check the list, detail, relationship from the project side and untouched review form separately,
+  against a new JIT build at each save. The watcher must also recover from a template it cannot compile.
 - `explicit-shadow` combines explicit open shadow roots with native named/default slots and Aurelia `au-slot`
   projections. Its source hook constructs the native static/default outlets and binding/interpolation-named outlets
   with DOM factories; existing host-count updates switch their assigned light children. It checks retained light-child order,

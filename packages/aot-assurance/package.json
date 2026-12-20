@@ -15,7 +15,7 @@
     "assure:built": "node out/cli.js --scenario all",
     "assure": "pnpm build && pnpm assure:built",
     "test": "pnpm build && pnpm typecheck:fixture && pnpm assure:built && pnpm controls:built",
-    "controls:built": "node --test --test-concurrency=1 test/cli-entry.test.mjs test/scenario-dispatch.test.mjs test/aot-adapter.test.mjs test/routed-storefront-navigation.test.mjs test/generated-maps.mjs test/selected-compiler-input.test.mjs test/resource-operands.mjs test/runtime-resource-demand.mjs test/composition-browser.mjs test/spread-forms-browser.mjs test/hybrid-runtime.mjs test/package-registrations.mjs test/hot-client.mjs test/build-failure.test.mjs test/delivery.test.mjs test/watch-build.test.mjs",
+    "controls:built": "node --test --test-concurrency=1 test/cli-entry.test.mjs test/scenario-dispatch.test.mjs test/aot-adapter.test.mjs test/routed-storefront-navigation.test.mjs test/generated-maps.mjs test/selected-compiler-input.test.mjs test/resource-operands.mjs test/runtime-resource-demand.mjs test/composition-browser.mjs test/spread-forms-browser.mjs test/hybrid-runtime.mjs test/package-registrations.mjs test/hot-client.mjs test/build-failure.test.mjs test/delivery.test.mjs test/watch-build.test.mjs test/assignment-history.mjs",
     "clean": "node -e \"require('node:fs').rmSync('out', { recursive: true, force: true }); require('node:fs').rmSync('tsconfig.tsbuildinfo', { force: true })\""
   },
   "dependencies": {

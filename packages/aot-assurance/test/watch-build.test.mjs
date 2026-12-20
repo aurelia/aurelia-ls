@@ -12,6 +12,7 @@ import { chromium } from 'playwright';
 import { build } from 'vite';
 import { frameworkEsmAliases, frameworkPackages as framework } from '../out/framework-esm.js';
 import { StaticBuildServer } from '../out/server.js';
+import { nextBuild } from './watch-events.mjs';
 
 const alias = frameworkEsmAliases();
 
@@ -193,24 +194,6 @@ test('one Vite preset can be reused after a different resource cohort and a fail
   assert.equal(lane.delivered.count, 3);
 });
 
-// Let Vite/Rolldown discover the change. No synthetic plugin hooks, manual invalidation, or server restarts.
-function nextBuild(watcher, label) {
-  return new Promise((resolveBuild, reject) => {
-    let result;
-    const timer = setTimeout(() => {
-      watcher.off('event', listen);
-      reject(new Error(`No watch build completed for ${label}`));
-    }, 45_000);
-    function listen(event) {
-      if (event.code === 'BUNDLE_END' || event.code === 'ERROR') result = event;
-      if (event.code !== 'END' || result == null) return;
-      clearTimeout(timer);
-      watcher.off('event', listen);
-      resolveBuild(result);
-    }
-    watcher.on('event', listen);
-  });
-}
 
 test('an earlier extension candidate invalidates a selected name import and its removal repairs the same watcher', async t => {
   const app = await stage(t);
