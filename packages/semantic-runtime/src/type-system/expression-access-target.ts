@@ -144,11 +144,34 @@ function checkerTypeShapeCanProveMissingMember(ownerType: CheckerTypeShape): boo
 }
 
 export function literalPropertyKeyForExpression(expression: IsAssign): string | null {
-  if (expression.$kind !== 'PrimitiveLiteral') {
-    return null;
+  const value = literalKeyOperand(expression);
+  return value == null ? null : String(value);
+}
+
+/** Close only syntax that cannot read a binding, invoke a converter or
+ * coerce a user object. Preserve the full authored key as its source. */
+function literalKeyOperand(expression: IsAssign): string | number | null {
+  switch (expression.$kind) {
+    case 'PrimitiveLiteral':
+      return typeof expression.value === 'string' || typeof expression.value === 'number' ? expression.value : null;
+    case 'Paren': return literalKeyOperand(expression.expression);
+    case 'Binary': {
+      if (expression.operation !== '+') return null;
+      const left = literalKeyOperand(expression.left);
+      if (left == null) return null;
+      const right = literalKeyOperand(expression.right);
+      if (right == null) return null;
+      return typeof left === 'number' && typeof right === 'number' ? left + right : String(left) + String(right);
+    }
+    case 'Template': {
+      let text = expression.cooked[0]!;
+      for (const [i, part] of expression.expressions.entries()) {
+        const value = literalKeyOperand(part);
+        if (value == null) return null;
+        text += value + expression.cooked[i + 1]!;
+      }
+      return text;
+    }
+    default: return null;
   }
-  if (typeof expression.value === 'string' || typeof expression.value === 'number') {
-    return String(expression.value);
-  }
-  return null;
 }

@@ -10,6 +10,29 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = path.join(root, 'src/app.html');
 const script = path.join(root, 'src/app.ts');
 
+test('closed expression keys remain whole member references, never replacement fragments', async () => {
+  const keys = ["'label' + 'Text'", '`labelText`', "`label${'Text'}`", "('label' + ('Te' + 'xt'))", "'labelText'"];
+  const viewFor = (key:string) => '<p>${labelText} ${$this['+key+']} ${other}</p>';
+  const f = await fixture(viewFor(keys[0]!), "labelText = 'Lamp'; other = 'Pen';");
+  try {
+    for (const key of keys) {
+      const current = viewFor(key);
+      await f.change(view,current);
+      const refs = f.refs(view,'labelText}');
+      const uses = refs.rows.filter(r=>r.source?.path==='src/app.html').map(r=>[r.source?.start,r.source?.end]);
+      expect(uses,key).toEqual([[current.indexOf('labelText'),current.indexOf('labelText')+9],[current.indexOf(key),current.indexOf(key)+key.length]]);
+      for (const [file,marker] of [[script,'labelText ='],[view,'labelText}']]) {
+        const plan = f.plan(file,marker,'heading');
+        expect(plan,key+': '+plan.displayText).toMatchObject({status:'not-available',edits:[]});
+      }
+      expect(f.plan(script,'other =','note').edits).toHaveLength(2);
+    }
+    await f.change(view,'<p>${labelText} ${$this.labelText}</p>');
+    expect(f.plan(script,'labelText =','heading').edits).toHaveLength(3);
+  } finally { f.dispose(); }
+}, 90_000);
+
+
 test('repeat shorthand cannot move its row key, but an explicit local can move independently', async () => {
   const markup = '<p repeat.for="{part, cost: local} of rows">${part} ${local}</p>';
   const f = await fixture(markup, "rows = [{part:'Pen',cost:3},{part:'Book',cost:8}];");
