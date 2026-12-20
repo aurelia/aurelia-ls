@@ -3284,8 +3284,6 @@ interface ListenerMemberOwner extends MemberOwnerSite {
 /** Rendered member queries must spend the binding projection. A possible
  * listener is a source-only inquiry: it has a parsed function and caller
  * Scope, but no expression product, binding or behavior lifecycle to borrow. */
-export function memberOwnerEvaluationContextForCursorExpression(input: ListenerMemberOwner): CheckerExpressionTypeEvaluationContext;
-export function memberOwnerEvaluationContextForCursorExpression(input: CursorMemberOwner): CheckerExpressionTypeEvaluationContext | null;
 export function memberOwnerEvaluationContextForCursorExpression(
   input: CursorMemberOwner | ListenerMemberOwner,
 ): CheckerExpressionTypeEvaluationContext | null {

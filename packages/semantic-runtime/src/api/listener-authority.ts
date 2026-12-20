@@ -102,8 +102,8 @@ function* possibleReads(
               kind: 'listener-candidate', expression: probe.ast, syntax,
               bindingScope: scope, sourceAddressHandle: attribute.valueAddressHandle,
             });
-            const result = evaluator.resolveAccessTarget(context, occurrence);
-            if (result.kind === CheckerExpressionAccessTargetResolutionKind.Open
+            const result = context && evaluator.resolveAccessTarget(context, occurrence);
+            if (result == null || result.kind === CheckerExpressionAccessTargetResolutionKind.Open
               || result.kind === CheckerExpressionAccessTargetResolutionKind.IndexSignature) return uncertain;
             return result.targets.some(target => owns(describeAddress(store, target.declarationSourceAddressHandle)));
           });
