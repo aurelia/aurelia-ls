@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { frameworkInstallation, type SemanticFrameworkInstallation } from '../framework/installation.js';
 import {
+  FREEZE_PROFILE,
   isRouterRedesignProfile,
   type SemanticFrameworkObservation,
   type SemanticFrameworkProfile,
@@ -617,10 +618,13 @@ export function assessFrameworkMigration(
   if (installed.variantIssues) {
     limitations.push('Entry settings or alternative files differ from the reference build. The comparison uses the analyzer’s selection; check which files the app actually loads.');
   }
+  if (installed.differentFromFreeze?.length) limitations.push(
+    'Check the files in ' + installed.differentFromFreeze.join(', ') + ' against the API freeze. Some differ or are missing.',
+  );
   if (installed.declarationIssues) limitations.push(
     'Some declaration files differ from the advertised release or are missing. Check which copy TypeScript uses, independently of the JavaScript entry.',
   );
-  if (installed.freezeEntries) limitations.push(
+  if (installed.freezeEntries && active.profile !== FREEZE_PROFILE) limitations.push(
     'Some selected files match only the API freeze, not the advertised release. Check all owners and build conditions before selecting the explicit preview.',
   );
   if (installed.conflicts) limitations.push('Installed implementation does not match the advertised release. Check the resolved entry and its importer.');
@@ -629,7 +633,8 @@ export function assessFrameworkMigration(
   if (answer.coverage === SemanticRuntimeAnswerCoverage.Truncated) limitations.push('The underlying analysis was truncated.');
   const open = answer.coverage !== SemanticRuntimeAnswerCoverage.Complete || !observed.size || total.gap > 0 || total.unknown > 0
     || installed.unresolved > 0 || installed.conflicts > 0 || installed.unverified > 0 || installed.multipleCopies.length > 0
-    || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || !!installed.declarationIssues || openRules > 0;
+    || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || !!installed.declarationIssues
+    || !!installed.differentFromFreeze?.length || openRules > 0;
   const findings = observed.size === 0 ? empty
     : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' matching rule sites.';
   const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '

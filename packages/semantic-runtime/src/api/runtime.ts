@@ -969,7 +969,7 @@ export class SemanticRuntime {
       const files = project.inputGeneration.createReadScope('framework-report:variants', 'operation');
       const inspect = frameworkBuildReview(files, signal);
       const current = inspect(active);
-      const target = proposed == null ? null : proposed === active ? current : inspect(proposed);
+      const target = proposed == null ? null : proposed === active ? current : inspect(proposed, false);
       receipt.observeProjectInputReads(files.readRegisteredInputs());
       const report = projectFrameworkReport(projectKey, project.rootDir, current, target);
       const open = frameworkSelectionIsOpen(current) || (target != null && frameworkSelectionIsOpen(target));

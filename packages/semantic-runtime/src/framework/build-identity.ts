@@ -85,7 +85,7 @@ for (const layout of entryLayouts) {
   for (const entry of layout.packages) layouts.set(entry, shape);
 }
 
-function publishedEntryLayout(manifest: string | undefined, name: string, version: string): boolean {
+function referenceEntryLayout(manifest: string | undefined, name: string, version: string): boolean {
   if (!manifest) return false;
   try {
     const value: unknown = JSON.parse(manifest);
@@ -95,6 +95,32 @@ function publishedEntryLayout(manifest: string | undefined, name: string, versio
   } catch {
     return false;
   }
+}
+
+/** Only inspect the fixed catalog below the resolved physical package.
+ * Don't follow unexpected redirects or installed custom export paths. */
+function inspectFiles(
+  inputs: SemanticRuntimeInputReadScope,
+  manifest: string,
+  entries: ReadonlyMap<string, Entry> | undefined,
+  reference: string,
+  signal?: AbortSignal,
+  except?: string,
+) {
+  const files: string[] = [];
+  const issues: string[] = [];
+  if (!entries) return { files, issues };
+  const owner = path.dirname(manifest);
+  for (const [file, hashes] of entries) {
+    signal?.throwIfAborted();
+    const candidate = path.join(owner, file);
+    if (candidate === except || !Object.values(hashes).some(versions => versions.includes(reference))) continue;
+    files.push(file);
+    const digest = path.normalize(inputs.host.realpath(candidate)) === candidate
+      ? inputs.readFileContentDigest(candidate) : undefined;
+    if (!digest || !hashes[digest]?.includes(reference)) issues.push(file);
+  }
+  return { files, issues };
 }
 
 /** Declaration contracts are independent of JS ownership. Never use a
@@ -109,16 +135,7 @@ export function frameworkDeclarationInspector(inputs: SemanticRuntimeInputReadSc
     if (!entries) return row;
     let issues = inspected.get(manifest);
     if (!issues) {
-      const owner = path.dirname(manifest);
-      const found: string[] = [];
-      for (const [file, entriesByHash] of entries) {
-        if (!Object.values(entriesByHash).some(versions => versions.includes(version))) continue;
-        const candidate = path.join(owner, file);
-        const digest = path.normalize(inputs.host.realpath(candidate)) === candidate
-          ? inputs.readFileContentDigest(candidate) : undefined;
-        if (!digest || !entriesByHash[digest]?.includes(version)) found.push(file);
-      }
-      issues = Object.freeze(found);
+      issues = Object.freeze(inspectFiles(inputs, manifest, entries, version).issues);
       inspected.set(manifest, issues);
     }
     return issues.length === 0 ? row : Object.freeze({ ...row, declarationIssues: issues });
@@ -141,25 +158,8 @@ export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, s
     const key = JSON.stringify([manifest, runtimeFile, reference]);
     let result = inspected.get(key);
     if (!result) {
-      const files: string[] = [];
-      const owner = path.dirname(manifest);
-      const found: string[] = [];
-      // Extra conditions may select a new file without changing any of the
-      // four public entry files. Do not follow arbitrary new export targets.
-      if (!publishedEntryLayout(inputs.host.readFile(manifest), name, reference)) found.push('package.json');
-      for (const [file, entries] of byPackage.get(name)!) {
-        signal?.throwIfAborted();
-        const candidate = path.join(owner, file);
-        if (candidate === runtimeFile || !Object.values(entries).some(versions => versions.includes(reference))) continue;
-        files.push(file);
-        // Don't read through an unexpected redirect outside this owner.
-        if (path.normalize(inputs.host.realpath(candidate)) !== candidate) {
-          found.push(file);
-          continue;
-        }
-        const digest = inputs.readFileContentDigest(candidate);
-        if (!digest || !entries[digest]?.includes(reference)) found.push(file);
-      }
+      const { files, issues: found } = inspectFiles(inputs, manifest, byPackage.get(name), reference, signal, runtimeFile);
+      if (!referenceEntryLayout(inputs.host.readFile(manifest), name, reference)) found.unshift('package.json');
       result = { variantFiles: Object.freeze(files), ...(found.length ? { variantIssues: Object.freeze(found) } : {}) };
       inspected.set(key, result);
     }
@@ -179,11 +179,36 @@ export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, s
  * explicit review. Drift is not proof the application loaded that file. */
 export function frameworkBuildReview(inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal) {
   const inspect = frameworkEntryInspector(inputs, signal);
-  return (selection: SemanticFrameworkSelection): SemanticFrameworkSelection => {
-    const packages = selection.packages.map(inspect);
-    return packages.some(row => row.build?.variantIssues?.length) ? {
-      ...selection, packages,
-      summary: selection.summary + ' Entry settings or alternative files differ. Check which entries actually run.',
-    } : { ...selection, packages };
+  // One rollback can repair the agreement with the published files yet
+  // break the preview. Check that baseline separately, only when relevant
+  // to the current installation. A proposed target is not an install.
+  const compared = new Map<string, readonly string[]>();
+  function compareFreeze(row: SemanticFrameworkPackage): SemanticFrameworkPackage {
+    const { manifest, name, kind, status } = row;
+    if (!manifest || !name || status === 'mismatch' || !layouts.has(name + '@' + FREEZE_PROFILE)) return row;
+    const typesOnly = kind === 'type';
+    const key = JSON.stringify([manifest, typesOnly]);
+    let differences = compared.get(key);
+    if (!differences) {
+      const { issues } = inspectFiles(inputs, manifest, typesByPackage.get(name), FREEZE_PROFILE, signal);
+      if (!typesOnly) {
+        if (!referenceEntryLayout(inputs.host.readFile(manifest), name, FREEZE_PROFILE)) issues.unshift('package.json');
+        issues.push(...inspectFiles(inputs, manifest, byPackage.get(name), FREEZE_PROFILE, signal).issues);
+      }
+      differences = Object.freeze(issues);
+      compared.set(key, differences);
+    }
+    return differences.length ? Object.freeze({ ...row, freezeDifferences: differences }) : row;
+  }
+  return (selection: SemanticFrameworkSelection, active = true): SemanticFrameworkSelection => {
+    const check = active && (selection.profile === FREEZE_PROFILE || selection.packages.some(row =>
+      row.build?.matches.length === 1 && row.build.matches[0] === FREEZE_PROFILE));
+    const packages = selection.packages.map(row => check ? compareFreeze(inspect(row)) : inspect(row));
+    let summary = selection.summary;
+    if (packages.some(row => row.build?.variantIssues?.length)) {
+      summary += ' Entry settings or alternative files differ. Check which entries actually run.';
+    }
+    if (packages.some(row => row.freezeDifferences)) summary += ' Some package files differ from the API freeze.';
+    return { ...selection, packages, summary };
   };
 }

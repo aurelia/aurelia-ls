@@ -16,6 +16,18 @@ Convention rules come from the Vite factory admitted for both build and serve an
 Follow the admitted import or CommonJS call, including an inline `require(...).default()`. Build and serve may use
 different aliases of the same pair; sharing a version does not make different conditional entries the same provider.
 The rules apply only to files the transform reaches. An unused plugin import cannot complete or override that pair.
+Package evidence has two independent reference points. The published census tests the label an importer saw.
+The frozen preview has its own ledger, even where an entry is identical to RC.2. A review of an active
+preview or a freeze-only JS match also checks the observed package against the preview files. For example,
+putting one RC.2 declaration back into a frozen package *reduces* the count of differences from RC.2 while
+introducing a difference from the preview. Neither count selects a profile or proves which bundle executed.
+
+Follow the importing facade's own declaration path even if TypeScript redirects its syntax to a different
+package with the same ID. A changed leaf can contradict its unchanged barrel. Shape-aware observations check
+the actual declaration at the use site; other type claims stay open on conflicting file evidence. A type-only
+import cannot select the runtime. An explicit profile can model the other spelling of a binding without
+authorizing a rename: that decision also needs the app's compiler and its own kernel, including dev entries.
+
 Installed router rules stay open until DI identifies the registration. The project report uses the router's
 per-root registration checks and requires a common release across registered roots and their runtimes. Independent
 apps can have separate coherent installations. A decorator-only import is not another registration.

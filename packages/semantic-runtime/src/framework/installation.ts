@@ -10,6 +10,8 @@ export interface SemanticFrameworkInstallation {
   readonly multipleCopies: readonly string[];
   /** Distinct selected JS paths matching only the frozen preview. Not an install identity. */
   readonly freezeEntries?: number;
+  /** Package names with observed differences from the frozen reference. */
+  readonly differentFromFreeze?: readonly string[];
   /** Distinct selected runtime paths shared with another reference build. */
   readonly sharedEntries?: number;
   /** Resolved package names a configured Vite alias can redirect. */
@@ -32,6 +34,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const copies = new Set<string>();
   const shared = new Set<string>();
   const frozen = new Set<string>();
+  const different = new Set<string>();
   const aliases = new Set<string>();
   const risks = new Set<string>();
   const variants = new Set<string>();
@@ -39,6 +42,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   let unresolved = 0, unverified = 0, conflicts = 0;
   let linked = false, preview = false;
   for (const edge of packages) {
+    if (edge.name && edge.freezeDifferences?.length) different.add(edge.name);
     if (edge.manifest && edge.declarationIssues) {
       const owner = canonicalTypeSystemPath(edge.manifest);
       for (const file of edge.declarationIssues) declarations.add(JSON.stringify([owner, file]));
@@ -67,6 +71,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const sorted = [...versions].sort();
   const multipleCopies = [...copies].sort();
   const remapped = [...aliases].sort();
+  const differentFromFreeze = [...different].sort();
   const summary = [
     sorted.length === 0 ? 'No established installed version.'
       : sorted.length > 1 ? 'Mixed installed versions: ' + sorted.join(', ') + '.'
@@ -76,7 +81,8 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(unresolved ? ['Unresolved package references: ' + unresolved + '.'] : []),
     ...(frozen.size ? ['Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + frozen.size
       + '. The label alone cannot identify this preview.'] : []),
-    ...(conflicts ? ['Implementation conflicts: ' + conflicts + '.'] : []),
+    ...(different.size ? ['Files missing or different from the API freeze in ' + differentFromFreeze.join(', ') + '.'] : []),
+    ...(conflicts ? [(frozen.size ? 'Imports differing from the advertised release: ' : 'Implementation conflicts: ') + conflicts + '.'] : []),
     ...(remapped.length ? ['Vite may redirect ' + remapped.join(', ') + '.'] : []),
     ...(risks.size ? ['Unverified Vite alias match for ' + [...risks].sort().join(', ') + '.'] : []),
     ...(shared.size ? ['Selected JS entries shared across builds: ' + shared.size + '.'] : []),
@@ -85,6 +91,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(unverified ? ['Unverified implementation references: ' + unverified + '.'] : []),
   ].join(' ');
   return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts,
+    ...(different.size ? { differentFromFreeze } : {}),
     ...(declarations.size ? { declarationIssues: declarations.size } : {}),
     ...(frozen.size ? { freezeEntries: frozen.size } : {}), sharedEntries: shared.size, remapped, variantIssues: variants.size, summary };
 }
