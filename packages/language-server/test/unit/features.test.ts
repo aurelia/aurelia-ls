@@ -112,6 +112,8 @@ function createInlayRegistrationHarness(operationOverrides: Record<string, unkno
     connection,
     semanticRuntime,
     clientSupport: { configurationPull: true },
+    documents: { get: () => undefined },
+    openWorkspaceDocument: () => null,
     competingEditInputs: () => [],
     documentUris,
     logger: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },

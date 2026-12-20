@@ -154,6 +154,24 @@ export async function handleHover(
   return mapping.value;
 }
 
+/**
+ * Configuration round trips precede managed admission. A valid new analysis
+ * cannot reinterpret the old cursor or range. Version alone can repeat across
+ * close/reopen, and a different URI can now supply the same canonical source.
+ */
+function capturePresentation(ctx: ServerContext, uri: string): () => void {
+  const requested = ctx.documents.get(uri);
+  const active = ctx.openWorkspaceDocument(uri);
+  const selected = active && ctx.documents.get(active.uri);
+  return () => {
+    const current = ctx.openWorkspaceDocument(uri);
+    if (ctx.documents.get(uri) !== requested || current?.uri !== active?.uri || current?.version !== active?.version
+      || (active && ctx.documents.get(active.uri) !== selected)) {
+      throw new SemanticRuntimeLspRequestAbortedError("stale");
+    }
+  };
+}
+
 /** Pull per-resource presentation policy outside the managed semantic operation. */
 async function hoverRouterComparison(
   ctx: ServerContext,
@@ -598,14 +616,10 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
     (guard) => handleCompletion(ctx, params, guard)));
   ctx.connection.onHover(async (params, token) => {
     const uri = params.textDocument.uri;
-    const document = ctx.documents.get(uri);
-    const version = ctx.openWorkspaceDocument(uri)?.version;
+    const assertCurrent = capturePresentation(ctx, uri);
     const target = await hoverRouterComparison(ctx, uri, token);
     return documentRequest(ctx, "hover", token, uri, () => null, (guard) => {
-      // A late configuration response must not rebind the original position to new text.
-      if (ctx.documents.get(uri) !== document || ctx.openWorkspaceDocument(uri)?.version !== version) {
-        throw new SemanticRuntimeLspRequestAbortedError("stale");
-      }
+      assertCurrent();
       return handleHover(ctx, params, guard, target);
     });
   });
@@ -684,13 +698,16 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
 
   // Inlay hints — binding mode resolution
   ctx.connection.languages.inlayHint.on(async (params, token) => {
-    const enabled = await bindingModeInlayHintsEnabled(ctx, params.textDocument.uri);
+    const uri = params.textDocument.uri;
+    const assertCurrent = capturePresentation(ctx, uri);
+    const enabled = await bindingModeInlayHintsEnabled(ctx, uri);
     if (!enabled && !token.isCancellationRequested) {
       return null;
     }
-    return documentRequest(ctx, "inlayHints", token, params.textDocument.uri,
-      () => null,
-      (operation) => handleInlayHints(ctx, params, operation));
+    return documentRequest(ctx, "inlayHints", token, uri, () => null, (operation) => {
+      assertCurrent();
+      return handleInlayHints(ctx, params, operation);
+    });
   });
 
 

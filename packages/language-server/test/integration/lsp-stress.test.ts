@@ -1,4 +1,5 @@
 import { test, expect } from "vitest";
+import { LSPErrorCodes } from "vscode-languageserver/node";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,7 @@ import {
   changeDocument,
   collectEdits,
   copyFixtureDirectory,
+  createAureliaAppFixture,
   fileUri,
   initialize,
   normalizedUriPath,
@@ -412,6 +414,66 @@ test("secondary template lanes stay usable after a live TypeScript source refres
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 }, 30000);
+
+test("a delayed configuration reply cannot move a hint range or hover onto another presentation", async () => {
+  const html = '<input value.bind="label">';
+  const changed = '<!--x--><input value.bind="ghost">';
+  const fixture = createAureliaAppFixture({
+    "src/app.ts": [
+      "import { customElement } from 'aurelia'; import template from './app.html';",
+      "@customElement({ name: 'app-root', template }) export class AppRoot { label = 'a'; }",
+    ].join("\n"),
+    "src/app.html": html,
+  });
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(fixture);
+  const uri = fileUri(fixture, "src/app.html");
+  const alias = uri.replace("app.html", "%61pp.html");
+  const hints = () => connection.sendRequest<LspInlayHint[]>("textDocument/inlayHint", {
+    textDocument: { uri }, range: { start: positionAt(html, 0), end: positionAt(html, html.length) },
+  });
+  const hover = () => connection.sendRequest("textDocument/hover", {
+    textDocument: { uri }, position: positionAt(html, html.indexOf("label")),
+  });
+  const close = (u: string) => connection.sendNotification("textDocument/didClose", { textDocument: { uri: u } });
+  try {
+    await initialize(connection, child, getStderr, fixture, { configuration: {} });
+    openDocument(connection, uri, "html", html);
+    const healthy = { position: positionAt(html, html.indexOf("value.bind") + "value.bind".length), label: ": twoWay" };
+    let update: (() => void | Promise<void>) | undefined;
+    const readings: string[][] = [];
+    connection.onRequest("workspace/configuration", async ({ items }: { items: { section: string }[] }) => {
+      const move = update;
+      update = undefined;
+      if (move) {
+        await move();
+        // A second consumer reaches the new buffer before the old request
+        // enters semantic admission. Use a request, never a timer, as barrier.
+        const diagnostics = await pullDiagnostics(uri, 30_000);
+        readings.push(diagnostics.map(({ range }) => textForRange(changed, range)));
+      }
+      return items.map(({ section }) => section === "aurelia.inlayHints.bindingMode" ? true : null);
+    });
+    expect(await hints()).toMatchObject([healthy]);
+    update = () => changeDocument(connection, uri, changed, 2);
+    await expect(hints()).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
+    update = async () => {
+      await close(uri);
+      openDocument(connection, uri, "html", html, 2);
+    };
+    await expect(hints()).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
+    expect(await hints()).toMatchObject([healthy]);
+    update = () => openDocument(connection, alias, "html", changed, 2);
+    await expect(hover()).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
+    await close(alias);
+    expect(await hover()).not.toBeNull();
+    expect(readings).toEqual([["ghost"], [], ["ghost"]]);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+}, 60_000);
 
 test("binding-mode hints follow the latest rapid unsaved edit without stale duplicates or source mutation", async () => {
   const fixture = copyFixtureDirectory(helloWorldFixture);
