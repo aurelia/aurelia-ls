@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto';
 import type { SemanticRouterMigrationSource } from '../api/router-migration.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
+import type { SemanticFrameworkPlacement, SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import { sourceFileAddressForAddress, sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStore } from '../kernel/store.js';
@@ -14,7 +15,7 @@ import {
   type RouterOptionsModel,
   type ViewportCustomElementModel,
 } from './model.js';
-import { routerProviderProblem } from './imperative.js';
+import { registeredLegacySyntax, routerProviderProblem } from './imperative.js';
 import { RouteEagerPathGenerationIndex } from './route-eager-path-generation.js';
 import type { RouteInstructionOccurrence } from './route-instruction-materialization.js';
 import { closedRouteTable } from './route-recognition-materialization.js';
@@ -45,6 +46,7 @@ export function joinRoutePath(parent: string, child: string): string {
 
 /** All indexes are scoped to this answer. Handles are consumed, never returned as portable evidence. */
 export class MigrationContexts {
+  readonly placement = placementReader(this);
   readonly generation: RouteEagerPathGenerationIndex;
   readonly configs: ReadonlyMap<IdentityHandle, RouteConfigModel>;
   readonly placements = new Map<IdentityHandle, Placement>();
@@ -52,6 +54,7 @@ export class MigrationContexts {
   readonly occurrences = new Map<ProductHandle, RouteInstructionOccurrence[]>();
   readonly guardOwners = new Map<IdentityHandle, Set<ProductHandle>>();
   readonly roots: Placement[] = [];
+  private readonly syntax = new Map<RouterOptionsModel, ReturnType<typeof registeredLegacySyntax>>();
   private readonly providers = new Map<RouterOptionsModel, string | null>();
   private readonly localRegistries = new Set<IdentityHandle>();
 
@@ -152,6 +155,15 @@ export class MigrationContexts {
     return problem;
   }
 
+  entrySyntax(options: RouterOptionsModel) {
+    let found = this.syntax.get(options);
+    if (!found) {
+      found = registeredLegacySyntax(this.app, options);
+      this.syntax.set(options, found);
+    }
+    return found;
+  }
+
   hasLocalRegistry(placement: Placement | null, owner: IdentityHandle | null | undefined): boolean {
     if (owner != null && this.localRegistries.has(owner)) return true;
     for (let cursor = placement; cursor != null; cursor = cursor.parent) {
@@ -183,4 +195,31 @@ function append<K, T>(map: Map<K, T[]>, key: K, value: T): void {
   const values = map.get(key);
   if (values == null) map.set(key, [value]);
   else values.push(value);
+}
+
+/** Match placements by their authored registration and complete chain of
+ * mount declarations. Labels, table order and kernel handles can all change
+ * between independently materialized app worlds. */
+function placementReader(index: MigrationContexts) {
+  const cache = new Map<Placement, SemanticFrameworkPlacement | null>();
+  return (placement: Placement | null) => {
+    if (!placement) return null;
+    const cached = cache.get(placement);
+    if (cached !== undefined) return cached;
+    const registration = index.source(placement.options.registrationSourceAddressHandle);
+    if (!registration) return null;
+    const chain = [registration];
+    for (let cursor: Placement | null = placement; cursor; cursor = cursor.parent) {
+      const mount = index.source(cursor.owner.sourceAddressHandle);
+      if (mount) chain.push(mount);
+      else if (cursor.parent) {
+        cache.set(placement, null);
+        return null;
+      }
+    }
+    const key = createHash('sha256').update(JSON.stringify(chain)).digest('base64url');
+    const result = { ...(chain[1] ?? registration), label: placement.label, key };
+    cache.set(placement, result);
+    return result;
+  };
 }

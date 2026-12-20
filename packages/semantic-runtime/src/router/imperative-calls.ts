@@ -3,7 +3,7 @@ import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { hasModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { navigationContext } from './imperative-context.js';
-import { declaredTraversalPosition, readImperativeCallContract } from './imperative-contract-observations.js';
+import { declaredInstructionOverloads, readImperativeCallContract } from './imperative-contract-observations.js';
 import { imperativeSource } from './imperative-owners.js';
 import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } from './imperative-types.js';
 import { readNavigationValue, readString } from './imperative-values.js';
@@ -181,7 +181,19 @@ export function bindNavigationCall(
   const argument = call.arguments[shape.argument ?? 0];
   const context = shape.reason != null || shape.receiver == null || argument == null ? null
     : navigationContext(app, call, shape.operation, shape.receiver, owner, read);
-  return { argument, context };
+  const contract = context == null ? undefined : readImperativeCallContract(call, shape.operation);
+  if (contract?.kind !== 'load' || shape.receiver == null || !context) return { argument, context, contract };
+  // Keep the destination open, even when the context of a plan or history
+  // request is established. Use the same receiver and service checks as load.
+  const scoped = navigationContext(app, call, shape.operation, shape.receiver, owner, read, true);
+  return {
+    argument,
+    context: {
+      ...context, needsHydratedContext: scoped.needsHydratedContext,
+      kernelManifest: scoped.kernelManifest ?? shape.receiver.kernelManifest,
+    },
+    contract: { ...contract, context: scoped.context },
+  };
 }
 
 export function projectNavigationCall(
@@ -189,17 +201,16 @@ export function projectNavigationCall(
   call: ts.CallExpression,
   shape: CallShape,
   owner: ImperativeOwner,
-  { argument, context }: ReturnType<typeof bindNavigationCall>,
+  { argument, context, contract }: ReturnType<typeof bindNavigationCall>,
 ): ImperativeNavigationInput {
   const { receiver, operation } = shape;
   const anchor = argument ?? call.expression;
-  const contract = context == null ? undefined : readImperativeCallContract(call, operation);
   const site = {
     ...owner, kind: 'imperative' as const, operation, source: imperativeSource(anchor), text: anchor.getText(),
     receiver: receiver?.receiver ?? null, routerManifest: receiver?.routerManifest ?? null,
     contract: receiver?.contract, kernelManifest: receiver?.kernelManifest,
     callContract: contract?.kind === 'tree' && receiver != null
-      ? { ...contract, declaredTraversal: declaredTraversalPosition(app.typeSystem, call, receiver) }
+      ? { ...contract, declaredOverloads: declaredInstructionOverloads(app.typeSystem, call, receiver) }
       : contract,
   };
   if (context == null || argument == null) {

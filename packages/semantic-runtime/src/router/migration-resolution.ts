@@ -13,6 +13,9 @@ export interface Match {
   readonly scope: Placement;
   readonly selected: Placement;
   readonly config: RouteConfigModel;
+  /** A config can have several declaration spans (path, id, type). Use
+   * its mount and the containing placement to compare independent worlds. */
+  readonly mount: string | null;
   readonly declaration: AddressHandle | null;
   readonly destination: Destination;
   /** Generated or matched local path, not necessarily the rendered href. */
@@ -25,7 +28,8 @@ export interface Match {
 }
 
 export interface Miss {
-  readonly kind: 'unknown' | 'no-path' | 'no-id' | 'ambiguous' | 'parameters' | 'invalid';
+  readonly kind: 'unknown' | 'no-path' | 'no-id' | 'ambiguous' | 'parameters' | 'invalid' | 'page-fallback';
+  readonly page?: boolean;
   readonly reason: string;
 }
 export type Attempt = Match | Miss;
@@ -118,8 +122,11 @@ export class NavigationResolver {
     const actual = scope.viewports.find(row => row.identityHandle === selected.candidate?.viewport.identityHandle);
     if (actual?.name == null) return open('The receiving viewport name is dynamic.');
     const declaration = sourceForMatch(config, match, pattern, preview);
+    const placement = this.index.placement(scope);
+    const anchor = this.index.source(config.sourceAddressHandle);
+    const mount = placement && anchor ? JSON.stringify([placement.key, anchor]) : null;
     return {
-      kind: 'match', scope, selected: scope, config, declaration, path, legacyPath: legacyPath(pattern, path), query,
+      kind: 'match', scope, selected: scope, config, mount, declaration, path, legacyPath: legacyPath(pattern, path), query,
       destination: { component, id: preview ? previewId(config) : config.id, match, parameters,
         viewport: actual.name, declaration: this.index.source(declaration) },
     };
@@ -265,6 +272,23 @@ export class NavigationResolver {
       }
     }
     if (scope.children.some(deferred)) return open('Lazy registration may change lookup; recheck after discovery.');
+    if (allowFallback && text && this.index.app.routeRuntimeTopology.isPage(scope.context, scope.owner)) {
+      const rules = routerInterpretation(preview ? this.index.target ?? scope.options.activeProfile : scope.options.activeProfile);
+      const start = `“${text}” starts at ${scope.label}, a page without child routes or a viewport.`;
+      if (!rules?.pageNoFallback) {
+        if (scope.owner.openFields.includes('fallback')) return open('The route fallback is dynamic.');
+        if (scope.owner.fallback != null) {
+          if (scope.owner.fallback.componentKind !== RouteableComponentKind.CustomElementName) {
+            return open('The configured fallback may call application code. Verify it on this page.');
+          }
+          return { kind: 'page-fallback', page: true,
+            reason: start + ' The router tries the fallback but cannot display it here. Check for a navigation error.' };
+        }
+      }
+      const hint = scope.parent?.closed && scope.parent.children.some(row => row.paths.includes(text))
+        ? ` For a sibling, test “../${text}” from this context.` : '';
+      return { kind: 'no-path', page: true, reason: start + ' No fallback applies.' + hint };
+    }
     if (allowFallback) {
       const fallback = this.fallback(scope, text, viewport, preview, depth);
       if (fallback != null) return fallback;
