@@ -19,6 +19,8 @@ export interface SemanticFrameworkInstallation {
   readonly conflicts: number;
   /** Distinct alternative entry files in the review, not confirmed loaded modules. */
   readonly variantIssues?: number;
+  /** Distinct missing or divergent declarations, including type-only references. */
+  readonly declarationIssues?: number;
   readonly summary: string;
 }
 
@@ -33,9 +35,14 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const aliases = new Set<string>();
   const risks = new Set<string>();
   const variants = new Set<string>();
+  const declarations = new Set<string>();
   let unresolved = 0, unverified = 0, conflicts = 0;
   let linked = false, preview = false;
   for (const edge of packages) {
+    if (edge.manifest && edge.declarationIssues) {
+      const owner = canonicalTypeSystemPath(edge.manifest);
+      for (const file of edge.declarationIssues) declarations.add(JSON.stringify([owner, file]));
+    }
     if (edge.kind === 'type') continue;
     if (edge.status !== 'resolved') ++unresolved;
     linked ||= edge.linked;
@@ -73,9 +80,11 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(remapped.length ? ['Vite may redirect ' + remapped.join(', ') + '.'] : []),
     ...(risks.size ? ['Unverified Vite alias match for ' + [...risks].sort().join(', ') + '.'] : []),
     ...(shared.size ? ['Selected JS entries shared across builds: ' + shared.size + '.'] : []),
+    ...(declarations.size ? ['Declarations missing or different from the advertised release: ' + declarations.size + '.'] : []),
     ...(variants.size ? ['Entry settings or alternative files missing or changed: ' + variants.size + '.'] : []),
     ...(unverified ? ['Unverified implementation references: ' + unverified + '.'] : []),
   ].join(' ');
   return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts,
+    ...(declarations.size ? { declarationIssues: declarations.size } : {}),
     ...(frozen.size ? { freezeEntries: frozen.size } : {}), sharedEntries: shared.size, remapped, variantIssues: variants.size, summary };
 }

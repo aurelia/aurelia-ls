@@ -524,6 +524,9 @@ export function assessFrameworkMigration(
   if (installed.variantIssues) {
     limitations.push('Entry settings or alternative files differ from the reference build. The comparison uses the analyzer’s selection; check which files the app actually loads.');
   }
+  if (installed.declarationIssues) limitations.push(
+    'Some declaration files differ from the advertised release or are missing. Check which copy TypeScript uses, independently of the JavaScript entry.',
+  );
   if (installed.freezeEntries) limitations.push(
     'Some selected files match only the API freeze, not the advertised release. Check all owners and build conditions before selecting the explicit preview.',
   );
@@ -533,7 +536,7 @@ export function assessFrameworkMigration(
   if (answer.coverage === SemanticRuntimeAnswerCoverage.Truncated) limitations.push('The underlying analysis was truncated.');
   const open = answer.coverage !== SemanticRuntimeAnswerCoverage.Complete || !observed.size || total.gap > 0 || total.unknown > 0
     || installed.unresolved > 0 || installed.conflicts > 0 || installed.unverified > 0 || installed.multipleCopies.length > 0
-    || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || openRules > 0;
+    || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || !!installed.declarationIssues || openRules > 0;
   const findings = observed.size === 0 ? empty
     : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' matching rule sites.';
   const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '

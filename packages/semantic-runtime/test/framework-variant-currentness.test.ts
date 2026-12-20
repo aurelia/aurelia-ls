@@ -21,6 +21,7 @@ vi.mock('../src/framework/build-catalog.js', async () => {
   const { name, version, entry, alternate, exports } = kit;
   const catalog = (text: string) => ({ [createHash('sha256').update(text).digest('base64url')]: [version] });
   return {
+    declarationBuilds: {},
     frameworkBuilds: { [name + '/' + entry]: catalog('throw 0'), [name + '/' + alternate]: catalog('throw 1') },
     entryLayouts: [{ packages: [name + '@' + version], fields: [null, null, null, exports] }],
   };
