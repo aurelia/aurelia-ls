@@ -155,7 +155,9 @@ describe('template compilation cohort planning', () => {
     expect(firstChildOwner).not.toBeNull();
     expect(firstChildWorld.resourceScope.lookups.some((lookup) =>
       lookup.winner.definitionProductHandle === firstChildPlan.definition.productHandle
-    )).toBe(false);
+    )).toBe(true);
+    expect(plan.appRootCompilerWorlds.some(world => world.resourceScope.lookups.some(lookup =>
+      lookup.winner.definitionProductHandle === firstChildPlan.definition.productHandle))).toBe(false);
     const firstChildCompilation = app.emission.templates.resources.find((resource) =>
       resource.compilation.definition.productHandle === firstChildPlan.definition.productHandle
     ) ?? null;

@@ -9,6 +9,7 @@ import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { HydrateElementInstruction } from '../src/template/instruction-ir.js';
+import { materializeSemanticAppTemplateCompilerHandoffs } from '../src/template/browser-template.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
 const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/recursive-custom-element-surfaces');
@@ -42,6 +43,63 @@ class Install extends NodeSemanticRuntimeProjectInputHost {
     return manifest.name === '@aurelia/runtime-html' ? JSON.stringify({ ...manifest, version: this.version }) : text;
   }
 }
+
+test.each(['implicit', 'inherited', 'dependency', 'registry'] as const)(
+  'self registration is controller-local, after dependencies and before compilation: %s', async mode => {
+    const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-minimal-app');
+    const file = path.join(root, 'src/app.html');
+    const overlay = new MutableProjectSourceOverlay();
+    overlay.write(path.join(root, 'src/main.ts'), `
+      import { Aurelia, StandardConfiguration } from '@aurelia/runtime-html';
+      import { App, Other } from './app';
+      new Aurelia().register(StandardConfiguration${mode === 'inherited' ? ', Other' : ''})
+        .app({ host: document.body, component: App }).start();
+    `);
+    overlay.write(path.join(root, 'src/app.ts'), `
+      import { customElement } from '@aurelia/runtime-html';
+      import template from './app.html';
+      @customElement({ name: 'rc-view', template: 'other' }) export class Other {}
+      @customElement({ name: 'rc-view', aliases: ['alias-view'], template,
+        dependencies: [${mode === 'dependency' ? 'Other' : ''}] })
+      export class App {
+        static seen = 0;
+        open = ++App.seen === 1;
+        ${mode === 'registry' ? 'static register() {}' : ''}
+      }
+    `);
+    overlay.write(file, '<rc-view if.bind="open"></rc-view><alias-view if.bind="open"></alias-view>');
+    const runtime = await createSemanticRuntime({ workspaceRoot: root,
+      projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)) });
+    try {
+      runtime.frameworkSupport.selectBuildCompilerTarget('rc2');
+      const app = await runtime.openApp({
+        analysisDepth: 'runtime-topology', templateAnalysisBreadth: 'app-aggregate',
+        includeCompilerOccurrencePrecedents: true, includeAuthoringTemplates: false, telemetry: { inquiryProfile: 'aot' },
+      });
+      const { templates } = app.emission;
+      const component = templates.resources.find(r => r.compilation.definition.target.localName === 'App')!.compilation;
+      const self = component.definition.productHandle;
+      const parent = app.emission.appWorld.compilerWorlds[0]!.resourceResolver;
+      const local = component.compilerWorld.resourceResolver;
+      const other = templates.resources.find(r => r.compilation.definition.target.localName === 'Other')?.compilation;
+      if (mode === 'dependency' || mode === 'inherited') expect(other).toBeDefined();
+      expect(parent.el('rc-view')?.definitionProductHandle).toBe(mode === 'inherited' ? other!.definition.productHandle : undefined);
+      expect(parent.el('alias-view')).toBeNull();
+      const visible = mode === 'implicit' || mode === 'inherited';
+      expect(local.el('rc-view')?.definitionProductHandle).toBe(visible ? self :
+        mode === 'dependency' ? other!.definition.productHandle : undefined);
+      expect(local.el('alias-view')?.definitionProductHandle).toBe(visible ? self : undefined);
+      const handoff = materializeSemanticAppTemplateCompilerHandoffs({ app, templateSourcePaths: [file] }).resources[0]!;
+      if (mode === 'registry') {
+        expect(handoff).toMatchObject({ state: 'open', value: null, reasons: [{ reasonKind: 'owner-registry-unverified' }] });
+      } else {
+        expect(handoff.state).toBe('exact');
+        const elements = handoff.value!.definitions.flatMap(d => d.rows.flat().map(i => i.value)).filter(v => v.type === 0);
+        expect(elements.map(element => element.res)).toEqual(visible ? ['rc-view', 'rc-view'] : ['rc-view']);
+      }
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  }, 90_000,
+);
 
 test('the installed AuCompose owns capture, lowering, observer setup and completion; only direct recursion can warn', async () => {
   const overlay = new MutableProjectSourceOverlay();

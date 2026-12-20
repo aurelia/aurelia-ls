@@ -73,8 +73,9 @@ products; target JavaScript emission remains outside this substrate.
   dependencies, and authoring policy are retained admission origins rather than competing cohort identities. The
   planner partitions routeables by their owning app root, computes dependency closure before compilation, and gives
   every owner a deterministic retained parent world containing that owner plus its own declared dependencies. Owner
-  membership supplies direct compiler metadata/currentness but owns no runtime lookup key unless the same definition is
-  independently registered; declared dependencies participate in exact `TemplateResourceScopeLookup` precedence. Stable
+  membership supplies direct compiler metadata/currentness, not a global lookup. Within each app owner's child
+  container, declared dependencies compete first; the controller then registers its own Type, including aliases.
+  A custom static registry replaces that implicit definition registration and leaves precompilation open. Stable
   project/app-root/owner keys and exact resource-scope comparison prevent queue order, array position, aliases, or
   source-witness changes from silently selecting a different world. The resulting project plan is immutable candidate
   data consumed directly by the production app computation; cohort currentness and replacement belong to that

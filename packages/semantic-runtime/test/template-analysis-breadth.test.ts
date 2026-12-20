@@ -503,7 +503,7 @@ function assertProjectionCompilerWorlds(templates: TemplateCompilationProjectEmi
   const expected = [app, root, receiver];
 
   // The shared DI world costs at most 143 records. Root and receiver each add three local resource
-  // claims. A dependency-only owner adds just its own context claim, never a lookup for itself.
+  // claims. A dependency-only owner reuses its context claim for controller-local self lookup.
   const base = 143;
   expect(app.records.length).toBeLessThanOrEqual(base);
   expect(root.records.length).toBeLessThanOrEqual(base + 3);
@@ -525,7 +525,7 @@ function assertProjectionCompilerWorlds(templates: TemplateCompilationProjectEmi
     const lookups = worlds.flatMap(({ world, resourceScope }) => resourceScope.lookups
       .filter(lookup => lookup.winner.definitionProductHandle === product).map(() => world.productHandle));
     expect(members.sort(), target).toEqual([provider.world.productHandle, compilerWorld.world.productHandle].sort());
-    expect(lookups, target).toEqual([provider.world.productHandle]);
+    expect(lookups.sort(), target).toEqual([provider.world.productHandle, compilerWorld.world.productHandle].sort());
   }
   expect(worlds).toHaveLength(6);
   expect(worlds.map(w => w.world.productHandle).sort()).toEqual(expected.map(w => w.world.productHandle).sort());

@@ -10,6 +10,8 @@ import {
   type FullResourceDefinition,
 } from '../resources/resource-definition.js';
 import type { ResourceDefinitionIndex } from '../resources/resource-definition-index.js';
+import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
+import { hasEvaluationRegisterFunction } from '../registration/evaluated-registration-value.js';
 import type { ResourceDependencyReference } from '../resources/resource-reference.js';
 import {
   ResourceDefinitionKind,
@@ -29,6 +31,16 @@ import {
   TemplateVisibleResourceSet,
 } from './compiler-world-reference.js';
 import type { TemplateResourceVisibilityKind } from './compiler-world-reference.js';
+
+/** Container.register(Type) dispatches a static registry before custom-element metadata. */
+export function ownerRegistryLookup(evaluation: StaticProjectEvaluationResult | undefined) {
+  const modules = new Map(evaluation?.readEvaluatedSources().map(source =>
+    [source.moduleKey, source.evaluation.environment]));
+  return ({ target: { moduleKey, localName } }: CustomElementDefinition): boolean => {
+    if (moduleKey == null || localName == null) return false;
+    return hasEvaluationRegisterFunction(modules.get(moduleKey)?.readValue(localName) ?? null);
+  };
+}
 
 export function visibleResourceForDefinition(
   definition: FullResourceDefinition,

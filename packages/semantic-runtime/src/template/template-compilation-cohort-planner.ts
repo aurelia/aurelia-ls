@@ -34,6 +34,7 @@ import {
 import {
   directDependencyDefinitions,
   directDependencyRegistrations,
+  ownerRegistryLookup,
   visibleResourceForDefinition,
 } from './resource-scope-builder.js';
 import {
@@ -98,8 +99,9 @@ export class TemplateCompilationCohortPlanner {
 
   plan(request: TemplateCompilationCohortPlanningRequest): TemplateCompilationCohortProjectPlan {
     const owners = new Map<IdentityHandle | ProductHandle, TemplateCompilationOwnerPlan>();
+    const hasRegistry = ownerRegistryLookup(request.typeSystem?.evaluation);
     for (const appRootWorld of request.appWorld.compilerWorlds) {
-      for (const owner of this.planAppRootOwners(request, appRootWorld)) {
+      for (const owner of this.planAppRootOwners(request, appRootWorld, hasRegistry)) {
         appendOwnerPlan(owners, owner);
       }
     }
@@ -154,6 +156,7 @@ export class TemplateCompilationCohortPlanner {
   private planAppRootOwners(
     request: TemplateCompilationCohortPlanningRequest,
     appRootWorld: TemplateCompilerWorldEmission,
+    hasRegistry: (definition: CustomElementDefinition) => boolean,
   ): readonly TemplateCompilationOwnerPlan[] {
     const appRootDefinitionProductHandle = appRootDefinitionProductHandleForCompilerWorld(
       request.appWorld,
@@ -219,7 +222,9 @@ export class TemplateCompilationCohortPlanner {
     }
 
     return [...admissionsByOwner.values()].map((admission) => {
-      const parentCompilerWorld = this.parentCompilerWorldForOwner(request, appRootWorld, admission.definition, admission.visibleResource);
+      const parentCompilerWorld = this.parentCompilerWorldForOwner(
+        request, appRootWorld, admission.definition, admission.visibleResource, !hasRegistry(admission.definition),
+      );
       return new TemplateCompilationOwnerPlan(admission.definition, [
         new TemplateCompilationCohortPlan(
           TemplateCompilationCohortKind.App,
@@ -237,6 +242,7 @@ export class TemplateCompilationCohortPlanner {
     parent: TemplateCompilerWorldEmission,
     definition: CustomElementDefinition,
     retainedOwner: TemplateVisibleResource | null,
+    registerOwner = false,
   ): TemplateCompilerWorldEmission {
     const declared = directDependencyRegistrations(definition, request.resourceDefinitions);
     const dependencies = declared
@@ -247,6 +253,19 @@ export class TemplateCompilationCohortPlanner {
         registrationName,
       ))
       .filter((resource): resource is TemplateVisibleResource => resource != null);
+    // Controller.$el registers dependencies first. _hydrateCustomElement then
+    // registers Type in that same container, before compiling its template.
+    // Context membership alone is not a registration in the application root.
+    if (registerOwner && retainedOwner != null) {
+      const self = retainedOwner.name === definition.name ? retainedOwner
+        : visibleResourceForDefinition(definition, TemplateResourceVisibilityKind.Local, definition.sourceAddressHandle);
+      // An already registered owner without dependencies can still share
+      // the parent world, but only if every name selects that exact product.
+      if (self != null && (dependencies.length > 0 || [self.name, ...self.aliases].some(name =>
+        parent.resourceResolver.el(name)?.definitionProductHandle !== self.definitionProductHandle))) {
+        dependencies.push(self);
+      }
+    }
     if (dependencies.length === 0 && retainedOwner == null) return parent;
     const parentHandle = parent.world.appRoot?.identityHandle
       ?? parent.world.appRoot?.productHandle
@@ -270,7 +289,6 @@ export class TemplateCompilationCohortPlanner {
         localKey,
         TemplateCompilerWorldKind.Component,
         parent,
-        // Only the owner's declared dependencies compete for lookup keys in its child container.
         dependencies,
         TemplateResourceVisibilityKind.Configured,
         definition.sourceAddressHandle,

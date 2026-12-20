@@ -29,6 +29,7 @@ import {
 } from './browser-template-parser.js';
 import type { TemplateCompilerDomServices } from './template-compiler-execution.js';
 import type { TemplateResourceScope } from './compiler-world.js';
+import { ownerRegistryLookup } from './resource-scope-builder.js';
 import { queryTemplateCompilerDescendantElements } from './template-compiler-dom-selectors.js';
 import { selectBrowserTemplateCompilerCarrier } from './browser-template-selection.js';
 import {
@@ -277,15 +278,22 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
     summary: 'Materialize detached browser-effective compiled template handoffs.',
   });
   try {
-    const preparations = resources.map((resource, ordinal) => refusal == null
-      ? prepareResource(app, emission, resource, ordinal, run, store)
-      : unavailablePreparation(unavailableMaterialization(resource, unavailable(
-          refusal.state,
-          sourceReference(store, resource.compilation.unit.templateSource.sourceAddressHandle),
-          TemplateCompilerCompiledHandoffStage.Input,
-          refusal.kind,
-          refusal.summary,
-        ))));
+    const hasRegistry = ownerRegistryLookup(emission.typeSystem.evaluation);
+    const preparations = resources.map((resource, ordinal) => {
+      const blocked = refusal ?? (hasRegistry(resource.compilation.definition) ? {
+        state: TemplateCompilerCompiledHandoffState.Open,
+        kind: 'owner-registry-unverified',
+        summary: 'The component provides a custom register function. Verify its compiler resources before precompiling this template.',
+      } : null);
+      if (!blocked) return prepareResource(app, emission, resource, ordinal, run, store);
+      return unavailablePreparation(unavailableMaterialization(resource, unavailable(
+        blocked.state,
+        sourceReference(store, resource.compilation.unit.templateSource.sourceAddressHandle),
+        TemplateCompilerCompiledHandoffStage.Input,
+        blocked.kind,
+        blocked.summary,
+      )));
+    });
     const requestorFamiliesByDefinitionProduct = uniquePreparedFamiliesByDefinitionProduct(preparations);
     const materialized = preparations.map((preparation) => preparation.state === 'exact'
       ? finalizeResource(preparation, requestorFamiliesByDefinitionProduct, store)
