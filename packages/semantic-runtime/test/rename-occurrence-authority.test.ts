@@ -10,8 +10,9 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = path.join(root, 'src/app.html');
 const script = path.join(root, 'src/app.ts');
 
-async function fixture(markup: string, fields: string, extra = '') {
-  const model = readFileSync(script, 'utf8').replace("message = 'Hello semantic runtime';", () => fields) + extra;
+async function fixture(markup: string, fields: string, declarations = '') {
+  const model = readFileSync(script, 'utf8').replace("message = 'Hello semantic runtime';", () => fields)
+    .replace('@customElement({', () => declarations + '\n@customElement({');
   const files = new Map([[view, markup], [script, model]]);
   const runtime = await createSemanticRuntime({
     workspaceRoot: root, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
@@ -84,6 +85,52 @@ test('an implicit binding reads a property but the same token also names the tar
     ]);
   } finally { f.dispose(); }
 }, 90_000);
+
+test('resource renames check other registrations, aliases and formerly native targets in the affected scope', async () => {
+  const markup = [
+    '<invoice-card></invoice-card><payment-card></payment-card>',
+    '<button type="button" mark-up></button><button mark-alt></button>',
+    '<span>${amount | dollars} ${amount | pounds}</span><plain-card></plain-card>',
+  ].join('\n');
+  const resources = `import {customAttribute, valueConverter} from 'aurelia';
+@customElement({name:'invoice-card',template:'Invoice'}) class Invoice {}
+@customElement({name:'payment-card',aliases:['cash-card'],template:'Payment'}) class Payment {}
+@customAttribute('mark-up') class Mark {}
+@customAttribute('mark-alt') class Alt {}
+@valueConverter('dollars') class Dollars { toView(n:number){ return 'USD'+n; } }
+@valueConverter('pounds') class Pounds { toView(n:number){ return 'GBP'+n; } }`;
+  const f = await fixture(markup, 'amount = 42;', resources);
+  try {
+    const model = f.model.replace('  template,', '  template, dependencies:[Invoice,Payment,Mark,Alt,Dollars,Pounds],');
+    await f.change(script, model);
+    for (const [from,to] of [
+      ['invoice-card','payment-card'], ['invoice-card','cash-card'], ['invoice-card','button'],
+      ['invoice-card','input'], ['invoice-card','plain-card'], ['dollars','pounds'],
+      ['mark-up','mark-alt'], ['mark-up','type'],
+    ]) {
+      const plan = f.plan(view,from,to);
+      expect(plan, from + ' → ' + to + ': ' + plan.displayText).toMatchObject({status:'not-available',reason:'name-conflict', edits:[]});
+    }
+    for (const [from,to] of [['invoice-card','sales-card'],['dollars','euros'],['mark-up','mark-sale']]) {
+      const safe = f.plan(view,from,to);
+      expect(safe,safe.displayText).toMatchObject({status:'available'});
+      const positions = [...markup.matchAll(new RegExp(from,'g'))].map(m=>m.index);
+      expect(safe.edits.map(e=>[e.source?.start,e.oldText,e.newText])).toEqual(
+        [...positions,model.indexOf(from)].map(start=>[start,from,to]));
+    }
+  } finally { f.dispose(); }
+}, 90_000);
+
+test('the runtime controller write is not a free member destination on a component', async () => {
+  const f = await fixture('<p>${amount} ${row.total}</p>', 'amount = 42; row = { total: 3 };');
+  try {
+    for (const [file,marker] of [[script,'amount ='],[view,'amount}']]) {
+      expect(f.plan(file,marker,'$controller')).toMatchObject({status:'not-available',reason:'name-conflict', edits:[]});
+      expect(f.plan(file,marker,'controller').edits).toHaveLength(2);
+    }
+    expect(f.plan(view,'total}','$controller').edits).toHaveLength(2);
+  } finally { f.dispose(); }
+}, 60_000);
 
 test('a shorthand object value also supplies a payload key, unlike an explicit identical alias', async () => {
   const bad = '<button click.trigger="send({nested: {ticket}})"></button>\r\n<p>${ticket}</p>';

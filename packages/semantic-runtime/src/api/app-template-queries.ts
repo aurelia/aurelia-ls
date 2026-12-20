@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
 import { templateRenameDestinationConflict } from './template-rename-destination.js';
+import { resourceRenameDestinationConflict } from './resource-rename-destination.js';
 import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
@@ -513,6 +514,12 @@ export class SemanticAppTemplateQueries {
         context.targetSource,
         activeSource,
         SemanticTemplateRenameStatus.InvalidName,
+      );
+    }
+    if (context.resource && newName != null) {
+      const conflict = resourceRenameDestinationConflict(this.store, this.emission, context.resource, newName);
+      if (conflict) return templateRenameUnavailable(
+        SemanticTemplateRenameUnavailableReason.NameConflict, conflict, placeholder, context.targetSource, activeSource,
       );
     }
     const relatedMemberRead = context.includeTypeScriptReferences
@@ -1725,6 +1732,7 @@ export class SemanticAppTemplateQueries {
           )
         );
     return templateReferenceContextFromRows({
+      resource: target,
       selectedMemberName: selection.selectedName,
       targetSource: selection.targetSource,
       renameSurface: templateRenameSurfaceForResourceKind(selection.resourceKind),
@@ -2216,6 +2224,7 @@ const enum TemplateRenameSurface {
 }
 
 interface TemplateReferenceContext {
+  readonly resource?: ResourceReferenceTarget;
   readonly relatedMemberRead?: TypeSystemRelatedMemberFamilyRead;
   readonly origin?: SemanticTemplateReferencesResult['origin'];
   readonly referenceBlocker?: RenameBlocker | null;
@@ -3602,6 +3611,7 @@ function uniqueTemplateRenameEditRows(
 }
 
 function templateReferenceContextFromRows(input: {
+  readonly resource?: ResourceReferenceTarget;
   readonly relatedMemberRead?: TypeSystemRelatedMemberFamilyRead;
   readonly origin?: SemanticTemplateReferencesResult['origin'];
   readonly referenceBlocker?: RenameBlocker | null;
@@ -3620,6 +3630,7 @@ function templateReferenceContextFromRows(input: {
 }): TemplateReferenceContext {
   const rows = uniqueSortedTemplateReferenceRows([...input.declarationRows, ...input.templateUsageRows]);
   return {
+    resource: input.resource,
     origin: input.origin,
     relatedMemberRead: input.relatedMemberRead,
     referenceBlocker: input.referenceBlocker,

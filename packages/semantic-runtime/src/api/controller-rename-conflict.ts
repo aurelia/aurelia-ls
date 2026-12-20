@@ -117,6 +117,7 @@ export function controllerRenameConflict(
   const oldHook = componentLifecycleHookName(oldName);
   const newHook = newName == null ? null : componentLifecycleHookName(newName);
   const elementHook = oldHook ?? newHook;
+  const controller = oldName === '$controller' || newName === '$controller';
   // Only custom elements have the pre/post node-creation hydration phases.
   const attributeHook = [oldHook, newHook].find(name => name != null
     && name !== ComponentLifecycleHookName.Hydrating && name !== ComponentLifecycleHookName.Hydrated);
@@ -173,7 +174,7 @@ export function controllerRenameConflict(
       bindings.set(key, included);
     }
   }
-  if (!writers.size && !hooks.size && !elementHook) return null;
+  if (!writers.size && !hooks.size && !elementHook && !controller) return null;
   const access = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
   let uncertain: string | null = null;
   for (const definition of definitions) {
@@ -182,12 +183,16 @@ export function controllerRenameConflict(
     const componentHook = definition instanceof CustomElementDefinition ? elementHook : attributeHook;
     const writer = writers.get(definition.productHandle);
     const hook = hooks.get(definition.productHandle);
-    if (!writer && !hook && !componentHook) continue;
+    if (!writer && !hook && !componentHook && !controller) continue;
     const owner = access.resolveReference(definition.target.targetType);
     if (!owner) continue;
     const member = access.memberValueAccess(owner, oldName, `router-rename:${owner.productHandle}:${oldName}`);
     const key = sourceKey(describeAddress(store, member.memberSourceAddressHandle));
     if (key == null || !declarations.has(key)) continue;
+    if (controller) return {
+      uncertain: false,
+      message: `Aurelia writes '$controller' on '${definition.name}' during hydration. Choose a different data property.`,
+    };
     if (componentHook) {
       const kind = definition instanceof CustomElementDefinition ? 'element' : 'attribute';
       const action = componentHook === oldHook
