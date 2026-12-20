@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
+import { checkFrozenPackage, freezeOverrides, freezeProfile, freezeReference, readFreeze } from './release-versions-freeze.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
 import { checkComparison, checkDirections, checkMutableWatch } from './release-versions-compare.mjs';
 
@@ -47,6 +48,44 @@ test('the offline audit covers packages outside the browser fixture and their de
   }), /Unexpected framework dependency/);
 });
 
+test('a shared entry is not authority for an entire frozen archive or its alternate conditions', t => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'freeze-owner-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pin = freezeReference();
+  const released = census().releases[versions[2]].packages.aurelia;
+  const frozen = pin.packages.aurelia;
+  assert.equal(frozen.version, released.version);
+  assert.equal(frozen.files['dist/esm/index.mjs'], released.files['dist/esm/index.mjs']);
+  assert.notEqual(frozen.integrity, released.integrity);
+  const item = { name: 'aurelia', version: frozen.version, integrity: released.integrity,
+    resolved: 'file:repacked.tgz', esmSha256: released.files['dist/esm/index.mjs'] };
+  assert.throws(() => checkFrozenPackage(pin, dir, item), /Wrong freeze integrity/);
+
+  const preview = path.join(dir, 'preview.json');
+  writeFileSync(preview, JSON.stringify({ ...pin, label: 'master-af62886741' }));
+  assert.throws(() => readFreeze(preview), /Wrong preview label/);
+  const missing = { ...pin, packages: { ...pin.packages } };
+  delete missing.packages[owner];
+  writeFileSync(preview, JSON.stringify(missing));
+  assert.throws(() => readFreeze(preview), /package set/);
+  assert.throws(() => freezeOverrides({ overrides: {} }, 'freezeTools'), /Missing frozen archive/);
+  const overrides = Object.fromEntries(Object.keys(pin.packages).map(name => [name, 'file:' + name]));
+  assert.deepEqual(Object.keys(freezeOverrides({ overrides }, 'freezeTools')).sort(),
+    ['@aurelia/plugin-conventions', '@aurelia/vite-plugin']);
+  const first = Object.keys(pin.packages)[0];
+  const { files, ...pkg } = pin.packages[first];
+  const fake = path.join(dir, 'wrong.tgz');
+  writeFileSync(fake, 'not a frozen archive');
+  writeFileSync(preview, JSON.stringify({
+    ...pin, kind: 'local-unreleased-framework-preview', notPublishedRc2: true,
+    packages: { ...pin.packages, [first]: {
+      ...pkg, name: first, file: fake, esmSha256: files['dist/esm/index.mjs'],
+      cjsSha256: files['dist/cjs/index.cjs'], typesSha256: files['dist/types/index.d.ts'],
+    } },
+  }));
+  assert.throws(() => readFreeze(preview), error => error.message.includes(first));
+});
+
 test('same manifest and lock, but changed or partial files cannot qualify', t => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), 'version-pin-')));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -83,8 +122,7 @@ test('same manifest and lock, but changed or partial files cannot qualify', t =>
   assert.throws(check, /Different dist JavaScript set/);
 });
 
-test('direct comparison is not the union of adjacent changes and a missing reading is not unchanged', () => {
-  const plan = nativePlan(census());
+function comparisonInputs() {
   const row = value => ({
     typecheck: { exit: 0 },
     dispatch: Object.fromEntries(['original', 'tracking', 'explicit'].map(phase => [phase, {
@@ -94,14 +132,60 @@ test('direct comparison is not the union of adjacent changes and a missing readi
     disabled: { conventions: 1 }, excluded: { conventions: 2 },
     routed: { panel: 'peer', states: [1], links: { Bare: 'A', Explicit: 'A', Path: 'B' } },
   });
-  const runs = { rc0: row(1), rc1: row(2), rc2: row(1), shadow: row(2),
+  return { rc0: row(1), rc1: row(2), rc2: row(1), shadow: row(2),
     skew: { routed: { startupError: 'AUR0016:InterfaceSymbol<INode>' } } };
+}
+
+test('direct comparison is not the union of adjacent changes and a missing reading is not unchanged', () => {
+  const plan = nativePlan(census());
+  const runs = comparisonInputs();
   const { comparisons } = nativeMatrix(plan, runs);
   assert.deepEqual(comparisons, versions.flatMap(from => versions.map(to => ({
     from, to, changed: (from === versions[1]) !== (to === versions[1]) ? ['active.compose'] : [],
   }))));
   delete runs.rc0.active.compose;
   assert.throws(() => nativeMatrix(plan, runs), /Missing native observation: rc0 active.compose/);
+});
+
+test('freeze adds seven directed cells, never RC.2 again, a historical overlay or the tooling-only control', () => {
+  const input = freezeReference();
+  const plan = nativePlan(census(), ['corrected'], input);
+  const runs = comparisonInputs();
+  runs.corrected = {};
+  runs.freeze = structuredClone(runs.rc2);
+  runs.freezeTools = structuredClone(runs.rc2);
+  runs.freeze.revision = input.rev;
+  runs.freezeTools.revision = null;
+  for (const [label, app] of Object.entries(runs)) {
+    if (!['rc0', 'rc1', 'rc2', 'freeze', 'freezeTools'].includes(label)) continue;
+    app.stops = { itinerary: { states: label === 'freeze' ? 'fresh' : 'stale' }, continuous: { states: 'fresh' } };
+    if (!['rc2', 'freeze', 'freezeTools'].includes(label)) continue;
+    app.routed.links.Bare = { href: '/reports' };
+    app.repair = { proof: { sourceSha256: digest('same repair') }, direct: ['/archive', 'Archive'],
+      bookmark: { issued: '/reports', arrival: label === 'freeze' ? ['/reports', 'Report'] : ['/archive', 'Archive'] },
+      panel: ['Review', 'Stamped'], links: {} };
+    app.restored = app.routed;
+  }
+  runs.freeze.active.conventions = runs.freezeTools.active.conventions = 'frozen tooling';
+  runs.freeze.active.counts = 'fresh';
+  const matrix = nativeMatrix(plan, runs);
+  const keys = [...versions, freezeProfile];
+  const { comparisons } = matrix;
+  assert.deepEqual(comparisons.map(pair => [pair.from, pair.to]), keys.flatMap(a => keys.map(b => [a, b])));
+  assert.equal(comparisons.filter(p => p.from === freezeProfile || p.to === freezeProfile).length, 7);
+  assert.equal(matrix.endpoints.at(-1).version, versions[2]);
+  assert.deepEqual(comparisons.at(-1).changed, []);
+  const wrong = comparisons.map(p => ({ ...p, to: p.to === freezeProfile ? versions[2] : p.to }));
+  assert.throws(() => checkDirections(wrong, comparisons), /Missing or unexpected comparison/);
+  const bookmark = runs.freeze.repair.bookmark;
+  runs.freeze.repair.bookmark = runs.rc2.repair.bookmark;
+  assert.throws(() => nativeMatrix(plan, runs), /Report/);
+  runs.freeze.repair.bookmark = bookmark;
+  assert.throws(() => assertRuns(plan, { ...runs, extra: runs.freeze }), /unexpected/);
+  runs.freezeTools.active.counts = 'fresh';
+  assert.throws(() => nativeMatrix(plan, runs));
+  delete runs.freeze;
+  assert.throws(() => nativeMatrix(plan, runs), /Incomplete/);
 });
 
 test('a linked JS edit can be isolated from the row fix, and both can be undone', t => {
@@ -159,6 +243,24 @@ test('static linked and relative controls differ only in the import, not in acti
   writeFileSync(editor.main, '// user edit');
   assert.throws(() => editor.start('linked'), /Unexpected edits/);
   assert.equal(main(), '// user edit');
+});
+
+test('the first-stop control changes only rendering lifetime and keeps a distinct live ticket', t => {
+  const editor = stageDispatch(realpathSync(tmpdir()));
+  t.after(() => editor.dispose());
+  const template = () => readFileSync(path.join(editor.root, 'vendor/shift/shift.html'), 'utf8');
+  const original = template();
+  editor.start('linked');
+  editor.save('itinerary');
+  const before = template();
+  assert.match(before, /if\.bind="expanded".*trips\[0\]\.destination/);
+  assert.match(before, /show\.bind="expanded".*tickets\[0\]/);
+  const source = readFileSync(editor.entry, 'utf8');
+  editor.save('continuous');
+  assert.equal(template(), before.replace('if.bind', 'show.bind'));
+  assert.equal(readFileSync(editor.entry, 'utf8'), source);
+  editor.save('original');
+  assert.equal(template(), original);
 });
 
 test('a count-preserving reversal, wrong location or missing self observation cannot certify a native site', () => {

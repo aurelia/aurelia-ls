@@ -1,0 +1,6 @@
+<button id="toggle" click.trigger="expanded = !expanded">Toggle first stop</button>
+<button id="reverse" click.trigger="reverse()">Reverse route</button>
+<p if.bind="expanded">First stop: <span id="first">${trips[0].destination}</span></p>
+<p show.bind="expanded">Ticket: <span id="ticket">${tickets[0]}</span></p>
+<button id="review" click.trigger="review()">Review manifest</button>
+<output>${receipt}</output>
