@@ -110,7 +110,28 @@ test.each(["build", "serve", "both"] as const)("warns about a %s Vite remap even
   expect(frameworkChoices(active)[0]?.detail).toContain("Vite may redirect imports");
   const item = frameworkReviewItems(vscode, active, false, uri).packages[2]!;
   expect(item.description).toContain(viteRemap === "both" ? "build and serve" : viteRemap);
-  expect(item.explanation).toMatch(/Vite alias[\s\S]+doesn't follow[\s\S]+Selected file matches/u);
+  expect(item.explanation).toMatch(/Vite resolution[\s\S]+alias or deduplication[\s\S]+doesn't follow[\s\S]+Selected file matches/u);
+  expect(item.description).not.toContain("Vite alias");
+});
+
+test("separates TypeScript redirects from Vite resolution and missing declarations", () => {
+  const active = {
+    ...review, installed: { ...review.installed, unresolvedTypes: 1 },
+    active: { ...review.active, packages: [
+      { ...edge, status: "unknown" as const, tsRemap: true as const },
+      { ...edge, kind: "type" as const, status: "unknown" as const },
+    ] },
+  };
+  const detail = frameworkChoices(active)[0]!.detail;
+  expect(detail).toContain("Check TypeScript redirects");
+  expect(detail).toContain("1 unresolved type-only reference");
+  expect(detail).not.toContain("Vite");
+  const items = frameworkReviewItems(vscode, active, false, uri).packages;
+  expect(items[1]?.label).toBe("Check these imports");
+  expect(items[2]?.description).toContain("TypeScript redirect");
+  expect(items[2]?.explanation).toContain("bare JavaScript resolution disagree");
+  expect(items[3]?.detail).toContain("Types only");
+  expect(items[3]?.description).not.toContain("redirect");
 });
 
 test("keeps a possible alias distinct from a resolved Vite redirect and an entry mismatch", () => {

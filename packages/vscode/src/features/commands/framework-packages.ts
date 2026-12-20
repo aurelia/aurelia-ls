@@ -5,6 +5,10 @@ import { freeze } from "./router-target.js";
 type Installation = FrameworkReview["installed"];
 type Edge = FrameworkReview["active"]["packages"][number];
 
+function tsRedirect(edge: Edge): boolean {
+  return "tsRemap" in edge && edge.tsRemap === true;
+}
+
 export function advertised({ versions }: Installation): string {
   if (!versions.length) return "No manifest version established";
   return (versions.length === 1 ? "Advertised: " : "Mixed manifests: ") + versions.join(", ");
@@ -17,7 +21,10 @@ export function importWarnings(info: Installation, packages: readonly Edge[]): s
     info.freezeEntries && `${info.freezeEntries} JS file${info.freezeEntries === 1 ? "" : "s"} match${info.freezeEntries === 1 ? "es" : ""} only freeze`,
     info.declarationIssues && `Check ${info.declarationIssues} type file${info.declarationIssues === 1 ? "" : "s"} vs release`,
     info.remapped?.length && "Vite may redirect imports",
+    packages.some(tsRedirect) && "Check TypeScript redirects",
     packages.some(edge => edge.viteAliasRisk) && "Check possible Vite alias",
+    "unresolvedTypes" in info && typeof info.unresolvedTypes === "number" && info.unresolvedTypes > 0
+      && `${info.unresolvedTypes} unresolved type-only reference${info.unresolvedTypes === 1 ? "" : "s"}`,
     info.conflicts && (info.freezeEntries
       ? `${info.conflicts} import${info.conflicts === 1 ? "" : "s"} differ${info.conflicts === 1 ? "s" : ""} from release`
       : `${info.conflicts} JS conflict${info.conflicts === 1 ? "" : "s"}`),
@@ -68,18 +75,20 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const from = lastPackage >= 0 ? parts.slice(lastPackage + 1).join("/")
     : parts.length > 4 ? `…/${parts.slice(-3).join("/")}` : edge.importer;
   const command = (mode: NonNullable<Edge["viteRemap"]>) => mode === "both" ? "build and serve" : mode;
-  const alias = edge.viteRemap && `Vite alias (${command(edge.viteRemap)})`;
+  const redirect = edge.viteRemap && `Vite resolution (${command(edge.viteRemap)})`;
+  const ts = tsRedirect(edge);
   const possible = edge.viteAliasRisk && `Possible Vite alias (${command(edge.viteAliasRisk)})`;
   const qualifiers = [
     different?.length && "Differs from freeze",
-    alias, possible,
+    redirect, possible, ts && "TypeScript redirect",
     checkTypes && "Declaration mismatch",
     edge.previewRequest && "PR request", variants?.length && "Check other entries", edge.status !== "resolved" && edge.status,
     edge.linked && "linked", edge.mode, edge.role, edge.kind,
   ].filter(Boolean).join(" · ");
   const lines = [
     different?.length && `Missing or different from ${freeze}: ${different.join(", ")}. Verify the files used by this app.`,
-    alias && `${alias} may redirect this import. The analyzer doesn't follow that alias. Check which file Vite actually loads.`,
+    redirect && `${redirect}: an alias or deduplication may redirect this import. The analyzer doesn't follow that redirect. Check which file Vite actually loads.`,
+    ts && "TypeScript and bare JavaScript resolution disagree. Check your path mappings against the module your app loads.",
     possible && `${possible}: the analyzer cannot tell whether the pattern matches this import. Check which file Vite actually loads.`,
     `Manifest: ${edge.name ?? "name unavailable"} · ${declared} · ${edge.status}`,
     `Requested: ${request}`,
@@ -99,7 +108,8 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   return {
     label: `${label} · ${declared}`, description: qualifiers,
     detail: [different?.length && `vs freeze: ${different.join(", ")}`,
-      (alias || possible) && "Check Vite resolution", basis, variants?.length && `Check ${variants.join(", ")}`,
+      (redirect || possible) && "Check Vite resolution", ts && "Check TypeScript paths",
+      basis, variants?.length && `Check ${variants.join(", ")}`,
       checkTypes, `from ${from}`]
       .filter(Boolean).join(" · "),
     explanation: lines.filter(Boolean).join("\n\n"),
@@ -107,7 +117,7 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
 }
 
 export function needsReview(edge: Edge): boolean {
-  if (edge.freezeDifferences?.length || edge.declarationIssues?.length) return true;
-  return edge.kind !== "type" && (edge.status !== "resolved" || !!edge.previewRequest || !!edge.viteRemap || !!edge.viteAliasRisk || edge.linked || !!edge.build?.variantIssues?.length
+  if (edge.freezeDifferences?.length || edge.declarationIssues?.length || edge.status !== "resolved" || tsRedirect(edge)) return true;
+  return edge.kind !== "type" && (!!edge.previewRequest || !!edge.viteRemap || !!edge.viteAliasRisk || edge.linked || !!edge.build?.variantIssues?.length
     || edge.build?.state !== "matched");
 }
