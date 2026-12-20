@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import test from 'node:test';
 
 import { SemanticAotArtifactProvider } from '@aurelia-ls/aot';
-import { aureliaAot } from '@aurelia-ls/aot-vite';
+import { AOT_RECEIPT_FILE, aureliaAot } from '@aurelia-ls/aot-vite';
 import official from '@aurelia/vite-plugin';
 import { chromium } from 'playwright';
 import { build } from 'vite';
 import { frameworkEsmAliases, frameworkPackages } from '../out/framework-esm.js';
 import { StaticBuildServer } from '../out/server.js';
+import { nextBuild } from './watch-events.mjs';
 
 const packageName = '@release/card-kit';
 const template = '<release-card></release-card><board-peer></board-peer>';
@@ -75,12 +76,13 @@ async function stage(t, linked = true) {
   return { root, entry, kit, other, original, file, author };
 }
 
-async function deliver({ root, file }, mode, { alias, plugin } = {}) {
-  const provider = new SemanticAotArtifactProvider();
+async function deliver({ root, file }, mode, {
+  alias, plugin, provider = new SemanticAotArtifactProvider(), watch, outDir, onReceipt,
+} = {}) {
   const conventions = { include: root.replaceAll('\\', '/') + '/src/**/*.{ts,js,html}', transformStandardDecorators: true };
   let receipt;
   const preset = mode === 'jit' ? official({ ...conventions, useDev: false }) : aureliaAot({
-    provider, conventions, compilationMode: 'strict', receipt: { onReceipt(value) { receipt = value; } },
+    provider, conventions, compilationMode: 'strict', receipt: { onReceipt(value) { receipt = value; onReceipt?.(value); } },
   });
   // The actual browser must consume compiled payloads, not repair a missed library at runtime.
   const probe = {
@@ -100,16 +102,16 @@ async function deliver({ root, file }, mode, { alias, plugin } = {}) {
       `;
     },
   };
-  await build({
+  const result = await build({
     root, configFile: false, mode: 'production', logLevel: 'silent', plugins: [plugin, preset, probe],
     resolve: { alias: { ...frameworkEsmAliases(), ...alias } },
-    build: { target: 'es2022', minify: true, sourcemap: true },
+    build: { target: 'es2022', minify: true, sourcemap: true, watch, outDir, emptyOutDir: true },
   });
-  return receipt;
+  return watch ? result : receipt;
 }
 
-async function read(browser, root) {
-  const server = new StaticBuildServer(resolve(root, 'dist'));
+async function read(browser, root, directory = resolve(root, 'dist')) {
+  const server = new StaticBuildServer(directory);
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
@@ -130,6 +132,66 @@ async function read(browser, root) {
     await server.close();
   }
 }
+
+test('a linked resource can move and recover without a source edit on the old package', async t => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const app = await stage(t);
+  await app.author('named');
+  const locator = resolve(app.root, 'node_modules', packageName);
+  const replacement = resolve(app.root, '../alternate');
+  const cold = resolve(app.root, '../jit');
+  await cp(app.kit, replacement, { recursive: true });
+  await writeFile(resolve(replacement, 'src/index.js'), app.original.replace('Package card', 'Another card'));
+  const provider = new SemanticAotArtifactProvider();
+  const receipts = [];
+  const watcher = await deliver(app, 'strict', {
+    provider, watch: { buildDelay: 100 }, onReceipt: receipt => receipts.push(receipt),
+  });
+  const expected = (title, compilations) => ({ owner: [title], peer: [''], compilations });
+  async function verify(title, entry) {
+    const receipt = receipts.at(-1);
+    assert.deepEqual(JSON.parse(await readFile(resolve(app.root, 'dist', AOT_RECEIPT_FILE), 'utf8')), receipt);
+    const cards = receipt.artifacts.filter(a => a.definitionName === 'release-card');
+    assert.deepEqual(cards.map(a => resolve(a.sourcePath)), [entry]);
+    assert.equal(provider.evidence().compilation.fallbackScope, 'none');
+    assert.deepEqual(await read(browser, app.root), expected(title, 0));
+  }
+  try {
+    const start = await nextBuild(watcher, 'initial kit');
+    if (start.code === 'ERROR') throw start.error;
+    await verify('Package card', app.entry);
+    const changed = nextBuild(watcher, 'link retarget');
+    await unlink(locator);
+    await symlink(replacement, locator, 'junction');
+    const result = await changed;
+    // Vite can retain the old package resolution. A success must then
+    // prove the new graph; otherwise withdraw, never publish the old graph.
+    if (result.code === 'ERROR') {
+      assert.match(result.error.message, /Cannot verify resource '@release\/card-kit'/);
+      assert.equal(provider.evidence(), null);
+      assert.equal(receipts.length, 1);
+    } else await verify('Another card', resolve(replacement, 'src/index.js'));
+    await deliver(app, 'jit', { outDir: cold });
+    assert.deepEqual(await read(browser, app.root, cold), expected('Another card', 1));
+    const count = receipts.length;
+    const removed = nextBuild(watcher, 'unlink kit');
+    await unlink(locator);
+    const absent = await removed;
+    assert.equal(absent.code, 'ERROR');
+    assert.match(absent.error.message, /board-app\.html.*Resource dependency entry did not close/);
+    assert.equal(provider.evidence(), null);
+    assert.equal(receipts.length, count);
+    const repaired = nextBuild(watcher, 'restore original kit');
+    await symlink(app.kit, locator, 'junction');
+    const restored = await repaired;
+    if (restored.code === 'ERROR') throw restored.error;
+    assert.equal(receipts.length, count + 1);
+    await verify('Package card', app.entry);
+  } finally {
+    await watcher.close();
+  }
+});
 
 test('one package source cannot supply two live constructor identities through alternate path spellings', async t => {
   const app = await stage(t, false);
