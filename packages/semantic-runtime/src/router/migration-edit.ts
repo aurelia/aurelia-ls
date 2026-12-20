@@ -6,18 +6,14 @@ import type {
 } from '../api/router-migration.js';
 import { isHostPathWithin, sameHostPath } from '../boot/host-files.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import type { SemanticFrameworkPackage, SemanticRouterMigrationTarget } from '../framework/versions.js';
+import { FREEZE_PROFILE, type SemanticFrameworkPackage, type SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import { readTypeSystemProjectDiagnostics } from '../type-system/diagnostics.js';
-import { collectMigrationGroups, type MigrationReview } from './migration.js';
+import { collectMigrationGroups, type MigrationReview, type MigrationWorld } from './migration.js';
 import type { Placement } from './migration-context.js';
 import { generator, previousEntries, type Effect } from './migration-effect.js';
 import type { Match, NavigationResolver } from './migration-resolution.js';
 import { routerEditEntryProblem } from './router-package.js';
-
-/** Eligibility is qualified for a particular ruleset, never automatically
- * extended to whatever revision the review menu selects in the future. */
-export const ROUTER_EDIT_TARGET = 'redesign-2595-a46dfd2565' satisfies SemanticRouterMigrationTarget;
 
 interface EffectProof {
   readonly outcome: Outcome;
@@ -43,6 +39,7 @@ export interface MigrationEditRefusal {
 
 export interface MigrationEditProof {
   readonly physicalSource: string;
+  readonly packageInputs: readonly string[];
   readonly edit: Edit;
   readonly placements: readonly PlacementProof[];
   readonly errors: readonly string[];
@@ -211,7 +208,8 @@ function sourceErrors(app: AureliaAppWorldProjectEmission, source: Source, edit?
  * placement products are live. Only the exact proposed text can be replayed. */
 export function inspectMigrationSite(
   store: KernelStore, app: AureliaAppWorldProjectEmission, entries: readonly Entry[],
-  inspectEntry: (row: SemanticFrameworkPackage) => SemanticFrameworkPackage, signal?: AbortSignal, edit?: Edit,
+  inspectEntry: (row: SemanticFrameworkPackage) => SemanticFrameworkPackage, target: SemanticRouterMigrationTarget,
+  signal?: AbortSignal, edit?: Edit, candidate?: MigrationWorld,
 ): MigrationEditProof | MigrationEditRefusal | string {
   const first = entries[0]!;
   const source = edit ? { ...edit.source, end: edit.source.start + edit.newText.length } : first.source;
@@ -227,7 +225,10 @@ export function inspectMigrationSite(
     || !sameHostPath(physicalSource, path.resolve(root, path.relative(workspaceRootDir, source.filePath)))) {
     return 'The project or source resolves through a link inside this workspace. Open its actual folder and review again.';
   }
-  const { groups, resolver } = collectMigrationGroups(store, app, signal, ROUTER_EDIT_TARGET, source);
+  if (target === FREEZE_PROFILE && candidate?.app.framework.profile !== target) {
+    return 'Edit verification requires an independent target compiler on this capture.';
+  }
+  const { groups, resolver, proposed } = collectMigrationGroups(store, app, signal, target, source, candidate);
   const [group] = groups.values();
   if (groups.size !== 1 || !group || group.length !== entries.length) {
     return 'The compiler did not select the same single operation and all of its placements.';
@@ -238,7 +239,7 @@ export function inspectMigrationSite(
   for (const review of group) {
     signal?.throwIfAborted();
     const { input, row } = review;
-    const blocked = limitation(review);
+    const blocked = limitation(review) ?? review.candidate?.editProblem;
     if (blocked != null) return blocked;
     if (row.operation !== first.operation || row.kind !== first.kind || !sameSource(source, row.source)
       || row.text !== (edit?.newText ?? first.text)) {
@@ -255,8 +256,8 @@ export function inspectMigrationSite(
     seen.add(entry.id);
     if (!entry.before || !review.before || !review.after || !review.legacy) return 'Incomplete comparison for this placement.';
     const before = effectProof(resolver, review.before, entry.before, edit);
-    const after = effectProof(resolver, review.after, entry.before, edit);
-    const legacy = effectProof(resolver, review.legacy, entry.before, edit);
+    const after = effectProof(proposed, review.after, entry.before, edit);
+    const legacy = effectProof(proposed, review.legacy, entry.before, edit);
     if (!edit && entry.status === 'changed'
       && (before.target !== after.target || before.outcome.address !== after.outcome.address)) {
       const proposed = replacement(review);
@@ -283,14 +284,24 @@ export function inspectMigrationSite(
         : 'No direct destination or written address can be repaired here. Check copied links, old addresses and reloads separately.',
     };
   }
+  const files = new Set<string>();
+  const inspect = (edge: SemanticFrameworkPackage) => {
+    const checked = inspectEntry(edge);
+    if (edge.runtimeFile) files.add(edge.runtimeFile);
+    if (edge.manifest) {
+      files.add(edge.manifest);
+      for (const file of checked.build?.variantFiles ?? []) files.add(path.resolve(path.dirname(edge.manifest), file));
+    }
+    return checked;
+  };
   for (const options of new Set(group.map(review => review.input.options))) {
     if (!options) return 'No verified router registration for this change.';
-    const problem = routerEditEntryProblem(app, options, inspectEntry);
+    const problem = routerEditEntryProblem(app, options, inspect);
     if (problem) return { placements, reason: problem };
   }
   return {
     edit: edit ?? { source, oldText: first.text, newText: [...proposals][0]! },
-    physicalSource, placements, errors: sourceErrors(app, source, edit),
+    physicalSource, packageInputs: [...files].sort(), placements, errors: sourceErrors(app, source, edit),
   };
 }
 
@@ -313,18 +324,18 @@ function plannedDestination({ outcome, rootTable }: EffectProof): string {
   return name + (rootTable ? ' at the app root' : '') + address;
 }
 
-const trialRules = {
-  before: 'RC.2',
-  after: 'the #2595 proposal',
-  legacy: 'the #2595 proposal with LegacyUrlSyntax',
-} as const;
-
 /** All placements must preserve the original selected mount, parameters and
  * viewport. The only permitted address loss is an obsolete viewport suffix. */
 export function verifyMigrationChange(
-  entries: readonly Entry[], current: MigrationEditProof, edited: MigrationEditProof,
+  entries: readonly Entry[], current: MigrationEditProof, edited: MigrationEditProof, target: SemanticRouterMigrationTarget,
 ): MigrationEditDecision | string {
+  const freeze = target === FREEZE_PROFILE;
+  const name = freeze ? 'freeze 5ca34bb1f0' : 'the #2595 proposal';
+  const trialRules = { before: 'RC.2', after: name, legacy: name + ' with LegacyUrlSyntax' };
   if (!sameHostPath(current.physicalSource, edited.physicalSource)) return 'The physical source changed during review.';
+  if (JSON.stringify(current.packageInputs) !== JSON.stringify(edited.packageInputs)) {
+    return 'The replacement changes the registered package inputs. Verify this build before editing.';
+  }
   if (JSON.stringify(current.errors) !== JSON.stringify(edited.errors)) {
     return 'The replacement changes TypeScript errors in this project. Check callers, overloads and guard return types before editing.';
   }
@@ -373,7 +384,8 @@ export function verifyMigrationChange(
     });
   }
   return {
-    reason: 'Keep the original navigation on RC.2 and the corrected #2595 proposal in every assessed placement.',
+    reason: freeze ? 'Keep the original navigation on RC.2 and freeze 5ca34bb1f0 in every assessed placement.'
+      : 'Keep the original navigation on RC.2 and the corrected #2595 proposal in every assessed placement.',
     preserves: ['The planned route, parameters and viewport at every placement.', 'New links and reloads resolve to the planned route under the checked rules.'],
     tradeoffs: [...tradeoffs],
     manualChecks: [

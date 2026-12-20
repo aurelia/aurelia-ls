@@ -67,9 +67,13 @@ export function builtInElementBindableDescriptors(
   }
 }
 
+/** The path-primary load attribute splits path shorthand from explicit route identity. */
+export type RouterLoadPrimary = 'route' | 'path';
+
 /** Built-in custom-attribute bindables keyed by framework target class name. */
 export function builtInAttributeBindableDescriptors(
   targetName: string,
+  routerLoadPrimary: RouterLoadPrimary = 'route',
 ): readonly BuiltInResourceBindableDescriptor[] {
   switch (targetName) {
     case 'If':
@@ -119,14 +123,18 @@ export function builtInAttributeBindableDescriptors(
       ]);
     case 'Focus':
       return bindableDescriptors([{ name: 'value', mode: BindableBindingMode.TwoWay }]);
-    case 'LoadCustomAttribute':
+    case 'LoadCustomAttribute': {
+      const value = (name: string): BuiltInResourceBindableInput =>
+        routerLoadPrimary === 'path' ? { name, callback: 'valueChanged' } : { name };
       return bindableDescriptors([
-        { name: 'route' },
-        { name: 'params' },
+        ...(routerLoadPrimary === 'path' ? [value('path')] : []),
+        value('route'),
+        value('params'),
         { name: 'attribute' },
         { name: 'active', mode: BindableBindingMode.FromView },
-        { name: 'context' },
+        value('context'),
       ]);
+    }
     case 'HrefCustomAttribute':
       return bindableDescriptors([{ name: 'value' }]);
     case 'ValidationErrorsCustomAttribute':
@@ -141,7 +149,7 @@ export function builtInAttributeBindableDescriptors(
 }
 
 /** Default bindable property used by built-in custom-attribute shorthand values. */
-export function builtInDefaultProperty(targetName: string): string {
+export function builtInDefaultProperty(targetName: string, routerLoadPrimary: RouterLoadPrimary = 'route'): string {
   switch (targetName) {
     case 'Repeat':
     case 'VirtualRepeat':
@@ -149,7 +157,7 @@ export function builtInDefaultProperty(targetName: string): string {
     case 'Portal':
       return 'target';
     case 'LoadCustomAttribute':
-      return 'route';
+      return routerLoadPrimary;
     case 'ValidationErrorsCustomAttribute':
       return 'errors';
     default:
