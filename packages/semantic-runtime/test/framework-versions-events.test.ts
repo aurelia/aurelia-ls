@@ -22,8 +22,8 @@ const short = '...ShortHandBindingSyntax';
 
 async function open(
   html: string, register = '', profile: string = FREEZE_PROFILE, declarations = '', receiver?: string, script?: string,
+  overlay = new MutableProjectSourceOverlay(),
 ) {
-  const overlay = new MutableProjectSourceOverlay();
   overlay.write(path.join(root, 'aurelia.project.json'), JSON.stringify({ version: 2, frameworkProfile: profile }));
   overlay.write(file, html);
   if (script != null) overlay.write(component, script);
@@ -226,22 +226,29 @@ test('possible listener reads use the receiver, not every same-spelled identifie
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 
-test('a possible captured listener belongs to the calling scope before the child is hydrated', async () => {
+test('a possible captured listener tracks its calling scope through receiver changes and restoration', async () => {
   const source = script.replace('export class Other', `
     @customElement({ name: 'child-box', capture: target => target === 'click', template: '<button ...$attrs></button>' })
     export class Child`).replace("name: 'desk-app', template", "name: 'desk-app', dependencies: [Child], template");
   const html = '<div repeat.for="hold of cards"><child-box click.trigger:left.stop.prevent="$parent.hold()"></child-box></div>';
-  const runtime = await open(html, '', 'installed', '', undefined, source);
+  const overlay = new MutableProjectSourceOverlay();
+  const runtime = await open(html, '', 'installed', '', undefined, source, overlay);
   try {
-    const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
-    const rename = (offset: number) => {
-      const lines = source.slice(0, offset).split('\n');
-      return app.ask({
-        kind: SemanticAppQueryKind.TemplateRenameFromTypeScript, newName: 'pause',
-        cursor: { filePath: component, offset, line: lines.length - 1, character: lines.at(-1)!.length },
-      }).value as SemanticTemplateRenameResult;
-    };
-    expect(rename(source.lastIndexOf('hold()') + 1).editBlocker).toBe('listener-target-unverified');
-    expect(rename(source.indexOf('hold()') + 1).reason).toBe('no-aurelia-references');
+    for (const card of [false, true, false]) {
+      overlay.write(file, card ? html.replace('$parent.hold()', '$parent.card.hold()') : html);
+      const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
+      const rename = (owner: string) => {
+        const offset = source.indexOf('hold()', source.indexOf('class ' + owner)) + 1;
+        const lines = source.slice(0, offset).split('\n');
+        return app.ask({
+          kind: SemanticAppQueryKind.TemplateRenameFromTypeScript, newName: 'pause',
+          cursor: { filePath: component, offset, line: lines.length - 1, character: lines.at(-1)!.length },
+        }).value as SemanticTemplateRenameResult;
+      };
+      const parent = 'TemplateRefListenerSemanticsApp';
+      expect(rename(card ? 'Card' : parent).editBlocker).toBe('listener-target-unverified');
+      expect(rename(card ? parent : 'Card').reason).toBe('no-aurelia-references');
+      expect(rename('Child').reason).toBe('no-aurelia-references');
+    }
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
