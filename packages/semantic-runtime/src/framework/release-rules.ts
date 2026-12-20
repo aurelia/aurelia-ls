@@ -527,7 +527,7 @@ function hasFrozenSpelling(packages: readonly SemanticFrameworkPackage[]): boole
     && compilers.some(parent => parent.runtimeFile === row.importer));
   const selectors = edges.filter(row => row.specifier === html || row.name === html || row.name === 'aurelia');
   return compilers.length > 0 && compilers.every(row => helpers.some(helper => helper.importer === row.runtimeFile))
-    && [...compilers, ...helpers].every(row => row.build?.variantFiles != null)
+    && [...compilers, ...helpers, ...selectors].every(row => row.build?.variantFiles != null)
     && [...compilers, ...helpers, ...selectors].every(row => row.status === 'resolved' && row.version === '2.0.0-rc.2'
       && !row.viteRemap && !row.viteAliasRisk && !row.previewRequest && !row.build?.variantIssues?.length
       && row.build?.matches.includes(FREEZE_PROFILE));
@@ -558,11 +558,15 @@ function selectRule(
         unverifiedTarget: true,
       });
     }
-    if (effective === 'master-af62886741' && id === 'event-modifier-fallback') {
-      // The historical comparison is not itself proof of a currently inactive listener.
+    if (effective === 'master-af62886741' && compilerOwnsEdits) {
+      // The historical reading cannot prove which grammar or spelling
+      // the application will actually use after an installation change.
       const actual = selectRule(id, 'installed', packages, published, 'installed');
-      if (actual.state !== 'disabled' || actual.unverifiedTarget) {
-        return Object.freeze({ ...describeRule(id, enabled, effective, basis), unverifiedTarget: true });
+      if (actual.state !== (enabled ? 'enabled' : 'disabled') || actual.unverifiedTarget) {
+        return Object.freeze({
+          ...describeRule(id, enabled, effective, basis + '. The installed compiler chain does not verify this reading for editing'),
+          unverifiedTarget: true,
+        });
       }
     }
   } else if (owners === router) {
@@ -602,28 +606,33 @@ function selectRule(
     // A configured bundler alias can divert either the implementation or
     // the import that selected it. Never borrow remaps from another root.
     const selectors = role === 'compiler' ? rows.filter(row => row.name === 'aurelia' || row.name === html) : [];
+    const contradicted = selectors.find(row => changed(row) || row.status === 'mismatch' || row.previewRequest);
     const remapped = [...matched, ...kernels, ...selectors].find(row => row.viteRemap);
     const versions = new Set(matched.map(row => row.version));
     const version = matched[0]?.version;
     const complete = owners.every(name => matched.some(row => row.name === name))
       && (role !== 'tooling' || matched.every(row => row.runtimeFile != null))
       && matched.every(row => row.status === 'resolved' || row.status === 'unsupported');
-    if (!preview && !conflict && !alteredKernel && !remapped && complete && versions.size === 1 && version != null) {
+    if (!preview && !conflict && !contradicted && !alteredKernel && !remapped && complete && versions.size === 1 && version != null) {
       enabled = published.get(version)?.[id];
     }
     basis = remapped ? 'Vite can redirect ' + remapped.specifier + '; verify the build and dev server'
       : preview ? 'preview dependency requested; the advertised version does not establish release behavior'
       : conflict ? 'implementation does not match the advertised release; verify the installed build'
+      : contradicted ? 'the selected ' + contradicted.name + ' entry does not verify the implementation chain'
       : alteredKernel ? 'the compiler uses an unverified kernel implementation'
       : !complete ? 'missing or unresolved package evidence'
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
     if (enabled != null && compilerOwnsEdits) {
       const risk = [...matched, ...kernels, ...selectors].find(row => row.viteAliasRisk);
-      if (risk || kernelUnverified || [...matched, ...kernels].some(row => row.status !== 'resolved'
+      const selectorRisk = selectors.find(row => row.status !== 'resolved'
+        || !row.build?.variantFiles || row.build.variantIssues?.length);
+      if (risk || kernelUnverified || selectorRisk || [...matched, ...kernels].some(row => row.status !== 'resolved'
         || row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {
         if (risk) basis += '. Cannot rule out a Vite alias for ' + risk.specifier + '; verify the loaded compiler before editing';
         if (kernelUnverified) basis += '. Verify the kernel supplying command registrations before editing';
+        if (selectorRisk) basis += '. Verify the ' + selectorRisk.name + ' entry and its conditional exports before editing';
         return Object.freeze({
           ...describeRule(id, enabled, effective, basis),
           unverifiedTarget: true,

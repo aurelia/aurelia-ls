@@ -160,14 +160,14 @@ export class FrameworkPackageGraph {
       // Keep that decision current when *only* a conditional entry changes.
       const spellingOwner = role === 'compiler' && (edge.name === '@aurelia/template-compiler'
         || (fromCompiler && edge.name === '@aurelia/kernel'));
-      const row = spellingOwner ? inspect(selectedRow) : selectedRow;
+      let row = spellingOwner ? inspect(selectedRow) : selectedRow;
       rows.set(key, row);
       const importer = row.runtimeFile ?? row.resolvedFile;
       // The router's own runtime-html is a skew witness, never the app's compiler authority.
       const deps = row.name == null || (role === 'router' && kind === 'dependency') ? null : dependencies.get(row.name);
       if (kind !== 'type' && row.status !== 'mismatch' && deps != null && importer != null) {
         const mode = row.mode === 'import' ? ts.ModuleKind.ESNext : row.mode === 'require' ? ts.ModuleKind.CommonJS : undefined;
-        this.children.set(row, deps.map(name => {
+        const children = deps.map(name => {
           const input = JSON.stringify([owner.configFilePath, importer, name, mode]);
           let selected = probes.get(input);
           if (selected == null) {
@@ -178,7 +178,17 @@ export class FrameworkPackageGraph {
           // That edge matters to services but cannot select the renderer.
           const childRole = row.name === 'aurelia' && name === '@aurelia/runtime' ? 'other' : role;
           return visit(owner, selected, childRole, 'dependency', row.name === '@aurelia/template-compiler');
-        }));
+        });
+        // A byte-identical development facade can be a symlink into a
+        // different dependency tree. Inspect the selectors *before* a
+        // receipt can authorize a spelling-sensitive edit. No need to
+        // widen editor reads for roots with no verifiable compiler.
+        if (role === 'compiler' && children.some(child => child.build?.variantFiles
+          && (child.name === '@aurelia/template-compiler' || child.name === '@aurelia/runtime-html'))) {
+          row = inspect(row);
+          rows.set(key, row);
+        }
+        this.children.set(row, children);
       }
       return row;
     };

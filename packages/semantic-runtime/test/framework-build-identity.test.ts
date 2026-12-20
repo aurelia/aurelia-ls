@@ -180,6 +180,18 @@ test('a rule can describe the selected compiler without authorizing edits under 
   expect(frameworkRules(two, [redirected]).find(row => row.id === 'let-underscores')!.state).toBe('enabled');
 });
 
+test('a historical profile can explain a different spelling without authorizing the corresponding edits', () => {
+  const selected = edge(compiler, 'runtime-html');
+  const helper = edge(kernel, selected.runtimeFile!);
+  const read = (...packages: SemanticFrameworkPackage[]) => frameworkRules('master-af62886741', packages)
+    .find(row => row.id === 'let-underscores')!;
+  expect(read(selected, helper)).toMatchObject({ state: 'enabled', basis: 'explicit', unverifiedTarget: true });
+  const installed = { ...selected, version: two, build: probe(compiler, two, two) };
+  expect(read(installed, helper)).not.toHaveProperty('unverifiedTarget');
+  const overlay = frameworkRules('redesign-2595', [selected, helper], undefined, 'master-af62886741');
+  expect(overlay.find(row => row.id === 'let-underscores')).toMatchObject({ state: 'enabled', unverifiedTarget: true });
+});
+
 test('explicit freeze spelling follows only its own verified compiler and conditional kernel files', () => {
   const pkg = (name: string, importer: string): SemanticFrameworkPackage => ({
     ...edge(name, importer), version: two, build: { ...probe(name, two, FREEZE_PROFILE)!, variantFiles: ['dev.js'] },
@@ -193,6 +205,10 @@ test('explicit freeze spelling follows only its own verified compiler and condit
   expect(allow(selected, { ...helper, importer: 'somewhere else' })).toBe(false);
   expect(allow(selected, { ...helper, build: { ...helper.build!, variantIssues: ['dev.js'] } })).toBe(false);
   expect(allow(selected, helper, { ...pkg('aurelia', 'app'), viteAliasRisk: 'serve' })).toBe(false);
+  const facade = pkg('aurelia', 'app');
+  expect(allow(selected, helper, facade)).toBe(true);
+  expect(allow(selected, helper, { ...facade, build: { ...facade.build!, variantFiles: undefined } })).toBe(false);
+  expect(allow(selected, helper, { ...facade, build: { ...facade.build!, variantIssues: ['dev.js'] } })).toBe(false);
   expect(allow(selected, helper, { ...edge(compiler, 'sibling'), role: 'other' })).toBe(true);
   expect(allow()).toBe(false);
 });

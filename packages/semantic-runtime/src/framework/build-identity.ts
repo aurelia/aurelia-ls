@@ -114,10 +114,11 @@ function inspectFiles(
   for (const [file, hashes] of entries) {
     signal?.throwIfAborted();
     const candidate = path.join(owner, file);
-    if (candidate === except || !Object.values(hashes).some(versions => versions.includes(reference))) continue;
+    if (!Object.values(hashes).some(versions => versions.includes(reference))) continue;
+    const local = path.normalize(inputs.host.realpath(candidate)) === candidate;
+    if (candidate === except && local) continue;
     files.push(file);
-    const digest = path.normalize(inputs.host.realpath(candidate)) === candidate
-      ? inputs.readFileContentDigest(candidate) : undefined;
+    const digest = local ? inputs.readFileContentDigest(candidate) : undefined;
     if (!digest || !hashes[digest]?.includes(reference)) issues.push(file);
   }
   return { files, issues };
