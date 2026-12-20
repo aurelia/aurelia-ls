@@ -587,6 +587,26 @@ test('a computed fallback retains the receiver and the set of possible keys inde
   } finally { f.dispose(); }
 }, 90_000);
 
+test('a numeric or optional key can still name an ordinary JS property', async () => {
+  const f = await fixture('<b>${item.price}</b><i>${item[key] ?? 0}</i>',
+    'item = new Quote(); key: number = NaN;',
+    'class Quote { [k: string]: number | undefined; price = 42; }');
+  try {
+    for (const [type, blocked, safe] of [
+      ['number = NaN', 'NaN', 'amount'],
+      ['number = Infinity', 'Infinity', 'amount'],
+      ["'other' | undefined = undefined", 'undefined', 'amount'],
+      ['0 | 1 = 0', null, 'NaN'],
+    ] as const) {
+      await f.change(script, f.model.replace('number = NaN', type));
+      for (const [file, marker] of [[script, 'price ='], [view, 'price}']] as const) {
+        if (blocked) expect(f.plan(file, marker, blocked)).toMatchObject({reason: 'name-conflict', edits: []});
+        expect(f.plan(file, marker, safe).edits.map(row => row.oldText)).toEqual(['price', 'price']);
+      }
+    }
+  } finally { f.dispose(); }
+}, 60_000);
+
 test('the runtime controller write is not a free member destination on a component', async () => {
   const f = await fixture('<p>${amount} ${row.total}</p>', 'amount = 42; row = { total: 3 };');
   try {

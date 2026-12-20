@@ -1199,10 +1199,18 @@ export function exclusivelyNumericKey(type: ts.Type): boolean {
 
 /** Whether the computed key can denote either side of a member rename. */
 export function keyedAccessMayNameMember(key: CheckerTypeShape | null, oldName: string, newName: string): boolean {
-  if (!key) return true;
-  if (key.carrier && exclusivelyNumericKey(key.carrier.type)) return false;
-  const keys = finitePropertyKeysForKeyType(key);
-  return keys.length === 0 || keys.includes(oldName) || keys.includes(newName);
+  const mentions = (name: string) => name === oldName || name === newName;
+  const possible = (type: ts.Type): boolean => {
+    if (type.isUnion()) return type.types.some(possible);
+    // Unlike the index-signature lookup, a rename must consider the actual
+    // property keys produced by JS, including nullish alternatives.
+    if (type.flags & ts.TypeFlags.Undefined) return mentions('undefined');
+    if (type.flags & ts.TypeFlags.Null) return mentions('null');
+    if (type.flags & ts.TypeFlags.Number) return mentions('NaN') || mentions('Infinity');
+    const literal = stringLiteralTypeValue(type) ?? numberLiteralTypeValue(type);
+    return literal == null || mentions(String(literal));
+  };
+  return key?.carrier == null || possible(key.carrier.type);
 }
 
 function finitePropertyKeysForKeyType(typeShape: CheckerTypeShape): readonly string[] {
