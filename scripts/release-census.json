@@ -47,6 +47,8 @@
             "dist/cjs/index.dev.cjs": "52e04e929f7116f412655139bcafdf437f444dd0403c4c5994d808663755cd21",
             "dist/esm/index.dev.mjs": "2fa6b0d68d8eacd8513711e7fc55becf764a416b906c6ec613c6f36824021213",
             "dist/esm/index.mjs": "98354a66214df1c76dc1079199d5465ffeea9d14c1af733d84ff3987a56befd4",
+            "dist/types/compat-computed-from.d.ts": "27dd9ad0d94491047a629a61e56449005a02c0f082a61cac194cf4b2b5208aee",
+            "dist/types/compat-event.d.ts": "d91c0ebf8feed9dc0e53266a707a2073a3bbe02526c0039432390d457a1c4766",
             "dist/types/index.d.ts": "2f172f173251440a1abbe9622cd5c2beaf05b5e814f0ad94ba3ed28518474e98"
           },
           "manifest": {
@@ -94,6 +96,7 @@
             "dist/cjs/index.dev.cjs": "336c00454d56ffae3e77971855084d3deb7cdd1f53c4374c3cdfaad6061bd59a",
             "dist/esm/index.dev.mjs": "7a587ce29c173ec8a45aef7e1582176ee13a1ec4b28a9d8abee8e571a376c18b",
             "dist/esm/index.mjs": "1199a72b791efba6b1864daf5cead51324a025a6ecfbecf4b4919a612034ff7a",
+            "dist/types/dialog-interfaces.d.ts": "ac60f1c672b93f9a838adbe12acfbe3055f79399fd290504881584c4665ea417",
             "dist/types/index.d.ts": "989fb41c6909222440b62e08e5530bddd73639d0dd5e24e44bbc1840664b7209"
           },
           "manifest": {
@@ -219,7 +222,8 @@
             "dist/cjs/index.dev.cjs": "dad83bf29060decba2a92a1418dde359c07cf47dbf1a8d37ed39bb7438e7b54d",
             "dist/esm/index.dev.mjs": "2564fab2c20e0cb77aa418ad84d2ba20847cc05ad935a846433a28b07b7626e2",
             "dist/esm/index.mjs": "2b5b15ac46ce789eac2c12c6b8b86a3bec27c5a1d3e6a156fe1a84477afc07be",
-            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c"
+            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c",
+            "dist/types/t/translation-renderer.d.ts": "4d14ede623dba41f0451a311e315c53df7ea8ac1cc1be295589fb63cfd679fb4"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -455,7 +459,9 @@
           "files": {
             "dist/cjs/index.cjs": "ed93ba9ada2a2c3357f8f1c09a2a3a1d377d0da3573efac36160dc201b0392bc",
             "dist/esm/index.mjs": "4847d50cc919ae6fa5d09133e20c4c002c3e7c3ef3c0a139f8d71a3983d6adf8",
-            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07"
+            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07",
+            "dist/types/options.d.ts": "09493ac6a4284467138749f565738c191d3eb7639058625bf116bf5c7dd1f30c",
+            "dist/types/preprocess.d.ts": "e91ad926d885bc800fdeab2613864aad66a8fc26f1012cc7c0e51a90d63c6aee"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -656,7 +662,11 @@
             "dist/cjs/index.dev.cjs": "cf0989adf9c438f6a31071037b4abdd637c3355db525fb6853b2f793d4e71912",
             "dist/esm/index.dev.mjs": "21068d7fb1d90ac49ff3d38774e28bf2ec6c023c8e3a81be8021ff366daf5851",
             "dist/esm/index.mjs": "93d1372558fbc67b26c0b75d0f9f8ff11a39ba6ce9bb362eef31a5c5e2478227",
-            "dist/types/index.d.ts": "64fd8e61ca69983749e902d51667bc519d177a739dcaaabb0e84790797b4cec6"
+            "dist/types/computed-decorators.d.ts": "f5feaa10c0070b97889187e2f938677d60fbbc5bc0913ea436ce39d2c52d1add",
+            "dist/types/index.d.ts": "64fd8e61ca69983749e902d51667bc519d177a739dcaaabb0e84790797b4cec6",
+            "dist/types/object-property-info.d.ts": "21ef9ae5a6e65f7681fc705b4eccc57272efdc1928ac791d5d564846d691a1b9",
+            "dist/types/observable.d.ts": "9e1331f3186c6357d88fe9190f03f8d2dd81723e87167e5a1f3b55e7bc4d6983",
+            "dist/types/observer-locator.d.ts": "04ca452cb12ce25d309cd91fec9fa6e957a960922a71e4c8ddf9fd6540dfd95b"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -699,7 +709,11 @@
             "dist/cjs/index.dev.cjs": "25609802a5f0af21cdd495536bce9114e97b066939a145106b14e03f0061fd6f",
             "dist/esm/index.dev.mjs": "8846340e7b0159a20250803a5fd563807e340de920b5654e28b64bcbc8525207",
             "dist/esm/index.mjs": "24867b26d4fe5bb5af7b6131a706d0ae6e66c0165e397543a8035f7e14542f01",
-            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41"
+            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41",
+            "dist/types/resources/custom-elements/au-compose.d.ts": "0c82a5e7a1bdc360d40798fe0286e7440a69c2a40ecee6bbac44be110116cf47",
+            "dist/types/resources/template-controllers/portal.d.ts": "1e3d121d743486cd4295cf7925e1fcf0c90881f0be6b041fd8900628e12ee997",
+            "dist/types/templating/controller.d.ts": "8d4a4a7268cb75a2b08694ec2151033dc1b587dd43e9af5626b23ad7d7727bab",
+            "dist/types/watch.d.ts": "7179a418e06ec06f226c2c5db88dd06df8ef82b274069c52aa58d8908d761370"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -745,7 +759,8 @@
             "dist/cjs/index.dev.cjs": "9b92baef7e8de2dee5361d3ddabfb39451b04d503459e8c29797995726b2fe2f",
             "dist/esm/index.dev.mjs": "83a9e7910502bcd76d298a63aa5d512b68348ce5a450d967cb5ab5e4d42fad2f",
             "dist/esm/index.mjs": "84dfc81954808af9253bedb6e04ff51b67df5d6d06aa644d69cf2085833e79e2",
-            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c"
+            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c",
+            "dist/types/state-templating.d.ts": "605ada96e2e453cf0eaf6de5a2011dfd271b28ca1567b08bddde60b75f5c2ff6"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -836,7 +851,9 @@
             "dist/cjs/index.dev.cjs": "139f0fe97302b40a0e197828b2e149ff9bddd4a4c2b17104ccd57ba306c4836a",
             "dist/esm/index.dev.mjs": "fb83d56594fe97ab01e20c3d56367383021430e12f52a30def66d97634efeb9b",
             "dist/esm/index.mjs": "7170a25f94bca472a1ce8cfe000ca64d2ee7bcaf598df9b27b589bcfc9363963",
-            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843"
+            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843",
+            "dist/types/interfaces-template-compiler.d.ts": "f16e96c11b7769bd8039a3192d789d57d19a8e3b3702d96bce162d8f33d17904",
+            "dist/types/template-compiler.d.ts": "183b35207fd31495f0230912378b62147c1968dc6993f8870ef8f4c7043a7b19"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -956,7 +973,8 @@
             "dist/cjs/index.dev.cjs": "5a123ada87f690310c127db983a1f6883917f330fa2365f5833e4b016431e1bb",
             "dist/esm/index.dev.mjs": "997146bb2bca1342388a4ba1f40b28cd1ab81ef150508a7b63b612b9e8e63362",
             "dist/esm/index.mjs": "e4695bbe4686a2e964a8860c6db887716b7a340f473ac066679ce0b376067388",
-            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7"
+            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7",
+            "dist/types/virtual-repeat.d.ts": "c46e59ffc3bf310dcb537cb7e6e10514eabee561df40edf6abbbd4544b9ae2ea"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -1003,7 +1021,8 @@
             "dist/cjs/index.dev.cjs": "9978149cf2a2f53b89af43fcae2374774e33790efec7fede13e3b7ef144064ca",
             "dist/esm/index.dev.mjs": "c2dc7d7a41d593e2527ecdb91e84707b90ce93df1ab08924a52400268266f5f4",
             "dist/esm/index.mjs": "0a287fc952ebc9aaf3de05992e2e9d7867b1da6b0f39e3b57fe7a950e019669b",
-            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f"
+            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f",
+            "dist/types/rule-provider.d.ts": "add9e000c754cff21959ea9f09184c1f7e7ba8303396ec217570818023bbb121"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -1340,6 +1359,8 @@
             "dist/cjs/index.dev.cjs": "52e04e929f7116f412655139bcafdf437f444dd0403c4c5994d808663755cd21",
             "dist/esm/index.dev.mjs": "2fa6b0d68d8eacd8513711e7fc55becf764a416b906c6ec613c6f36824021213",
             "dist/esm/index.mjs": "98354a66214df1c76dc1079199d5465ffeea9d14c1af733d84ff3987a56befd4",
+            "dist/types/compat-computed-from.d.ts": "2cf4722bef745ccd1cb276b80effd30ec72a1a179476940ea811f56638fbacd9",
+            "dist/types/compat-event.d.ts": "d91c0ebf8feed9dc0e53266a707a2073a3bbe02526c0039432390d457a1c4766",
             "dist/types/index.d.ts": "2f172f173251440a1abbe9622cd5c2beaf05b5e814f0ad94ba3ed28518474e98"
           },
           "manifest": {
@@ -1387,6 +1408,7 @@
             "dist/cjs/index.dev.cjs": "336c00454d56ffae3e77971855084d3deb7cdd1f53c4374c3cdfaad6061bd59a",
             "dist/esm/index.dev.mjs": "7a587ce29c173ec8a45aef7e1582176ee13a1ec4b28a9d8abee8e571a376c18b",
             "dist/esm/index.mjs": "1199a72b791efba6b1864daf5cead51324a025a6ecfbecf4b4919a612034ff7a",
+            "dist/types/dialog-interfaces.d.ts": "ac60f1c672b93f9a838adbe12acfbe3055f79399fd290504881584c4665ea417",
             "dist/types/index.d.ts": "989fb41c6909222440b62e08e5530bddd73639d0dd5e24e44bbc1840664b7209"
           },
           "manifest": {
@@ -1512,7 +1534,8 @@
             "dist/cjs/index.dev.cjs": "dad83bf29060decba2a92a1418dde359c07cf47dbf1a8d37ed39bb7438e7b54d",
             "dist/esm/index.dev.mjs": "2564fab2c20e0cb77aa418ad84d2ba20847cc05ad935a846433a28b07b7626e2",
             "dist/esm/index.mjs": "2b5b15ac46ce789eac2c12c6b8b86a3bec27c5a1d3e6a156fe1a84477afc07be",
-            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c"
+            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c",
+            "dist/types/t/translation-renderer.d.ts": "4d14ede623dba41f0451a311e315c53df7ea8ac1cc1be295589fb63cfd679fb4"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -1748,7 +1771,9 @@
           "files": {
             "dist/cjs/index.cjs": "cbce024e583ff9950d4f78e4b20d5427e78a8dbf136b403d537f331b047f26cc",
             "dist/esm/index.mjs": "8f91fca4aebcbb70733b03940b87cbdca030dc209612838f3aa52670c90b1434",
-            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07"
+            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07",
+            "dist/types/options.d.ts": "09493ac6a4284467138749f565738c191d3eb7639058625bf116bf5c7dd1f30c",
+            "dist/types/preprocess.d.ts": "e91ad926d885bc800fdeab2613864aad66a8fc26f1012cc7c0e51a90d63c6aee"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -1951,7 +1976,11 @@
             "dist/cjs/index.dev.cjs": "906217ec76a91cc37a5eca6857a0218b7797a06a4be8223259be81954aa43e07",
             "dist/esm/index.dev.mjs": "8a9aec045614da161ec29366b0ef097b5430e192fbd9a11f2fb6bfd72b3f4f25",
             "dist/esm/index.mjs": "65630c76245f062d2954838aa06decf835d4f9880fe62c9791b7d5955b91d519",
-            "dist/types/index.d.ts": "60939d88b919334e74cd9fb244edf03548c03f75b07b2ca0314991713d19589a"
+            "dist/types/computed-decorators.d.ts": "b3860272a24c6dcfe39406b977bcd4c6d4b3ab569443da9c37446f70c9dc0296",
+            "dist/types/index.d.ts": "60939d88b919334e74cd9fb244edf03548c03f75b07b2ca0314991713d19589a",
+            "dist/types/object-property-info.d.ts": "21ef9ae5a6e65f7681fc705b4eccc57272efdc1928ac791d5d564846d691a1b9",
+            "dist/types/observable.d.ts": "9e1331f3186c6357d88fe9190f03f8d2dd81723e87167e5a1f3b55e7bc4d6983",
+            "dist/types/observer-locator.d.ts": "8d19dd8612547941d8810c54489b317619c3cdef2fa8032563933adc5c83c33f"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -1994,7 +2023,11 @@
             "dist/cjs/index.dev.cjs": "a8630509768187650912d2a7f2cd15e73d3e713fea382db1aa26d6374648eab7",
             "dist/esm/index.dev.mjs": "119917476eb8ba07d4eb689b541db9e5e17534e63d5dbda8c5d08cf1e16b8de1",
             "dist/esm/index.mjs": "21f6052fde04f97aeba96d4f3434044263968f6be645ca6fecf9cf91b00f3aa4",
-            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41"
+            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41",
+            "dist/types/resources/custom-elements/au-compose.d.ts": "2aa2895de92c74a207c6684f323cb0ac6219b2a0e39e3aa1949b01866c0d508d",
+            "dist/types/resources/template-controllers/portal.d.ts": "1e3d121d743486cd4295cf7925e1fcf0c90881f0be6b041fd8900628e12ee997",
+            "dist/types/templating/controller.d.ts": "8d4a4a7268cb75a2b08694ec2151033dc1b587dd43e9af5626b23ad7d7727bab",
+            "dist/types/watch.d.ts": "7179a418e06ec06f226c2c5db88dd06df8ef82b274069c52aa58d8908d761370"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -2040,7 +2073,8 @@
             "dist/cjs/index.dev.cjs": "9b92baef7e8de2dee5361d3ddabfb39451b04d503459e8c29797995726b2fe2f",
             "dist/esm/index.dev.mjs": "83a9e7910502bcd76d298a63aa5d512b68348ce5a450d967cb5ab5e4d42fad2f",
             "dist/esm/index.mjs": "84dfc81954808af9253bedb6e04ff51b67df5d6d06aa644d69cf2085833e79e2",
-            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c"
+            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c",
+            "dist/types/state-templating.d.ts": "605ada96e2e453cf0eaf6de5a2011dfd271b28ca1567b08bddde60b75f5c2ff6"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -2131,7 +2165,9 @@
             "dist/cjs/index.dev.cjs": "7f6a8eb4bec753efe58778b71d4aae456d3bfe5b5a785a992be6ef840acc5763",
             "dist/esm/index.dev.mjs": "ae357d4f1ad511b8ff907d8b470b2169d739b5c6073b8937763d4734f9d85bfc",
             "dist/esm/index.mjs": "7170a25f94bca472a1ce8cfe000ca64d2ee7bcaf598df9b27b589bcfc9363963",
-            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843"
+            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843",
+            "dist/types/interfaces-template-compiler.d.ts": "f16e96c11b7769bd8039a3192d789d57d19a8e3b3702d96bce162d8f33d17904",
+            "dist/types/template-compiler.d.ts": "183b35207fd31495f0230912378b62147c1968dc6993f8870ef8f4c7043a7b19"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -2251,7 +2287,8 @@
             "dist/cjs/index.dev.cjs": "5a123ada87f690310c127db983a1f6883917f330fa2365f5833e4b016431e1bb",
             "dist/esm/index.dev.mjs": "997146bb2bca1342388a4ba1f40b28cd1ab81ef150508a7b63b612b9e8e63362",
             "dist/esm/index.mjs": "e4695bbe4686a2e964a8860c6db887716b7a340f473ac066679ce0b376067388",
-            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7"
+            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7",
+            "dist/types/virtual-repeat.d.ts": "c46e59ffc3bf310dcb537cb7e6e10514eabee561df40edf6abbbd4544b9ae2ea"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -2298,7 +2335,8 @@
             "dist/cjs/index.dev.cjs": "cf568ced31ab3691178a1d3b49d92bd60bb7c3233e73efa3fdfef738c49bef23",
             "dist/esm/index.dev.mjs": "04a32da3ca99193c9982c5b16031f782b0a9c44a02ba8ac17969d0dbf91f028a",
             "dist/esm/index.mjs": "0a287fc952ebc9aaf3de05992e2e9d7867b1da6b0f39e3b57fe7a950e019669b",
-            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f"
+            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f",
+            "dist/types/rule-provider.d.ts": "12b8ef2f47976e30e0cc01f23c9318bfdebf63da2e212a191b2e8d8b8f541f05"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -2635,6 +2673,8 @@
             "dist/cjs/index.dev.cjs": "52e04e929f7116f412655139bcafdf437f444dd0403c4c5994d808663755cd21",
             "dist/esm/index.dev.mjs": "2fa6b0d68d8eacd8513711e7fc55becf764a416b906c6ec613c6f36824021213",
             "dist/esm/index.mjs": "98354a66214df1c76dc1079199d5465ffeea9d14c1af733d84ff3987a56befd4",
+            "dist/types/compat-computed-from.d.ts": "27dd9ad0d94491047a629a61e56449005a02c0f082a61cac194cf4b2b5208aee",
+            "dist/types/compat-event.d.ts": "d91c0ebf8feed9dc0e53266a707a2073a3bbe02526c0039432390d457a1c4766",
             "dist/types/index.d.ts": "2f172f173251440a1abbe9622cd5c2beaf05b5e814f0ad94ba3ed28518474e98"
           },
           "manifest": {
@@ -2682,6 +2722,7 @@
             "dist/cjs/index.dev.cjs": "336c00454d56ffae3e77971855084d3deb7cdd1f53c4374c3cdfaad6061bd59a",
             "dist/esm/index.dev.mjs": "7a587ce29c173ec8a45aef7e1582176ee13a1ec4b28a9d8abee8e571a376c18b",
             "dist/esm/index.mjs": "1199a72b791efba6b1864daf5cead51324a025a6ecfbecf4b4919a612034ff7a",
+            "dist/types/dialog-interfaces.d.ts": "7184647d6a9e241ed28b632308921a105ece7f143e820a68348a3b9973e9ae58",
             "dist/types/index.d.ts": "989fb41c6909222440b62e08e5530bddd73639d0dd5e24e44bbc1840664b7209"
           },
           "manifest": {
@@ -2807,7 +2848,8 @@
             "dist/cjs/index.dev.cjs": "dad83bf29060decba2a92a1418dde359c07cf47dbf1a8d37ed39bb7438e7b54d",
             "dist/esm/index.dev.mjs": "2564fab2c20e0cb77aa418ad84d2ba20847cc05ad935a846433a28b07b7626e2",
             "dist/esm/index.mjs": "2b5b15ac46ce789eac2c12c6b8b86a3bec27c5a1d3e6a156fe1a84477afc07be",
-            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c"
+            "dist/types/index.d.ts": "7ea975d3af538650ba046880b943efafdc97ffb95373381c8e2efcbb6fa3d33c",
+            "dist/types/t/translation-renderer.d.ts": "4d14ede623dba41f0451a311e315c53df7ea8ac1cc1be295589fb63cfd679fb4"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -3043,7 +3085,9 @@
           "files": {
             "dist/cjs/index.cjs": "3e86b544c4e0c9f7ab3507540a8fdb7bf4837f46df7e6b9b3e892ee5b7b29e7a",
             "dist/esm/index.mjs": "8bb10309ec18b4685c073854060ff8b6c9452884d0a8128d277e674c04056a4c",
-            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07"
+            "dist/types/index.d.ts": "d5dbfd4085174819ebd11b0fb348cd334b630d5d9e1f01a2a79ea62e111d6c07",
+            "dist/types/options.d.ts": "bfd38cb5717e64efa8d2482dca4674f543aa430f1e40684538da280e75cc86f1",
+            "dist/types/preprocess.d.ts": "e91ad926d885bc800fdeab2613864aad66a8fc26f1012cc7c0e51a90d63c6aee"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -3246,7 +3290,11 @@
             "dist/cjs/index.dev.cjs": "f3e5a18f84a01d410de0256cceb3dcb19191e73177cc4d62afc08da2aef7dda7",
             "dist/esm/index.dev.mjs": "dc0510bfb6d57e1d58f470751410d1ac02e6182908fc58a79512b2a5f7482d1f",
             "dist/esm/index.mjs": "ee9d1f96e3b2e7d22276f09a9b6f1a8661261d70cf8484ae91271f079f2fc998",
-            "dist/types/index.d.ts": "f214ec38d3124e3e63665692312cce6318f6b080a01a9d852adf503dfca209bb"
+            "dist/types/computed-decorators.d.ts": "a0e037fa56e7f60b8cd8261fd701ae46d34140ff0f6dce284780baa56d188745",
+            "dist/types/index.d.ts": "f214ec38d3124e3e63665692312cce6318f6b080a01a9d852adf503dfca209bb",
+            "dist/types/object-property-info.d.ts": "21ef9ae5a6e65f7681fc705b4eccc57272efdc1928ac791d5d564846d691a1b9",
+            "dist/types/observable.d.ts": "9e1331f3186c6357d88fe9190f03f8d2dd81723e87167e5a1f3b55e7bc4d6983",
+            "dist/types/observer-locator.d.ts": "8d19dd8612547941d8810c54489b317619c3cdef2fa8032563933adc5c83c33f"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -3289,7 +3337,11 @@
             "dist/cjs/index.dev.cjs": "9f16a88bebd9614d46e8e3aab05aac7579483755b43a82be5c19f20309620397",
             "dist/esm/index.dev.mjs": "52afb14602d323f7858ce24fdf0306b5fd953f67d759e3a5c1a840ceece9518e",
             "dist/esm/index.mjs": "9fac331a0cedfe167035f7a6b41cdf564704d25421ea5a9c8795510c683cb310",
-            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41"
+            "dist/types/index.d.ts": "524435bb51ff638c064504155a09b8c52af5a0a26b3d4d15f7658d3a4a9f9e41",
+            "dist/types/resources/custom-elements/au-compose.d.ts": "2aa2895de92c74a207c6684f323cb0ac6219b2a0e39e3aa1949b01866c0d508d",
+            "dist/types/resources/template-controllers/portal.d.ts": "1e3d121d743486cd4295cf7925e1fcf0c90881f0be6b041fd8900628e12ee997",
+            "dist/types/templating/controller.d.ts": "6263d1ce9f67fcc63680f0e3a1a5ac501b9a5b1e28bef6b17bf8826a2186f940",
+            "dist/types/watch.d.ts": "bc956c5013bb155729849f53a7ce4324b2c20318354a277a01018277c75eb215"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -3335,7 +3387,8 @@
             "dist/cjs/index.dev.cjs": "9b92baef7e8de2dee5361d3ddabfb39451b04d503459e8c29797995726b2fe2f",
             "dist/esm/index.dev.mjs": "83a9e7910502bcd76d298a63aa5d512b68348ce5a450d967cb5ab5e4d42fad2f",
             "dist/esm/index.mjs": "84dfc81954808af9253bedb6e04ff51b67df5d6d06aa644d69cf2085833e79e2",
-            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c"
+            "dist/types/index.d.ts": "f990c4fbfc5e75860b9a4213021b1aa09906f15e823a45c7073f13c0315afa2c",
+            "dist/types/state-templating.d.ts": "605ada96e2e453cf0eaf6de5a2011dfd271b28ca1567b08bddde60b75f5c2ff6"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -3426,7 +3479,9 @@
             "dist/cjs/index.dev.cjs": "be1541bc74177f8dedaf7b192490a12e2316096326ba1770dd0877ffe7fea900",
             "dist/esm/index.dev.mjs": "4aa54f5b146a4deae498c14b17b4b4575b09bc4027677eab2abd3afeeead5c70",
             "dist/esm/index.mjs": "dbdbb282410c4ae7d3a30b45ff32e21a440a769b125ce8e7de6ded7a4b88b81e",
-            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843"
+            "dist/types/index.d.ts": "2797604213de895e9716c050afc52a94507ea123afce88ddf175f3c137406843",
+            "dist/types/interfaces-template-compiler.d.ts": "f16e96c11b7769bd8039a3192d789d57d19a8e3b3702d96bce162d8f33d17904",
+            "dist/types/template-compiler.d.ts": "183b35207fd31495f0230912378b62147c1968dc6993f8870ef8f4c7043a7b19"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -3546,7 +3601,9 @@
             "dist/cjs/index.dev.cjs": "a20b07273f52edaa57496c6e42a33d9cb72e6a6014b2102df505fd38a22bfac1",
             "dist/esm/index.dev.mjs": "55516d1286a0fe92f93efaef8f8db2485afeb234aff4a5479ea95d2045bfed69",
             "dist/esm/index.mjs": "0cb1caf0bd254819968554d054c30e0cb63946f01c19388ffe646d435a4e0111",
-            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7"
+            "dist/types/index.d.ts": "36d5441f22a2b89a3a6d882f5789a7ef7ea4b34aa0893a316cbad52b519fe3e7",
+            "dist/types/iterate-binding.d.ts": "9f9877881f334e2513f325c2b1ce15431b6f2a723abd4c0663993aa97733afa7",
+            "dist/types/virtual-repeat.d.ts": "085a90ef87f01610e9ac68bc521c8cef7dd5b7aa9d2d8dd34face990148ff2b7"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",
@@ -3593,7 +3650,8 @@
             "dist/cjs/index.dev.cjs": "e91d2551a1db6d0dd6a79b4d2bc497e9d082c3525887b688fa5bbc7134d8aa07",
             "dist/esm/index.dev.mjs": "3f2168899cc2ba310ec32d53d66d0515d923897d19a1e387fb2c6cc9bac71066",
             "dist/esm/index.mjs": "0a287fc952ebc9aaf3de05992e2e9d7867b1da6b0f39e3b57fe7a950e019669b",
-            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f"
+            "dist/types/index.d.ts": "7f2abd4091e3b3601231abda49c8f9f0cdf7346290f9f6ce6c0734d5646d495f",
+            "dist/types/rule-provider.d.ts": "00a934e36377ba99df155347f88462630dc1c90e075666320ab16b2c66d07660"
           },
           "manifest": {
             "main": "dist/cjs/index.cjs",

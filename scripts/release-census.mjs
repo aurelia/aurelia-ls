@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { declarationFiles } from './framework-declarations.mjs';
 
 const root = fileURLToPath(new URL('../aurelia/', import.meta.url));
 const ledger = new URL('./release-census.json', import.meta.url);
@@ -40,11 +41,12 @@ function inspect(bytes, packageName, version, dist) {
   const manifest = JSON.parse(contents('package/package.json'));
   assert.equal(manifest.name, packageName);
   assert.equal(manifest.version, version);
+  const leaves = declarationFiles(packageName);
   const entry = manifest.types?.replace(/^\.\//, '');
   for (const file of members.sort()) {
     if (!file.startsWith('package/dist/')) continue;
     const relative = file.slice('package/'.length);
-    if (!/\.[cm]?js$/.test(relative) && relative !== entry) continue;
+    if (!/\.[cm]?js$/.test(relative) && relative !== entry && !leaves.includes(relative)) continue;
     assert.match(relative, /^dist\/[\w./-]+$/);
     files[relative] = sha(contents(file));
   }
