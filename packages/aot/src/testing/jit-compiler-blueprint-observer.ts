@@ -45,7 +45,6 @@ import type {
   JitCompilerCaseOutcome,
 } from "./jit-compiler-case-executor.js";
 import type {
-  JitCompiledDefinition,
   JitCompilerOracle,
 } from "./jit-compiler-oracle.js";
 
@@ -1083,7 +1082,7 @@ function frameworkJitExpectedProduct(candidate: CompilerCase): CompilerOracleExp
   return lanes[0]!.expectedProduct;
 }
 
-function isCompilerOutputDefinition(value: unknown): value is JitCompiledDefinition {
+function isCompilerOutputDefinition(value: unknown): value is IElementComponentDefinition {
   return isPrecompiledWireDefinition(value)
     && value.needsCompile === false
     && isTemplateElement(value.template);
