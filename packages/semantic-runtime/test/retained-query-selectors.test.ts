@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { semanticAppQueryKey } from '../src/api/app-query-identity.js';
+import { SemanticObservedDependencyLocusKind, type SemanticBindingObservedDependencyResult } from '../src/api/contracts.js';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { routerReviewApp } from './support/router-review-app.js';
@@ -18,6 +19,49 @@ function setup() {
 
 const cursor = { filePath: 'app.html', line: 0, character: 6 };
 const request = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app' } as const;
+
+test('a submitted owner is stable through caller reuse, retained replay and the next page', async () => {
+  const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-routed-state-backed-form');
+  const runtime = await createSemanticRuntime({ workspaceRoot });
+  const kind = 'binding-observed-dependencies';
+  const owner = (ownerKey: string) => ({ kind: SemanticObservedDependencyLocusKind.Owner, ownerKey } as const);
+  try {
+    const first = await runtime.answerAppQuery({ ...request, kind, page: { size: 1 } });
+    const expected = (first.value as SemanticBindingObservedDependencyResult).rows[0]!.owner.ownerKey;
+    const input = { ...owner(expected) };
+    const read = (observedDependencyLocus: typeof input) =>
+      runtime.answerAppQuery({ ...request, kind, observedDependencyLocus, page: { size: 0 } });
+    const submitted = read(input);
+    input.ownerKey = 'next request';
+    const initial = await submitted;
+    expect((await read(input)).page?.totalRows).toBe(0);
+    const replay = await read(owner(expected));
+    expect(replay.value).toBe(initial.value);
+    const next = replay.continuations!.find(item => item.kind === 'next-page')!.targetQuery!;
+    expect(next.observedDependencyLocus).toEqual(owner(expected));
+    const followed = await runtime.answerAppQuery({ ...request, ...next });
+    expect(followed.result).toBe('answered');
+    const rows = (followed.value as SemanticBindingObservedDependencyResult).rows;
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every(row => row.owner.ownerKey === expected)).toBe(true);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('a generated plan cannot change its target when the caller edits the next request', async () => {
+  const app = setup();
+  const fixture = path.resolve(import.meta.dirname, '../fixtures/app-builder/minimal-app-shell-decorator/app-builder-request.json');
+  const template = readFileSync(fixture, 'utf8');
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  const create = () => ({ ...JSON.parse(template), inquiryProfile: request.inquiryProfile });
+  try {
+    const input = create();
+    const original = runtime.answerAppBuilderQuery(input);
+    input.sourceLoweringSourcePlan.sourceLoweringAppShell.targetRef.id = 'updated';
+    const replay = runtime.answerAppBuilderQuery(create());
+    expect(replay.value).toBe(original.value);
+    expect(replay.value).toMatchObject({ sourceLoweringTargetRefs: [{ id: 'app-shell' }] });
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 60_000);
 
 test('a retained generator answer distinguishes a backslash from two slashes in application text', async () => {
   const fixture = path.resolve(import.meta.dirname, '../fixtures/app-builder/minimal-app-shell-decorator/app-builder-request.json');

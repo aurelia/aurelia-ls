@@ -334,10 +334,11 @@ export class ManagedSemanticWorkspaceSession {
     if (typeof project !== 'function') {
       throw new TypeError('Managed semantic workspace analysis-cache overview projector must be a function.');
     }
+    const submitted = { ...request };
     const completed = await this.runManagedOperation(
       'analysis-cache-overview',
       false,
-      (runtime) => project(runtime.sessionAnalysisCacheOverview(request)),
+      (runtime) => project(runtime.sessionAnalysisCacheOverview(submitted)),
     );
     try {
       return completed.value;

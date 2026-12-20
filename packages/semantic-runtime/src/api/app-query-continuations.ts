@@ -205,6 +205,11 @@ export function withSemanticAppQueryContinuations<TValue>(
     // uses of the same claim must not leave different next targets in the graph.
     inquiryProfile: undefined,
     continuationIntents: undefined,
+    // Both next-page and related-query seeds can retain this exact selector.
+    // Unlike source paths and cursors, owner/row loci have no prior canonical copy.
+    observedDependencyLocus: query.observedDependencyLocus == null
+      ? undefined
+      : structuredClone(query.observedDependencyLocus),
   };
   const continuations = semanticAppQueryContinuationRows(neutralQuery, result, catalogRow);
   if (continuations.length === 0) {

@@ -1759,10 +1759,16 @@ export class SemanticRuntime {
         materializationPolicy: semanticRuntimeAppBuilderMaterializationPolicy(request),
         kernelBoundary: 'observe-only',
       },
-      () => withSemanticRuntimeAppBuilderQueryContinuations(
-        request,
-        answerSemanticRuntimeAppBuilderQuery(request),
-      ),
+      () => {
+        // Generated plans carry target references, and follow-ups can reuse
+        // whole request fragments. Own the input once on a miss, not the
+        // much larger answer (or each subsequent hit).
+        const submitted = structuredClone(request);
+        return withSemanticRuntimeAppBuilderQueryContinuations(
+          submitted,
+          answerSemanticRuntimeAppBuilderQuery(submitted),
+        );
+      },
     );
     return filterSemanticRuntimeAppBuilderQueryContinuations(request, result);
   }

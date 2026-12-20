@@ -62,3 +62,17 @@ test('the first idle trim preserves paging in the last project used, not the las
     });
   } finally { await session.dispose(); a.dispose(); b.dispose(); }
 }, 60_000);
+
+test('a queued overview keeps its submitted row policy even if a caller reuses the options object', async () => {
+  const app = routerReviewApp();
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });
+  try {
+    await session.run(({ runtime }) => runtime.answerAppQuery({ kind: 'summary', appRetention: 'retain-app' }));
+    const options = { cachedAppLimit: 0 };
+    const read = () => session.analysisCacheOverview(options, ({ value }) => [value.cachedAppCount, value.cachedApps.length]);
+    const compact = read();
+    options.cachedAppLimit = 1;
+    expect(await compact).toEqual([1, 0]);
+    expect(await read()).toEqual([1, 1]);
+  } finally { await session.dispose(); app.dispose(); }
+}, 60_000);
