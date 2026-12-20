@@ -93,6 +93,14 @@ test('initialization is not a late write and a final alias does not identify an 
   expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
 }, 60_000);
 
+test('a producer helper can run both during initialization and again after the consuming class', async () => {
+  const producer = "export const keys = []; export function set(name) { keys[0] = name; } set('caption');";
+  const early = await handoff(badge(), '', producer);
+  expect(early.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+  const late = await handoff(badge(), "import { set } from './names'; set('other');", producer);
+  expectLateWrite(late, 'app');
+}, 60_000);
+
 test('a selected leaf initializes its own list before import; another consumer can still change it later', async () => {
   for (const edit of ["keys[0] = 'caption';", "keys.splice(0, 1, 'caption');"]) {
     const producer = "export const keys = ['other']; " + edit;
@@ -104,9 +112,17 @@ test('a selected leaf initializes its own list before import; another consumer c
 }, 60_000);
 
 test('unknown effects matter for the actual mutable operand, not names, copies or modeled reads', async () => {
-  const clean = await handoff(badge('', 'Object.keys(Badge.$au); window.patch(Badge.$au.name, [...keys]);'));
+  const clean = await handoff(badge("import { CustomElement as CE } from '@aurelia/runtime-html';",
+    'Object.keys(Badge.$au); window.patch(Badge.$au.name, [...keys]); console.log(Badge); CE.getDefinition(Badge);'));
   expect(clean.resources.map(r => r.state)).toEqual(['exact', 'exact']);
-  for (const call of ['window.patch(Badge.$au);', 'let input = keys; window.patch(input); input = [];']) {
+  for (const call of [
+    'window.patch(Badge.$au);',
+    'let input = keys; window.patch(input); input = [];',
+    'window.patch(Badge);',
+    'window.patch({ ...Badge.$au });',
+    'window.patch([{ meta: Badge.$au }]);',
+    'window.getDefinition(Badge);',
+  ]) {
     const batch = await handoff(badge('', call));
     for (const resource of batch.resources) {
       expect(resource.state).toBe('open');

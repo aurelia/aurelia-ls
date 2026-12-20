@@ -1,12 +1,13 @@
 import ts from 'typescript';
 import { EvaluationCompletionKind } from '../evaluation/completion.js';
+import type { StaticInvocationOccurrence } from '../evaluation/invocation.js';
 import { arrayIndexForPropertyKey } from '../evaluation/enumerable-own-properties.js';
 import { evaluationPropertyKeyString } from '../evaluation/operators.js';
 import type { EvaluatedProjectSource } from '../evaluation/project-evaluation.js';
 import { readStaticOwnProperty } from '../evaluation/property-access.js';
 import { TypeScriptAccessMode, typescriptAccessModeForExpression, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { evaluationValueLineageToken } from '../evaluation/value-relation.js';
-import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
+import { EvaluationBoundaryKind, EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 
 // runtime-html CustomElementDefinition.create(def, Type) and
@@ -56,6 +57,23 @@ export function staticDefinitionWrites() {
     } else if (value.kind === EvaluationValueKind.Object) {
       retain(value, header);
       for (const property of value.properties.values()) retainChildren(property.value, header);
+    }
+  }
+
+  // A new outer object can still contain the original bindables array.
+  // Stop at classes: arbitrary objects reachable through a constructor
+  // are not themselves a reason to block all consumers of that class.
+  function exposedHeader(value: EvaluationValue, seen: Set<EvaluationValue>): Header | undefined {
+    if (seen.has(value)) return;
+    if (value.kind !== EvaluationValueKind.Array && value.kind !== EvaluationValueKind.Object
+      && value.kind !== EvaluationValueKind.Class) return;
+    const direct = headers.get(evaluationValueLineageToken(value));
+    if (direct) return direct.owners.values().next().value;
+    if (value.kind === EvaluationValueKind.Class) return;
+    seen.add(value);
+    for (const child of value.kind === EvaluationValueKind.Array ? value.elements : value.properties.values()) {
+      const match = exposedHeader(child.value, seen);
+      if (match) return match;
     }
   }
 
@@ -137,18 +155,17 @@ export function staticDefinitionWrites() {
 
         // A host or external call may itself perform a write. Use its
         // evaluated arguments, not identifiers re-read after reassignment.
-        // Passing the class to register(), a primitive field or a copy
-        // does not expose a mutable header directly.
+        // Modeled Aurelia register/app calls have their own effects.
         for (const call of evaluation.invocations) {
           if (call.completion.kind !== EvaluationCompletionKind.Normal
-            || !opaque(call.callee.value) || !opaque(call.completion.value)) continue;
+            || !opaque(call.callee.value) || !opaque(call.completion.value) || knownRead(call)) continue;
+          const seen = new Set<EvaluationValue>();
           for (const { value } of call.argumentList.elements) {
-            if (value.kind !== EvaluationValueKind.Array && value.kind !== EvaluationValueKind.Object) continue;
-            const header = headers.get(evaluationValueLineageToken(value))?.owners.values().next().value;
+            const header = exposedHeader(value, seen);
             if (!header) continue;
             const site = call.node.getSourceFile();
             const { line, character } = site.getLineAndCharacterOfPosition(call.node.getStart(site));
-            return `A call at ${site.fileName}:${line + 1}:${character + 1} receives mutable metadata for '${header.declaration.name?.text ?? '(anonymous)'}.$au'. Its effects are unknown. Pass a copy or use JIT.`;
+            return `A call at ${site.fileName}:${line + 1}:${character + 1} receives mutable metadata for '${header.declaration.name?.text ?? '(anonymous)'}.$au'. Its effects are unknown. Pass only the needed primitive values or use JIT.`;
           }
         }
 
@@ -183,6 +200,21 @@ export function staticDefinitionWrites() {
       }
     },
   };
+}
+
+function knownRead(call: StaticInvocationOccurrence): boolean {
+  const receiver = call.thisValue?.value;
+  if (receiver?.kind !== EvaluationValueKind.BoundaryValue && receiver?.kind !== EvaluationValueKind.BoundaryObject) return false;
+  if (receiver.boundaryKind === EvaluationBoundaryKind.HostEnvironment && receiver.path === 'console') {
+    return ['debug', 'info', 'log', 'warn', 'error'].includes(call.propertyKey ?? '');
+  }
+  if (receiver.boundaryKind !== EvaluationBoundaryKind.ExternalModule || call.propertyKey !== 'getDefinition') return false;
+  const specifier = receiver.node;
+  if (!specifier || !ts.isImportSpecifier(specifier)) return false;
+  const resource = specifier.propertyName ?? specifier.name;
+  const origin = specifier.parent.parent.parent.moduleSpecifier;
+  return (resource.text === 'CustomElement' || resource.text === 'CustomAttribute')
+    && ts.isStringLiteral(origin) && (origin.text === 'aurelia' || origin.text === '@aurelia/runtime-html');
 }
 
 function opaque(value: EvaluationValue): boolean {
