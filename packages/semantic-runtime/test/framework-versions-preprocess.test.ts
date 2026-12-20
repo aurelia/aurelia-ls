@@ -120,6 +120,29 @@ test('direct preprocessing spends its import and call signature, independently o
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
 
+test('a same-label checker redirect cannot erase a second direct call or lend its file-host signature', async () => {
+  const { put, open } = fixture();
+  const peer = 'src/peer/node_modules/' + provider;
+  put(peer + '/package.json', { name: provider, version: rc2, main: 'index.js', types: 'dist/types/index.d.ts' });
+  put(peer + '/index.js', 'throw Error("Never execute a dependency");');
+  put(peer + '/dist/types/index.d.ts', "export * from './preprocess';");
+  put(peer + '/dist/types/preprocess.d.ts',
+    'interface IFileUnitHost {}\nexport declare function preprocess(unit: object, options: object, host: IFileUnitHost): unknown;');
+  const script = `import { preprocess } from '@aurelia/plugin-conventions';
+    export function run() { return preprocess({}, {}); }`;
+  put('src/main.ts', script + "\nimport './peer/use';");
+  put('src/peer/use.ts', script);
+  const runtime = await open();
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const rows = assessFrameworkMigration(runtime.frameworkReport({ projectKey, compareTo: FREEZE_PROFILE }))
+      .rows.filter(row => row.source && row.rule === hostRule);
+    expect(rows.map(row => [path.basename(row.source!.filePath), row.status]).sort())
+      .toEqual([['main.ts', 'changed'], ['use.ts', 'unknown']]);
+    expect(rows.find(row => row.status === 'unknown')?.before).toContain('different copy');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
 test('the last eligible matching class receives the pair, and standalone private suffixes can lose their decorator', async () => {
   const { put, open, overlay, workspaceRoot } = fixture();
   const config = path.join(workspaceRoot, 'aurelia.project.json');
