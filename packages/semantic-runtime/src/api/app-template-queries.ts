@@ -376,6 +376,8 @@ export class SemanticAppTemplateQueries {
       {
         displayText: `${rows.length} template reference row(s) for ${context.selectedMemberName}.`
           + (limitation == null ? '' : ' ' + limitation)
+          + (relatedMemberRead?.family?.rename.state === TypeSystemRelatedMemberRenameState.Incomplete
+            ? ' ' + relatedMemberRead.family.rename.reason : '')
           + (context.referenceBlocker?.coverage === SemanticRuntimeAnswerCoverage.Open ? ' ' + context.referenceBlocker.summary : ''),
         origin: context.origin ?? 'template',
         selectedMemberName: context.selectedMemberName,
@@ -388,6 +390,7 @@ export class SemanticAppTemplateQueries {
         selection: SemanticRuntimeAnswerSelection.Exact,
         coverage: limitation != null ? SemanticRuntimeAnswerCoverage.Truncated : context.forceOpen
           || context.referenceBlocker?.coverage === SemanticRuntimeAnswerCoverage.Open
+          || relatedMemberRead?.family?.rename.state === TypeSystemRelatedMemberRenameState.Incomplete
           || context.candidateRows.length > 0
           || (relatedMemberRead != null && relatedMemberRead.state !== TypeSystemRelatedMemberFamilyReadState.Complete)
           ? SemanticRuntimeAnswerCoverage.Open
@@ -992,7 +995,7 @@ export class SemanticAppTemplateQueries {
     // Escaped property names can resolve to the right symbol while being
     // omitted by TypeScript's rename. Never offer an edit that misses its
     // selected key, or manufacture a replacement for the delimiters.
-    if (symbol && (scriptOnly || ts.isStringLiteralLike(symbol.activeIdentifier))
+    if (symbol
       && !relatedMemberRead.family?.rename.sites.some(site => site.text === placeholder && sourceReferencesMatchExactSpan(
         sourceReferenceForProjectTypeScriptSpan(this.emission.project, site.fileName, site.start, site.end, site.sourceFileRole),
         symbol.activeSource,
@@ -3411,6 +3414,12 @@ function typeScriptRenameBlocker(
   switch (read.family.rename.state) {
     case TypeSystemRelatedMemberRenameState.Available:
       return null;
+    case TypeSystemRelatedMemberRenameState.Incomplete:
+      return {
+        reason: SemanticTemplateRenameUnavailableReason.TypeScriptRenameNotAllowed,
+        summary: read.family.rename.reason!,
+        coverage: SemanticRuntimeAnswerCoverage.Open,
+      };
     case TypeSystemRelatedMemberRenameState.DestinationConflict:
       return {
         reason: SemanticTemplateRenameUnavailableReason.NameConflict,

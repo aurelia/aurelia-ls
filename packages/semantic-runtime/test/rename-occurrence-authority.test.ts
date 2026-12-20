@@ -10,6 +10,38 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = path.join(root, 'src/app.html');
 const script = path.join(root, 'src/app.ts');
 
+test('checker-linked escaped reads and finite key aliases cannot disappear behind a complete TypeScript family', async () => {
+  const fields = String.raw`count = 3; amount = 5; price = 7; total = 11;
+    read() { const key = "price"; return this.co\u0075nt + this["am\u006funt"] + this[key] + this["total"]; }`;
+  const f = await fixture('<p>${count} ${amount} ${price} ${total}</p>', fields,
+    String.raw`class Peer { total = 0; read() { const key = "total"; return this.to\u0074al + this[key]; } }`);
+  try {
+    for (const [member,use,spelling] of [
+      ['count', String.raw`co\u0075nt`, String.raw`co\u0075nt`],
+      ['amount', String.raw`am\u006funt`, String.raw`am\u006funt`],
+      ['price','key]', 'key'],
+    ]) {
+      const expected = f.model.lastIndexOf(use);
+      const refs = f.refs(view,member+'}');
+      expect(refs.rows.map(r=>[r.source?.start,r.source?.end]),member).toContainEqual([expected,expected+spelling.length]);
+      expect(refs.coverage).toBe('open');
+      expect(refs.rows.filter(r=>r.source?.path==='src/app.ts')).toHaveLength(2);
+      for (const [file,marker] of [[script,member+' ='],[view,member+'}'],...(member === 'price' ? [] : [[script,use]])]) {
+        const plan = f.plan(file,marker,'next');
+        expect(plan,marker+': '+plan.displayText).toMatchObject({status:'not-available',edits:[]});
+      }
+    }
+    const plan = f.plan(script,'total = 11','next');
+    expect(plan,plan.displayText).toMatchObject({status:'available'});
+    expect(plan.edits.map(e=>e.oldText)).toEqual(['total','total','total']);
+    await f.change(script,f.model.replace('this[key] +','this["price"] +'));
+    expect(f.plan(script,'price =','itemPrice').edits).toHaveLength(3);
+    await f.change(script,f.model);
+    expect(f.plan(script,'price =','itemPrice').edits).toEqual([]);
+  } finally { f.dispose(); }
+}, 90_000);
+
+
 test('closed expression keys remain whole member references, never replacement fragments', async () => {
   const keys = ["'label' + 'Text'", '`labelText`', "`label${'Text'}`", "('label' + ('Te' + 'xt'))", "'labelText'"];
   const viewFor = (key:string) => '<p>${labelText} ${$this['+key+']} ${other}</p>';

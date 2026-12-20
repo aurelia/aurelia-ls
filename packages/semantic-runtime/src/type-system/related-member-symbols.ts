@@ -12,6 +12,7 @@ export enum TypeSystemRelatedMemberFamilyReadState {
 
 export enum TypeSystemRelatedMemberRenameState {
   Available = 'available',
+  Incomplete = 'incomplete',
   DestinationConflict = 'destination-conflict',
   TypeScriptDenied = 'typescript-denied',
   NonEditableSource = 'non-editable-source',
@@ -206,13 +207,26 @@ function completeRelatedMemberFamily(
   family: TypeSystemRelatedMemberFamily,
 ): TypeSystemRelatedMemberFamilyRead {
   let rename = family.rename;
+  const checker = input.program.getTypeChecker();
+  const members = [targetSymbol, ...groups.flatMap(group => group.definition?.symbol ?? [])];
+  const extra = exceptionalMemberReads(input, checker, targetNode.text, members);
+  if (rename.state === TypeSystemRelatedMemberRenameState.Available) {
+    const gap = extra.find(({ site, indirect }) => indirect || !rename.sites.some(edit =>
+      edit.fileName === site.fileName && edit.start === site.start && edit.end === site.end && edit.text === targetNode.text));
+    if (gap) {
+      const { site } = gap;
+      const kind = gap.indirect ? 'An indirect key' : 'A property spelling';
+      rename = { state: TypeSystemRelatedMemberRenameState.Incomplete, sites: [], nonEditableFileNames: [],
+        reason: `${kind} at ${site.fileName}@${site.start}..${site.end} can read '${targetNode.text}' but is not a direct rename location. Make that access explicit first.` };
+    }
+  }
   if (rename.state === TypeSystemRelatedMemberRenameState.Available && input.newName != null && input.newName !== targetNode.text) {
     const conflict = relatedMemberRenameDestinationConflict(
-      input.program.getTypeChecker(),
+      checker,
       input.editableSourceFiles,
       targetNode.text,
       input.newName,
-      [targetSymbol, ...groups.flatMap(group => group.definition?.symbol ?? [])],
+      members,
       groups.flatMap(group => group.references.flatMap(entry => entry.node ?? [])),
     );
     if (conflict != null) {
@@ -229,8 +243,90 @@ function completeRelatedMemberFamily(
   return {
     state: TypeSystemRelatedMemberFamilyReadState.Complete,
     reason: null,
-    family: { references: family.references, rename },
+    family: {
+      references: extra.length ? uniqueReferenceSites([...family.references, ...extra.filter(read => read.exact).map(read => read.site)]) : family.references,
+      rename,
+    },
   };
+}
+
+interface ExceptionalMemberRead {
+  readonly site: TypeSystemRelatedMemberReferenceSite;
+  readonly indirect: boolean;
+  readonly exact: boolean;
+}
+
+interface ExceptionalToken {
+  readonly node: ts.Node;
+  readonly receiver?: ts.Expression;
+  readonly indirect?: boolean;
+  readonly alternatives?: boolean;
+}
+
+// FindAllReferences can miss the same token in both Reference and Rename
+// mode. Keep a sparse index of the other spellings, not another all-symbol
+// index. A reused SourceFile is not authority for an imported key's type.
+const exceptionalByProgram = new WeakMap<ts.Program, WeakMap<ts.SourceFile, Map<string, ExceptionalToken[]>>>();
+
+function exceptionalMemberReads(
+  input: TypeSystemRelatedMemberFamilyInput, checker: ts.TypeChecker, name: string, members: readonly ts.Symbol[],
+): ExceptionalMemberRead[] {
+  const symbols = new Set(members);
+  const declarations = new Set(members.flatMap(member => member.declarations ?? []));
+  const matches = (symbol: ts.Symbol | null | undefined) => symbol != null &&
+    (symbols.has(symbol) || symbol.declarations?.some(declaration => declarations.has(declaration)) === true);
+  let files = exceptionalByProgram.get(input.program);
+  if (!files) exceptionalByProgram.set(input.program, files = new WeakMap());
+  const results: ExceptionalMemberRead[] = [];
+  for (const file of input.editableSourceFiles) {
+    let tokens = files.get(file);
+    if (!tokens) files.set(file, tokens = exceptionalTokens(checker, file));
+    for (const { node, receiver, indirect, alternatives } of tokens.get(name) ?? []) {
+      const symbol = ts.isIdentifier(node) && !receiver
+        ? relatedMemberSymbolAtLocation(checker, node) : checker.getSymbolAtLocation(node);
+      if (receiver) {
+        const owner = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
+        if (!(owner.isUnion() ? owner.types : [owner]).some(type => matches(checkerPropertySymbol(checker, type, name)))) continue;
+      } else if (!matches(symbol)) continue;
+      const quoted = ts.isStringLiteralLike(node);
+      const start = node.getStart(file) + (quoted ? 1 : 0);
+      const end = node.end - (quoted ? 1 : 0);
+      results.push({ indirect: !!indirect, exact: !alternatives, site: {
+        fileName: file.fileName, start, end, text: file.text.slice(start, end),
+        isDeclaration: !receiver && symbol?.declarations?.some(d => (d as ts.NamedDeclaration).name === node) === true,
+        sourceFileRole: input.sourceFileRole(file.fileName),
+      } });
+    }
+  }
+  return results;
+}
+
+function exceptionalTokens(checker: ts.TypeChecker, file: ts.SourceFile): Map<string, ExceptionalToken[]> {
+  const tokens = new Map<string, ExceptionalToken[]>();
+  const add = (name: string, token: ExceptionalToken) => {
+    const existing = tokens.get(name);
+    if (existing) existing.push(token);
+    else tokens.set(name, [token]);
+  };
+  const visit = (node: ts.Node) => {
+    if (ts.isElementAccessExpression(node)) {
+      const key = node.argumentExpression;
+      if (ts.isStringLiteralLike(key)) add(key.text, { node: key, receiver: node.expression });
+      else if (!ts.isNumericLiteral(key)) {
+        const type = checker.getTypeAtLocation(key);
+        for (const t of type.isUnion() ? type.types : [type]) {
+          if (t.isStringLiteral()) add(t.value, { node: key, receiver: node.expression, indirect: true, alternatives: type.isUnion() });
+        }
+      }
+    } else if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node))
+      && node.end - node.getStart(file) > node.text.length + (ts.isIdentifier(node) ? 0 : 2)
+      && !ts.isElementAccessExpression(node.parent)) {
+      add(node.text, { node });
+    }
+    ts.forEachChild(node, visit);
+  };
+  if (file.text.includes('[') || file.text.includes('\\')) visit(file);
+  return tokens;
 }
 
 function relatedMemberReferenceSites(
