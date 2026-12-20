@@ -150,6 +150,50 @@ test('the consumer follows a renamed workspace provider without claiming its sou
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
 
+test('an installed copy of the aliased controller cannot inherit the linked workspace witness', async () => {
+  const h = stageDispatchHistory(workspace());
+  h.apply('night');
+  const source = path.dirname(h.night);
+  const entry = path.join(h.link, 'index.js');
+  expect(JSON.parse(readFileSync(path.join(h.link, 'package.json'), 'utf8')).name).toBe('@dispatch/night');
+  const runtime = await createSemanticRuntime({ workspaceRoot: h.root });
+  const inspect = async (linked: boolean) => {
+    const report = runtime.frameworkReport({ projectKey: app, compareTo: FREEZE_PROFILE });
+    const rows = assessFrameworkMigration(report).rows.filter(row => row.rule === 'array-index-resubscribe');
+    const { project } = (await runtime.openApp({ projectKey: app })).emission;
+    // The original package is still a workspace member in both layouts.
+    // Only the link supplies its controller to this consumer.
+    expect(project.workspacePackageSource(source, h.night)).not.toBeNull();
+    expect(project.sourceOwnership.admissionForHostPath(h.night)).toBeNull();
+    expect(project.sourceOwnership.admissionForHostPath(entry)).toBeNull();
+    if (linked) {
+      expect(realpathSync(entry)).toBe(h.night);
+      expect(rows).toMatchObject([{ status: 'unchanged', source: { filePath: path.join(source, 'shift.html') } }]);
+    } else {
+      expect(realpathSync(entry)).toBe(entry);
+      expect(project.workspacePackageSource(h.link, entry)).toBeNull();
+      expect(rows).toMatchObject([{ status: 'gap' }]);
+    }
+    const receipt = semanticRuntimeAnalysisReceiptFor(report)!;
+    expect(receipt.isCurrent()).toBe(true);
+    return receipt;
+  };
+  try {
+    const linked = await inspect(true);
+    h.apply('detach');
+    cpSync(source, h.link, { recursive: true });
+    for (const file of ['package.json', 'index.js', 'shift.html']) {
+      expect(readFileSync(path.join(h.link, file))).toEqual(readFileSync(path.join(source, file)));
+    }
+    expect(linked.isCurrent()).toBe(false);
+    const copied = await inspect(false);
+    rmSync(h.link, { recursive: true });
+    h.apply('night');
+    expect(copied.isCurrent()).toBe(false);
+    await inspect(true);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
 test('a linked batch import can split from the renderer even if both resolve to the same runtime file', async () => {
   const h = stageDispatchHistory(workspace());
   h.apply('night');
