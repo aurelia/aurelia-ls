@@ -948,6 +948,7 @@ export class StaticEvaluator {
           ? left.registryKey === right.registryKey
           : left.kind === EvaluationValueKind.Builtin && right.kind === EvaluationValueKind.Builtin
             ? left.method === right.method
+            // eslint-disable-next-line eqeqeq -- evaluate the authored == or !=, after excluding object coercion above.
             : strict ? a === b : a == b;
         return new EvaluationBooleanValue(op === ts.SyntaxKind.ExclamationEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken ? !equal : equal, expression);
       }

@@ -87,8 +87,10 @@ export class EvaluationEnvironment {
   capture(candidate: EvaluationEnvironment): EvaluationEnvironment | null {
     // A closure returned to a caller can still reach its detached locals.
     if (this.#root === candidate.#root) return candidate;
-    for (let cursor: EvaluationEnvironment | null = this; cursor; cursor = cursor.parent) {
-      if (cursor.copiedFrom === (candidate.copiedFrom ?? candidate)) return cursor;
+    const origin = candidate.copiedFrom ?? candidate;
+    if (this.copiedFrom === origin) return this;
+    for (let cursor = this.parent; cursor; cursor = cursor.parent) {
+      if (cursor.copiedFrom === origin) return cursor;
     }
     return null;
   }
