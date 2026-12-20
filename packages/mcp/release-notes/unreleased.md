@@ -1,5 +1,19 @@
 # Aurelia MCP and CLI · Unreleased
 
+## Compare the Aurelia 2 API freeze
+
+The [source build](../README.md#develop-from-source), not the published
+0.4.0 download, supports `freeze-5ca34bb1f0`. Its packages still advertise
+RC.2. Check `aurelia_framework` (`framework --view packages`) for the
+files selected at each import. Differences from published RC.2 and
+differences from the freeze are separate evidence.
+
+Use `aurelia_migration` (`migration --compareTo freeze-5ca34bb1f0`)
+for project rules, then follow `navigationCall` for links, calls and old
+addresses. Neither changes the active profile. See the [CLI and MCP
+examples](../docs/task-comparison.md#compare-the-api-freeze-source-build)
+and [upgrade and rollback walkthrough](../../../docs/freeze-upgrades.md).
+
 ## One change in the template, two in the file
 
 A release comparison now shows how many changes match your filters
@@ -45,7 +59,8 @@ structured result, `selectedCounts.changed` drops to 1 while
 - `aurelia_migration` accepts a UTF-16 `offset` alongside `filePath`.
   [Check every use of a shared link](../docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
   before editing it. Use `area: "routing"` for release comparisons;
-  `view: "navigation"` is for the router snapshots.
+  `view: "navigation"` is available on the full freeze target and both
+  historical router snapshots.
 - To focus on type signatures or dependency injection, use
   `area: "declarations"` or `area: "services"`. The review doesn’t
   type-check your app against the target packages.

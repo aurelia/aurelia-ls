@@ -130,6 +130,8 @@ async function verifyDefaultSurface({ client, tools, names, call }) {
   await bad('aurelia_rename', { workspaceRoot, filePath: 'src/app.html', offset: Number.MAX_SAFE_INTEGER }, /offset/u);
   await bad('aurelia_migration', { workspaceRoot, compareTo: 'next' }, /compareTo/u);
   await bad('aurelia_migration', { workspaceRoot, compareTo: 'redesign-2595', area: 'templates' }, /routing/iu);
+  await bad('aurelia_migration', { workspaceRoot, compareTo: 'freeze-5ca34bb1f0', siteId: 'site' }, /view=navigation/u);
+  await bad('aurelia_migration', { workspaceRoot, compareTo: 'freeze-5ca34bb1f0', view: 'navigation', area: 'services' }, /routing only/u);
   await bad('aurelia_migration', { workspaceRoot, compareTo: '2.0.0-rc.2', view: 'navigation' }, /navigation/iu);
   await bad('aurelia_read_guidance', { patternId: 'missing-pattern' }, /aurelia_find_guidance/u);
   const { data } = await call({ name: 'aurelia_check', arguments: { workspaceRoot, since: 'not-a-session-baseline' } });
