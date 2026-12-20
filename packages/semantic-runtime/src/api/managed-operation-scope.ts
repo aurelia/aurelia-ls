@@ -27,8 +27,10 @@ export class ManagedSemanticWorkspaceOperationScope {
     return scope?.active && scope.store === store ? scope : null;
   }
 
-  run<TResult>(callback: () => TResult): TResult {
-    return scopes.run(this, callback);
+  run<TResult>(callback: () => TResult | PromiseLike<TResult>): Promise<TResult> {
+    // A lazy PromiseLike starts its work in then(), not necessarily in the
+    // callback. Assimilate it here so it can't wait on its own reader/writer.
+    return scopes.run(this, () => Promise.resolve(callback()));
   }
 
   close(): void {

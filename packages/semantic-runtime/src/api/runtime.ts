@@ -678,7 +678,6 @@ export class SemanticRuntime {
     projectKey: string; bytes: number; value: SemanticRouterMigrationEditResult;
   }>();
   private readonly appsByCacheKey = new Map<string, SemanticApp>();
-  private orderAppsByUse = false;
   private readonly projectShapesByGenerationKey = new Map<string, SemanticProjectShapeCacheEntry>();
   private readonly queryClaimsByProfile = new Map<SemanticRuntimeInquiryProfile, QueryClaimGraph>();
   private readonly analysisLifetime = new SemanticRuntimeAnalysisLifetimeAuthority();
@@ -1596,7 +1595,6 @@ export class SemanticRuntime {
     if (!Number.isSafeInteger(limit) || limit < 1 || this.activeAnalysisTransactions.length > 0) {
       throw new Error('Trimming app epochs requires a positive limit and an idle runtime.');
     }
-    this.orderAppsByUse = true;
     while (this.appsByCacheKey.size > limit) {
       const oldest = this.appsByCacheKey.values().next().value!;
       const key = oldest.project.projectKey;
@@ -3061,7 +3059,8 @@ export class SemanticRuntime {
   }
 
   private cachedAppHit(key: string, app: SemanticApp): SemanticApp {
-    if (this.orderAppsByUse && this.appsByCacheKey.size > 1) {
+    // One callback can visit several projects before the very first idle trim.
+    if (this.appsByCacheKey.size > 1) {
       this.appsByCacheKey.delete(key);
       this.appsByCacheKey.set(key, app);
     }
