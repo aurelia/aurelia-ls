@@ -59,6 +59,10 @@ test('compares the i18n text writer only for rendered targets with static tag-sh
     // Same template and keys; changing only catalog values must retire the explanation.
     overlay.write(entry, script.replace('<b>Hallo</b>', 'Hallo').replace('<i>Bonjour</i>', 'Bonjour'));
     expect(review().active.observations.filter(row => row.rule === rule)).toEqual([]);
+    overlay.write(entry, script.replace('<b>Hallo</b>', 'Tom &amp; Mary').replace('<i>Bonjour</i>', '&#x26;'));
+    expect(review().changes.filter(row => row.rule === rule)).toEqual(changes);
+    overlay.write(entry, script.replace('<b>Hallo</b>', 'Tom & Mary').replace('<i>Bonjour</i>', 'A &bogus;'));
+    expect(review().active.observations.filter(row => row.rule === rule)).toEqual([]);
     // The catalog for completion may include this call; it does not supply the registered renderer.
     overlay.write(entry, script.replace(customization, 'I18nConfiguration') + '\n' + customization + ';');
     expect(review().active.observations.filter(row => row.rule === rule)).toEqual([]);

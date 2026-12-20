@@ -211,7 +211,7 @@ const guides = new Map<string, Guide>([
     'Requiring an export can exclude an in-file dependency or prevent a private component from pairing.',
     'Check whether this class should be discovered, how it is exported and whether the selected transform reaches it.']],
   ['i18n-text', ['i18n', 'Translation text rendering',
-    'A tag-like translation may be displayed literally rather than interpreted as markup.',
+    'Tags and character references such as &amp; may be displayed literally instead of being parsed as HTML.',
     'Check the displayed text in each relevant locale. This is not a recommendation to render HTML.']],
   ['router.convention-id', ['routing', 'Route identity',
     'A derived route identifier can differ from its path or component name.',
