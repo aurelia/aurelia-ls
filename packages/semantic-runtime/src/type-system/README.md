@@ -647,6 +647,10 @@ should enter through a named context factory at the request boundary instead of 
 axes locally. Raw construction is intentionally kept inside the context class; non-rendered exact-scope callers use
 `CheckerExpressionTypeEvaluationContext.knownScope(...)`, and rendered runtime bindings use
 `checkerContextForRuntimeBindingSourceExpressionProjection(...)`.
+The template member-owner inquiry also accepts a non-rendered listener candidate. Its caller supplies the
+registered syntax's hypothetical function AST and the owning template Scope (before child hydration). This
+is a rename-safety question, not a rendered binding: never fabricate an expression product or reuse a
+different listener's projection. Ordinary rendered cursor inquiries retain their binding-source projection.
 The runtime binding-source projection is also the lifetime carrier for binding-behavior scope projection: it keeps the
 `RuntimeBindingExpressionScopeProjector` that performed the original source handoff, and source-value consumers derive
 their evaluation context from that projection rather than passing a second projector beside it. This keeps TypeChecker

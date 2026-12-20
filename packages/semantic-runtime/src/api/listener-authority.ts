@@ -2,7 +2,7 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import { ExpressionParser } from '../expression/expression-parser.js';
 import { ExpressionParseResultInspector, visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
 import { SourceSpan } from '../expression/source-span.js';
-import { bestBindingScopeForOffset } from '../inquiry/template-completion.js';
+import { bestBindingScopeForOffset, memberOwnerEvaluationContextForCursorExpression } from '../inquiry/template-completion.js';
 import { decodedSubspanSite, sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStore } from '../kernel/store.js';
 import { AttributeSyntaxKind } from '../template/attribute-syntax.js';
@@ -12,7 +12,6 @@ import { uncertainLetLookup, uncertainLetTargets } from '../template/let-target-
 import { LetBindingScopeEffect, LetBindingTargetContext } from '../template/runtime-binding.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { CheckerExpressionAccessTargetResolutionKind } from '../type-system/expression-access-target.js';
-import { CheckerExpressionTypeEvaluationContext } from '../type-system/expression-type-context.js';
 import type { CheckerExpressionAccessTargetExpression } from '../type-system/expression-type-evaluator.js';
 import type { SemanticRuntimeSourceCursorInput } from './contracts.js';
 import {
@@ -99,9 +98,10 @@ function* possibleReads(
             }
             if ((occurrence.$kind === 'CallScope' || occurrence.$kind === 'AccessScope')
               && uncertainLetLookup(uncertainLetTargets(store, resource), scope, occurrence.name.name, occurrence.ancestor)) return uncertain;
-            const context = CheckerExpressionTypeEvaluationContext.knownScope(
-              probe.ast, scope, 'listener-candidate:' + syntax.productHandle, attribute.valueAddressHandle,
-            );
+            const context = memberOwnerEvaluationContextForCursorExpression({
+              kind: 'listener-candidate', expression: probe.ast, syntax,
+              bindingScope: scope, sourceAddressHandle: attribute.valueAddressHandle,
+            });
             const result = evaluator.resolveAccessTarget(context, occurrence);
             if (result.kind === CheckerExpressionAccessTargetResolutionKind.Open
               || result.kind === CheckerExpressionAccessTargetResolutionKind.IndexSignature) return uncertain;

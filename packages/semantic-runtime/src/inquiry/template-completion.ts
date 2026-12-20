@@ -1509,17 +1509,18 @@ function selectedScopeSlotForCursor(
     if (selectedExpression != null) {
       const rootContext = expressionParse == null
         ? null
-        : memberOwnerEvaluationContextForCursorExpression(
-            input.store,
-            input.locusKey,
-            expressionResult,
+        : memberOwnerEvaluationContextForCursorExpression({
+            kind: 'cursor',
+            store: input.store,
+            locusKey: input.locusKey,
+            result: expressionResult,
             expressionParse,
             offset,
-            expressionParse.sourceAddressHandle,
+            sourceAddressHandle: expressionParse.sourceAddressHandle,
             bindingScope,
-            input.bindingEnvironment?.sourceProjection ?? null,
-            input.contextualType,
-          );
+            sourceProjection: input.bindingEnvironment?.sourceProjection ?? null,
+            contextualType: input.contextualType,
+          });
       const evaluator = input.expressionWorld.evaluator(
         input.bindingEnvironment?.resourceScope ?? null,
       );
@@ -1702,17 +1703,18 @@ function selectedBareExpressionForCursor(
     );
   }
 
-  const context = memberOwnerEvaluationContextForCursorExpression(
-    input.store,
-    `${input.locusKey}:selected-expression`,
-    input.expressionResult,
+  const context = memberOwnerEvaluationContextForCursorExpression({
+    kind: 'cursor',
+    store: input.store,
+    locusKey: `${input.locusKey}:selected-expression`,
+    result: input.expressionResult,
     expressionParse,
-    input.offset,
-    expressionParse.sourceAddressHandle,
-    input.bindingScope,
-    input.bindingEnvironment?.sourceProjection ?? null,
-    input.contextualType,
-  );
+    offset: input.offset,
+    sourceAddressHandle: expressionParse.sourceAddressHandle,
+    bindingScope: input.bindingScope,
+    sourceProjection: input.bindingEnvironment?.sourceProjection ?? null,
+    contextualType: input.contextualType,
+  });
   if (context == null) {
     input.missingInputs.push(
       `selected-expression-type:${CheckerExpressionTypeOpenKind.MissingContext}`,
@@ -3230,17 +3232,10 @@ function deriveMemberOwnerTypeForCursorExpression(
   expressionWorld: CheckerExpressionTypeWorld,
   missingInputs: string[],
 ): DerivedMemberOwnerType {
-  const context = memberOwnerEvaluationContextForCursorExpression(
-    store,
-    locusKey,
-    result,
-    expressionParse,
-    offset,
-    sourceAddressHandle,
-    bindingScope,
-    sourceProjection,
-    contextualType,
-  );
+  const context = memberOwnerEvaluationContextForCursorExpression({
+    kind: 'cursor', store, locusKey, result, expressionParse, offset,
+    sourceAddressHandle, bindingScope, sourceProjection, contextualType,
+  });
   if (context == null) {
     missingInputs.push('expression-member-owner');
     return missingDerivedMemberOwnerType();
@@ -3264,37 +3259,50 @@ function deriveMemberOwnerTypeForCursorExpression(
   return deriveMemberOwnerTypeFromEvaluation(evaluation, missingInputs);
 }
 
-function memberOwnerEvaluationContextForCursorExpression(
-  store: KernelStore,
-  locusKey: string,
-  result: ExpressionParseResult | null,
-  expressionParse: TemplateExpressionParse,
-  offset: number,
-  sourceAddressHandle: AddressHandle | null,
-  bindingScope: BindingScope,
-  sourceProjection: RuntimeBindingSourceExpressionContextProjection | null,
-  contextualType: CheckerTypeReference | null,
-): CheckerExpressionTypeEvaluationContext | null {
-  const expression = bindingExpressionAstForProductAtOffset(store, expressionParse.productHandle, offset)
-    ?? (result == null ? null : ExpressionParseResultInspector.memberOwnerAtOffset(result, offset));
-  if (expression == null) {
-    return null;
-  }
+interface MemberOwnerSite {
+  readonly sourceAddressHandle: AddressHandle | null;
+  readonly bindingScope: BindingScope;
+}
 
-  return sourceProjection == null
-    ? CheckerExpressionTypeEvaluationContext.knownScope(
-      expression,
-      bindingScope,
-      memberOwnerLocalKey(locusKey),
-      sourceAddressHandle,
-      contextualType,
-    )
-    : checkerContextForRuntimeBindingSourceExpressionProjection(
-      sourceProjection,
-      false,
-      contextualType,
-      memberOwnerLocalKey(locusKey),
+interface CursorMemberOwner extends MemberOwnerSite {
+  readonly kind: 'cursor';
+  readonly store: KernelStore;
+  readonly locusKey: string;
+  readonly result: ExpressionParseResult | null;
+  readonly expressionParse: TemplateExpressionParse;
+  readonly offset: number;
+  readonly sourceProjection: RuntimeBindingSourceExpressionContextProjection | null;
+  readonly contextualType: CheckerTypeReference | null;
+}
+
+interface ListenerMemberOwner extends MemberOwnerSite {
+  readonly kind: 'listener-candidate';
+  readonly syntax: AttributeSyntax;
+  readonly expression: ExpressionAstNode;
+}
+
+/** Rendered member queries must spend the binding projection. A possible
+ * listener is a source-only inquiry: it has a parsed function and caller
+ * Scope, but no expression product, binding or behavior lifecycle to borrow. */
+export function memberOwnerEvaluationContextForCursorExpression(input: ListenerMemberOwner): CheckerExpressionTypeEvaluationContext;
+export function memberOwnerEvaluationContextForCursorExpression(input: CursorMemberOwner): CheckerExpressionTypeEvaluationContext | null;
+export function memberOwnerEvaluationContextForCursorExpression(
+  input: CursorMemberOwner | ListenerMemberOwner,
+): CheckerExpressionTypeEvaluationContext | null {
+  const expression = input.kind === 'listener-candidate' ? input.expression
+    : bindingExpressionAstForProductAtOffset(input.store, input.expressionParse.productHandle, input.offset)
+      ?? (input.result == null ? null : ExpressionParseResultInspector.memberOwnerAtOffset(input.result, input.offset));
+  if (expression == null) return null;
+  if (input.kind === 'cursor' && input.sourceProjection != null) {
+    return checkerContextForRuntimeBindingSourceExpressionProjection(
+      input.sourceProjection, false, input.contextualType, memberOwnerLocalKey(input.locusKey),
     );
+  }
+  return CheckerExpressionTypeEvaluationContext.knownScope(
+    expression, input.bindingScope,
+    input.kind === 'cursor' ? memberOwnerLocalKey(input.locusKey) : 'listener-candidate:' + input.syntax.productHandle,
+    input.sourceAddressHandle, input.kind === 'cursor' ? input.contextualType : null,
+  );
 }
 
 function memberOwnerLocalKey(locusKey: string): string {
