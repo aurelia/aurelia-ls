@@ -5,10 +5,10 @@
     "moduleResolution": "Bundler",
     "paths": {
       "aurelia": [
-        "../../aurelia/node_modules/aurelia"
+        "../../aurelia/packages/aurelia"
       ],
       "@aurelia/router": [
-        "../../aurelia/node_modules/@aurelia/router"
+        "../../aurelia/packages/router"
       ]
     },
     "lib": [
