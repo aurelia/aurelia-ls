@@ -240,6 +240,42 @@ test('first use captures class metadata as well as $au, including writes reached
   await both(expected(['caption'], true));
 });
 
+test('a host hook can change first use through the class, its header or a shared list, but not a fresh list', async t => {
+  const { root, write, deliver, both } = await stage(t);
+  // The host supplies these implementations outside the admitted program.
+  await writeFile(resolve(root, 'index.html'), `<!doctype html><board-app></board-app>
+    <script>
+      window.patch = meta => meta.shadowOptions = {mode:'open'};
+      window.patchNested = options => window.patch(options.meta);
+      window.swap = list => list[0] = 'other';
+    </script><script type="module" src="/src/main.ts"></script>`);
+  await write('board-app.ts', app);
+  const base = badge("['caption']");
+  const shadow = expected(['caption'], true, true);
+  for (const [hook, view] of [
+    ['window.patch(Badge);', shadow],
+    ['window.patch(Badge.$au);', shadow],
+    ['window.patchNested({meta:Badge.$au});', shadow],
+    ['const options={...Badge.$au}; window.swap(options.bindables);', expected(['other'], false)],
+  ]) {
+    await write('stamp.ts', base + hook);
+    assert.deepEqual(await deliver('jit'), view, hook);
+    await assert.rejects(deliver('strict'), /stamp\.ts:\d+:\d+.*Badge\.\$au.*effects are unknown/i);
+  }
+  await write('stamp.ts', "import {CustomElement} from 'aurelia';" + base + `
+    window.patch({}); window.swap([...Badge.$au.bindables]);
+    console.log(Badge); CustomElement.getDefinition(Badge);`);
+  await both(expected(['caption'], true));
+
+  // Passing the actual class to Aurelia is not an opaque user call.
+  await write('board-app.ts', board('', '<demo-badge caption.bind="text"></demo-badge>', '[]'));
+  await write('main.ts', `import Aurelia from 'aurelia'; import {BoardApp} from './board-app'; import {Badge} from './stamp';
+const app = Aurelia.register(Badge).app(BoardApp); await app.start();
+window.update = () => { app.root.controller.viewModel.text = 'Changed'; };
+window.ready = true;`);
+  await both(expected(['caption'], true));
+});
+
 test('the restore control changes the consumed definition, not an inert field of a rendered patch', async t => {
   const { root, file, write, browser } = await stage(t);
   await write('board-app.ts', board('', '<p>${text}</p>', '[]'));
