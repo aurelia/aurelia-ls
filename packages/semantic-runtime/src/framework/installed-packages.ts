@@ -114,7 +114,8 @@ function facadeTypeExports(
     if (!ts.isExportDeclaration(statement)) continue;
     const literal = statement.moduleSpecifier;
     if (!literal || !ts.isStringLiteralLike(literal)
-      || (literal.text !== '@aurelia/runtime-html' && literal.text !== '@aurelia/runtime')) continue;
+      || (literal.text !== '@aurelia/runtime-html' && literal.text !== '@aurelia/runtime'
+        && literal.text !== '@aurelia/template-compiler')) continue;
     const clause = statement.exportClause;
     if (names && clause && ts.isNamedExports(clause) && !clause.elements.some(item => names.has(item.name.text))) continue;
     exports.push(literal);
