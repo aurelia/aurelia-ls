@@ -368,8 +368,9 @@ export class FrameworkPackageGraph {
         const children = this.children.get(row);
         if (!next || !children) continue;
         const paths = visited.get(row) ?? new Set<string>();
-        if (paths.has(next)) continue;
-        paths.add(next);
+        const id = canonicalTypeSystemPath(next);
+        if (paths.has(id)) continue;
+        paths.add(id);
         visited.set(row, paths);
         for (const child of children) visit(owner, child, next);
       }
@@ -382,6 +383,25 @@ export class FrameworkPackageGraph {
       if (linked) {
         for (const file of linked) visit(owner, row, preserve ? file : physical(file));
       } else visit(owner, row, row.importer);
+    }
+    if (preserve) {
+      // Vite can instantiate a single physical file under two IDs. A linked
+      // controller's batch() then writes through a different observer queue
+      // than the one used by the app. Veto the provider join, not the app
+      // compiler or an unrelated import of a different framework package.
+      const runtimes = new Map<string, Set<string>>();
+      for (const [row, paths] of visited) {
+        if (row.role !== 'compiler' || row.name !== '@aurelia/runtime' || !row.runtimeFile) continue;
+        const entry = canonicalTypeSystemPath(row.runtimeFile);
+        const ids = runtimes.get(entry) ?? new Set<string>();
+        for (const id of paths) ids.add(id);
+        runtimes.set(entry, ids);
+      }
+      for (const [row, paths] of visited) {
+        if (row.role === 'compiler' || row.name !== '@aurelia/runtime' || !row.runtimeFile) continue;
+        const ids = runtimes.get(canonicalTypeSystemPath(row.runtimeFile));
+        if (ids && (ids.size !== 1 || paths.size !== 1 || !ids.has(paths.values().next().value!))) changed.add(row);
+      }
     }
     return changed;
   }
