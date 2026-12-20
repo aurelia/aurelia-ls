@@ -5,6 +5,7 @@ import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
 import { letAccessMayParticipate, letDeclarationRename, uncertainLetAtCursor, uncertainLetDestination } from './let-authority.js';
+import { listenerRiskMessage, uncertainListenerAtCursor, uncertainListenerMember } from './listener-authority.js';
 import { uncertainLetAccess, uncertainLetMessage, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
 import { CheckerTypeShapeAccess } from '../type-system/checker-type-shape-access.js';
 import ts from 'typescript';
@@ -289,6 +290,16 @@ export class SemanticAppTemplateQueries {
   ): SemanticRuntimeAnswer<SemanticTemplateReferencesResult> {
     this.requireCurrentGeneration();
     const query = this.queryWithResolvedCursor(input);
+    const listener = query.cursor && uncertainListenerAtCursor(this.store, this.emission, query.cursor);
+    if (listener) {
+      const message = listenerRiskMessage(listener);
+      return answer(SemanticRuntimeAnswerResult.Answered, message, {
+        displayText: message, origin: 'template', selectedMemberName: listener.name, targetSource: null, rows: [], candidateRows: [],
+      }, {
+        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open,
+        page: pageRows([], query.page).page,
+      });
+    }
     const uncertain = this.uncertainLetCursor(query);
     if (uncertain) {
       const message = uncertainLetMessage(uncertain.target);
@@ -331,7 +342,7 @@ export class SemanticAppTemplateQueries {
     }
 
     const relatedMemberRead = context.includeTypeScriptReferences
-      ? typeScriptRelatedMemberFamilyRead(this.emission, context.targetSource)
+      ? context.relatedMemberRead ?? typeScriptRelatedMemberFamilyRead(this.emission, context.targetSource)
       : null;
     // References and rename consume the same TypeScript-owned related-symbol family. The API layer
     // projects that family; it does not rediscover member relations by scanning equal symbols.
@@ -394,6 +405,12 @@ export class SemanticAppTemplateQueries {
     this.requireCurrentGeneration();
     const query = this.queryWithResolvedCursor(input);
     if (query.cursor == null) return invalidRenameCursor();
+    const listener = uncertainListenerAtCursor(this.store, this.emission, query.cursor);
+    if (listener) return templateRenameUnavailable(
+      SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, listenerRiskMessage(listener),
+      listener.name, null, listener.source, SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
+      { editBlocker: 'listener-target-unverified' },
+    );
     const uncertain = this.uncertainLetCursor(query);
     if (uncertain) return templateRenameUnavailable(
       SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, uncertainLetMessage(uncertain.target),
@@ -730,6 +747,15 @@ export class SemanticAppTemplateQueries {
     };
     if (blocker == null) {
       if ('renameSurface' in context && !isBindablePropertyRenameSurface(context.renameSurface)) return null;
+      const destination = newName && newName !== context.selectedMemberName && uncertainListenerMember(
+        this.store, this.emission, context.selectedMemberName, newName,
+        source => sourceReferencesMatchExactSpan(source, context.targetSource), () => false,
+      );
+      if (destination) return templateRenameUnavailable(
+        SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, listenerRiskMessage(destination),
+        context.selectedMemberName, context.targetSource, activeSource,
+        SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open, { editBlocker: 'listener-target-unverified' },
+      );
       const risk = uncertainLetDestination(this.store, this.emission, context.selectedMemberName, newName,
         source => sourceReferencesMatchExactSpan(source, context.targetSource),
         source => context.templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)));
@@ -835,7 +861,8 @@ export class SemanticAppTemplateQueries {
     if (query.cursor == null) return invalidRenameCursor();
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
-    const context = this.typeScriptReferenceContext(this.typeScriptSymbolCursor(query), handles);
+    const symbol = this.typeScriptSymbolCursor(query);
+    const context = this.typeScriptReferenceContext(symbol, handles, undefined, query.newName ?? undefined);
     if (context == null) {
       const alias = this.bindableAliasDeclarationContext(query, handles);
       if (alias != null) return this.planTemplateRename(query, [alias]);
@@ -862,7 +889,7 @@ export class SemanticAppTemplateQueries {
         SemanticTemplateRenameStatus.InvalidName,
       );
     }
-    const relatedMemberRead = typeScriptRelatedMemberFamilyRead(this.emission, context.targetSource, newName ?? undefined);
+    const { relatedMemberRead } = context;
     const effects = this.memberRenameEffects(context, relatedMemberRead, newName, context.activeSource);
     if (effects.refusal) return effects.refusal;
     const callbackFamilyReads = effects.callbacks;
@@ -922,6 +949,20 @@ export class SemanticAppTemplateQueries {
         context.selectedMemberName,
         context.targetSource,
         context.activeSource,
+      );
+    }
+    // Escaped property names can resolve to the right symbol while being
+    // omitted by TypeScript's rename. Never offer an edit that misses its
+    // selected key, or manufacture a replacement for the delimiters.
+    if (symbol && ts.isStringLiteralLike(symbol.activeIdentifier)
+      && !relatedMemberRead.family?.rename.sites.some(site => site.text === placeholder && sourceReferencesMatchExactSpan(
+        sourceReferenceForProjectTypeScriptSpan(this.emission.project, site.fileName, site.start, site.end, site.sourceFileRole),
+        symbol.activeSource,
+      ))) {
+      return templateRenameUnavailable(
+        SemanticTemplateRenameUnavailableReason.TypeScriptRenameNotAllowed,
+        `TypeScript did not confirm an exact rename for the selected key '${placeholder}'.`,
+        placeholder, context.targetSource, context.activeSource,
       );
     }
     const propagationRows = context.templateUsageRows.filter(referenceRowNeedsTypeScriptRenamePropagationEdit);
@@ -1712,7 +1753,7 @@ export class SemanticAppTemplateQueries {
       hasDeclarationSource: target.declarationSource != null,
       hasEditableDeclarationSource: semanticEditSourceIsEditable(this.emission, target.declarationSource),
       bindableConventionCallbackTargetSources: bindableEvidence.callbackTargetSources,
-      referenceBlocker: bindableEvidence.blocker ?? references.letBlocker ?? null,
+      referenceBlocker: bindableEvidence.blocker ?? references.referenceBlocker ?? null,
       declarationRows: [
         templateReferenceDeclarationRow(
           target.declarationSource,
@@ -1843,7 +1884,7 @@ export class SemanticAppTemplateQueries {
   ): ReferenceRowsForTarget {
     const templateUsageRows: SemanticTemplateReferenceRow[] = [];
     const candidateRows: SemanticTemplateReferenceRow[] = [];
-    let letBlocker: RenameBlocker | null = null;
+    let referenceBlocker: RenameBlocker | null = null;
     for (const site of accessSites) {
       const targetLink = matchingRuntimeBindingExpressionAccessTarget(
         this.store,
@@ -1861,7 +1902,7 @@ export class SemanticAppTemplateQueries {
         candidateRows.push(templateReferenceRowForRuntimeExpressionAccess(
           this.store, site, selectedMemberName, targetSource, null, handles, SemanticTemplateReferenceCandidateReason.TargetOpen,
         ));
-        letBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, editBlocker: 'let-target-unverified',
+        referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, editBlocker: 'let-target-unverified',
           coverage: SemanticRuntimeAnswerCoverage.Open, summary: uncertainLetMessage(risk) };
         continue;
       }
@@ -1896,8 +1937,23 @@ export class SemanticAppTemplateQueries {
         ));
       }
     }
+    const listener = uncertainListenerMember(
+      this.store, this.emission, selectedMemberName, selectedMemberName,
+      source => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target)),
+      source => templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)),
+    );
+    if (listener) {
+      referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
+        editBlocker: 'listener-target-unverified', coverage: SemanticRuntimeAnswerCoverage.Open,
+        summary: listenerRiskMessage(listener) };
+      candidateRows.push({
+        referenceKind: SemanticTemplateReferenceKind.TemplateUsage, name: selectedMemberName,
+        definitionName: listener.definitionName, bindingKind: null, dependencyKinds: [],
+        source: listener.source, targetSource, candidateReason: SemanticTemplateReferenceCandidateReason.TargetOpen,
+      });
+    }
     return {
-      letBlocker, templateUsageRows: uniqueSortedTemplateReferenceRows(templateUsageRows),
+      referenceBlocker, templateUsageRows: uniqueSortedTemplateReferenceRows(templateUsageRows),
       candidateRows: uniqueSortedTemplateReferenceRows(candidateRows),
     };
   }
@@ -1961,6 +2017,7 @@ export class SemanticAppTemplateQueries {
     }
     return templateReferenceContextFromRows({
       origin: 'typescript-member',
+      relatedMemberRead: tsContext.relatedMemberRead,
       referenceBlocker: tsContext.referenceBlocker,
       selectedMemberName: tsContext.selectedMemberName,
       targetSource: tsContext.targetSource,
@@ -1988,6 +2045,7 @@ export class SemanticAppTemplateQueries {
     symbolCursor: TypeScriptSymbolCursor | null,
     handles: boolean,
     accessSites?: readonly TemplateRuntimeExpressionAccessSite[],
+    newName?: string,
   ): TypeScriptReferenceContext | null {
     if (symbolCursor == null) {
       return null;
@@ -2002,10 +2060,16 @@ export class SemanticAppTemplateQueries {
       return null;
     }
     const selectedMemberName = activeIdentifier.text;
+    // Native rename may also move an implementing or overriding member.
+    // Consult the same TS family used for the final edit before concluding
+    // that no template (including a conditionally compiled one) participates.
+    const relatedMemberRead = typeScriptRelatedMemberFamilyRead(this.emission, targetSource, newName);
+    const related = relatedMemberRead.family?.references.filter(site => site.isDeclaration && site.text === selectedMemberName)
+      .map(site => sourceReferenceForProjectTypeScriptSpan(this.emission.project, site.fileName, site.start, site.end, site.sourceFileRole));
     const references = this.referenceRowsForTarget(
       selectedMemberName,
       targetSource,
-      effectiveTargetSources,
+      related?.length ? uniqueSourceReferences([...effectiveTargetSources, ...related]) : effectiveTargetSources,
       null,
       null,
       handles,
@@ -2032,13 +2096,14 @@ export class SemanticAppTemplateQueries {
       selectedMemberName,
       targetSource,
       activeSource,
+      relatedMemberRead,
       templateUsageRows: uniqueSortedTemplateReferenceRows([
         ...bindableEvidence.metadataDeclarationRows,
         ...references.templateUsageRows,
         ...bindableAttributeRows.templateUsageRows,
       ]),
       bindableConventionCallbackTargetSources: bindableEvidence.callbackTargetSources,
-      referenceBlocker: bindableEvidence.blocker ?? references.letBlocker ?? null,
+      referenceBlocker: bindableEvidence.blocker ?? references.referenceBlocker ?? null,
       candidateRows: [...references.candidateRows, ...bindableAttributeRows.candidateRows],
     };
   }
@@ -2061,7 +2126,7 @@ export class SemanticAppTemplateQueries {
       return null;
     }
     if (cursor.offset == null) return null;
-    const activeIdentifier = identifierAtOffset(sourceFile, cursor.offset);
+    const activeIdentifier = memberTokenAtOffset(sourceFile, cursor.offset);
     if (activeIdentifier == null) {
       return null;
     }
@@ -2069,9 +2134,10 @@ export class SemanticAppTemplateQueries {
     if (targetSymbol == null) {
       return null;
     }
-    const activeSource = semanticExactSourceReference(
-      sourceReferenceForProjectTsNode(this.emission.project, activeIdentifier),
-    );
+    const activeSource = ts.isIdentifier(activeIdentifier)
+      ? semanticExactSourceReference(sourceReferenceForProjectTsNode(this.emission.project, activeIdentifier))
+      : sourceReferenceForProjectTypeScriptSpan(this.emission.project, sourceFile.fileName,
+        activeIdentifier.getStart(sourceFile) + 1, activeIdentifier.end - 1);
     return activeSource == null ? null : { activeIdentifier, activeSource, targetSymbol };
   }
 }
@@ -2087,6 +2153,7 @@ const enum TemplateRenameSurface {
 }
 
 interface TemplateReferenceContext {
+  readonly relatedMemberRead?: TypeSystemRelatedMemberFamilyRead;
   readonly origin?: SemanticTemplateReferencesResult['origin'];
   readonly referenceBlocker?: RenameBlocker | null;
   readonly selectedMemberName: string;
@@ -2346,7 +2413,7 @@ function resourceReferenceDeclarationOrder(
 }
 
 interface ReferenceRowsForTarget {
-  readonly letBlocker?: RenameBlocker | null;
+  readonly referenceBlocker?: RenameBlocker | null;
   readonly templateUsageRows: readonly SemanticTemplateReferenceRow[];
   readonly candidateRows: readonly SemanticTemplateReferenceRow[];
 }
@@ -2363,6 +2430,7 @@ interface TemplateRuntimeExpressionAccessSite {
 }
 
 interface TypeScriptReferenceContext {
+  readonly relatedMemberRead: TypeSystemRelatedMemberFamilyRead;
   readonly referenceBlocker: RenameBlocker | null;
   readonly selectedMemberName: string;
   readonly targetSource: SemanticSourceReference;
@@ -2374,7 +2442,7 @@ interface TypeScriptReferenceContext {
 }
 
 interface TypeScriptSymbolCursor {
-  readonly activeIdentifier: ts.Identifier;
+  readonly activeIdentifier: ts.Identifier | ts.StringLiteralLike;
   readonly activeSource: SemanticSourceReference;
   readonly targetSymbol: ts.Symbol;
 }
@@ -3289,17 +3357,30 @@ function declarationNameNode(declaration: ts.Declaration): ts.Node | null {
   return named.name ?? null;
 }
 
-function identifierAtOffset(
+/** Restrict literal cursors to property names/uses. Text in a template
+ * literal, ordinary strings and module specifiers are not rename anchors. */
+function isPropertyKey(node: ts.Node): node is ts.StringLiteralLike {
+  if (!ts.isStringLiteralLike(node) || !node.text) return false;
+  const parent = node.parent;
+  if (ts.isElementAccessExpression(parent)) return parent.argumentExpression === node;
+  if (ts.isLiteralTypeNode(parent)) return ts.isIndexedAccessTypeNode(parent.parent) && parent.parent.indexType === parent;
+  const name = ts.isComputedPropertyName(parent) ? parent : node;
+  const member = name.parent;
+  return (ts.isMethodDeclaration(member) || ts.isMethodSignature(member) || ts.isPropertyDeclaration(member)
+    || ts.isPropertySignature(member) || ts.isPropertyAssignment(member) || ts.isAccessor(member))
+    && member.name === name;
+}
+
+function memberTokenAtOffset(
   sourceFile: ts.SourceFile,
   offset: number,
-): ts.Identifier | null {
-  let best: ts.Identifier | null = null;
+): ts.Identifier | ts.StringLiteralLike | null {
+  let best: ts.Identifier | ts.StringLiteralLike | null = null;
   visit(sourceFile, (node) => {
-    if (!ts.isIdentifier(node)) {
-      return;
-    }
-    const start = node.getStart(sourceFile);
-    const end = node.getEnd();
+    if (!ts.isIdentifier(node) && !isPropertyKey(node)) return;
+    const quote = ts.isIdentifier(node) ? 0 : 1;
+    const start = node.getStart(sourceFile) + quote;
+    const end = node.getEnd() - quote;
     if (offset < start || offset > end) {
       return;
     }
@@ -3454,6 +3535,7 @@ function uniqueTemplateRenameEditRows(
 }
 
 function templateReferenceContextFromRows(input: {
+  readonly relatedMemberRead?: TypeSystemRelatedMemberFamilyRead;
   readonly origin?: SemanticTemplateReferencesResult['origin'];
   readonly referenceBlocker?: RenameBlocker | null;
   readonly selectedMemberName: string;
@@ -3472,6 +3554,7 @@ function templateReferenceContextFromRows(input: {
   const rows = uniqueSortedTemplateReferenceRows([...input.declarationRows, ...input.templateUsageRows]);
   return {
     origin: input.origin,
+    relatedMemberRead: input.relatedMemberRead,
     referenceBlocker: input.referenceBlocker,
     selectedMemberName: input.selectedMemberName,
     targetSource: input.targetSource,
