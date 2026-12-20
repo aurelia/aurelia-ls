@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
+import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import type { SemanticTemplateRenameResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 
@@ -74,6 +75,48 @@ function workspace(preserveSymlinks: boolean) {
     },
   };
 }
+
+test('adding, shadowing and removing a Vite configuration reselects the compiler before the next edit', async () => {
+  const fixture = workspace(false);
+  const root = path.join(fixture.root, 'invoices');
+  const config = path.join(root, 'vite.config.ts');
+  const earlier = path.join(root, 'vite.config.js');
+  // Source membership changes need a new boot, not just another openApp.
+  // A managed caller must make that decision without a host restart.
+  unlinkSync(config);
+  fixture.swap('patch');
+  const session = new ManagedSemanticWorkspaceSession({
+    workspaceRoot: fixture.root, projects: [{ rootDir: 'invoices' }, { rootDir: 'requests' }],
+  });
+  const offset = model.indexOf('recipientName') + 1;
+  const lines = model.slice(0, offset).split('\n');
+  const read = () => session.run(async ({ runtime }) => {
+    const projectKey = 'invoices';
+    const sourceFilePath = path.join(root, 'app.ts');
+    const answer = await runtime.answerAppQuery({
+      projectKey, kind: 'template-rename-from-typescript', newName: 'buyerName', sourceFilePath,
+      cursor: { filePath: sourceFilePath, offset, line: lines.length - 1, character: lines.at(-1)!.length },
+      analysisDepth: 'binding-observation', appRetention: 'retain-app',
+    });
+    const edge = runtime.frameworkReport({ projectKey }).value.active.packages.find(row =>
+      row.specifier === compiler && row.role === 'compiler');
+    const plan = answer.value as SemanticTemplateRenameResult;
+    return [edge?.viteRemap, plan.status, plan.edits.map(edit => edit.newText)];
+  });
+  try {
+    const healthy = [undefined, 'available', ['buyerName', 'buyerName']];
+    const skew = ['both', 'not-available', []];
+    expect(await read()).toEqual(healthy);
+    fixture.config('{resolve:{preserveSymlinks:true}}');
+    expect(await read()).toEqual(skew);
+    writeFileSync(earlier, 'export default {}');
+    expect(await read()).toEqual(healthy);
+    unlinkSync(earlier);
+    expect(await read()).toEqual(skew);
+    unlinkSync(config);
+    expect(await read()).toEqual(healthy);
+  } finally { await session.dispose(); }
+}, 90_000);
 
 test.each([false, true])('a link-only installer change reaches its Vite command, TS preserveSymlinks=%s',
   async preserveSymlinks => {
