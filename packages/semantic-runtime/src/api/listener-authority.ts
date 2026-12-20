@@ -7,6 +7,7 @@ import { decodedSubspanSite, sourceSpanAddressForAddress } from '../kernel/sourc
 import type { KernelStore } from '../kernel/store.js';
 import { AttributeSyntaxKind } from '../template/attribute-syntax.js';
 import { listenerAlternativeSites } from '../template/event-modifier-observations.js';
+import { HydrateElementInstruction } from '../template/instruction-ir.js';
 import { uncertainLetLookup, uncertainLetTargets } from '../template/let-target-authority.js';
 import { LetBindingScopeEffect, LetBindingTargetContext } from '../template/runtime-binding.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
@@ -43,7 +44,7 @@ function* possibleReads(
   const rule = world.frameworkRules?.find(row => row.id === 'event-modifier-fallback');
   const resolver = world.bindingCommandResolver;
   const verified = rule && rule.state !== 'unknown' && !rule.unverifiedTarget && !resolver.customListenerResolution;
-  for (const { attribute, syntax, primary } of listenerAlternativeSites(resource)) {
+  for (const { attribute, syntax, primary, classification } of listenerAlternativeSites(resource)) {
     if (verified && syntax.syntaxKind !== AttributeSyntaxKind.Open) continue;
     if (!resolver.customListenerResolution && primary.command && resolver.get(primary.command)) continue;
     if (filter && !syntax.rawValue.includes(filter.spelling) && !syntax.rawValue.includes('\\')) continue;
@@ -71,25 +72,37 @@ function* possibleReads(
             : accessTokens(probe).find(row => row.span.start === span.start && row.name === filter?.oldName)?.access;
           if (!occurrence || !ExpressionParseResultInspector.hasCanonicalAst(probe)) return true;
           const { scopes, runtimeRendering } = resource.runtimeAnalysis;
-          let scope = bestBindingScopeForOffset(store, resource, site.start, site.sourceFileAddressHandle) ?? scopes.rootScope;
-          // A listener can see a later <let> write to this same context. Do not
-          // borrow a similarly named local from a sibling view or child component.
-          for (const derived of scopes.derivedScopes) {
-            if (derived.predecessor !== scope) continue;
-            if (derived.scopeCreators.some(creator => runtimeRendering.scopeEffects.some(effect =>
-              effect instanceof LetBindingScopeEffect && effect.productHandle === creator.productHandle
-              && effect.targetContext === LetBindingTargetContext.OverrideContext))) scope = derived;
+          // A child element covers the very same range as its usage. Arguments
+          // and captured attributes belong to the caller, *before* hydration.
+          const hydration = resource.compilation.compiledTemplate.instructions.find(instruction =>
+            instruction instanceof HydrateElementInstruction
+            && instruction.node.productHandle === classification.ownerNode.productHandle);
+          const owners = hydration == null ? [] : scopes.instructionScopes
+            .filter(row => row.instructionProductHandle === hydration.productHandle).map(row => row.scope);
+          if (!owners.length) {
+            if (hydration) return true;
+            owners.push(bestBindingScopeForOffset(store, resource, site.start, site.sourceFileAddressHandle) ?? scopes.rootScope);
           }
-          if ((occurrence.$kind === 'CallScope' || occurrence.$kind === 'AccessScope')
-            && uncertainLetLookup(uncertainLetTargets(store, resource), scope, occurrence.name.name, occurrence.ancestor)) return true;
           const evaluator = resource.runtimeAnalysis.expressionWorld.freshInquiryGeneration().evaluator(world.resourceScope);
-          const context = CheckerExpressionTypeEvaluationContext.knownScope(
-            probe.ast, scope, 'listener-candidate:' + syntax.productHandle, attribute.valueAddressHandle,
-          );
-          const result = evaluator.resolveAccessTarget(context, occurrence);
-          if (result.kind === CheckerExpressionAccessTargetResolutionKind.Open
-            || result.kind === CheckerExpressionAccessTargetResolutionKind.IndexSignature) return true;
-          return result.targets.some(target => owns(describeAddress(store, target.declarationSourceAddressHandle)));
+          return owners.some(owner => {
+            let scope = owner;
+            // A listener can see a later <let> write to this same context.
+            for (const derived of scopes.derivedScopes) {
+              if (derived.predecessor !== scope) continue;
+              if (derived.scopeCreators.some(creator => runtimeRendering.scopeEffects.some(effect =>
+                effect instanceof LetBindingScopeEffect && effect.productHandle === creator.productHandle
+                && effect.targetContext === LetBindingTargetContext.OverrideContext))) scope = derived;
+            }
+            if ((occurrence.$kind === 'CallScope' || occurrence.$kind === 'AccessScope')
+              && uncertainLetLookup(uncertainLetTargets(store, resource), scope, occurrence.name.name, occurrence.ancestor)) return true;
+            const context = CheckerExpressionTypeEvaluationContext.knownScope(
+              probe.ast, scope, 'listener-candidate:' + syntax.productHandle, attribute.valueAddressHandle,
+            );
+            const result = evaluator.resolveAccessTarget(context, occurrence);
+            if (result.kind === CheckerExpressionAccessTargetResolutionKind.Open
+              || result.kind === CheckerExpressionAccessTargetResolutionKind.IndexSignature) return true;
+            return result.targets.some(target => owns(describeAddress(store, target.declarationSourceAddressHandle)));
+          });
         },
       };
     }

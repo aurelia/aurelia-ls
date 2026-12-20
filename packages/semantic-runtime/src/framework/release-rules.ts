@@ -581,9 +581,12 @@ function selectRule(
       ? rows.filter(row => row.kind === 'dependency' && row.specifier === '@aurelia/kernel'
         && matched.some(parent => parent.runtimeFile === row.importer))
       : [];
-    const alteredKernel = kernels.some(row => row.previewRequest || changed(row)
+    const kernelUnverified = kernels.some(row => row.previewRequest || changed(row)
       || (row.status !== 'resolved' && matched.some(parent =>
         parent.runtimeFile === row.importer && parent.build?.state === 'matched')));
+    // The listener grammar lives entirely in template-compiler. A different
+    // kernel can affect DI, not which spelling this grammar accepts.
+    const alteredKernel = id === 'let-underscores' && kernelUnverified;
     // A configured bundler alias can divert either the implementation or
     // the import that selected it. Never borrow remaps from another root.
     const selectors = role === 'compiler' ? rows.filter(row => row.name === 'aurelia' || row.name === html) : [];
@@ -605,9 +608,10 @@ function selectRule(
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
     if (enabled != null && compilerOwnsEdits) {
       const risk = [...matched, ...kernels, ...selectors].find(row => row.viteAliasRisk);
-      if (risk || [...matched, ...kernels].some(row => row.status !== 'resolved'
+      if (risk || kernelUnverified || [...matched, ...kernels].some(row => row.status !== 'resolved'
         || row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {
         if (risk) basis += '. Cannot rule out a Vite alias for ' + risk.specifier + '; verify the loaded compiler before editing';
+        if (kernelUnverified) basis += '. Verify the kernel supplying command registrations before editing';
         return Object.freeze({
           ...describeRule(id, enabled, effective, basis),
           unverifiedTarget: true,
