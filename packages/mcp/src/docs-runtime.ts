@@ -131,10 +131,11 @@ export function aureliaDocsIndexResourceValue(): {
 }
 
 function mcpPackageRoot(): string {
-  const moduleDir = path.dirname(fileURLToPath(import.meta.url));
-  return path.basename(moduleDir) === 'out'
-    ? path.dirname(moduleDir)
-    : moduleDir;
+  // Source consumers and tsc load this module one directory below the
+  // package; the bundled launchers sit beside the docs themselves.
+  const file = fileURLToPath(import.meta.url);
+  const dir = path.dirname(file);
+  return path.basename(file) === 'docs-runtime.ts' || path.basename(dir) === 'out' ? path.dirname(dir) : dir;
 }
 
 export function docsSourceText(source: DocsSource): string {
