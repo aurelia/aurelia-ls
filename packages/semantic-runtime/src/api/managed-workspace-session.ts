@@ -263,6 +263,7 @@ export class ManagedSemanticWorkspaceReentrantOperationError extends Error {
 export class ManagedSemanticWorkspaceSession {
   private readonly descriptor: SemanticWorkspaceDescriptor;
   private readonly projectInputAuthority: SemanticRuntimeProjectInputAuthority;
+  private readonly ownsInputAuthority: boolean;
   private readonly sessionSequence = allocateManagedSessionSequence();
   private nextIncarnationSequence = 0n;
   private activeIncarnation: ManagedSemanticWorkspaceIncarnation | null = null;
@@ -277,6 +278,7 @@ export class ManagedSemanticWorkspaceSession {
       throw new Error('Managed semantic workspace sessions own their private store namespace; do not supply storeKey.');
     }
     this.descriptor = semanticWorkspaceDescriptorForRuntimeOptions(options);
+    this.ownsInputAuthority = options.projectInputAuthority == null;
     this.projectInputAuthority = options.projectInputAuthority ?? new SemanticRuntimeProjectInputAuthority();
   }
 
@@ -286,7 +288,7 @@ export class ManagedSemanticWorkspaceSession {
     if (current == null || !current.acceptingOperations || current.activeOperationCount > 0
       || current.invalidation != null || this.queuedTransitionCount > 0) return true;
     return current.runtime.workspace.projects.some(project => project.sourceOwnership.admissionForHostPath(fileName) != null)
-      || this.projectInputAuthority.hasCapturedFileContent(fileName);
+      || this.projectInputAuthority.hasCapturedFileContent(fileName, current.runtime.workspace);
   }
 
   /**
@@ -714,6 +716,13 @@ export class ManagedSemanticWorkspaceSession {
       this.queuedTransitionCount -= 1;
       if (this.queuedTransitionCount < 0) {
         throw new Error(`Managed semantic workspace transition '${kind}' settled more than once.`);
+      }
+      // Pull-only hosts can lose or rename a project without ever sending
+      // a structural event. Drop obsolete captures only after readers drain.
+      // A caller-supplied authority can still serve other live workspaces.
+      if (this.ownsInputAuthority && this.queuedTransitionCount === 0) {
+        if (this.activeIncarnation == null) this.projectInputAuthority.advance();
+        else this.projectInputAuthority.retainProjects(this.activeIncarnation.sourceWorld.projects);
       }
       this.reopenReaderAdmission();
     });

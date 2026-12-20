@@ -1113,8 +1113,18 @@ export class SemanticRuntimeProjectInputAuthority {
   }
 
   /** Check the retained input manifests without re-reading a changed dependency from disk. */
-  hasCapturedFileContent(fileName: string): boolean {
+  hasCapturedFileContent(fileName: string, workspace?: {
+    readonly semanticWorkspaceKey: string;
+    readonly projects: readonly SemanticRuntimeProjectInputScope[];
+  }): boolean {
     const key = this.fileContentReadKey(fileName);
+    if (workspace) {
+      if (this.workspaceGenerationsByKey.get(workspace.semanticWorkspaceKey)?.hasCapturedRead(key)) return true;
+      return workspace.projects.some(project => {
+        const generation = this.generationsByProjectKey.get(project.projectKey);
+        return generation?.rootDir === resolveProjectInputPath(project.rootDir) && generation.hasCapturedRead(key);
+      });
+    }
     for (const generation of this.generationsByProjectKey.values()) {
       if (generation.hasCapturedRead(key)) return true;
     }
@@ -1122,6 +1132,18 @@ export class SemanticRuntimeProjectInputAuthority {
       if (generation.hasCapturedRead(key)) return true;
     }
     return false;
+  }
+
+  /** @internal For an exclusively owned authority at the end of a topology transition. */
+  retainProjects(projects: readonly SemanticRuntimeProjectInputScope[]): void {
+    const active = new Map(projects.map(project => [project.projectKey, resolveProjectInputPath(project.rootDir)]));
+    for (const [key, generation] of this.generationsByProjectKey) {
+      if (active.get(key) === generation.rootDir) continue;
+      // Reusing a name must never revive the retired generation's witness.
+      this.generationCurrentnessByProjectKey.get(key)!.advance();
+      this.generationCurrentnessByProjectKey.delete(key);
+      this.generationsByProjectKey.delete(key);
+    }
   }
 
   /**
