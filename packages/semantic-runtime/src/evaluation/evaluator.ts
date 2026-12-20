@@ -3111,40 +3111,43 @@ export class StaticEvaluator {
       condition,
       this.openSeamsSince(conditionPressureCheckpoint),
     );
-    if (readEvaluationTruthiness(condition) == null) {
-      this.invalidateConditionalWrites(expression.whenTrue, environment, moduleKey);
-      this.invalidateConditionalWrites(expression.whenFalse, environment, moduleKey);
+    const truthy = readEvaluationTruthiness(condition);
+    if (truthy != null) {
+      return this.evaluateExpression(truthy ? expression.whenTrue : expression.whenFalse, environment, moduleKey, depth + 1);
     }
+
+    // The sibling evaluators must fork the same unmodified baseline. Their
+    // join owns the effects, including conditional presence and write order.
+    const pathOnly = this.policy.branchMode === StaticEvaluationBranchMode.PathProvenEffects;
+    if (!pathOnly && condition.kind !== EvaluationValueKind.Unknown) {
+      const joined = this.evaluateConditionalBranchRepresentative(expression, conditionEvidence, environment, moduleKey);
+      if (joined != null) return joined;
+    }
+
+    // Neither arm was committed (including when isolation or budget failed).
+    // Don't retain the old values of slots either arm could have changed.
+    this.invalidateConditionalWrites(expression.whenTrue, environment, moduleKey);
+    this.invalidateConditionalWrites(expression.whenFalse, environment, moduleKey);
     if (condition.kind === EvaluationValueKind.Unknown) {
       return this.materializeUnknownUse(condition, expression.condition, moduleKey, 'Conditional expression depended on an open condition.', EvaluationOpenSeamKind.DynamicBranch);
     }
     if (condition.kind === EvaluationValueKind.BoundaryValue) {
-      if (this.policy.branchMode === StaticEvaluationBranchMode.PathProvenEffects) {
-        this.openPathBoundary(
-          'Conditional expression depended on a boundary condition.',
-          expression.condition,
-          moduleKey,
-          condition,
-        );
-        return boundaryDependencyValue(expression, condition);
-      }
-      return this.evaluateConditionalBranchRepresentative(expression, conditionEvidence, environment, moduleKey)
-        ?? boundaryDependencyValue(expression, condition);
+      this.openPathBoundary(
+        'Conditional expression depended on a boundary condition.',
+        expression.condition,
+        moduleKey,
+        condition,
+      );
+      return boundaryDependencyValue(expression, condition);
     }
-    const truthy = readEvaluationTruthiness(condition);
-    if (truthy == null) {
-      if (this.policy.branchMode === StaticEvaluationBranchMode.PathProvenEffects) {
-        return this.unknown(
-          'Conditional expression condition did not reduce to one effect-safe branch.',
-          expression.condition,
-          moduleKey,
-          EvaluationOpenSeamKind.DynamicBranch,
-        );
-      }
-      return this.evaluateConditionalBranchRepresentative(expression, conditionEvidence, environment, moduleKey)
-        ?? this.unknown('Conditional expression condition did not reduce to known truthiness.', expression.condition, moduleKey, EvaluationOpenSeamKind.DynamicBranch);
-    }
-    return this.evaluateExpression(truthy ? expression.whenTrue : expression.whenFalse, environment, moduleKey, depth + 1);
+    return this.unknown(
+      pathOnly
+        ? 'Conditional expression condition did not reduce to one effect-safe branch.'
+        : 'Conditional expression condition did not reduce to known truthiness.',
+      expression.condition,
+      moduleKey,
+      EvaluationOpenSeamKind.DynamicBranch,
+    );
   }
 
   private openPathBoundary(

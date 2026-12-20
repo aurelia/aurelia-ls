@@ -18,6 +18,7 @@ import {
 import { joinStaticEvaluationBranches } from '../src/evaluation/branch-state.js';
 import { StaticEvaluationSessionFork } from '../src/evaluation/evaluation-session.js';
 import { evaluationValueGraphOwner } from '../src/evaluation/evaluation-graph.js';
+import { DefaultStaticEvaluationGuardrails, StaticEvaluationBranchMode, StaticEvaluationPolicy } from '../src/evaluation/policy.js';
 import {
   StaticConditionalExecution,
   StaticEvaluationExecutionTopology,
@@ -54,6 +55,37 @@ const branchRuntimeHost = withStaticEvaluationAmbientGlobals(
 );
 
 describe('static evaluation branch state', () => {
+  test('a tentative array write cannot change what the sibling arm reads through an alias', () => {
+    const result = evaluate([
+      'const rows = [1, 3]; const alias = rows;',
+      'const selected = flag ? (alias[0] = 1) : rows[0];',
+      'const other = rows[1];',
+    ]);
+    expect(primitive(result.environment.readValue('selected'))).toBe(1);
+    expect(primitive(result.environment.readValue('other'))).toBe(3);
+    const rows = result.environment.readValue('rows');
+    if (rows?.kind !== EvaluationValueKind.Array) throw new Error('expected retained array');
+    expect(rows.elements[0]?.openSeams.map(seam => seam.node?.getText())).toEqual(['flag']);
+  });
+
+  test.each([
+    new StaticEvaluationPolicy([], DefaultStaticEvaluationGuardrails, StaticEvaluationBranchMode.PathProvenEffects),
+    new StaticEvaluationPolicy([], { ...DefaultStaticEvaluationGuardrails, maxBranchEvaluations: 0 }),
+  ])('skipped conditional arms still invalidate possible writes (%#)', policy => {
+    const source = ts.createSourceFile('order.ts', [
+      'const state = {}; const rows = [1, 3]; const alias = rows;',
+      'const selected = flag ? (alias[0] = 2) : (state.extra = 1);',
+      'const first = rows[0]; const other = rows[1];',
+      "const extra = 'extra' in state;",
+      'alias[0] = 4; const restored = rows[0];',
+    ].join('\n'), ts.ScriptTarget.Latest, true);
+    const { environment } = new StaticEvaluator(policy, branchRuntimeHost).evaluateSourceFile(source);
+    expect(environment.readValue('first')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(primitive(environment.readValue('other'))).toBe(3);
+    expect(environment.readValue('extra')?.kind).toBe(EvaluationValueKind.Unknown);
+    expect(primitive(environment.readValue('restored'))).toBe(4);
+  });
+
   test('evaluates unresolved arms from one baseline rather than sequentially contaminating them', () => {
     const result = evaluate([
       'const state = { value: 0 };',
