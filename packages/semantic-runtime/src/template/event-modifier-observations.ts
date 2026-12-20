@@ -12,6 +12,22 @@ import { listenerAlternative } from './event-modifier-syntax.js';
 import { ListenerBindingInstruction } from './instruction-ir.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from './template-compilation-project-pass.js';
 
+/** Reuse the primary winner and actual registered alternatives, including on the
+ * side with no binding. This is not permission to execute a speculative handler. */
+export function* listenerAlternativeSites(resource: TemplateResourceRuntimeAnalysisEmission) {
+  const { compilation } = resource;
+  const world = compilation.compilerWorld;
+  const host = new BuiltInAttributeParserExecutionHost(world);
+  for (const site of compilation.attributeOwnerProgression.readSites()) {
+    const { syntax, classification, laneKind } = site;
+    if (!syntax?.runtimeRawName.includes(':') || !classification
+      || laneKind === TemplateCompilerAttributeOwnerProgressionLaneKind.LetElementOpen) continue;
+    const primary = world.attributeParser.parse(syntax.runtimeRawName, syntax.rawValue, host);
+    const alternative = listenerAlternative(world, primary)?.execution;
+    if (alternative) yield { attribute: site.attribute, syntax, classification, primary: primary.execution, alternative };
+  }
+}
+
 /** Contrast command selection, including attributes that have no listener binding on one side.
  * Do not turn a captured syntax, or a parser match on its own, into a dispatch prediction. */
 export function collectEventModifierObservations(
@@ -22,21 +38,15 @@ export function collectEventModifierObservations(
   const rule = 'event-modifier-fallback';
   const compilation = resource.compilation;
   const world = compilation.compilerWorld;
-  const state = world.frameworkRules?.find(row => row.id === rule)?.state;
+  const selectedRule = world.frameworkRules?.find(row => row.id === rule);
+  const state = selectedRule?.state;
   const resolver = world.bindingCommandResolver;
   const rows: SemanticFrameworkObservation[] = [];
   let closed: boolean | undefined;
-  for (const { syntax, classification, laneKind } of compilation.attributeOwnerProgression.readSites()) {
-    if (!syntax?.runtimeRawName.includes(':') || !classification
-      || laneKind === TemplateCompilerAttributeOwnerProgressionLaneKind.LetElementOpen) continue;
-    const primary = world.attributeParser.parse(
-      syntax.runtimeRawName, syntax.rawValue, new BuiltInAttributeParserExecutionHost(world),
-    );
-    const alternative = listenerAlternative(world, primary)?.execution;
-    if (!alternative) continue;
+  for (const { syntax, classification, primary, alternative } of listenerAlternativeSites(resource)) {
     const source = authoredSourceAddressForAnchorHandle(store, syntax.nameSourceAddressHandle);
     if (source?.sourceSpan == null || source.sourceFile == null) continue;
-    const command = primary.execution.command;
+    const command = primary.command;
     const selected = syntax.command === alternative.command && syntax.target === alternative.target;
     const captured = classification.classificationKind === AttributeClassificationKind.Captured;
     closed ??= !resolver.customListenerResolution
@@ -73,6 +83,7 @@ export function collectEventModifierObservations(
     rows.push({
       rule, filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile),
       start: source.sourceSpan.start, end: source.sourceSpan.end,
+      ...(selectedRule?.unverifiedTarget && !value.startsWith('primary:') ? { unverifiedTarget: true } : {}),
       state: value === 'unknown' ? 'unknown' : 'known', value, message,
     });
   }

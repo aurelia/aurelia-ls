@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
+import { SemanticAppQueryKind, type SemanticTemplateRenameResult } from '../src/api/contracts.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { frameworkTargetRule } from '../src/framework/release-rules.js';
 import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
@@ -12,16 +13,20 @@ import { DeclarationFrameworkHost } from './framework-package-fixture.js';
 
 const root = path.resolve(import.meta.dirname, '../fixtures/pressure/template-ref-listener-semantics');
 const file = path.join(root, 'src/template-ref-listener-semantics-app.html');
+const component = path.join(root, 'src/template-ref-listener-semantics-app.ts');
 const main = path.join(root, 'src/main.ts');
 const rule = 'event-modifier-fallback';
 const rc2 = '2.0.0-rc.2';
 const buttons = (...names: string[]) => names.map(name => '<button ' + name + '="handleMouse($event)"></button>').join('');
 const short = '...ShortHandBindingSyntax';
 
-async function open(html: string, register = '', profile: string = FREEZE_PROFILE, declarations = '', receiver?: string) {
+async function open(
+  html: string, register = '', profile: string = FREEZE_PROFILE, declarations = '', receiver?: string, script?: string,
+) {
   const overlay = new MutableProjectSourceOverlay();
   overlay.write(path.join(root, 'aurelia.project.json'), JSON.stringify({ version: 2, frameworkProfile: profile }));
   overlay.write(file, html);
+  if (script != null) overlay.write(component, script);
   if (receiver != null) overlay.write(path.join(root, 'src/ref-panel.ts'), receiver);
   overlay.write(main, `
     import { Aurelia, StandardConfiguration, ShortHandBindingSyntax, IKeyMapping as Keys,
@@ -154,5 +159,69 @@ test('capture sees the chosen target and a receiving alias cannot reinterpret it
     const spread = emission.templates.resources.flatMap(resourceLocalDynamicTemplateInstructions)
       .filter(instruction => instruction instanceof ListenerBindingInstruction);
     expect(spread).toMatchObject([{ eventName: 'click', eventModifier: 'stop.prevent' }]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+// Declaration-only installations are not authority for deciding whether the extra listener participates in an edit.
+const script = `import { customElement } from '@aurelia/runtime-html';
+import template from './template-ref-listener-semantics-app.html';
+export class Other { hold(){} }
+export class Card { hold(){} }
+@customElement({ name: 'desk-app', template })
+export class TemplateRefListenerSemanticsApp {
+  card = new Card(); cards = [this.card];
+  hold(){} archive(){} spare(){} untouched(){}
+}`;
+
+test.each(['installed', FREEZE_PROFILE])('a possible listener prevents a partial rename even with zero visible uses under %s', async profile => {
+  const html = '<button click.trigger:left.stop.prevent="hold()"></button>'
+    + '<input click.trigger:right.stop.prevent="missing()">'
+    + '<button click.trigger:left+stop+prevent="archive()"></button>';
+  const runtime = await open(html, '', profile, '', undefined, script);
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
+    const ask = (text: string, marker: string, newName?: string) => {
+      const offset = text.lastIndexOf(marker) + 1;
+      const lines = text.slice(0, offset).split('\n');
+      return app.ask({
+        kind: text === html ? SemanticAppQueryKind.TemplateRename : SemanticAppQueryKind.TemplateRenameFromTypeScript,
+        cursor: { filePath: text === html ? file : component, offset, line: lines.length - 1, character: lines.at(-1)!.length },
+        newName,
+      }).value as SemanticTemplateRenameResult;
+    };
+    for (const result of [ask(script, 'hold()'), ask(script, 'hold()', 'pause'),
+      ask(html, 'hold()', 'pause'), ask(script, 'spare()', 'missing')]) {
+      expect(result).toMatchObject({
+        status: 'not-available', reason: 'unresolved-candidates', editBlocker: 'listener-target-unverified', edits: [],
+      });
+    }
+    const start = html.indexOf('hold');
+    expect(ask(script, 'hold()').candidateRows).toMatchObject([{ source: { start, end: start + 4 } }]);
+    expect(ask(script, 'archive()', 'submit')).toMatchObject({ status: 'available', edits: [{}, {}] });
+    expect(ask(script, 'untouched()', 'irrelevant').reason).toBe('no-aurelia-references');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('possible listener reads use the receiver, not every same-spelled identifier', async () => {
+  const html = '<button click.trigger:left.stop.prevent="card.hold()"></button>'
+    + '<button click.trigger:left.stop.prevent="cards.map(hold => hold)"></button>'
+    + '<div repeat.for="hold of cards"><button click.trigger:left.stop.prevent="hold"></button></div>'
+    + '<button click.trigger:left.stop.prevent="archive(\'hold\')"></button>';
+  const runtime = await open(html, '', 'installed', '', undefined, script);
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
+    const answer = (owner: string) => {
+      const offset = script.indexOf('hold()', script.indexOf('class ' + owner)) + 1;
+      const lines = script.slice(0, offset).split('\n');
+      return app.ask({
+        kind: SemanticAppQueryKind.TemplateRenameFromTypeScript, newName: 'pause',
+        cursor: { filePath: component, offset, line: lines.length - 1, character: lines.at(-1)!.length },
+      }).value as SemanticTemplateRenameResult;
+    };
+    expect(answer('Card').editBlocker).toBe('listener-target-unverified');
+    expect(answer('Other').reason).toBe('no-aurelia-references');
+    const appResult = answer('TemplateRefListenerSemanticsApp');
+    expect([appResult.reason, appResult.editBlocker, appResult.candidateRows.map(row => row.source?.start)])
+      .toEqual(['no-aurelia-references', undefined, []]);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);

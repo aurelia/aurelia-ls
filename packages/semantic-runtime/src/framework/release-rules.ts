@@ -469,16 +469,24 @@ function selectRule(
     : owners === kernel || owners === observation || declarationRule(id) ? 'service' : 'compiler';
   const effective = isRouterRedesignProfile(profile) && role !== 'router'
     ? isRouterRedesignProfile(base) ? 'installed' : base : profile;
+  const compilerOwnsEdits = id === 'let-underscores' || id === 'event-modifier-fallback';
   let enabled: boolean | undefined;
   let basis: string;
   if (effective !== 'installed') {
     enabled = releases[effective][id];
     basis = semanticFrameworkProfileLabel(effective) + ' (explicit)';
-    if (effective === FREEZE_PROFILE && id === 'let-underscores' && !hasFrozenSpelling(packages)) {
+    if (effective === FREEZE_PROFILE && compilerOwnsEdits && !hasFrozenSpelling(packages)) {
       return Object.freeze({
         ...describeRule(id, enabled, effective, basis + '. The installed compiler chain does not verify this preview for editing'),
         unverifiedTarget: true,
       });
+    }
+    if (effective === 'master-af62886741' && id === 'event-modifier-fallback') {
+      // The historical comparison is not itself proof of a currently inactive listener.
+      const actual = selectRule(id, 'installed', packages, published, 'installed');
+      if (actual.state !== 'disabled' || actual.unverifiedTarget) {
+        return Object.freeze({ ...describeRule(id, enabled, effective, basis), unverifiedTarget: true });
+      }
     }
   } else if (owners === router) {
     // The compiler worlds precede DI. Neither a router decorator nor an
@@ -504,7 +512,7 @@ function selectRule(
     const conflict = matched.some(changed);
     // The legacy compiler delegates local spelling to kernel.camelCase.
     // Probe the compiler's own edge, not any unrelated kernel in the app.
-    const kernels = id === 'let-underscores'
+    const kernels = compilerOwnsEdits
       ? rows.filter(row => row.kind === 'dependency' && row.specifier === '@aurelia/kernel'
         && matched.some(parent => parent.runtimeFile === row.importer))
       : [];
@@ -530,7 +538,7 @@ function selectRule(
       : !complete ? 'missing or unresolved package evidence'
       : versions.size !== 1 ? 'mixed installed versions'
       : enabled == null ? 'unverified installed version' : 'installed ' + version;
-    if (enabled != null && id === 'let-underscores') {
+    if (enabled != null && compilerOwnsEdits) {
       const risk = [...matched, ...kernels, ...selectors].find(row => row.viteAliasRisk);
       if (risk || [...matched, ...kernels].some(row => row.status !== 'resolved'
         || row.build?.state === 'unavailable' || row.build?.variantIssues?.length)) {

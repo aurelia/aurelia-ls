@@ -5,6 +5,7 @@ import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
 import { letAccessMayParticipate, letDeclarationRename, uncertainLetAtCursor, uncertainLetDestination } from './let-authority.js';
+import { listenerRiskMessage, uncertainListenerAtCursor, uncertainListenerMember } from './listener-authority.js';
 import { uncertainLetAccess, uncertainLetMessage, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
 import { CheckerTypeShapeAccess } from '../type-system/checker-type-shape-access.js';
 import ts from 'typescript';
@@ -289,6 +290,16 @@ export class SemanticAppTemplateQueries {
   ): SemanticRuntimeAnswer<SemanticTemplateReferencesResult> {
     this.requireCurrentGeneration();
     const query = this.queryWithResolvedCursor(input);
+    const listener = query.cursor && uncertainListenerAtCursor(this.store, this.emission, query.cursor);
+    if (listener) {
+      const message = listenerRiskMessage(listener);
+      return answer(SemanticRuntimeAnswerResult.Answered, message, {
+        displayText: message, origin: 'template', selectedMemberName: listener.name, targetSource: null, rows: [], candidateRows: [],
+      }, {
+        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open,
+        page: pageRows([], query.page).page,
+      });
+    }
     const uncertain = this.uncertainLetCursor(query);
     if (uncertain) {
       const message = uncertainLetMessage(uncertain.target);
@@ -394,6 +405,12 @@ export class SemanticAppTemplateQueries {
     this.requireCurrentGeneration();
     const query = this.queryWithResolvedCursor(input);
     if (query.cursor == null) return invalidRenameCursor();
+    const listener = uncertainListenerAtCursor(this.store, this.emission, query.cursor);
+    if (listener) return templateRenameUnavailable(
+      SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, listenerRiskMessage(listener),
+      listener.name, null, listener.source, SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
+      { editBlocker: 'listener-target-unverified' },
+    );
     const uncertain = this.uncertainLetCursor(query);
     if (uncertain) return templateRenameUnavailable(
       SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, uncertainLetMessage(uncertain.target),
@@ -730,6 +747,15 @@ export class SemanticAppTemplateQueries {
     };
     if (blocker == null) {
       if ('renameSurface' in context && !isBindablePropertyRenameSurface(context.renameSurface)) return null;
+      const destination = newName && newName !== context.selectedMemberName && uncertainListenerMember(
+        this.store, this.emission, context.selectedMemberName, newName,
+        source => sourceReferencesMatchExactSpan(source, context.targetSource), () => false,
+      );
+      if (destination) return templateRenameUnavailable(
+        SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, listenerRiskMessage(destination),
+        context.selectedMemberName, context.targetSource, activeSource,
+        SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open, { editBlocker: 'listener-target-unverified' },
+      );
       const risk = uncertainLetDestination(this.store, this.emission, context.selectedMemberName, newName,
         source => sourceReferencesMatchExactSpan(source, context.targetSource),
         source => context.templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)));
@@ -1712,7 +1738,7 @@ export class SemanticAppTemplateQueries {
       hasDeclarationSource: target.declarationSource != null,
       hasEditableDeclarationSource: semanticEditSourceIsEditable(this.emission, target.declarationSource),
       bindableConventionCallbackTargetSources: bindableEvidence.callbackTargetSources,
-      referenceBlocker: bindableEvidence.blocker ?? references.letBlocker ?? null,
+      referenceBlocker: bindableEvidence.blocker ?? references.referenceBlocker ?? null,
       declarationRows: [
         templateReferenceDeclarationRow(
           target.declarationSource,
@@ -1843,7 +1869,7 @@ export class SemanticAppTemplateQueries {
   ): ReferenceRowsForTarget {
     const templateUsageRows: SemanticTemplateReferenceRow[] = [];
     const candidateRows: SemanticTemplateReferenceRow[] = [];
-    let letBlocker: RenameBlocker | null = null;
+    let referenceBlocker: RenameBlocker | null = null;
     for (const site of accessSites) {
       const targetLink = matchingRuntimeBindingExpressionAccessTarget(
         this.store,
@@ -1861,7 +1887,7 @@ export class SemanticAppTemplateQueries {
         candidateRows.push(templateReferenceRowForRuntimeExpressionAccess(
           this.store, site, selectedMemberName, targetSource, null, handles, SemanticTemplateReferenceCandidateReason.TargetOpen,
         ));
-        letBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, editBlocker: 'let-target-unverified',
+        referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, editBlocker: 'let-target-unverified',
           coverage: SemanticRuntimeAnswerCoverage.Open, summary: uncertainLetMessage(risk) };
         continue;
       }
@@ -1896,8 +1922,23 @@ export class SemanticAppTemplateQueries {
         ));
       }
     }
+    const listener = uncertainListenerMember(
+      this.store, this.emission, selectedMemberName, selectedMemberName,
+      source => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target)),
+      source => templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)),
+    );
+    if (listener) {
+      referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
+        editBlocker: 'listener-target-unverified', coverage: SemanticRuntimeAnswerCoverage.Open,
+        summary: listenerRiskMessage(listener) };
+      candidateRows.push({
+        referenceKind: SemanticTemplateReferenceKind.TemplateUsage, name: selectedMemberName,
+        definitionName: listener.definitionName, bindingKind: null, dependencyKinds: [],
+        source: listener.source, targetSource, candidateReason: SemanticTemplateReferenceCandidateReason.TargetOpen,
+      });
+    }
     return {
-      letBlocker, templateUsageRows: uniqueSortedTemplateReferenceRows(templateUsageRows),
+      referenceBlocker, templateUsageRows: uniqueSortedTemplateReferenceRows(templateUsageRows),
       candidateRows: uniqueSortedTemplateReferenceRows(candidateRows),
     };
   }
@@ -2038,7 +2079,7 @@ export class SemanticAppTemplateQueries {
         ...bindableAttributeRows.templateUsageRows,
       ]),
       bindableConventionCallbackTargetSources: bindableEvidence.callbackTargetSources,
-      referenceBlocker: bindableEvidence.blocker ?? references.letBlocker ?? null,
+      referenceBlocker: bindableEvidence.blocker ?? references.referenceBlocker ?? null,
       candidateRows: [...references.candidateRows, ...bindableAttributeRows.candidateRows],
     };
   }
@@ -2346,7 +2387,7 @@ function resourceReferenceDeclarationOrder(
 }
 
 interface ReferenceRowsForTarget {
-  readonly letBlocker?: RenameBlocker | null;
+  readonly referenceBlocker?: RenameBlocker | null;
   readonly templateUsageRows: readonly SemanticTemplateReferenceRow[];
   readonly candidateRows: readonly SemanticTemplateReferenceRow[];
 }
