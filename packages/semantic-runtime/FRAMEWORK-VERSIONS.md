@@ -221,8 +221,10 @@ input that fails, input that changes meaning silently, and controls.
 For #2471, also test any stored expression trees. In an `@aurelia/validation`
 `Serializer.serialize` → `Deserializer.deserialize` round trip, even `run?.()` can
 return as `run()` when **either** endpoint is an RC. A new reader cannot reconstruct a
-guard that a writer dropped. Compare the original syntax, the encoded fields and the
-unparsed result. This concerns validation ASTs, not the language tools' detached AOT format.
+guard that a writer dropped. The [codec review](test/framework-freeze-serialization.test.ts)
+identifies the field policy at direct calls. It does not inspect a live payload or certify
+that a second process uses a compatible parser. Compare the original syntax, the encoded
+fields and the unparsed result. This concerns validation ASTs, not the detached AOT format.
 
 For #2563, browser rendering alone can pass on every release. Preserve the server
 markers, serialize, parse as HTML again and hydrate with matching packages. In the
