@@ -7,7 +7,7 @@ import { readImportedExportName, readSourceImportBindings } from '../evaluation/
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import { serviceProviderContradicted } from '../framework/service-provider.js';
 import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
-import type { SemanticFrameworkObservation, SemanticFrameworkRule, SemanticFrameworkSelection } from '../framework/versions.js';
+import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
@@ -24,32 +24,16 @@ import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { typeSystemSourcePathIndex } from '../type-system/source-path-index.js';
 import { ComputedObservationDependencyMode, ComputedObservationMemberKind } from './computed-observation.js';
 import {
-  AURELIA_COMPUTED_DECORATOR_MODULES, observationDecorators, readComputedDependency, type ComputedDecoratorRead,
+  AURELIA_COMPUTED_DECORATOR_MODULES, configuredGetterSelector, observationDecorators, readComputedDependency, type ComputedDecoratorRead,
 } from './computed-observation-recognition.js';
 import { closedObservationOptions, hasObservationOwner, observationImport } from './rc-observation-authority.js';
+import { observeRule, type ObservationSite } from './release-observation.js';
 import { watchCountReads } from './rc-watch-counts.js';
 import { RuntimeEffectKind, type RuntimeEffect, type RuntimeEffectProjectResult } from './runtime-effect.js';
 import { expressionCreatesObservationRoot } from './runtime-effect-materializer.js';
 
 const queueFunctions = new Set(['configureTaskQueue', 'getTaskQueueOptions']);
-const apiNames = new Set(['computed', 'astTrack', 'IObservation', 'TaskQueueAggregateError', ...queueFunctions]);
-
-type Site = Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'end'>;
-
-function observation(
-  site: Site,
-  selected: SemanticFrameworkRule,
-  disabled: string,
-  enabled: string,
-  open?: string,
-): SemanticFrameworkObservation {
-  const unknown = selected.state === 'unknown' || open != null;
-  return {
-    ...site, rule: selected.id, state: unknown ? 'unknown' : 'known',
-    value: unknown ? 'unknown' : selected.state,
-    message: open ?? (selected.state === 'unknown' ? selected.explanation : selected.state === 'enabled' ? enabled : disabled),
-  };
-}
+const apiNames = new Set(['computed', 'astTrack', 'batch', 'IObservation', 'TaskQueueAggregateError', ...queueFunctions]);
 
 /** RuntimeEffect already admitted the resolution. A type annotation alone
  * also creates a possible effect, but cannot prove an installed receiver. */
@@ -119,7 +103,7 @@ export function collectRcObservationSites(
       disabled: string,
       enabled: string,
       open?: string,
-      site: Pick<Site, 'start' | 'end'> = { start: node.getStart(), end: node.end },
+      site: Pick<ObservationSite, 'start' | 'end'> = { start: node.getStart(), end: node.end },
     ): void {
       const rule = framework.rules.find(r => r.id === id);
       const declaration = observationImport(api, checker);
@@ -131,7 +115,7 @@ export function collectRcObservationSites(
         if (!imports.get(declaration)) open = 'Check the runtime package at this import before relying on its behavior.';
       }
       const loc = { filePath: path.resolve(project.rootDir, node.getSourceFile().fileName), start: site.start, end: site.end };
-      rows.push(observation(loc, rule, disabled, enabled, open));
+      rows.push(observeRule(loc, rule, disabled, enabled, open));
     }
 
     function decoratorSite(
@@ -152,13 +136,25 @@ export function collectRcObservationSites(
           '@' + name + ' supports methods called in an observation context. Ordinary calls do not start observation.');
         return;
       }
-      const options = computed?.call?.arguments[0];
-      if (computed == null || options == null) return;
+      if (computed?.call == null) return;
+      const options = computed.call.arguments[0];
+      if (options == null) {
+        record(decorator, api, 'computed-getter-options',
+          'An observed @computed() getter can ignore subsequent changes to properties it reads.',
+          'An observed @computed() getter automatically tracks its reads. This is not deps: [].',
+          unverified ? 'Verify the runtime imports of the computed decorators on this getter.' : undefined);
+        return;
+      }
       const object = unwrapExpression(options);
       if (!ts.isObjectLiteralExpression(object)) return;
       const dependency = readComputedDependency(computed, ComputedObservationMemberKind.Getter);
       const open = unverified ? 'Verify the runtime imports of the computed decorators on this getter.'
         : closedObservationOptions(object) ? undefined : 'Check the effective computed options, including overrides.';
+      if (configuredGetterSelector(computed, dependency)) {
+        record(decorator, api, 'computed-getter-options',
+          'A selector passed in the deps option can fail when observation starts. The shorthand selector is a different case.',
+          'The deps option accepts a selector and tracks the properties it reads.', open);
+      }
       if (dependency.dependencyMode === ComputedObservationDependencyMode.Disabled) {
         record(decorator, api, 'computed-empty-deps',
           'An observed getter with deps: [] can still track reads automatically.',
@@ -167,6 +163,9 @@ export function collectRcObservationSites(
         record(decorator, api, 'computed-deep-cycle',
           'Deep observation can overflow the stack on a cyclic dependency graph.',
           'Deep observation visits each object once per traversal, including cycles. This site may still receive acyclic data.', open);
+        record(decorator, api, 'computed-nullable-deep',
+          'If the deep dependency is null or undefined, observation can fail with AUR0199.',
+          'A missing deep dependency stays subscribed for replacement. Its descendants are observed once the model exists.', open);
       }
     }
 
@@ -185,7 +184,7 @@ export function collectRcObservationSites(
         closed ? mutable : 'Check whether this watch sets immediate: false at runtime.');
       for (const read of watchCountReads(store, effect, node)) {
         record(node, request.token, 'collection-count-resubscribe',
-          'The ' + read.label + ' observer stays connected after its last subscriber leaves.',
+          'The ' + read.label + ' observer uses the current count when the last subscriber returns.',
           'The ' + read.label + ' observer detaches with its last subscriber. After a mutation while detached, '
             + 'a new watch can miss the first change back to the old count.',
           mutable, read);
@@ -200,6 +199,11 @@ export function collectRcObservationSites(
       }
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
         const api = readImportedExportName(node.expression, bindings, apiNames);
+        if (api === 'batch' && ts.isCallExpression(node) && node.arguments.length === 1) {
+          record(node.expression, node.expression, 'batch-notifications',
+            'Batched edits can affect later updates. After deleting a repeated item, a later append can fail with AUR0814.',
+            'A batch closes its change records before subsequent updates. An inner batch may still deliver before the outer batch ends.');
+        }
         if (api != null && (ts.isCallExpression(node) ? queueFunctions.has(api) : api === 'TaskQueueAggregateError')) {
           record(node.expression, node.expression, 'queue-configuration',
             '@aurelia/runtime does not export ' + api + '.', '@aurelia/runtime exports ' + api + '.');
@@ -239,7 +243,7 @@ export function collectRcShowSites(
     const source = authoredSourceAddressForAnchorHandle(store, instruction.sourceAddressHandle);
     if (source?.sourceFile == null || source.sourceSpan == null) continue;
     const { start, end } = source.sourceSpan;
-    rows.push(observation({ filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end }, rule,
+    rows.push(observeRule({ filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end }, rule,
       'A queued visibility update can still write display after detaching starts.',
       'An inactive Show or Hide skips a queued visibility update after detaching.'));
   }

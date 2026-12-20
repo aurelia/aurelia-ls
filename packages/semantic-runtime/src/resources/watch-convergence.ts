@@ -1,5 +1,6 @@
 import path from 'node:path';
 import ts from 'typescript';
+import { hasResourceDecoratorOwner } from './metadata-inheritance.js';
 import { SourceSpanRole } from '../kernel/address.js';
 import type {
   AddressHandle,
@@ -273,16 +274,6 @@ function observeWatchRegistration(
     value, message, state: state === 'unknown' ? 'unknown' : 'known',
   });
   return state;
-}
-
-function hasResourceDecoratorOwner(context: ResourceRecognitionContext, receiver: ts.ClassLikeDeclarationBase): boolean {
-  if (!ts.canHaveDecorators(receiver)) return true;
-  for (const decorator of ts.getDecorators(receiver) ?? []) {
-    const name = readDecoratorCalleeName(decorator, context);
-    if ((name === 'customElement' || name === 'customAttribute' || name === 'templateController')
-      && !hasMetadataDecoratorOwner(context, decorator)) return false;
-  }
-  return true;
 }
 
 function watchRegistration(state: WatchInheritance, origin: WatchOrigin, owner: string, receiver: string): [string, string] {

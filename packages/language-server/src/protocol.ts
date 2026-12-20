@@ -641,7 +641,7 @@ export type RouterMigrationDestination = Omit<SemanticRouterMigrationDestination
 // Destination declarations are host paths in the semantic result. Only carry
 // scalar fields through unchanged, even if a future comparison adds a role.
 export interface RouterMigrationOutcome extends Pick<SemanticRouterMigrationOutcome,
-  "href" | "address" | "disposition" | "summary"> {
+  "href" | "address" | "disposition" | "summary" | "lookup"> {
   readonly destination: RouterMigrationDestination | null;
   readonly reload: RouterMigrationDestination | null;
   readonly copied: RouterMigrationDestination | null;
@@ -747,6 +747,8 @@ interface RouterMigrationEditEvidence extends Omit<RouterMigrationEditParams, "p
 
 export interface RouterMigrationProposal extends RouterMigrationEditEvidence {
   readonly status: "proposed";
+  /** Local package watch hints only. Not navigation or edit targets. */
+  readonly packageInputs?: readonly string[];
   readonly proposalId: string;
   readonly planKey: string;
   readonly source: ReviewLocation;

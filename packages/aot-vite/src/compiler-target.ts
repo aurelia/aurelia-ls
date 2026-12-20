@@ -1,3 +1,4 @@
+import { hash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, isAbsolute, normalize, resolve } from 'node:path';
@@ -9,6 +10,31 @@ import { AotViteError } from './aot-vite-error.js';
 const compilerPackages = new Set([
   'aurelia', '@aurelia/kernel', '@aurelia/expression-parser', '@aurelia/template-compiler',
   '@aurelia/runtime', '@aurelia/runtime-html', '@aurelia/vite-plugin', '@aurelia/plugin-conventions',
+]);
+
+// Negative evidence only. These are the freeze-5ca34bb1f0 JS entries that differ
+// from BOTH qualified graphs (SHA-256 base64url; CJS, CJS dev, ESM dev, ESM).
+// The umbrella, parser, kernel and tooling all share entries with at least one
+// of them. The adapter ships independently of the semantic provider.
+const frozenEntries = new Map<string, readonly string[]>([
+  ['@aurelia/runtime', [
+    '4vx710EiYh69w3qDfLQZxIE0VmFIyKdtn3YHyE4Bid8',
+    'I2FsuGfSSSTv9cBCPUjiMQsJwrUySR0T1A4l438lLMA',
+    'Q4689NYxh28LHVpi5aiA0Fu3lRP1KbAHD0KubQyqckg',
+    'HIX5HI578NkHj-txVb_ErvDrtVMJv03XjUhi1YkR36U',
+  ]],
+  ['@aurelia/runtime-html', [
+    'HiqnxpKzcwmrPZxf2kQnwVvdET94y0-fb-JEHCUVNlY',
+    'PmcF5tZb4Y4DIUivL5b66DwNFyRyrsJnKQx9Nn1v4cQ',
+    'alqEcF19oWKvSlD1bE4sprpdI7NHn_ZoVOWfDTd0M_w',
+    'S1Dmc_SUAeiyKgjaXK2Cd38rGAFgvphdOi5laVje8cU',
+  ]],
+  ['@aurelia/template-compiler', [
+    'kmSpd7ZiL3QlsmiuhVSUlP77b3OmYlIbgh-jFpmqh74',
+    'cSDPd8Y6zMmo8_UpbKeedMFbnmYgzbkQwLAEOZ2ad7Q',
+    '8M493XLkYMhxxUidyIMZgggC4Zm8pBZ7gnx7j7iiodc',
+    'y6Z0lw40ZFN0yT0DoclM7Y6YR94RbmDm87ImkIlFnJ8',
+  ]],
 ]);
 
 // index.ts imports the ESM plugin. Its CJS sibling can have a different
@@ -79,7 +105,19 @@ export function checkCompilerPackages(
       entry = compiler || name === '@aurelia/router' ? { name, manifest } : null;
       manifests.set(manifest, entry);
     }
-    if (entry && id !== plugin && id !== conventionsEntry) entries.set(id, entry);
+    if (!entry || id === plugin || id === conventionsEntry) continue;
+    const frozen = frozenEntries.get(entry.name);
+    if (frozen) {
+      // A single manifest can serve different implementations. Use the actual
+      // module supplied to Vite, or the resolved file for server preflight.
+      const code = delivery?.read(id)?.code ?? (existsSync(file) ? readFileSync(file) : null);
+      if (code != null && frozen.includes(hash('sha256', code, 'base64url'))) {
+        throw new AotViteError('AOT_VITE_UNSUPPORTED_BUILD',
+          `Resolved ${entry.name} at ${id} matches freeze-5ca34bb1f0, not AOT target '${target ?? 'rc2'}'. `
+            + 'Install the matching compiler and runtime packages or use the official JIT plugin.', file);
+      }
+    }
+    entries.set(id, entry);
   }
   if (!delivery) return checkInstances(entries.keys(), entries);
   checkDelivery(entries, delivery);

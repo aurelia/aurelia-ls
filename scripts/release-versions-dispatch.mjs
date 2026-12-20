@@ -44,6 +44,11 @@ export function stageDispatch(parent) {
   const watch = replace(original[0], 'immediate: false', 'immediate: true');
   const explicit = replace(replace(original[1], '{ destination: depot }', 'trip'), 'two-way="depot"', 'two-way="trip.destination"');
   const sources = { original, mutable: [mutable, original[1]], tracking: [watch, original[1]], explicit: [watch, explicit] };
+  const itinerary = path.join(fixture, '../itinerary');
+  const script = read(path.join(itinerary, 'index.js'));
+  const template = read(path.join(itinerary, 'shift.html'));
+  sources.itinerary = [script, template];
+  sources.continuous = [script, replace(template, 'if.bind="expanded"', 'show.bind="expanded"')];
   const shell = path.join(root, 'index.html');
   const lazy = [read(shell), read(main)];
   const immediate = '<!doctype html><meta charset="utf-8"><main></main><script type="module" src="/src/main.js"></script>\n';
@@ -97,12 +102,12 @@ export async function editShift(page, onDemand = true) {
 }
 
 export function checkShift(label, phase, { initial, edited, payload }) {
-  assert.ok(['rc0', 'rc1', 'rc2'].includes(label), 'Missing dispatch expectations: ' + label);
+  assert.ok(['rc0', 'rc1', 'rc2', 'freeze'].includes(label), 'Missing dispatch expectations: ' + label);
   const tracks = label !== 'rc0' || phase !== 'original';
   const explicit = phase === 'explicit';
   // RC.2 projects the row into a local. A changed input is not evidence
   // of a write to the source object. Read the actual review payload below.
-  const readsRow = label === 'rc2' || explicit;
+  const readsRow = label === 'rc2' || label === 'freeze' || explicit;
   assert.deepEqual(initial, {
     driver: 'Alex', badge: 'Driver saved', stops: readsRow ? ['North', 'South'] : ['Central', 'Central'],
   });
@@ -114,4 +119,34 @@ export function checkShift(label, phase, { initial, edited, payload }) {
     driver: 'Jordan', fallback: readsRow ? 'Central' : 'West',
     trips: [{ destination: 'North' }, { destination: explicit ? 'West' : 'South' }],
   });
+}
+
+// Keep the array length fixed. The second array remains observed and must
+// not keep an extra subscriber alive on the first stop being tested.
+export async function reviewStops(page, { frozen, continuous }) {
+  const states = [];
+  for (const action of [null, 'reverse', 'reverse', 'toggle', 'reverse', 'toggle', 'reverse', 'reverse', 'reverse']) {
+    if (action) await page.locator('#' + action).click();
+    await page.locator('#review').click();
+    const snapshot = await page.evaluate(() => ({
+      manifest: JSON.parse(document.querySelector('output').textContent),
+      stop: document.querySelector('#first')?.textContent ?? null,
+      ticket: document.querySelector('#ticket').textContent,
+    }));
+    states.push({ action, ...snapshot, visible: await page.locator('#first').isVisible() });
+  }
+  const north = ['North', 'South'];
+  const south = ['South', 'North'];
+  for (const [i, expected] of [north, south, north, north, south, south, north, south, north].entries()) {
+    const state = states[i];
+    const visible = i !== 3 && i !== 4;
+    assert.deepEqual(state.manifest, expected);
+    assert.equal(state.ticket, expected === north ? 'N-08' : 'S-09');
+    assert.equal(state.visible, visible);
+    // The old first read after reattachment looks correct. It is the
+    // subsequent reversal to the pre-hide order that can be dropped.
+    const stale = i === 6 && !continuous && !frozen;
+    assert.equal(state.stop, stale ? 'South' : !visible && !continuous ? null : expected[0]);
+  }
+  return states;
 }

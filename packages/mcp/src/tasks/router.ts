@@ -1,5 +1,7 @@
 import path from 'node:path';
 import {
+  isRouterRedesignProfile,
+  semanticFrameworkProfileLabel,
   SemanticRuntimeAnswerResult,
   type ManagedSemanticWorkspaceOperationContext,
   type SemanticRouterMigrationCounts,
@@ -14,7 +16,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { editReviewLines, oneLine, outcomeLines, readRouterMigration } from '../router-migration.js';
+import { editReviewLines, oneLine, outcomeHeadline, outcomeLines, readRouterMigration } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
 export interface RouterTaskInput extends TaskWorkspace {
@@ -29,7 +31,6 @@ export interface RouterTaskInput extends TaskWorkspace {
   readonly page?: SemanticRuntimePageInput;
 }
 
-const scopeLabel = 'Router-only preview (#2595), not GA or a full framework review.';
 const pagePolicy = { maxSize: 8, maxRowsJsonBytes: 32 * 1024 };
 
 // Leave room for scope, the decision and follow-up selectors on short
@@ -54,7 +55,7 @@ function reading(value: SemanticRouterMigrationOutcome | null) {
   if (!value) return null;
   const { disposition, summary, address, href, previousHref, previousAddress } = value;
   return {
-    disposition, address, href,
+    disposition, address, href, lookup: value.lookup,
     ...(disposition === 'planned' ? {} : { summary }),
     destination: destination(value.destination, true),
     copied: destination(value.copied), reload: destination(value.reload),
@@ -67,7 +68,7 @@ function reading(value: SemanticRouterMigrationOutcome | null) {
 function direct(value: SemanticRouterMigrationOutcome | null) {
   if (!value) return null;
   const { disposition, href, address, destination } = value;
-  return { disposition, href, address, destination: destination && { component: destination.component } };
+  return { disposition, href, address, lookup: value.lookup, destination: destination && { component: destination.component } };
 }
 
 function preview(review: SemanticRouterMigrationEditResult, projection: 'roles' | 'direct') {
@@ -118,6 +119,9 @@ export function routerTask(
     source: filePath == null ? undefined : { filePath, offset },
   }, pagePolicy);
   const { rows, ...inventory } = answer.value;
+  const historical = isRouterRedesignProfile(compareTo);
+  const scopeLabel = historical ? 'Router-only preview (#2595), not GA or a full framework review.'
+    : `Navigation inventory only: ${semanticFrameworkProfileLabel(compareTo)}. Use view=rules for the full framework comparison.`;
   const summary = `${scopeLabel} ${advice == null ? '' : 'Status counts are by placement. '}${answer.summary}`;
   const report = { area: 'routing', view: 'navigation', ...inventory, summary };
   const { totals, selected, pageCounts, revision, targetRevision, activeProfile, manualChecks } = inventory;
@@ -127,8 +131,11 @@ export function routerTask(
       text: oneLine(`${answer.result}: ${summary} Restart without IDs or a cursor.`),
     };
   }
+  // A continuation that loses its view could open a rule assessment
+  // instead. Preserve the existing shorthand for router-only overlays.
   const call = (selectors: Partial<RouterTaskInput>) => ({
-    name: 'aurelia_migration', arguments: { ...taskWorkspace(input), projectKey, compareTo, area: 'routing', ...selectors },
+    name: 'aurelia_migration', arguments: { ...taskWorkspace(input), projectKey, compareTo,
+      ...(historical ? {} : { view: 'navigation' }), area: 'routing', ...selectors },
   });
   const nextCall = next && call({ filePath, offset, kind, status, siteId, rowId, page: next });
   const siteCall = site && call(site);
@@ -156,7 +163,7 @@ export function routerTask(
       before, after, legacy, reason, alternatives, manualChecks, omissions } = row;
     lines.push(
       `  ${neighbor ? 'Related (outside page) ' : ''}[${status}] ${owner ?? '?'} · ${placement ?? '?'}`
-        + ` · installed=${installedVersion ?? '?'} active=${activeProfile ?? '?'} · rowId=${id}`,
+        + ` · advertised router=${installedVersion ?? '?'} active=${activeProfile ?? '?'} · rowId=${id}`,
       '  ' + reason,
     );
     if (full) {
@@ -167,10 +174,10 @@ export function routerTask(
       if (value == null) return null;
       const { disposition, summary } = value;
       if (!full) {
-        lines.push(`  ${label} [${disposition}]: ${summary}`);
+        lines.push('  ' + outcomeHeadline(label, value));
         const { href, address, previousHref, previousAddress } = value;
         if (summarizeRows) return direct(value);
-        return { disposition, summary, href, address, previousHref, previousAddress };
+        return { disposition, summary, lookup: value.lookup, href, address, previousHref, previousAddress };
       }
       lines.push(...outcomeLines(label, value, location).map(line => '  ' + line));
       return value;
@@ -271,7 +278,7 @@ export function routerTask(
   const compact = withUnpaired(reading);
   const wide = decision && Buffer.byteLength(JSON.stringify([decision.placements, compact])) > inlinePlacementBytes;
   const view = wide && review ? preview(review, 'direct') : decision ?? editReview;
-  let guidance = advice;
+  let guidance = (historical ? '' : 'Keep view=navigation for siteId, rowId and paging. ') + advice;
   if (decision) {
     guidance += wide
       ? ' Direct navigation only in the structured preview. Use proofCall for all URL roles and declarations before acting.'
@@ -293,7 +300,7 @@ export function routerTask(
     ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
     ...(proofCall ? ['Proof call: ' + JSON.stringify(proofCall)] : []),
-    `Project: ${inventory.projectRoot} · proposal revision: ${targetRevision}`,
+    `Project: ${inventory.projectRoot} · target revision: ${targetRevision}`,
   ];
   return {
     answer: { ...answer, summary, value: {

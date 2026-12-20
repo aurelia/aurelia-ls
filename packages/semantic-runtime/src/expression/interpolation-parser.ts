@@ -108,7 +108,9 @@ export class InterpolationParser {
     baseSpan: SourceSpan | null = null,
     activeOffset: number | null = null,
   ): InterpolationParseResult {
-    const split = this.extractSegments(text, parseExpression, baseSpan);
+    // Escaped markers still require the normal scanner. Static text without
+    // a marker has identical absence semantics on every supported release.
+    const split = text.includes('${') ? this.extractSegments(text, parseExpression, baseSpan) : null;
     if (!split) {
       const span = baseSpan ? normalizeSpan(baseSpan) : sourceSpanFromBounds(0, text.length);
       return new InterpolationAbsent(span, text);

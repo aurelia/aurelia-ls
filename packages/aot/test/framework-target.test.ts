@@ -69,6 +69,8 @@ test('only an explicit build target can select preview lowering, even with an ac
   const control = await payload();
   expect(control).toContain('"type": 30');
   expect(control).not.toContain('isTextContent');
+  await configure('freeze-5ca34bb1f0');
+  expect(await payload('rc2')).toBe(control);
   await configure('installed');
   expect(await payload('rc2')).toBe(control);
   expect(await payload('post-rc2-preview')).toContain('"isTextContent": true');
@@ -110,6 +112,7 @@ test('a direct provider refuses a known incompatible compiler tuple, including a
 test.each([
   ['installed', '2.0.0-rc.1', '2.0.0-rc.1'],
   ['master-af62886741', '2.0.0-rc.2', 'editing profile'],
+  ['freeze-5ca34bb1f0', '2.0.0-rc.2', 'editing profile'],
 ])('the raw browser handoff cannot label %s editing results as an RC.2 ABI', async (profile, version, reason) => {
   const { request, configure, runtime, compiler } = await fixture();
   await configure(profile);

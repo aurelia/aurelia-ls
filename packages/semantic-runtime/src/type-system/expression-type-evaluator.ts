@@ -546,7 +546,7 @@ export class CheckerExpressionTypeEvaluator {
       case 'AccessBoundary':
         return this.scopes.evaluateAccessBoundary(expression, scope, localKey);
       case 'AccessScope':
-        return this.scopes.evaluateAccessScope(expression, scope, localKey);
+        return this.scopes.evaluateAccessScope(expression, scope, localKey, context.runtimeContext.strict);
       case 'AccessGlobal':
         return this.scopes.evaluateAccessGlobal(expression, scope, localKey, sourceAddressHandle);
       case 'AccessMember':

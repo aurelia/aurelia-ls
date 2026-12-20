@@ -29,6 +29,8 @@ export interface MigrationInput {
   readonly companionParams?: boolean;
   readonly compound?: boolean;
   readonly customAttribute?: boolean;
+  /** An actual compiler refusal, not an inferred no-route result. */
+  readonly bindingError?: string;
   /** The selected load writes the component property rather than a DOM attribute. */
   readonly customReceiver?: boolean;
   /** A reviewable expression need not be an independently editable source. */

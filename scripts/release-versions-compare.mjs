@@ -5,9 +5,11 @@ import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utim
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import { digest, fixtureInputs, read, sha, write } from './release-hosts/install.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
-import { checkPublishedPackage, nativeMatrix, nativePlan, revisions } from './release-versions-matrix.mjs';
+import { assertRuns, checkVersionPackage, nativeMatrix, nativePlan, revisions, targetKey } from './release-versions-matrix.mjs';
+import { freezeIdentity, freezeProfile, freezeReference } from './release-versions-freeze.mjs';
 import { versionPackages } from './release-workspace.mjs';
 
 const watch = 'observation-watch-immediate';
@@ -100,7 +102,7 @@ export function checkDirections(pairs, nativePairs) {
 
 // Use a fresh copy. Do not edit the native run, regenerate its outcomes or
 // install the analyzer's framework into these applications.
-function copyInputs(parent, app, census, proof) {
+function copyInputs(parent, app, plan, label, proof) {
   const lockFile = path.join(app.workspace, 'package-lock.json');
   assert.equal(sha(lockFile), app.lockSha256);
   const lock = read(lockFile).packages;
@@ -114,24 +116,35 @@ function copyInputs(parent, app, census, proof) {
     assert.ok(source.startsWith(app.workspace + path.sep) && realpathSync(source) === source, source);
     const dir = path.join(parent, 'node_modules', name);
     cpSync(source, dir, { recursive: true });
-    checkPublishedPackage(census, dir, record);
+    checkVersionPackage(plan, label, dir, record);
     if (['@aurelia/runtime', '@aurelia/runtime-html', '@aurelia/template-compiler'].includes(name)) {
       assert.ok(proof.closure.includes(id + '/dist/esm/index.mjs'), 'Missing browser owner: ' + name);
     }
   }
 }
 
-function sameSources(app, native) {
-  const files = fixtureInputs(app.root);
-  const actual = digest(JSON.stringify(Object.keys(files).sort().map(key => [key, files[key]])));
-  assert.equal(actual, native.proof.sourceSha256, 'Rerun the browser matrix: dispatch sources changed');
+// This is *analysis* configuration, not part of the inputs to Vite. Verify
+// these two additions separately; the entire authored tree must still match.
+function configureReview(app, profile) {
+  const config = JSON.stringify({ version: 2, frameworkProfile: profile });
+  const settings = profile ? ['aurelia.project.json', 'vendor/shift/aurelia.project.json'] : [];
+  for (const file of settings) writeFileSync(path.join(app.root, file), config, { flag: 'wx' });
+  return native => {
+    const files = fixtureInputs(app.root);
+    for (const file of settings) {
+      assert.equal(files[file], digest(config));
+      delete files[file];
+    }
+    const actual = digest(JSON.stringify(Object.keys(files).sort().map(key => [key, files[key]])));
+    assert.equal(actual, native.proof.sourceSha256, 'Rerun the browser matrix: dispatch sources changed');
+  };
 }
 
 // Exercise evidence changes only on the newly copied packages. The native
 // receipt and the installations it describes stay read-only. No modified
 // code is executed. Do not rely on mtime, a file notification or a restart.
 function checkEntryChanges(parent, runtime, sr, target, root) {
-  const request = { projectKey: sites[repeat].project, compareTo: target.version };
+  const request = { projectKey: sites[repeat].project, compareTo: targetKey(target) };
   const entry = name => path.join(parent, 'node_modules', name, 'dist/esm/index.mjs');
   const compiler = entry('@aurelia/template-compiler');
   const alternate = path.join(path.dirname(compiler), 'index.dev.mjs');
@@ -190,31 +203,57 @@ function checkEntryChanges(parent, runtime, sr, target, root) {
 
 async function compareEndpoint(endpoint, inputs, sr) {
   const { label, version } = endpoint;
-  const { endpoints, apps, runs, census } = inputs;
+  const { endpoints, apps, runs, plan } = inputs;
+  const from = targetKey(endpoint);
   const history = runs[label].dispatch;
   assert.equal(apps[label].version, version);
   const parent = realpathSync(mkdtempSync(path.join(tmpdir(), 'aurelia-compare-')));
   let runtime;
   try {
-    copyInputs(parent, apps[label], census, history.linked.proof);
+    copyInputs(parent, apps[label], plan, label, history.linked.proof);
     const app = stageDispatch(parent);
     app.start('linked');
-    sameSources(app, history.linked);
+    let activation;
+    if (endpoint.profile) {
+      // These actual files still advertise RC.2. The identical umbrella
+      // must not make the preview a verified RC.2 or activate it implicitly.
+      runtime = await sr.createSemanticRuntime({ workspaceRoot: app.root, projectDiscovery: 'project-markers' });
+      const unconfigured = {};
+      for (const [id, site] of Object.entries(sites)) {
+        const answer = runtime.frameworkReport({ projectKey: site.project });
+        assert.equal(answer.result, 'answered');
+        const { active } = answer.value;
+        assert.equal(active.profile, 'installed');
+        unconfigured[id] = active.rules.find(rule => rule.id === id)?.state;
+        assert.equal(unconfigured[id], 'unknown', id + ' inferred without an explicit profile');
+      }
+      activation = { unconfigured, explicit: endpoint.profile };
+      runtime.retireWorkspaceIncarnation();
+      runtime = null;
+    }
+    const sameSources = configureReview(app, endpoint.profile);
+    sameSources(history.linked);
     runtime = await sr.createSemanticRuntime({ workspaceRoot: app.root, projectDiscovery: 'project-markers' });
     function review(rule, target) {
       const { project: projectKey, owner: name } = sites[rule];
-      const answer = runtime.frameworkReport({ projectKey, compareTo: target.version });
+      const answer = runtime.frameworkReport({ projectKey, compareTo: targetKey(target) });
       assert.equal(answer.result, 'answered');
       const report = answer.value;
       assert.equal(report.projectKey, projectKey);
-      assert.equal(report.active.profile, 'installed');
-      assert.equal(report.proposed?.profile, target.version);
+      assert.equal(report.active.profile, endpoint.profile ?? 'installed');
+      assert.equal(report.proposed?.profile, targetKey(target));
       const assessment = sr.assessFrameworkMigration(answer);
       assert.deepEqual(assessment.installed.versions, [version]);
-      assert.equal(assessment.installed.conflicts, 0);
       assert.equal(assessment.installed.unverified, 0);
       const owner = report.active.packages.find(row => row.name === name && row.kind !== 'type');
-      assert.equal(owner?.build?.state, 'matched', name);
+      if (endpoint.profile) {
+        assert.ok(assessment.installed.conflicts > 0 && assessment.installed.freezeEntries > 0);
+        assert.equal(owner?.build?.state, 'conflict', name);
+        assert.deepEqual(owner.build.matches, [freezeProfile]);
+      } else {
+        assert.equal(assessment.installed.conflicts, 0);
+        assert.equal(owner?.build?.state, 'matched', name);
+      }
       assert.equal(owner.runtimeFile, path.join(parent, 'node_modules', name, 'dist/esm/index.mjs'));
       return { report, assessment };
     }
@@ -225,30 +264,30 @@ async function compareEndpoint(endpoint, inputs, sr) {
     }
 
     const pairs = endpoints.map(target => ({
-      from: version, to: target.version, watch: join(watch, target), repeat: join(repeat, target),
+      from, to: targetKey(target), watch: join(watch, target), repeat: join(repeat, target),
     }));
     // Compare the same physical module through both static imports on an
     // actual write-target change. Don't let a self-comparison satisfy it.
     const contrast = pairs.find(pair => pair.repeat.status === 'changed');
     const subscription = pairs.find(pair => pair.watch.status === 'changed');
     assert.ok(contrast && subscription, 'Missing a contrasting write or subscription');
-    const target = endpoints.find(item => item.version === contrast.to);
-    const watchTarget = endpoints.find(item => item.version === subscription.to);
+    const target = endpoints.find(item => targetKey(item) === contrast.to);
+    const watchTarget = endpoints.find(item => targetKey(item) === subscription.to);
     app.save('mutable');
-    sameSources(app, history.mutable);
+    sameSources(history.mutable);
     const open = review(watch, watchTarget);
     const mutable = checkMutableWatch(sourceSite(app.root, watch), open.report, open.assessment);
     app.save('original');
-    sameSources(app, history.linked);
+    sameSources(history.linked);
     assert.deepEqual(join(watch, watchTarget), subscription.watch, 'Restoring the declared service did not restore the site');
     app.start('relative');
-    sameSources(app, history.relative);
+    sameSources(history.relative);
     assert.deepEqual(join(repeat, target), contrast.repeat, 'Import spelling changed the review');
 
     // The separately loaded editor really was activated in the browser. A
     // missing static site here must not become an affirmative unchanged row.
     app.start('lazy');
-    sameSources(app, history.original);
+    sameSources(history.original);
     const { report, assessment } = review(repeat, target);
     let late;
     if (report.active.observations.some(row => row.rule === repeat)) {
@@ -260,25 +299,25 @@ async function compareEndpoint(endpoint, inputs, sr) {
       late = { status: 'manual', reason: 'No observed repeat site at late activation; verify the submitted record.' };
     }
     app.save('tracking');
-    sameSources(app, history.tracking);
+    sameSources(history.tracking);
     const guarded = review(watch, watchTarget);
     assert.ok(!guarded.report.changes.some(row => row.rule === watch), 'Watch difference survived the tracking edit');
     app.save('explicit');
-    sameSources(app, history.explicit);
+    sameSources(history.explicit);
     const repaired = review(repeat, target);
     assert.ok(!repaired.report.changes.some(row => row.rule === repeat), 'Stale site after removing the alias');
     app.save('original');
-    sameSources(app, history.restored);
+    sameSources(history.restored);
     app.start('linked');
-    sameSources(app, history.linked);
+    sameSources(history.linked);
     assert.deepEqual(join(repeat, target), contrast.repeat, 'The static site did not return');
     assert.deepEqual(join(watch, watchTarget), subscription.watch, 'The watch did not return');
     const snapshot = ({ edited, payload }) => ({ edited, payload });
     return {
       pairs,
       control: {
-        from: version, repeatTarget: target.version, watchTarget: watchTarget.version, mutable, late,
-        entryChanges: checkEntryChanges(parent, runtime, sr, target, app.root),
+        from, repeatTarget: targetKey(target), watchTarget: targetKey(watchTarget), mutable, late,
+        ...(activation ? { activation } : { entryChanges: checkEntryChanges(parent, runtime, sr, target, app.root) }),
         // The application, not the disappearance of a row, verifies the repair.
         original: snapshot(history.original), tracking: snapshot(history.tracking), repaired: snapshot(history.explicit),
       },
@@ -289,9 +328,10 @@ async function compareEndpoint(endpoint, inputs, sr) {
   }
 }
 
-async function main(file) {
+async function main(file, requireFreeze) {
   const browser = read(file);
   assert.equal(browser.verified, true, 'Require a completed native run');
+  if (requireFreeze) assert.ok(browser.freeze, 'Expected a browser run with --freeze');
   const install = path.join(path.dirname(file), 'installed.json');
   assert.equal(sha(install), browser.installedSha256);
   const installed = read(install);
@@ -300,7 +340,11 @@ async function main(file) {
   assert.equal(installed.censusSha256, browser.censusSha256);
   const census = read(ledger);
   const previews = Object.keys(revisions).filter(key => Object.hasOwn(installed.apps, key));
-  const plan = nativePlan(census, previews);
+  const freeze = installed.freeze && freezeReference();
+  if (freeze) assert.deepEqual(installed.freeze, freezeIdentity(freeze));
+  assert.deepEqual(browser.freeze, installed.freeze);
+  const plan = nativePlan(census, previews, freeze);
+  assertRuns(plan, installed.apps);
   assert.deepEqual(nativeMatrix(plan, browser.runs), browser.matrix);
   const { endpoints } = browser.matrix;
   const sr = await import('../packages/semantic-runtime/out/index.js');
@@ -317,7 +361,7 @@ async function main(file) {
       checkShift(endpoint.label, phase, history[phase]);
     }
     const { pairs, control } = await compareEndpoint(endpoint, {
-      endpoints, apps: installed.apps, runs: browser.runs, census,
+      endpoints, apps: installed.apps, runs: browser.runs, plan,
     }, sr);
     result.comparisons.push(...pairs);
     result.controls.push(control);
@@ -329,10 +373,11 @@ async function main(file) {
   checkDirections(result.comparisons, browser.matrix.comparisons);
   const receipt = path.join(mkdtempSync(path.join(tmpdir(), 'aurelia-reviewed-')), 'comparison.json');
   write(receipt, result);
-  console.log('Verified dispatch sites:', receipt);
+  console.log('Verified dispatch sites across', result.comparisons.length, 'ordered pairs:', receipt);
 }
 
 if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
-  assert.equal(process.argv.length, 3, 'Provide browser.json from release-versions.mjs --browser');
-  await main(process.argv[2]);
+  const { positionals, values } = parseArgs({ options: { 'require-freeze': { type: 'boolean' } }, allowPositionals: true });
+  assert.equal(positionals.length, 1, 'Provide browser.json from release-versions.mjs --browser');
+  await main(positionals[0], values['require-freeze']);
 }

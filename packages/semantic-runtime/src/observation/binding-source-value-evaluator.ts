@@ -1,13 +1,14 @@
 import ts from 'typescript';
 import {
-  BindingScope,
-  BindingScopeLocatedLookup,
+  type BindingScope,
+  type BindingScopeLocatedLookup,
   BindingScopeLookupKind,
   BindingScopeOwnerKind,
-  BindingContextSlot,
+  type BindingContextSlot,
   type BindingScopeContext,
 } from '../configuration/scope.js';
 import { scopeOptionalAncestor } from '../expression/ast.js';
+import { keyedCallee, keyedMethodView } from '../runtime-expression/keyed-call.js';
 import type {
   AccessBoundaryExpression,
   AccessGlobalExpression,
@@ -111,9 +112,6 @@ import {
   findVisibleTemplateResource,
   readVisibleTemplateResourceDefinition,
 } from '../template/compiler-resource-lookup.js';
-import {
-  PropertyBinding,
-} from '../template/runtime-binding.js';
 import { RuntimeBindingSourceEvaluationFrame } from './binding-source-evaluation-frame.js';
 import { RuntimeBindingSourceArrayMethodEvaluator } from './binding-source-array-method-value.js';
 import { RuntimeBindingSourceMemberValueReader } from './binding-source-member-value.js';
@@ -931,6 +929,7 @@ export class RuntimeBindingSourceValueEvaluator {
       expression.ancestor,
       context,
       scopeOptionalAncestor(expression),
+      expression.forgivingMissingAncestor,
     );
   }
 
@@ -973,11 +972,12 @@ export class RuntimeBindingSourceValueEvaluator {
     ancestor: number,
     context: RuntimeBindingSourceValueEvaluationContext,
     optionalAncestor: number | undefined,
+    forgivingMissingAncestor: boolean,
   ): RuntimeBindingSourceValueEvaluation {
     const scope = context.scope;
     const lookup = scope.locate(name, ancestor);
     if (lookup.lookupKind === BindingScopeLookupKind.MissingAncestor) {
-      if (scope.missesOptionalAncestor(optionalAncestor)) {
+      if (scope.missesOptionalAncestor(optionalAncestor) || (forgivingMissingAncestor && context.strictBinding === false)) {
         return RuntimeBindingSourceValueEvaluation.value(EvaluationUndefined);
       }
       return openBindingSourceSlotNoStaticValue(`Could not resolve ancestor ${ancestor} for '${name}'.`);
@@ -1292,7 +1292,6 @@ export class RuntimeBindingSourceValueEvaluator {
     expression: AccessMemberExpression,
     context: RuntimeBindingSourceValueEvaluationContext,
   ): RuntimeBindingSourceValueEvaluation {
-    const scope = context.scope;
     const contextMember = this.evaluateContextMemberForOwner(
       expression.object,
       expression.name.name,
@@ -1328,7 +1327,6 @@ export class RuntimeBindingSourceValueEvaluator {
     expression: AccessKeyedExpression,
     context: RuntimeBindingSourceValueEvaluationContext,
   ): RuntimeBindingSourceValueEvaluation {
-    const scope = context.scope;
     const contextMember = this.evaluateContextKeyedMemberForOwner(expression, context);
     if (contextMember != null) {
       return contextMember;
@@ -1462,6 +1460,7 @@ export class RuntimeBindingSourceValueEvaluator {
   private evaluateCallMember(
     expression: CallMemberExpression,
     context: RuntimeBindingSourceValueEvaluationContext,
+    keyedOwner: RuntimeBindingSourceValueEvaluation | null = null,
   ): RuntimeBindingSourceValueEvaluation {
     const contextMember = this.evaluateContextMemberCallTargetForOwner(
       expression.object,
@@ -1507,7 +1506,7 @@ export class RuntimeBindingSourceValueEvaluator {
       );
     }
 
-    const owner = this.evaluateNode(context.child(expression.object));
+    const owner = keyedOwner ?? this.evaluateNode(context.child(expression.object));
     const ownerValue = owner.addressableValue;
     if (ownerValue == null) {
       return owner;
@@ -1608,6 +1607,23 @@ export class RuntimeBindingSourceValueEvaluator {
     expression: CallFunctionExpression,
     context: RuntimeBindingSourceValueEvaluationContext,
   ): RuntimeBindingSourceValueEvaluation {
+    const access = context.keyedMethodReceiver ? keyedCallee(expression) : null;
+    if (access) {
+      // Resolve the receiver and key once, in evaluation order. A scope owner uses the same lookup
+      // as a named call. Never specialize a dynamic key from its spelling or a checker hint.
+      const owner = contextAccessExpression(access.object) == null ? this.evaluateNode(context.child(access.object)) : null;
+      if (owner && owner.addressableValue == null) return owner;
+      const key = this.evaluateNode(context.child(access.key));
+      const name = key.executableValue == null ? null : evaluationPropertyKeyString(key.executableValue);
+      if (name == null) return bindingSourceValueEvaluationWithPressure(
+        openBindingSourceNeedsRuntimeValue('Keyed call requires a statically resolved method name.'),
+        owner ? [owner, key] : [key],
+      );
+      return bindingSourceValueEvaluationWithPressure(
+        this.evaluateCallMember(keyedMethodView(expression, access, name), context, owner),
+        [key],
+      );
+    }
     const callee = this.evaluateNode(context.child(expression.func));
     const calleeValue = callee.executableValue;
     if (calleeValue == null) {

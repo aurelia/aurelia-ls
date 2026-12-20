@@ -61,9 +61,12 @@ static type surfaces rather than hydrated runtime values.
   are already connected by `astEvaluate` and the active connectable. For getters, explicit computed deps feed
   `ControlledComputedObserver`: string deps become expression observers, and direct function deps re-enter
   `ObserverLocator.getObserver(obj, function)` and therefore the function-key `ComputedObserver` branch. A getter with
-  no explicit computed deps uses the getter-descriptor `ComputedObserver` body collection path regardless of whether
-  it was decorated. Getter dependency functions can be passed directly or through config-object `deps`; both are
-  runtime explicit dependencies, not a separate decorator-only feature. For methods, `@computed` and `@astTrack` mark
+  no explicit computed deps normally uses the getter-descriptor `ComputedObserver` body collection path.
+  Keep a selector declaration separate from a successful subscription. In the published RCs, shorthand
+  `@computed(vm => vm.value)` can work while `@computed({ deps: vm => vm.value })` fails at subscription
+  and `@computed()` can miss updates. With `computed-getter-options` (#2456), an empty factory tracks reads;
+  a closed configured selector is normalized to a dependency list and can select a controlled observer.
+  A spread or unverified provider cannot prove that selection. For methods, `@computed` and `@astTrack` mark
   the method as trackable when called from an observed expression; omitted deps use proxy execution, while explicit
   string or function deps observe those declarations and then avoid proxy-observing the method body.
   `source-observation-product-publication.ts` owns the common source/evidence/provenance envelope for source-backed
@@ -82,7 +85,9 @@ static type surfaces rather than hydrated runtime values.
   when receiver types are available, so string `includes(...)` and plain object `get(...)` keep their property-read rows
   without being promoted to ProxyObservable collection reads; weak or unavailable checker facts stay permissive rather
   than pretending the runtime cannot observe them. Callback value roots mirror the framework wrapper positions: array
-  `reduce`/`reduceRight` observes the current item parameter rather than the accumulator, while map/set `forEach` can
+  `reduce`/`reduceRight` models the current item parameter. On the frozen preview (#2611), the first accumulator
+  can also be wrapped when no seed is supplied; this is a migration review site, not a general projection of
+  arbitrary accumulator values. Map/set `forEach` can
   observe both value and key. Array `sort(...)` executes its comparator while the connectable is active, but the
   comparator values are raw rather than wrapped, so only closure roots that are already proxy-observable should be
   collected from that callback. Arbitrary function/arrow arguments are not traversed as if they executed; collection
@@ -788,9 +793,12 @@ Ordinary
 `AccessScope`, `AccessMember`, and `AccessKeyed` reads become `binding-observed-dependencies` rows. Collection method
 calls such as `map(...)` become collection-read rows only when TypeChecker receiver facts can still be a runtime array,
 mirroring the framework `isArray(instance)` branch while staying open/permissive for weakly typed receivers. The
-decision is made from the `CallMember` owner site through the expression member-owner projector, so contextual argument
+decision for a named method is made from the `CallMember` owner site through the expression member-owner projector, so contextual argument
 types and arrow callback-local scopes are preserved: `items.map(item => item.name.includes(filter))` observes the outer
 array `map(...)` collection read without promoting the callback-local string `includes(...)` call to a collection read.
+With `keyed-method-receiver` (#2472), `items['map'](...)` remains a `CallFunction` over an `AccessKeyed`.
+The keyed property read is retained; a literal method key and checker-backed array can also admit the named
+collection and synchronous callback policies. A bare function value does not supply a receiver.
 Arrow callback reads such as `items.map(item => item.name)` surface ordinary expression-read rows for the callback-local
 member and collection-read rows for the array call. Nested callback expressions inherit outer callback locals, so
 `items.map(item => item.tags.map(tag => item.name + tag.length))` does not add a bogus bare `item` scope dependency,

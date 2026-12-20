@@ -182,6 +182,67 @@ test('one migration task distinguishes release rule sites from router proposals 
   } finally { await app.close(); }
 }, 90_000);
 
+test('a full freeze needs explicit navigation on every hop; project rules and site receipts are separate', async () => {
+  const app = setup();
+  const compareTo = 'freeze-5ca34bb1f0';
+  const revision = '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d';
+  const scope = { compareTo, excludedWorkspaceRoots: ['archive'] };
+  type Call = { name: string; arguments: Record<string, unknown> };
+  type Review = Record<'nextCall' | 'siteCall' | 'proofCall' | 'navigationCall' | 'rulesCall', Call>;
+  const ask = (args: object) => app.ask<Review>('aurelia_migration', args);
+  try {
+    const first = await ask({ ...scope, area: 'templates', page: { size: 0 } });
+    expect(first.value).toMatchObject({
+      view: 'rules', scope: 'framework', active: { profile: 'installed' }, target: { profile: compareTo, revision },
+    });
+    const navigation = first.value.navigationCall;
+    expect(first.text).toContain(JSON.stringify(navigation));
+    const pin = { compareTo, projectKey: expect.any(String), excludedWorkspaceRoots: [expect.stringContaining('archive')] };
+    expect(navigation).toMatchObject({ name: 'aurelia_migration', arguments: { ...pin, view: 'navigation' } });
+    expect(navigation.arguments).not.toHaveProperty('area');
+    const inventory = await ask({ ...navigation.arguments, page: { size: 1 } });
+    expect(inventory.value).toMatchObject({
+      view: 'navigation', target: compareTo, targetRevision: revision, activeProfile: 'installed',
+      rulesCall: { arguments: { ...pin, view: 'rules' } },
+      sites: [{ placements: [{ after: { lookup: expect.stringContaining('Matched by path') } }] }],
+    });
+    expect(inventory.text).toContain('Matched by path');
+    expect(inventory.text).toContain('unreleased');
+    expect(inventory.text).not.toContain('#2595');
+    for (const call of [inventory.value.nextCall, inventory.value.siteCall]) {
+      expect(inventory.text).toContain(JSON.stringify(call));
+      expect(call.arguments).toMatchObject({ ...pin, view: 'navigation' });
+      const focused = await ask(call.arguments);
+      expect(focused.value).toMatchObject({ view: 'navigation', targetRevision: revision });
+      if (call === inventory.value.siteCall) {
+        expect(focused.value.proofCall.arguments).toEqual({ ...call.arguments, detail: 'full' });
+        const proof = await ask(focused.value.proofCall.arguments);
+        expect(proof.value).toMatchObject({ view: 'navigation', targetRevision: revision, proofCall: null });
+        expect(proof.value).toMatchObject({ editReview: { target: compareTo, targetRevision: revision } });
+        expect(JSON.stringify(proof.value)).not.toContain('packageInputs');
+      }
+      expect((await ask({ ...call.arguments, compareTo: 'redesign-2595-a46dfd2565' })).result).toBe('invalid');
+    }
+    const rules = await ask(inventory.value.rulesCall.arguments);
+    expect(rules.value).toMatchObject({ view: 'rules', target: { revision } });
+    await expect(ask({ ...scope, siteId: inventory.value.siteCall.arguments.siteId })).rejects.toThrow(/view=navigation/);
+    await expect(ask({ ...scope, view: 'navigation', area: 'templates' })).rejects.toThrow(/routing only/);
+    app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: compareTo }));
+    expect((await ask(inventory.value.nextCall.arguments)).result).toBe('invalid');
+    expect((await ask(inventory.value.siteCall.arguments)).result).toBe('invalid');
+    const self = await ask(navigation.arguments);
+    expect(self.value).toMatchObject({ activeProfile: compareTo, target: compareTo });
+    expect(self.text).toContain('Same profile on both sides. Inspect placements; no migration edit.');
+    for (const target of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', compareTo]) {
+      const reverse = await ask({ ...scope, compareTo: target, area: 'routing', page: { size: 0 } });
+      expect(reverse.value).toMatchObject({
+        view: 'rules', scope: 'framework', active: { profile: compareTo, revision }, target: { profile: target },
+        navigationCall: target === compareTo ? navigation : null,
+      });
+    }
+  } finally { await app.close(); }
+}, 90_000);
+
 test('zero navigation sites can still have a changed route factory under the very same proposal', async () => {
   const app = setup();
   const compareTo = 'redesign-2595-a46dfd2565';

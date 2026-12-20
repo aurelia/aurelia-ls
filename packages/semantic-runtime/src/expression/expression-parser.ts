@@ -13,6 +13,7 @@ import type {
 } from "./ast.js";
 
 import { CompletedInputParser } from "./completed-input-parser.js";
+import { legacyIteratorMarker } from "./completed-input-parser-state.js";
 import {
   ExpressionParseSupport,
   type ExpressionParseContext,
@@ -173,11 +174,12 @@ export class ExpressionParser implements ExpressionParseResultPublisher {
     // policy needs more than hole-local delegation, promote that boundary into
     // a dedicated interpolation-expression runner rather than threading more
     // orchestration through the callback shape.
+    const marker = legacyIteratorMarker(expression);
     return InterpolationParser.parse(
       expression,
       (segment, baseOffset, segmentBase) => {
         const effectiveBase = segmentBase ?? sourceSpanFromBounds(baseOffset, baseOffset + segment.length);
-        const parser = new CompletedInputParser(segment, effectiveBase, 0, this.frameworkRules);
+        const parser = new CompletedInputParser(segment, effectiveBase, 0, this.frameworkRules, marker - baseOffset);
         return parser.parsePropertyLike("IsProperty");
       },
       baseSpan,

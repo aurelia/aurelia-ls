@@ -205,7 +205,6 @@ import {
   convergenceOpenForRejectedReadShape,
   convergenceOpenForReadPressure,
   decoratorCallNamed,
-  decoratorIdentifierNamed,
   dependencyReferenceForFunction,
   memberName,
   memberNameNode,
@@ -218,6 +217,7 @@ import {
   targetReferenceForFunction,
 } from './resource-convergence-support.js';
 import { ResourceFrameworkErrorCode } from './framework-error-code.js';
+import { readDecoratorCalleeName } from './resource-field-readers.js';
 import {
   type ResourceIssue,
   ResourceIssueKind,
@@ -2180,7 +2180,7 @@ function readCustomElementDecoratorIssues(
   const open: ConvergenceOpen[] = [];
 
   for (const [decoratorIndex, decorator] of (ts.canHaveDecorators(targetClass) ? ts.getDecorators(targetClass) ?? [] : []).entries()) {
-    if (!isSlottedDecorator(decorator)) {
+    if (readDecoratorCalleeName(decorator, context) !== 'slotted') {
       continue;
     }
     const publication = publishResourceIssue(
@@ -2225,7 +2225,7 @@ function readCustomElementDecoratorIssues(
         issues.push(publication.issue);
       }
 
-      if (isSlottedDecorator(decorator) && !ts.isPropertyDeclaration(member)) {
+      if (readDecoratorCalleeName(decorator, context) === 'slotted' && !ts.isPropertyDeclaration(member)) {
         const publication = publishResourceIssue(
           store,
           context,
@@ -2260,8 +2260,8 @@ function readChildrenDecoratorQuery(
   context: ResourceRecognitionContext,
   decorator: ts.Decorator,
 ): ChildrenDecoratorQueryRead | null {
-  const call = decoratorCallNamed(decorator, 'children');
-  if (call == null) {
+  const call = decorator.expression;
+  if (!ts.isCallExpression(call) || readDecoratorCalleeName(decorator, context) !== 'children') {
     return null;
   }
   const argument = call.arguments[0] ?? null;
@@ -3166,8 +3166,4 @@ function publishResourceIssue(
     publication.issue,
     [...source?.records ?? [], ...publication.records],
   );
-}
-
-function isSlottedDecorator(decorator: ts.Decorator): boolean {
-  return decoratorIdentifierNamed(decorator, 'slotted') || decoratorCallNamed(decorator, 'slotted') != null;
 }

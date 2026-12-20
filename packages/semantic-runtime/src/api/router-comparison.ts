@@ -203,7 +203,64 @@ function describe(destination: SemanticRouterDestination | null): string {
   return `${destination.component}${params} at ${destination.address}`;
 }
 
-type Issued = Pick<SemanticRouterMigrationOutcome, 'href' | 'address'>;
+type Routed = NonNullable<SemanticRouterMigrationOutcome['destination']>;
+interface Issued extends Pick<SemanticRouterMigrationOutcome, 'href' | 'address'> {
+  readonly selected: Routed | null;
+  readonly reload: Routed | null;
+  readonly copied: Routed | null;
+  readonly disposition: string;
+}
+
+function issued(effect: Effect): Issued {
+  const { href, address, destination, disposition, reload, copied } = effect.outcome;
+  return { href, address, selected: destination, reload, copied, disposition };
+}
+
+function shortDestination(target: Routed, includeId: boolean): string {
+  const params = Object.entries(target.parameters).map(([name, value]) => ` ${name}=${value}`).join('');
+  const viewport = target.viewport && target.viewport !== 'default' ? ' @' + target.viewport : '';
+  return target.component + params + viewport + (includeId && target.id ? ' (' + target.id + ')' : '');
+}
+
+function transition(before: Routed, after: Routed) {
+  const distinguish = before.component === after.component && before.id !== after.id;
+  const from = shortDestination(before, distinguish);
+  const to = shortDestination(after, distinguish);
+  return from === to ? null : from + ' → ' + to;
+}
+
+/** One compact consequence, not another source of change detection. Avoid
+ * claiming two pages are equivalent merely because the same class renders
+ * them. Never invent an activation or pair ambiguous residuals. */
+function navigationImpact(rule: string, before: Issued, after: Issued) {
+  const action = rule === 'router.link' ? 'Click' : 'Navigation';
+  let text: string | null = null;
+  if (before.selected && after.selected) {
+    const direct = transition(before.selected, after.selected);
+    const href = before.href && after.href && before.href !== after.href
+      ? 'href ' + before.href + ' → ' + after.href : null;
+    const reload = before.address && before.address === after.address && before.reload && after.reload
+      && transition(before.reload, after.reload);
+    const copied = before.href && before.href === after.href && before.copied && after.copied
+      && transition(before.copied, after.copied);
+    if (direct) {
+      text = action + ': ' + direct + (href ? ' · ' + href : before.href && before.href === after.href ? ' · same href' : '');
+    } else if (href) {
+      text = action + ': ' + shortDestination(after.selected, false) + ' · ' + href;
+    } else if (before.address && after.address && before.address !== after.address) {
+      text = 'Written URL: ' + before.address + ' → ' + after.address;
+    } else if (reload || copied) {
+      text = reload ? 'Reload: ' + reload : 'Open copy: ' + copied;
+    } else if (before.selected.match !== after.selected.match) {
+      text = action + ': ' + shortDestination(after.selected, false) + ' · ' + before.selected.match + ' → ' + after.selected.match;
+    }
+  } else if (before.disposition === 'no-match' && after.disposition === 'rejected') {
+    text = 'Miss: AUR3401 → rejected navigation';
+  } else if (before.disposition === 'rejected' && after.disposition === 'no-match') {
+    text = 'Miss: rejected navigation → AUR3401';
+  }
+  return text && text.length <= 160 && !/[\r\n]/u.test(text) ? text : undefined;
+}
 export type RouterEntryReview =
   | { readonly capture: Map<string, Issued | null> }
   | { readonly previous: ReadonlyMap<string, Issued | null> };
@@ -293,26 +350,28 @@ export function routerFrameworkObservations(
   }
 
   if (!entries) return observations.concat(navigationObservations(store, app, signal));
-  // Only strings cross between the short-lived worlds. Suppress ambiguous
-  // pairings on either side; repeated source text is not a placement key.
-  const details = new Map<string, string>();
+  // Only detached facts cross between the short-lived worlds. Suppress
+  // ambiguous pairings; repeated source text is not a placement key.
+  const details = new Map<string, { detail: string; impact?: string } | null>();
   const navigation = navigationObservations(store, app, signal, (row, effect) => {
     if (!row.placement) return;
     const key = frameworkObservationKey(row);
     if ('capture' in entries) {
       const { capture } = entries;
-      const outcome = effect?.enter && row.state === 'known' ? effect.outcome : null;
-      capture.set(key, !outcome || capture.has(key) ? null : { href: outcome.href, address: outcome.address });
+      capture.set(key, !effect?.enter || row.state !== 'known' || capture.has(key) ? null : issued(effect));
     } else {
       const old = entries.previous.get(key);
-      if (old) details.set(key, effect && !details.has(key) ? priorAddressDetail(old, effect) : '');
+      if (old) details.set(key, effect && !details.has(key) ? {
+        detail: priorAddressDetail(old, effect),
+        impact: row.state === 'known' ? navigationImpact(row.rule, old, issued(effect)) : undefined,
+      } : null);
     }
   });
   if (!details.size) return observations.concat(navigation);
   // Keep the endpoint value untouched. Replay evidence explains the impact;
   // presentation alone must not create a change or mutate an active answer.
   return observations.concat(navigation.map(row => {
-    const detail = row.placement && details.get(frameworkObservationKey(row));
-    return detail ? { ...row, message: row.message + detail } : row;
+    const delta = row.placement && details.get(frameworkObservationKey(row));
+    return delta ? { ...row, message: row.message + delta.detail, ...(delta.impact && { impact: delta.impact }) } : row;
   }));
 }

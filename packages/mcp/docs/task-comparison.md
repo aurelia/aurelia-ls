@@ -348,6 +348,63 @@ to `migration`. In expert mode the equivalent detailed views remain on
   behaving differently. Inspect the requested and resolved packages, and
   read the [version-selection limits](../../../docs/framework-versions.md).
 
+### Compare the API freeze (source build)
+
+Use the [source build](../README.md#develop-from-source), **not the
+published MCP 0.4.0 download**. Confirm that `aurelia_framework` lists
+`freeze-5ca34bb1f0` as a target. This pins the full framework at
+`5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d`, not `master-af62886741`,
+a #2595 snapshot or a published release.
+
+Start in the LS checkout. Replace `/work/store` with the absolute path
+of an RC.0, RC.1 or RC.2 app. In a workspace with several apps, add
+`--projectKey` with the key of the intended consumer to each command.
+
+```sh
+node packages/mcp/out/query.js framework --workspaceRoot "/work/store" --view packages --packageName "@aurelia/router"
+node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo freeze-5ca34bb1f0 --pageSize 0
+node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo freeze-5ca34bb1f0 --view navigation --pageSize 1
+```
+
+The second call compares project rules on the saved source. It doesn't
+switch profiles. A zero-size page gives totals; follow `nextCall` for
+evidence. Follow `navigationCall` for a **separate project inventory**
+(third command, with a smaller page). Keep `view: "navigation"` even
+when focusing a `siteId` or asking for proof. Use `rulesCall` to return
+to the whole project. Don't add the two totals. A reported `lookup`
+explains where resolution started and which route table matched, which
+can differ from the component that owns the template. In MCP:
+
+```json
+{"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"freeze-5ca34bb1f0","view":"navigation","kind":"imperative","page":{"size":1}}}
+```
+
+**Already using the freeze?** Check each importer with `framework
+--view packages`. `build.matches` can include both RC.2 and the freeze;
+some files are identical. A freeze-only JS match conflicts with the
+advertised release. Neither proves which code runs or that the whole
+install is frozen. Verify dependencies, aliases and actual build
+conditions. `build.variantFiles` lists checked alternatives relative
+to the package manifest's directory. `declarationIssues` names missing
+or differing type files there, even on a type-only edge. A JS match
+doesn't establish the declaration a TypeScript consumer sees. Those
+counts compare to **published** files. When the freeze is active or a
+freeze-only JS file was found, check `installed.differentFromFreeze`
+and each affected importer's `freezeDifferences` too. Restoring one
+published file can reduce the first count and move the project *away*
+from the freeze. An empty list does not certify the install.
+
+To select that interpretation explicitly, set `"frameworkProfile":
+"freeze-5ca34bb1f0"` in the project's version 2 `aurelia.project.json`,
+preserving other settings. Save and confirm **Active** in `framework`.
+For reverse comparisons, use `--compareTo 2.0.0-rc.0`, `2.0.0-rc.1` or
+`2.0.0-rc.2`; narrow to `--area routing` for routing rules. A published
+target has no specialized navigation inventory. Comparing the freeze
+to itself tests agreement on observed facts, not compatibility. For
+automatic interpretation again, remove the override or set it to
+`"installed"`. After any change, restart without prior IDs or cursors.
+Offline guidance uses its own documentation revision, not this selector.
+
 ### Read every page of a CLI comparison
 
 The [shipping screen](../../../docs/rc-upgrades.md) on RC.0 gave us
@@ -454,7 +511,7 @@ even when you run it in an RC.0 app. Inspect the project's packages with
 - In the [router inventory](../../../docs/router-migration.md), placement
   counts are not site counts. Summary rows are grouped only within a page;
   related placements outside a filter or page are labeled separately and
-  do not consume its cursor. Keep the workspace, project and target.
+  do not consume its cursor. Keep the workspace, project, view and target.
   Replace filters and paging with `siteId` to inspect all placements or
   `rowId` for one placement. For an
   imported file, provide the consuming app's `projectKey`; reading a dependency

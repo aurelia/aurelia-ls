@@ -3,6 +3,8 @@ import {
   assessFrameworkMigration,
   bindSemanticRuntimePageInput,
   canonicalTypeSystemPath,
+  FREEZE_PROFILE,
+  isRouterMigrationTarget,
   isRouterRedesignProfile,
   pageSemanticRuntimeRows,
   SemanticRuntimeAnswerCoverage as Coverage,
@@ -15,6 +17,7 @@ import {
   type SemanticMigrationCounts,
   type SemanticMigrationRow,
   type SemanticMigrationStatus,
+  type SemanticRouterMigrationTarget,
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
@@ -73,18 +76,26 @@ function withRangeCounts(
   });
 }
 
+// Capability and default view are independent. The historical overlays
+// open navigation first. A full framework target never does.
+function navigation(input: MigrationInput): input is MigrationInput & { compareTo: SemanticRouterMigrationTarget } {
+  return input.view === 'navigation' ? isRouterMigrationTarget(input.compareTo)
+    : input.view == null && isRouterRedesignProfile(input.compareTo);
+}
+
 export function validateMigration(input: MigrationInput) {
   const { compareTo, area, status, filePath, rowId, page } = input;
-  if (isRouterRedesignProfile(compareTo)) {
-    if (area != null && area !== 'routing') throw new TypeError('This proposal covers routing only. Use aurelia_framework for other targets.');
-    if (input.view !== 'rules') return validateNavigation({ ...input, compareTo });
-  } else if (input.view === 'navigation') {
-    throw new TypeError('The navigation inventory requires a router proposal. For a release, use area=routing with view=rules instead.');
+  if (area != null && area !== 'routing' && (isRouterRedesignProfile(compareTo) || input.view === 'navigation')) {
+    throw new TypeError('This review covers routing only. Use view=rules and a full framework target for other areas.');
+  }
+  if (navigation(input)) return validateNavigation(input);
+  if (input.view === 'navigation') {
+    throw new TypeError(`The navigation inventory requires ${FREEZE_PROFILE} or a historical router proposal. For a release, use area=routing with view=rules instead.`);
   }
 
   if (input.offset != null && !filePath) throw new TypeError('An offset requires filePath.');
   if (input.kind || input.siteId || input.detail || status === 'not-ours') {
-    throw new TypeError('kind, siteId, detail and not-ours are specific to navigation under router-only proposals. Use area, status, filePath or a returned rule rowId.');
+    throw new TypeError(`kind, siteId, detail and not-ours require view=navigation with ${FREEZE_PROFILE} or a router-only snapshot. For rules, use area, status, filePath or a rule rowId.`);
   }
   if (rowId && (area || status || filePath || page)) {
     throw new TypeError('Keep projectKey, compareTo and view. Replace the filters and page with rowId.');
@@ -98,9 +109,7 @@ export function migrationTask(
   input: MigrationInput,
 ): { answer: SemanticRuntimeAnswer<unknown>; text: string } {
   const { workspaceRoot, compareTo, area, status, filePath, offset, rowId, page } = input;
-  if (isRouterRedesignProfile(compareTo) && input.view !== 'rules') {
-    return routerTask(context, projectKey, { ...input, compareTo });
-  }
+  if (navigation(input)) return routerTask(context, projectKey, input);
   const answer = context.runtime.frameworkReport({ projectKey, compareTo, inquiryProfile: 'mcp-orientation' });
   if (answer.result !== Result.Answered) return { answer: { ...answer, value: {} }, text: answer.summary };
   const { rows, analysisBasis, ...report } = assessFrameworkMigration(answer);
@@ -140,7 +149,7 @@ export function migrationTask(
     };
   }
   const pin = { ...taskWorkspace(input), projectKey, compareTo };
-  const navigationCall = report.scope === 'router-only'
+  const navigationCall = isRouterMigrationTarget(compareTo)
     ? { name: 'aurelia_migration', arguments: { ...pin, view: 'navigation' } } : null;
   const nextCall = window.page.nextCursor == null ? null : {
     name: 'aurelia_migration',
@@ -219,6 +228,7 @@ export function migrationTask(
     `Target only: ${target.label}${target.revision ? ' at ' + target.revision : ''}.`,
     ...(focused ? [selection, selectedTotals] : [overall, selection]),
     ...(unverified && !visible.some(row => row.unverifiedTarget) ? [caution.trim()] : []),
+    ...(navigationCall ? ['Project navigation sites (separate inventory; do not add counts): ' + JSON.stringify(navigationCall)] : []),
     ...evidence,
     ...(focused ? [overall] : areas.map(a => `  ${a.area}: ${totals(a.counts)}`)),
     ...limitations.slice(1),
@@ -226,7 +236,6 @@ export function migrationTask(
     ...(rangeCall ? ['All rules covering this offset: ' + JSON.stringify(rangeCall)] : []),
     'Project package edges: ' + JSON.stringify(packagesCall),
     ...(projectCall ? ['Whole project: ' + JSON.stringify(projectCall)] : []),
-    ...(navigationCall ? ['Project navigation sites: ' + JSON.stringify(navigationCall)] : []),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
   ];
   return {

@@ -3,21 +3,35 @@ import { realpath } from "node:fs/promises";
 import path from "node:path";
 import type { Disposable } from "vscode";
 import type { FrameworkReview } from "@aurelia-ls/language-server/protocol";
+import type { ClientContext } from "../../core/context.js";
+import type { AureliaLanguageClientSession } from "../../client-core.js";
 import { canonicalWorkspaceHostPath as canonical } from "../../core/uri-identity.js";
 
 /** Watch only the paths the semantic owner actually compared. An alternate
  * file belongs to this package, not the workspace or current editor. */
 export function* frameworkEntryFiles(packages: FrameworkReview["active"]["packages"]) {
-  for (const { manifest, runtimeFile, build } of packages) {
+  for (const { manifest, runtimeFile, resolvedFile, build, declarationIssues, freezeDifferences } of packages) {
     if (runtimeFile) yield runtimeFile;
+    if (resolvedFile && resolvedFile !== runtimeFile) yield resolvedFile;
     if (!manifest || !path.isAbsolute(manifest)) continue;
     yield manifest;
     const root = path.dirname(manifest);
-    for (const file of build?.variantFiles ?? []) {
+    for (const file of [...(build?.variantFiles ?? []), ...(declarationIssues ?? []), ...(freezeDifferences ?? [])]) {
       if (!file || path.isAbsolute(file) || file.split(/[\\/]/u).includes("..")) continue;
       yield path.join(root, file);
     }
   }
+}
+
+export function watchReviewEntries(
+  ctx: ClientContext, owner: AureliaLanguageClientSession, files: Iterable<string>, invalidate: () => void,
+) {
+  const root = owner.folder.uri;
+  if (root.scheme !== "file") return { ready: Promise.resolve(), dispose() {} };
+  return watchFrameworkEntries(root.fsPath, files, file => {
+    const session = ctx.languageClient.sessionForUri(ctx.vscode.Uri.file(file));
+    return session?.client === owner.client && session.incarnation === owner.incarnation;
+  }, invalidate);
 }
 
 /**
@@ -28,7 +42,7 @@ export function* frameworkEntryFiles(packages: FrameworkReview["active"]["packag
  */
 export function watchFrameworkEntries(
   root: string, files: Iterable<string | null>, owns: (file: string) => boolean, invalidate: () => void,
-): Disposable {
+): Disposable & { ready: Promise<void> } {
   const groups = new Map<string, Set<string>>();
   for (const file of files) {
     if (!file || !path.isAbsolute(file)) continue;
@@ -73,6 +87,6 @@ export function watchFrameworkEntries(
       }
     }
   }
-  if (groups.size) void start().catch(() => { /* no local watch available */ });
-  return { dispose };
+  const ready = groups.size ? start().catch(() => { /* no local watch available */ }) : Promise.resolve();
+  return { dispose, ready };
 }

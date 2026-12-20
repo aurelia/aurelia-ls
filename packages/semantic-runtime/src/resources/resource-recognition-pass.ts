@@ -4,7 +4,6 @@ import { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { KernelPublicationContext } from '../kernel/publication.js';
-import { NamedResourceRecognizer } from './named-resource-recognizer.js';
 import type { ResourceRecognitionContext } from './resource-recognition-context.js';
 import {
   ResourceDefinitionConverger,
@@ -51,7 +50,6 @@ export class ResourceRecognitionResult {
 
 /** Horizontal resource-recognition pass over one evaluated source module. */
 export class ResourceRecognitionPass {
-  private readonly namedResources = new NamedResourceRecognizer();
   private readonly syntaxResources = new SyntaxResourceRecognizer();
   private readonly sourceTextCache: AuthoredSourceTextCache;
 
@@ -66,7 +64,7 @@ export class ResourceRecognitionPass {
     supplementalObservations: readonly ResourceRecognitionObservation[] = [],
   ): readonly ResourceRecognitionObservation[] {
     return [
-      ...this.namedResources.recognize(context),
+      ...context.readNamedResources(),
       ...supplementalObservations,
       ...this.syntaxResources.recognize(context),
     ];
@@ -81,7 +79,7 @@ export class ResourceRecognitionPass {
     const started = performance.now();
     const phases: ResourceRecognitionPhaseTiming[] = [];
     const namedObservations = measureResourceRecognitionPhase(phases, 'named-recognition', () =>
-      this.namedResources.recognize(context)
+      context.readNamedResources()
     );
     const syntaxObservations = measureResourceRecognitionPhase(phases, 'syntax-recognition', () =>
       this.syntaxResources.recognize(context)

@@ -24,6 +24,7 @@ interface CompletedInputTemplateCorridorDependencies {
   readonly parseHoleExpression: (
     source: string,
     baseSpan: SourceSpan,
+    offset: number,
   ) => ParseOutcome<IsAssign>;
 }
 
@@ -89,7 +90,7 @@ export class CompletedInputTemplateCorridor {
         }
 
         const exprBase = this.state.span(exprStart, closing);
-        const node = this.deps.parseHoleExpression(src.slice(exprStart, closing), exprBase);
+        const node = this.deps.parseHoleExpression(src.slice(exprStart, closing), exprBase, exprStart);
         if (isParseFailure(node)) {
           return this.templateHoleFailure(
             open,
@@ -194,6 +195,7 @@ export class CompletedInputTemplateCorridor {
     const node = this.deps.parseHoleExpression(
       holeSource,
       this.state.span(holeCodeStart, this.state.source.length),
+      holeCodeStart,
     );
     if (isParseFailure(node)) {
       if (isParseCompanionFailure(node)) {

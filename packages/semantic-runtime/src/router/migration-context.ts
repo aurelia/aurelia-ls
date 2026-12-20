@@ -7,6 +7,10 @@ import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/han
 import { sourceFileAddressForAddress, sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStore } from '../kernel/store.js';
 import { ResourceRegistryDependencyKind } from '../resources/resource-reference.js';
+import {
+  HydrateElementInstruction, InterpolationInstruction, PropertyBindingInstruction, SetPropertyInstruction, TemplateBindingMode,
+} from '../template/instruction-ir.js';
+import { TemplateProductDetails } from '../template/product-details.js';
 import { RuntimeControllerCreationKind } from '../template/runtime-controller.js';
 import {
   type RouteConfigContextModel,
@@ -57,6 +61,7 @@ export class MigrationContexts {
   private readonly syntax = new Map<RouterOptionsModel, ReturnType<typeof registeredLegacySyntax>>();
   private readonly providers = new Map<RouterOptionsModel, string | null>();
   private readonly localRegistries = new Set<IdentityHandle>();
+  private readonly inputWrites = new Map<Placement, Map<IdentityHandle, Set<string | null>>>();
 
   constructor(
     readonly store: KernelStore, readonly app: AureliaAppWorldProjectEmission,
@@ -134,7 +139,26 @@ export class MigrationContexts {
             }
           }
         }
-        for (const host of hosts) this.addOwner(child, host);
+        for (const host of hosts) {
+          this.addOwner(child, host);
+          if (child == null || controller.instructionProductHandle == null) continue;
+          const instruction = store.readProductDetail(TemplateProductDetails.Instruction, controller.instructionProductHandle);
+          if (!(instruction instanceof HydrateElementInstruction)) continue;
+          // Hydration can overwrite an injection after construction. A
+          // member can be inherited or exposed under another attribute name;
+          // bindable instructions already target the actual property.
+          for (const key of instruction.bindableInstructionProductHandles) {
+            const binding = store.readProductDetail(TemplateProductDetails.Instruction, key);
+            if (binding instanceof PropertyBindingInstruction && binding.bindingMode === TemplateBindingMode.FromView) continue;
+            const name = binding instanceof SetPropertyInstruction || binding instanceof PropertyBindingInstruction
+              ? binding.targetProperty : binding instanceof InterpolationInstruction ? binding.target : null;
+            const owners = this.inputWrites.get(host) ?? new Map<IdentityHandle, Set<string | null>>();
+            const writes = owners.get(child) ?? new Set<string | null>();
+            writes.add(name);
+            owners.set(child, writes);
+            this.inputWrites.set(host, owners);
+          }
+        }
       }
     }
     for (const occurrence of app.routeInstructions.occurrences) append(this.occurrences, occurrence.attribute, occurrence);
@@ -153,6 +177,16 @@ export class MigrationContexts {
     const problem = routerProviderProblem(this.app, options);
     this.providers.set(options, problem);
     return problem;
+  }
+
+  serviceInputProblem(
+    placement: Placement | null, owner: IdentityHandle | null | undefined, fields: readonly string[] | undefined,
+  ): string | null {
+    if (!placement || owner == null || !fields?.length) return null;
+    const writes = this.inputWrites.get(placement)?.get(owner);
+    if (!writes) return null;
+    const field = fields.find(name => writes.has(name) || writes.has(null));
+    return field ? `A component input can overwrite “${field}”. Check the bound router or context before changing this navigation.` : null;
   }
 
   entrySyntax(options: RouterOptionsModel) {

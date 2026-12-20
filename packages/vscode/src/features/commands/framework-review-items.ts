@@ -43,13 +43,14 @@ function activeCoverage(review: FrameworkReview) {
 
 export function frameworkChoices(review: FrameworkReview, unsaved = false): Choice[] {
   const config = review.configuration;
+  const inactive = !!review.installed.freezeEntries && review.active.profile !== freeze;
   const targets = review.targets.filter(target => target.profile === freeze || target.profile !== review.active.profile);
   // Keep the full freeze visible ahead of the historical development pins.
   targets.sort((a, b) => Number(b.profile === freeze) - Number(a.profile === freeze));
   return [
     {
       label: "Inspect active interpretation",
-      description: [config?.diagnosticCount && `Check configuration: ${config.applicationState}`,
+      description: [inactive && "Freeze rules not active", config?.diagnosticCount && `Check configuration: ${config.applicationState}`,
         activeCoverage(review), unsaved && "unsaved files", review.active.label].filter(Boolean).join(" · "),
       detail: packageSummary(review.installed, review.active.packages), compareTo: null,
     },
@@ -104,6 +105,9 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
     [selection.label, selection.revision, selection.summary].filter(Boolean).join("\n");
   const draft = unsaved ? "App has unsaved files" : undefined;
   const showFreeze = review.installed.freezeEntries || active.profile === freeze || proposed?.profile === freeze;
+  const basis = review.installed.freezeEntries && active.profile !== freeze
+    ? "Freeze rules are not active. Some selected files match the unreleased freeze, not the advertised release. Compare first; check your build before switching."
+    : undefined;
   const routerOnly = review.status === "assessment" && review.scope === "router-only";
   const isHere = (source: ReviewLocation | null) => !!source && sameDocumentUri(vscode, origin, source.uri);
   const fileLink: ReviewItem = {
@@ -118,6 +122,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       detail: routerOnly ? "Router rules only · may overlap navigation sites · do not add these counts"
         : `${packageSummary(review.installed, active.packages)} · Counted per rule and site`,
       explanation: [
+        ...(basis ? [basis] : []),
         review.summary, ...(routerOnly ? [] : [review.installed.summary, ...(showFreeze ? [freezeGuidance] : [])]), ...review.limitations,
         ...review.areas.map(row => `${row.area}: ${counts(row.counts)}`),
         ...(routerOnly ? [] : [`Active: ${identity(active)}`, `Comparison only: ${identity(review.proposed)}`]),
@@ -128,7 +133,8 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
     } else if (review.proposed.profile === freeze) {
       items.push({
         label: "Review Router Sites", description: "API freeze · read-only", show: "navigation",
-        detail: "Compare clicks, addresses and reloads by placement. For edits, run Review Router Migration to API Freeze.",
+        detail: active.profile === freeze ? "Same rules on both sides. Inspect placements; no migration edits."
+          : "For supported edits, run Review Router Migration to API Freeze.",
       });
     }
     const { unknown, gap, changed, unchanged } = review.counts;
@@ -143,7 +149,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       label: "Active interpretation", description: [activeCoverage(review), draft].filter(Boolean).join(" · "),
       detail: packageSummary(review.installed, active.packages),
       explanation: [
-        `Active: ${identity(active)}`, review.installed.summary,
+        ...(basis ? [basis] : []), `Active: ${identity(active)}`, review.installed.summary,
         ...(showFreeze ? [freezeGuidance] : []),
         ...(review.coverage === "truncated" ? ["Source discovery was truncated. Some files may be missing."] : []),
         "Only the listed behaviors were reviewed. Missing or unknown evidence is not a compatibility check.",
@@ -259,10 +265,13 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
     show: "all",
   });
   const edges = active.packages.map(edge => ({ edge, item: packageItem(edge, active.label) }));
+  // A published RC.2 declaration can agree with the manifest yet differ
+  // from the chosen freeze. Put that independent comparison first.
+  edges.sort((a, b) => Number(!!b.edge.freezeDifferences?.length) - Number(!!a.edge.freezeDifferences?.length));
   for (const [label, rows] of [
     ["Check these imports", edges.filter(({ edge }) => needsReview(edge))],
     ["Matched entries", edges.filter(({ edge }) => !needsReview(edge) && edge.kind !== "type")],
-    ["Type-only imports", edges.filter(({ edge }) => edge.kind === "type")],
+    ["Type-only imports", edges.filter(({ edge }) => edge.kind === "type" && !needsReview(edge))],
   ] as const) {
     if (rows.length) packages.push(separator(label), ...rows.map(({ item }) => item));
   }

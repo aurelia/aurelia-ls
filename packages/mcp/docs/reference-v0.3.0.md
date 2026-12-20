@@ -255,7 +255,7 @@ installs packages or writes source.
 5. After a client edit, **save and restart without the cursor**. Rerun
    `aurelia_diagnostic_overview` with the same workspace and project key;
    diagnostics reflect the active interpretation only. To withdraw a
-   comparison omit `compareTo`. To review an intentionally linked master
+   comparison omit `compareTo`. To model the historical `af62886741`
    checkout as active, the project owner can set
    `{"version":2,"frameworkProfile":"master-af62886741"}` in
    [`aurelia.project.json`](../../../docs/project-configuration.md),
@@ -265,8 +265,15 @@ installs packages or writes source.
 
 ### Review router migration (0.4.0)
 
-This saved-project inventory is a separate, opt-in comparison with **router
-proposal #2595**. Prefer `redesign-2595-a46dfd2565` (revision `a46dfd2565`).
+**Source build:** for the [unreleased API freeze](task-comparison.md#compare-the-api-freeze-source-build),
+start with `aurelia_project_configurations`, `view: "framework"` and
+`compareTo: "freeze-5ca34bb1f0"`. Follow `navigationCall` for
+`view: "router-migration"` with the **same** target, or `rulesCall`
+to return to the framework review. These are project-wide links, not
+filtered continuations. Compare back to an RC with `view: "framework"`.
+
+**Published 0.4.0:** this separate inventory compares **historical router
+snapshots only**. Use `redesign-2595-a46dfd2565` for revision `a46dfd2565`.
 The earlier `redesign-2595` still means `1f1641b78b`. Neither represents
 master, GA or either alternative page policy. This is not a second
 typecheck or a request to change the active profile.
@@ -550,14 +557,21 @@ For a batch use `kind`, not `queryKind`, on the child and keep
 answer (normally installed). A route target can also carry a typed
 follow-up for this comparison.
 
-`value.routerComparison` on the semantic answer compares a supported active
-registration with the **original** unpublished #2595 rules at `1f1641b78b`,
-not a second compilation. For `a46dfd2565` use the [inventory](#review-router-migration-040).
+This exact selector compares a supported active registration with the
+**original** unpublished #2595 rules at `1f1641b78b`, not a second
+compilation. On published 0.4.0 use the [inventory](#review-router-migration-040)
+for `a46dfd2565`. On a source build that advertises the extra selectors,
+choose `"routerComparison": "redesign-2595-a46dfd2565"` or
+`"routerComparison": "freeze-5ca34bb1f0"` explicitly. Verify
+`value.routerComparison.target`. For these newer targets read `assessment`
+when present, including `before`, `after` and any `legacy` outcome;
+the original comparison fields can be null.
 Check `installedVersion` separately from `activeProfile`. The legacy
 `installed` outcome names the baseline under that profile. If the redesign
 is already active, compare back with `view: "framework", compareTo: "installed"`
 on `aurelia_project_configurations`.
-Inspect `installed`, `preview` and `withLegacyUrlSyntax`: compare `href`, `click`
+For the original pin inspect `installed`, `preview` and `withLegacyUrlSyntax`:
+compare `href`, `click`
 and its written `address`, opening `copiedHref`, opening the original RC href
 (`savedAddress`) and `reloadAfterClick`. The two declaration spans can differ
 even if the href is identical. A null click for a missing generated href

@@ -57,6 +57,7 @@ function group<K extends string, T>(key: K, rows: readonly T[]) {
 // Keep the default site-first report intact. A package investigation needs
 // the suspect edges first, even when the project has thousands of sites.
 function priority(row: SemanticFrameworkPackage) {
+  if (row.freezeDifferences?.length) return -1;
   if (row.build?.state === 'unrecognized' || row.build?.state === 'conflict') return 0;
   if (row.previewRequest || row.viteRemap || row.viteAliasRisk || row.status !== 'resolved'
     || row.build?.variantIssues?.length || row.declarationIssues?.length) return 1;
@@ -77,6 +78,7 @@ function viteHint(command: SemanticFrameworkPackage['viteRemap'], kind: 'remap' 
 export function packageEvidence(row: SemanticFrameworkPackage, file: (path: string) => string = path => path) {
   const { build, runtimeFile, resolvedFile, manifest } = row;
   const alternates = build?.variantFiles?.filter(name => !build.variantIssues?.includes(name));
+  const freezeOnly = build?.state === 'conflict' && build.matches.length === 1 && build.matches[0] === FREEZE_PROFILE;
   const status = [row.status, ...(row.linked ? ['linked'] : [])];
   // The issuer's reason names the affected files; don't repeat them or
   // turn a warning on an alternate entry into a selected-entry conflict.
@@ -86,6 +88,9 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
     `[${row.role}, ${row.kind}, ${row.mode ?? '?'}] ${file(row.importer)} → ${row.specifier} (${request})`
       + ` → ${row.name ?? '?'}@${row.version ?? '?'} [${status.join(', ')}] ${manifest ? file(manifest) : 'no manifest'}`,
     ...(resolvedFile ? ['  Resolved: ' + file(resolvedFile)] : []),
+    ...(row.freezeDifferences?.length ? [
+      `  Missing or different from ${FREEZE_PROFILE} (relative to package.json): ` + row.freezeDifferences.join(', '),
+    ] : []),
     ...(row.declarationIssues?.length ? [
       '  Declarations missing or different from the advertised release (relative to package.json): '
         + row.declarationIssues.join(', ') + '. Check the type selected at the importer, separately from JS.',
@@ -94,7 +99,8 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
       ...viteHint(row.viteRemap, 'remap'),
       ...viteHint(row.viteAliasRisk, 'risk'),
-      build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
+      freezeOnly ? `  Build vs published ${row.version}: ${build.reason}`
+        : build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
       ...(alternates?.length ? ['  Other JS checked (relative to package.json): ' + alternates.join(', ')] : []),
     ]),
@@ -109,13 +115,16 @@ function packageGuidance(totalRows: number) {
 
 export function freezeGuidance({ active, installed }: Pick<FrameworkReviewPage, 'active' | 'installed'>) {
   if (active.profile !== FREEZE_PROFILE && !installed.freezeEntries) return '';
-  return ' JS conflicts are against advertised releases, not the chosen profile. '
-    + (active.profile === FREEZE_PROFILE
-      ? 'The freeze is explicit, not proof of the installed stack. Verify dependencies and build conditions separately.'
-      : `File matches never select the freeze. Verify dependencies and build conditions before setting frameworkProfile to "${FREEZE_PROFILE}" in aurelia.project.json (version 2).`);
+  return active.profile === FREEZE_PROFILE
+    ? ' The freeze is explicit, not proof of the installed stack. Verify dependencies and build conditions separately.'
+    : ` File matches never select the freeze. Verify dependencies and build conditions before setting frameworkProfile to "${FREEZE_PROFILE}" in aurelia.project.json (version 2).`;
 }
 
-export function entrySummary({ runtimeEdges, matchingEntries }: FrameworkReviewPage['totals']) {
+export function entrySummary({ installed, totals: { runtimeEdges, matchingEntries } }: FrameworkReviewPage) {
+  if (installed.freezeEntries) {
+    return `Selected JS: ${runtimeEdges} non-type edges; published matches: ${matchingEntries}. `
+      + 'Differences from published files need not indicate a broken build. No execution verified.';
+  }
   return runtimeEdges === 0 ? 'No non-type edges observed.'
     : `Selected JS agrees with the advertised release on ${matchingEntries}/${runtimeEdges} non-type edges. No execution verified.`;
 }
@@ -272,7 +281,7 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
     `Saved root: ${projectRoot}; analysisBasis.revision=${revision}.`,
     `Selectors for this workspace: ${JSON.stringify(selectors)}`,
     'Project installation: ' + value.installed.summary,
-    entrySummary(totals),
+    entrySummary(value),
     `Active: ${active.profile}${active.revision == null ? '' : ' at ' + active.revision}.`
       + (proposed == null ? ' No comparison requested.' : ' ' + active.summary),
   ];

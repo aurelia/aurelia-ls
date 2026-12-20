@@ -8,7 +8,7 @@ import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } f
 import { constantExpression } from './imperative-values.js';
 
 type Context = ImperativeNavigationInput['context'];
-type ContextProof = Pick<ImperativeNavigationInput, 'context' | 'reason' | 'needsHydratedContext' | 'kernelManifest' | 'queryParams'>;
+type ContextProof = Pick<ImperativeNavigationInput, 'context' | 'reason' | 'needsHydratedContext' | 'kernelManifest' | 'queryParams' | 'serviceMembers'>;
 type ReadReceiver = (receiver: ts.Expression) => ImperativeReceiver | null;
 
 /** The parser can recover a perfectly shaped options bag from a missing
@@ -142,7 +142,10 @@ export function navigationContext(
       && canonicalTypeSystemPath(proof.kernelManifest) !== canonicalTypeSystemPath(receiver.kernelManifest)) {
       return unknown('The context and router were resolved through different kernel instances.');
     }
-    return { ...known(proof.context ?? 'owner', !proof.deferred), kernelManifest: proof.kernelManifest ?? receiver.kernelManifest };
+    return {
+      ...known(proof.context ?? 'owner', !proof.deferred), serviceMembers: proof.serviceMembers,
+      kernelManifest: proof.kernelManifest ?? receiver.kernelManifest,
+    };
   }
 }
 
