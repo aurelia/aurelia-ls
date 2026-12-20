@@ -14,7 +14,8 @@ import {
   ShadowRootMode,
 } from './custom-element-definition.js';
 import type { ResourceRecognitionContext } from './resource-recognition-context.js';
-import { readDecoratorCalleeName } from './resource-field-readers.js';
+import { hasMetadataDecoratorOwner, readDecoratorCalleeName } from './resource-field-readers.js';
+import { hasResourceDecoratorOwner, observeClassMetadata } from './metadata-inheritance.js';
 import {
   ResourceDependencyReference,
   ResourceDependencyReferenceKind,
@@ -177,7 +178,7 @@ export function readCustomElementMetadataAnnotations(
   let containerlessSourceNode: ts.Node | null = null;
   let shadowOptions: ShadowOptionsDefinition | null = null;
   let shadowOptionsSourceNode: ts.Node | null = null;
-  const dependencies = readCustomElementDependencyMetadataAnnotations(targetClass);
+  const dependencies = readCustomElementDependencyMetadataAnnotations(context, targetClass, open);
 
   for (const decorator of classDecorators(targetClass)) {
     if (decoratorIdentifierNamed(decorator, 'containerless') || decoratorCallNamed(decorator, 'containerless') != null) {
@@ -239,27 +240,64 @@ function emptyCustomElementMetadataAnnotationRead(): CustomElementMetadataAnnota
 }
 
 function readCustomElementDependencyMetadataAnnotations(
+  context: ResourceRecognitionContext,
   targetClass: ts.ClassLikeDeclarationBase,
+  open: ConvergenceOpen[],
 ): readonly ResourceDependencyReference[] {
-  return targetClass.members.flatMap((member): readonly ResourceDependencyReference[] => {
-    if (!ts.canHaveDecorators(member)) {
-      return [];
-    }
-    const propertyName = memberName(member);
-    if (propertyName == null) {
-      return [];
-    }
-    const dependencies: ResourceDependencyReference[] = [];
-    for (const decorator of ts.getDecorators(member) ?? []) {
-      if (decoratorIdentifierNamed(decorator, 'children') || decoratorCallNamed(decorator, 'children') != null) {
-        dependencies.push(frameworkRegistryDependency(ResourceRegistryDependencyKind.ChildrenLifecycleHooks, 'ChildrenLifecycleHooks', propertyName));
+  const chain = context.typeSystem?.readClassPrototypeChain(targetClass) ?? [targetClass];
+  const ordered: ResourceDependencyReference[] = [];
+  const fields = new Map<string, ResourceDependencyReference>();
+  const mode = context.metadata?.contentInheritance;
+  const name = targetClass.name?.text ?? 'the component';
+  let inherited = false;
+  const siblings = chain[1] && mode ? context.earlierSiblings(chain[1], targetClass) : [];
+  for (const owner of [...chain.slice(1).reverse(), ...siblings, targetClass]) {
+    const sibling = owner !== targetClass && !chain.includes(owner);
+    if (sibling && !inherited) continue;
+    const source = context.readAdmittedNodeContext(owner);
+    if (!source) continue;
+    for (const member of owner.members) {
+      if (!ts.isPropertyDeclaration(member)) continue;
+      const property = memberName(member);
+      if (property == null) continue;
+      // Decorators on one field are applied bottom-up.
+      for (const decorator of [...ts.getDecorators(member) ?? []].reverse()) {
+        const kind = readDecoratorCalleeName(decorator, source);
+        if (kind !== 'children' && kind !== 'slotted') continue;
+        const sameOwner = source.metadataOwner === context.metadataOwner && hasMetadataDecoratorOwner(source, decorator)
+          && hasResourceDecoratorOwner(context, targetClass);
+        if (sibling) {
+          observeClassMetadata(context, 'content-observer-inheritance', decorator, targetClass,
+            sameOwner && mode ? mode : 'unknown',
+            `The earlier @${kind} registration on '${property}' can also run on ${name} through shared metadata.`,
+            `The earlier sibling does not supply an observer for '${property}' to ${name}.`);
+          if (!sameOwner || mode !== 'disabled') continue;
+        } else if (owner !== targetClass) {
+          if (!sameOwner || !mode || mode === 'unknown') {
+            observeClassMetadata(context, 'content-observer-inheritance', decorator, targetClass, 'unknown', '', '');
+            open.push(new ConvergenceOpen('Cannot verify the inherited content observer owner.', decorator,
+              [OpenSeamReasonKind.ResourceAnnotationOpen]));
+            continue;
+          }
+          inherited = true;
+        } else if (inherited || fields.has(property)) {
+          const replacement = fields.has(property);
+          observeClassMetadata(context, 'content-observer-inheritance', decorator, targetClass,
+            sameOwner && mode ? mode : 'unknown',
+            replacement ? `Multiple observers can be installed on ${name}.${property}. Check which one supplies the field.`
+              : `Adding @${kind} on ${name}.${property} can also register it on a sibling through shared metadata.`,
+            replacement ? `@${kind} replaces the previous observer on ${name}.${property}.`
+              : `The observer for ${name}.${property} stays local. Other fields retain their inherited observers.`);
+        }
+        const hook = kind === 'children'
+          ? frameworkRegistryDependency(ResourceRegistryDependencyKind.ChildrenLifecycleHooks, 'ChildrenLifecycleHooks', property)
+          : frameworkRegistryDependency(ResourceRegistryDependencyKind.SlottedLifecycleHooks, 'SlottedLifecycleHooks', property);
+        fields.set(property, hook);
+        ordered.push(hook);
       }
-      if (decoratorIdentifierNamed(decorator, 'slotted') || decoratorCallNamed(decorator, 'slotted') != null) {
-        dependencies.push(frameworkRegistryDependency(ResourceRegistryDependencyKind.SlottedLifecycleHooks, 'SlottedLifecycleHooks', propertyName));
-      }
     }
-    return dependencies;
-  });
+  }
+  return mode === 'enabled' ? [...fields.values()] : ordered;
 }
 
 function frameworkRegistryDependency(

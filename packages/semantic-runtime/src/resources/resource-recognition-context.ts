@@ -11,6 +11,8 @@ import type { SourceFileAdmission } from '../boot/frames.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkRule } from '../framework/versions.js';
 import type { ResourceMetadataSelection } from '../framework/app-framework.js';
 import type { HtmlPackageExports } from './html-package-imports.js';
+import { NamedResourceRecognizer } from './named-resource-recognizer.js';
+import type { ResourceRecognitionObservation } from './resource-observation.js';
 
 /** Source-local recognition contexts for graph-linked modules inside one project pass. */
 export class ResourceRecognitionContextIndex {
@@ -41,6 +43,8 @@ export class ResourceRecognitionContextIndex {
 
 /** Inputs shared by resource recognizers for one evaluated source module. */
 export class ResourceRecognitionContext {
+  private named?: readonly ResourceRecognitionObservation[];
+  private subclasses?: Map<ts.ClassLikeDeclarationBase, ts.ClassDeclaration[]>;
   readonly frameworkObservations: SemanticFrameworkObservation[] = [];
   readonly watchInheritance: SemanticFrameworkRule['state'];
   readonly metadataOwner: string | null;
@@ -101,6 +105,35 @@ export class ResourceRecognitionContext {
       return this;
     }
     return this.contextIndex?.readNodeContext(node) ?? null;
+  }
+
+  /** A subclass can ask for its base's declarations before the base module
+   * is materialized. Share the same recognizer output in either visit order. */
+  readNamedResources(): readonly ResourceRecognitionObservation[] {
+    return this.named ??= new NamedResourceRecognizer().recognize(this);
+  }
+
+  /** Only module-level classes with a direct base provide an unconditional
+   * lexical order. Never use traversal order across files or calls to mixins. */
+  earlierSiblings(base: ts.ClassLikeDeclarationBase, target: ts.ClassLikeDeclarationBase): readonly ts.ClassDeclaration[] {
+    if (!this.typeSystem || !ts.isClassDeclaration(target) || target.parent !== this.sourceFile
+      || !ts.getDecorators(target)?.length) return [];
+    if (!this.subclasses) {
+      this.subclasses = new Map();
+      for (const statement of this.sourceFile.statements) {
+        if (!ts.isClassDeclaration(statement)) continue;
+        const parent = statement.heritageClauses?.find(clause => clause.token === ts.SyntaxKind.ExtendsKeyword)?.types[0];
+        if (!parent || !ts.isIdentifier(parent.expression)) continue;
+        const declaration = this.typeSystem.readClassPrototypeChain(statement)[1];
+        if (!declaration) continue;
+        const siblings = this.subclasses.get(declaration);
+        if (siblings) siblings.push(statement);
+        else this.subclasses.set(declaration, [statement]);
+      }
+    }
+    const siblings = this.subclasses.get(base);
+    const at = siblings?.indexOf(target) ?? -1;
+    return siblings && at > 0 ? siblings.slice(0, at) : [];
   }
 
   /** Use the owner module environment for a syntax node, falling back to this context for value reads only. */

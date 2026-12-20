@@ -115,6 +115,8 @@ export const enum BindableContributionKind {
   StaticBindables = 'static-bindables',
   RuntimePartial = 'runtime-partial',
   InheritedMetadata = 'inherited-metadata',
+  /** A sibling wrote into the inherited metadata object in the selected runtime. */
+  SharedMetadata = 'shared-metadata',
   Convention = 'convention',
   LocalTemplate = 'local-template',
 }
