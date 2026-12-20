@@ -99,6 +99,29 @@ test('immutable forwarding cannot outlive the selected producer; direct and stag
   }
 }, 60_000);
 
+test('a scalar inside a local bindable list still depends on its original producer', async () => {
+  const producer = "export const keys = 'caption';";
+  const direct = badge('', '', '[keys]');
+  const namespaced = badge('', '', '[ids.keys]').replace('{ keys }', '* as ids');
+  const batch = await handoff(direct, '', producer);
+  expect(batch.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+  expect(batch.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'keys' }));
+  const staged = await handoff(namespaced.replace('./names', './barrel'), '', producer,
+    "import { keys as key } from './names'; export const keys = key;");
+  expect(staged.resources.map(r => r.state)).toEqual(['exact', 'exact']);
+  expect(staged.compilerResourceImports).toContainEqual(expect.objectContaining({ specifier: './names', localName: 'key' }));
+  for (const component of [direct, namespaced]) {
+    const blocked = await handoff(component.replace('./names', './barrel'), '', producer, "export * from './names';");
+    for (const resource of blocked.resources) {
+      expect(resource.state).toBe('open');
+      expect(resource.reasons).toContainEqual(expect.objectContaining({
+        reasonKind: 'resource-input-open',
+        summary: expect.stringMatching(/forwarded resource binding.*barrel\.ts.*names\.ts/),
+      }));
+    }
+  }
+}, 60_000);
+
 test('only the nearest inherited bindables participate in the static element definition', async () => {
   const component = (after = '', fields = '') => badge(
     "class Base { static bindables = keys; } class Middle extends Base {}", after, '[]', fields,

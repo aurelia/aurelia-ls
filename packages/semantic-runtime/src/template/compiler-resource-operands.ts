@@ -6,7 +6,7 @@ import { evaluationPropertyKeyString } from '../evaluation/operators.js';
 import { evaluationValuesShareLineage } from '../evaluation/value-relation.js';
 import type { EvaluatedProjectSource, StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { evaluationModuleKey } from '../evaluation/package-origin.js';
-import { EvaluationValueKind, type EvaluationValue } from '../evaluation/values.js';
+import { EvaluationValueKind, isEvaluationPrimitiveValue, type EvaluationValue } from '../evaluation/values.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import type { ResourceDefinitionSourceAttachment } from '../resources/resource-definition-source-attachment.js';
 import type { ResourceRecognitionProjectResult } from '../resources/resource-recognition-project-pass.js';
@@ -69,10 +69,11 @@ export function compilerResourceOperands(
 
   // Immutable exports can be retained as values without a live binding
   // cell. In particular a barrel's export specifier is NOT evidence that
-  // its source owns the array or object used to lower this template.
+  // its source owns the value used to lower this template. Even a single
+  // imported string can select a different bindable inside a local list.
   function checkProducer(target: EvaluatedProjectSource, name: string, value: EvaluationValue): void {
-    if (value.kind !== EvaluationValueKind.Array && value.kind !== EvaluationValueKind.Object
-      && value.kind !== EvaluationValueKind.Class) return;
+    if (!isEvaluationPrimitiveValue(value) && value.kind !== EvaluationValueKind.Array
+      && value.kind !== EvaluationValueKind.Object && value.kind !== EvaluationValueKind.Class) return;
     const producer = value.node?.getSourceFile();
     if (!producer || producer.isDeclarationFile || key(producer.fileName) === key(target.sourceFile.fileName)) return;
     // A real local export can stage a direct import. Retain the actual
@@ -80,7 +81,7 @@ export function compilerResourceOperands(
     const local = target.evaluation.environment.readBinding(name);
     const declaration = local?.declaration;
     if (local && declaration && ts.isVariableDeclaration(declaration) && declaration.initializer
-      && evaluationValuesShareLineage(local.value, value)) {
+      && (local.value === value || evaluationValuesShareLineage(local.value, value))) {
       const rhs = unwrapExpression(declaration.initializer);
       if (ts.isIdentifier(rhs) && target.linkedImports.some(link => link.localName === rhs.text)) {
         visit(rhs);
