@@ -82,9 +82,31 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
       { view: 'framework', status: 'changed' }, { view: 'build', compareTo: undefined, kind: 'guard' },
       { view: undefined, compareTo: undefined, siteId: 'row' },
     ]) expect((await call(projectTool, { ...base, ...bad })).isError, JSON.stringify(bad)).toBe(true);
-    // The original per-cursor selector is not an alias for the new pin.
+    // The full framework and its inventory are related but not the same review.
+    const compareTo = 'freeze-5ca34bb1f0';
+    const frozen = { ...workspace, projectKey, compareTo };
+    type Link = { name: string; arguments: Record<string, unknown> };
+    const framework = await read<{ navigationCall: Link }>(projectTool, { ...frozen, view: 'framework', page: { size: 0 } });
+    const inspect = framework.value.navigationCall;
+    expect(inspect).toMatchObject({ name: projectTool, arguments: { ...frozen, view: 'router-migration' } });
+    expect(framework.text).toContain(JSON.stringify(inspect));
+    const inventory = await read<{ rulesCall: Link; nextCall: Link }>(inspect.name, inspect.arguments);
+    const { rulesCall, nextCall } = inventory.value;
+    expect(rulesCall.arguments).toMatchObject({ ...frozen, view: 'framework' });
+    expect(inventory.text).toContain(JSON.stringify(rulesCall));
+    expect((await read(rulesCall.name, rulesCall.arguments)).value).toEqual(framework.value);
+    expect(nextCall.arguments).toMatchObject({ ...frozen, view: 'router-migration' });
+    expect((await read(nextCall.name, nextCall.arguments)).value).toMatchObject({
+      view: 'router-migration', target: compareTo, targetRevision: '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d',
+    });
+    // The pins are distinct cursor choices, not aliases for one another.
+    const at = { filePath: 'app.html', line: 1, character: 10 };
+    for (const routerComparison of [proposal.compareTo, corrected, compareTo]) {
+      const { value } = await read('aurelia_template_cursor_info', { ...workspace, projectKey, cursor: at, routerComparison });
+      expect(value).toMatchObject({ routerComparison: { target: routerComparison } });
+    }
     expect((await call('aurelia_template_cursor_info', {
-      ...workspace, projectKey, cursor: { filePath: 'app.html', line: 1, character: 10 }, routerComparison: corrected,
+      ...workspace, projectKey, cursor: at, routerComparison: 'master-af62886741',
     })).isError).toBe(true);
     const review = (input: Record<string, unknown> = {}) =>
       read<AureliaMcpRouterMigration>(projectTool, { ...base, ...input });

@@ -1,4 +1,5 @@
 import type { AureliaDocsFetchResult, AureliaPatternExample, AureliaPatternMenuItem } from '@aurelia-ls/patterns';
+import { isRouterMigrationTarget, semanticFrameworkProfileLabel } from '@aurelia-ls/semantic-runtime';
 import { frameworkReviewText, isFrameworkReviewPage } from './framework-review.js';
 import { editEvidence } from './edit-text.js';
 import { isRouterMigration, oneLine, routerMigrationText } from './router-migration.js';
@@ -622,8 +623,9 @@ function compactContinuationText(row: Record<string, unknown>): string {
   const intents = Array.isArray(row.intents)
     ? row.intents.filter((value): value is string => typeof value === 'string').join(',')
     : '';
-  const comparison = isRecord(row.targetQuery) && row.targetQuery.routerComparison === 'redesign-2595'
-    ? ' routerComparison=redesign-2595 (unpublished preview)' : '';
+  const profile = isRecord(row.targetQuery) ? row.targetQuery.routerComparison : null;
+  const comparison = isRouterMigrationTarget(profile)
+    ? ` routerComparison=${profile} (${semanticFrameworkProfileLabel(profile)})` : '';
   const evidence = compactContinuationEvidenceText(row.evidence);
   const reasons = Array.isArray(row.blockers) ? row.blockers.filter((part): part is string => typeof part === 'string') : [];
   const blockers = reasons.length > 0
