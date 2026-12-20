@@ -79,7 +79,8 @@ export function collectReactivityObservations(
             ? 'Repeat does not assign array locals here. Use simple identifiers with spaces around “of”, as in [key, value] of entries.'
             : 'Repeat destructures the array even without spaces around “of”.');
       }
-      if (declaration.$kind !== 'ObjectBindingPattern' || declaration.properties.length === 0) continue;
+      // Even {} requires a non-nullish row when projection is enabled.
+      if (declaration.$kind !== 'ObjectBindingPattern') continue;
       if (!admitRepeatObjectBindingPattern(declaration).admitted) {
         record(parse.sourceAddressHandle, 'repeat-object-pattern', 'accepted',
           'The iterator parser accepts this object pattern. Parsing does not establish row locals.');
@@ -92,6 +93,11 @@ export function collectReactivityObservations(
         continue;
       }
       const projections = effect.localNames.map((name, i) => String(effect.objectBindingSourceKeys[i]) + ' → ' + name);
+      if (declaration.properties.length === 0) {
+        record(parse.sourceAddressHandle, 'repeat-object-reactivity', 'no-row-locals',
+          'This empty pattern introduces no local names. Check for nullish rows before destructuring.');
+        continue;
+      }
       record(parse.sourceAddressHandle, 'repeat-object-reactivity',
         projections.length === 0 ? 'no-row-locals' : JSON.stringify(projections),
         projections.length === 0

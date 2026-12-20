@@ -75,6 +75,18 @@ test('the iterator parser retains legacy syntax without applying a later reserve
     expect(current.parseIterator(expression)).toMatchObject({ frameworkErrorCode: 'AUR0177' });
   }
   for (const parser of [legacy, current]) {
+    for (const [pattern, name] of [['{Math}', 'Math'], ['{Date}', 'Date'], ['{id: ((alias))}', 'alias']]) {
+      const source = pattern + ' of rows';
+      const result = parser.parseIterator(source);
+      if (result.kind !== ExpressionParseResultKind.IteratorSuccess) throw new Error(source);
+      expect(projectRuntimeExpressionAstValue(result.ast).value).toMatchObject({
+        declaration: { $kind: 'ObjectBindingPattern', values: [{ $kind: 'AccessScope', name, ancestor: 0 }] },
+      });
+      if (result.ast.declaration.$kind !== 'ObjectBindingPattern') throw new Error(source);
+      const span = result.ast.declaration.properties[0]!.value.span;
+      expect(source.slice(span.start, span.end)).toBe(name);
+    }
+    expect(parser.parseIterator('{ id: keyed, ...items } of rows')).toMatchObject({ frameworkErrorCode: 'AUR0164' });
     expect(parser.parseIterator('{ $item: source } of rows').kind).toBe(ExpressionParseResultKind.IteratorSuccess);
     expect(parser.parseIterator('{ id: $this.local } of rows').kind).toBe(ExpressionParseResultKind.IteratorSuccess);
     expect(parser.parseIterator('{ id = 1 } of rows')).toMatchObject({ frameworkErrorCode: 'AUR0167' });
@@ -104,6 +116,58 @@ test('a mixed runtime tuple cannot establish a Repeat change; independent parser
     runtime.retireWorkspaceIncarnation();
   }
 });
+
+test('Repeat recognizes derived arrays without accepting structural or same-named impostors', async () => {
+  const overlay = new MutableProjectSourceOverlay();
+  overlay.write(script, readFileSync(script, 'utf8')
+    .replace('message =', `
+      typed = new Rows<{ id: number }>();
+      Entries = class Entries extends Array<{ id: string }> {};
+      indexed = {0: {id: 42}, length: 1};
+      fake = new Other.Array();
+      message =`) + `
+    class Base<T> extends Array<T> {}
+    class Rows<T> extends Base<T> {}
+    namespace Other { export class Array { length = 1; } }
+    `);
+  const markup = ['typed', 'new Entries()', 'indexed', 'fake']
+    .map(value => '<div repeat.for="item of ' + value + '">${item.id}</div>').join('\n');
+  overlay.write(filePath, markup);
+  const runtime = await createSemanticRuntime({ workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new DeclarationFrameworkHost(overlay)) });
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const rows = (app.ask({ kind: SemanticAppQueryKind.TemplateDiagnostics, sourceFile: { filePath },
+      page: { size: 50 } }).value as SemanticTemplateDiagnosticsResult).rows;
+    expect(rows.filter(row => row.frameworkErrorCode === 'AUR0777')
+      .map(row => markup.slice(row.source?.start, row.source?.end))).toEqual(['indexed', 'fake']);
+    expect(rows.filter(row => row.source && row.source.start < markup.indexOf('indexed'))).toEqual([]);
+    for (const [at, typeDisplay] of [[0, 'number'], [1, 'string']] as const) {
+      const offset = markup.indexOf('item.id', at === 0 ? 0 : markup.indexOf('new Entries')) + 6;
+      const info = app.ask({ kind: SemanticAppQueryKind.TemplateCursorInfo,
+        cursor: { filePath, offset, line: at, character: offset - markup.lastIndexOf('\n', offset) - 1 },
+      }).value as SemanticTemplateCursorInfoResult;
+      expect(info.selectedMember).toMatchObject({ name: 'id', typeDisplay });
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test.each(['2.0.0-rc.1', '2.0.0-rc.2'] as const)('empty object patterns still check the actual row in %s', async version => {
+  const markup = '<p repeat.for="{} of empties">A</p><p repeat.for="{} of rows">B</p>';
+  const runtime = await createSemanticRuntime({ workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new ReleaseInstall(version, false, markup)) });
+  try {
+    const forward = version === '2.0.0-rc.1';
+    const report = runtime.frameworkReport({ projectKey: runtime.workspace.projects[0]!.projectKey,
+      compareTo: forward ? '2.0.0-rc.2' : '2.0.0-rc.1' });
+    const rows = assessFrameworkMigration(report).rows.filter(r => r.source && r.rule === 'repeat-object-reactivity');
+    expect(rows.map(r => [markup.slice(r.source!.start, r.source!.end), r.status])).toEqual([
+      ['{} of empties', 'changed'], ['{} of rows', 'unchanged'],
+    ]);
+    expect(forward ? rows[0]!.after : rows[0]!.before).toContain('AUR0112');
+    expect(forward ? rows[0]!.before : rows[0]!.after).not.toContain('AUR0112');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
 
 test('a same-version PR parser request reopens compact repeat without changing unrelated rules or inferring a pin', async () => {
   const parser = '@aurelia/expression-parser';

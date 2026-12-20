@@ -843,6 +843,26 @@ function checkerCustomRepeatableHandlerElementType(
   };
 }
 
+/** Repeat uses Array.isArray, not a symbol name or structural index signature.
+ * Walk class inheritance (not interface heritage) and read the concrete
+ * receiver's numeric index so instantiated type parameters are substituted. */
+function repeatArrayType(checker: ts.TypeChecker, type: ts.Type): boolean {
+  if (checkerArrayOrTupleType(checker, type)) return true;
+  const seen = new Set<ts.InterfaceType>();
+  while (true) {
+    const carrier = checkerClassOrInterfaceCarrier(type);
+    if (!carrier) break;
+    const owner = carrier.objectFlags & ts.ObjectFlags.Reference ? (type as ts.TypeReference).target : carrier;
+    if (!owner.isClass() || seen.has(owner)) break;
+    seen.add(owner);
+    const base = checker.getBaseTypes(owner)[0];
+    if (base == null) break;
+    if (checker.isArrayType(base)) return true;
+    type = base;
+  }
+  return false;
+}
+
 function checkerDefaultRepeatableElementType(
   checker: ts.TypeChecker,
   type: ts.Type,
@@ -851,21 +871,16 @@ function checkerDefaultRepeatableElementType(
     return checker.getNumberType();
   }
 
-  const symbolName = checkerCollectionSymbolName(type);
-  if (symbolName === 'Array' || symbolName === 'ReadonlyArray') {
-    return checker.getTypeArguments(type as ts.TypeReference)[0]
-      ?? checkerNumberIndexValueType(checker, type)
-      ?? checker.getUnknownType();
+  if (repeatArrayType(checker, type)) {
+    return checkerNumberIndexValueType(checker, type) ?? checker.getUnknownType();
   }
+  const symbolName = checkerCollectionSymbolName(type);
   if (symbolName === 'Set' || symbolName === 'ReadonlySet') {
     return checker.getTypeArguments(type as ts.TypeReference)[0] ?? checker.getUnknownType();
   }
   if (symbolName === 'Map' || symbolName === 'ReadonlyMap') {
     // The iterator projector synthesizes [key, value] entries; this predicate only needs to admit Map as a built-in repeat source.
     return checker.getUnknownType();
-  }
-  if (checkerArrayOrTupleType(checker, type)) {
-    return checkerNumberIndexValueType(checker, type) ?? checker.getUnknownType();
   }
   return null;
 }

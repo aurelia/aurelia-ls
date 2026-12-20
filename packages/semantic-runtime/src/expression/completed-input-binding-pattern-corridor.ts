@@ -3,6 +3,7 @@ import {
   ArrayBindingPattern,
   BindingIdentifier,
   BindingPatternHole,
+  Identifier,
   ObjectBindingPattern,
   ObjectBindingPatternProperty,
 } from './ast.js';
@@ -26,6 +27,7 @@ import {
 } from './parse-failure.js';
 import { ExpressionFrameworkErrorCode } from './framework-error-code.js';
 import { frameworkRuleEnabled } from '../framework/versions.js';
+import { unwrapExpressionAstNodeParens } from './parse-result-inspection.js';
 
 type ParsedBindingPattern = ParseOutcome<BindingPattern>;
 type ParsedBindingIdentifier = ParseOutcome<BindingIdentifier>;
@@ -307,6 +309,12 @@ export class CompletedInputBindingPatternCorridor {
     const colon = this.state.peekToken();
     const shorthand = colon.type !== TokenType.Colon;
     if (shorthand) {
+      // Shorthand uses primary precedence, which does not resolve globals.
+      // {Math} declares Math, while {id: Math} is a global expression.
+      if (keyTok.type === TokenType.Identifier) {
+        const span = this.state.spanFromToken(keyTok);
+        return new ObjectBindingPatternProperty(key, new BindingIdentifier(span, new Identifier(span, String(key))));
+      }
       if (keyTok.type === TokenType.StringLiteral || keyTok.type === TokenType.NumericLiteral) {
         return this.state.failures.error(
           'Object binding pattern literal keys require an alias',
@@ -390,7 +398,8 @@ export class CompletedInputBindingPatternCorridor {
 }
 
 function bindingTarget(value: IsAssign): BindingPattern {
-  return value.$kind === 'AccessScope' && value.ancestor === 0
-    ? new BindingIdentifier(value.span, value.name)
+  const target = unwrapExpressionAstNodeParens(value);
+  return target.$kind === 'AccessScope' && target.ancestor === 0
+    ? new BindingIdentifier(target.span, target.name)
     : new BindingPatternHole(value.span);
 }
