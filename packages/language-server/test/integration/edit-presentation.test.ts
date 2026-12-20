@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { LSPErrorCodes, type CodeAction } from "vscode-languageserver/node";
 import { AureliaProtocolRequest, type RenameFromTsResponse } from "../../src/protocol.js";
 import {
-  collectEdits, createAureliaAppFixture, fileUri, initialize, openDocument, positionAt, startServer, waitForExit,
+  changeDocument, collectEdits, createAureliaAppFixture, fileUri, initialize, openDocument, positionAt, startServer, waitForExit,
   type RenameResult,
 } from "./helpers/lsp-harness.js";
 
@@ -63,6 +63,23 @@ test("one retained session never chooses an edit by presentation order, includin
     expect((await resolve(action!)).edit).toBeUndefined();
     await connection.sendNotification("textDocument/didClose", { textDocument: { uri: source } });
     expect(await prepare(other)).toMatchObject({ placeholder: "idref" });
+    // The remaining editor has no label use, but still reads the missing
+    // total. Yielding at prepare would let a native rename capture that read.
+    expect(await scriptRename()).toMatchObject({ status: "available", placeholder: "label", templateReferenceCount: 0 });
+    expect(await scriptRename("total")).toMatchObject({ status: "refused", reason: "name-conflict" });
+    const start = script.indexOf("label");
+    expect(await scriptRename("caption")).toMatchObject({
+      status: "success", templateReferenceCount: 0, typeScriptReferenceCount: 1,
+      workspaceEdit: { documentChanges: [{
+        textDocument: { uri: model },
+        edits: [{
+          range: { start: positionAt(script, start), end: positionAt(script, start + "label".length) },
+          newText: "caption",
+        }],
+      }] },
+    });
+    // With no remaining lookup at risk, the native provider can take over.
+    changeDocument(connection, other, "<p>${idref}</p>", 2);
     expect(await scriptRename("caption")).toMatchObject({ status: "not-applicable", reason: "no-aurelia-references" });
     openDocument(connection, source, "html", html);
     await expect(prepare(other)).rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed });
