@@ -20,6 +20,7 @@ import {
   type ViewportCustomElementModel,
 } from './model.js';
 import { registeredLegacySyntax, routerProviderProblem } from './imperative.js';
+import { compositionRisks } from './migration-composition.js';
 import { RouteEagerPathGenerationIndex } from './route-eager-path-generation.js';
 import type { RouteInstructionOccurrence } from './route-instruction-materialization.js';
 import { closedRouteTable } from './route-recognition-materialization.js';
@@ -51,6 +52,7 @@ export function joinRoutePath(parent: string, child: string): string {
 /** All indexes are scoped to this answer. Handles are consumed, never returned as portable evidence. */
 export class MigrationContexts {
   readonly placement = placementReader(this);
+  readonly compositionProblem: ReturnType<typeof compositionRisks>;
   readonly generation: RouteEagerPathGenerationIndex;
   readonly configs: ReadonlyMap<IdentityHandle, RouteConfigModel>;
   readonly placements = new Map<IdentityHandle, Placement>();
@@ -120,18 +122,22 @@ export class MigrationContexts {
         this.localRegistries.add(definition.target.identityHandle);
       }
     }
-    // A component rendered in a layout inherits that routed context. Merely
-    // being visible in its compiler world is not evidence that it is hosted there.
+    // Use real component hydrations, not every name in the compiler's
+    // scope. A child can itself host another component: collect first so a
+    // file's order in the project never decides whether its usage counts.
+    interface Host { child: IdentityHandle; inputs: readonly (string | null)[] }
+    const children = new Map<ProductHandle, Map<IdentityHandle, Host[]>>();
     for (const resource of app.templates.resources) {
       const definition = resource.compilation.definition.target.identityHandle;
       const root = resource.compilation.compilerWorld.world.appRoot?.productHandle;
       if (definition == null || root == null) continue;
-      const hosts = [...(this.owners.get(definition) ?? [])].filter(placement =>
-        placement.options.appRoot.productHandle === root && placement.owner.component?.resolvedIdentityHandle === definition);
+      const appHosts = children.get(root) ?? new Map<IdentityHandle, Host[]>();
+      children.set(root, appHosts);
       for (const controller of resource.runtimeAnalysis.runtimeRendering.controllers) {
         if (controller.creationKind !== RuntimeControllerCreationKind.CustomElement) continue;
         const child = controller.viewModel?.identityHandle;
-        if (child != null && registries.size > 0) {
+        if (child == null) continue;
+        if (registries.size > 0) {
           for (let parent = controller.parent; parent != null; parent = parent.parent) {
             if (parent.viewModel?.identityHandle != null && registries.has(parent.viewModel.identityHandle)) {
               this.localRegistries.add(child);
@@ -139,27 +145,45 @@ export class MigrationContexts {
             }
           }
         }
-        for (const host of hosts) {
-          this.addOwner(child, host);
-          if (child == null || controller.instructionProductHandle == null) continue;
-          const instruction = store.readProductDetail(TemplateProductDetails.Instruction, controller.instructionProductHandle);
-          if (!(instruction instanceof HydrateElementInstruction)) continue;
-          // Hydration can overwrite an injection after construction. A
-          // member can be inherited or exposed under another attribute name;
-          // bindable instructions already target the actual property.
+        const inputs: (string | null)[] = [];
+        const instruction = controller.instructionProductHandle == null ? null
+          : store.readProductDetail(TemplateProductDetails.Instruction, controller.instructionProductHandle);
+        // Hydration can overwrite an injection after construction. A
+        // member can be inherited or exposed under another attribute name;
+        // bindable instructions already target the actual property.
+        if (instruction instanceof HydrateElementInstruction) {
           for (const key of instruction.bindableInstructionProductHandles) {
             const binding = store.readProductDetail(TemplateProductDetails.Instruction, key);
             if (binding instanceof PropertyBindingInstruction && binding.bindingMode === TemplateBindingMode.FromView) continue;
-            const name = binding instanceof SetPropertyInstruction || binding instanceof PropertyBindingInstruction
-              ? binding.targetProperty : binding instanceof InterpolationInstruction ? binding.target : null;
-            const owners = this.inputWrites.get(host) ?? new Map<IdentityHandle, Set<string | null>>();
-            const writes = owners.get(child) ?? new Set<string | null>();
-            writes.add(name);
-            owners.set(child, writes);
-            this.inputWrites.set(host, owners);
+            inputs.push(binding instanceof SetPropertyInstruction || binding instanceof PropertyBindingInstruction
+              ? binding.targetProperty : binding instanceof InterpolationInstruction ? binding.target : null);
           }
         }
+        append(appHosts, definition, { child, inputs });
       }
+    }
+    this.compositionProblem = compositionRisks(store, app, signal, children);
+    for (const placement of this.placements.values()) {
+      const root = placement.options.appRoot.productHandle;
+      const owner = placement.owner.component?.resolvedIdentityHandle;
+      if (root == null || owner == null) continue;
+      const graph = children.get(root);
+      if (!graph?.has(owner)) continue;
+      const visited = new Set([owner]);
+      const byOwner = new Map<IdentityHandle, Set<string | null>>();
+      // Additions to the set are visited once, even in recursive views.
+      for (const parent of visited) {
+        signal?.throwIfAborted();
+        for (const { child, inputs } of graph.get(parent) ?? []) {
+          this.addOwner(child, placement);
+          visited.add(child);
+          if (!inputs.length) continue;
+          const writes = byOwner.get(child) ?? new Set<string | null>();
+          for (const name of inputs) writes.add(name);
+          byOwner.set(child, writes);
+        }
+      }
+      if (byOwner.size) this.inputWrites.set(placement, byOwner);
     }
     for (const occurrence of app.routeInstructions.occurrences) append(this.occurrences, occurrence.attribute, occurrence);
   }

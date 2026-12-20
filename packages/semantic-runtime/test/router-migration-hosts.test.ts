@@ -68,3 +68,57 @@ test('a host binding defeats the injected context or receiver even through an al
     expect(runtime.routerMigrationEdit(review().request).value.status).toBe('proposed');
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 180_000);
+
+// In both literal and constructor cases the second link opens Account
+// before and after the upgrade, until an unsafe explicit id looks through
+// the parent and selects Archive. Direct child placement alone misses it.
+test('a shared link may have a second composed host; do not extend the edit beyond proved placements', async () => {
+  const app = linkedRouterReviewApp();
+  app.save('app.ts', prelude + `
+    @customElement({name:'shared-nav',template:'<a load="reports">Go</a>'}) class Nav {}
+    @customElement({name:'wrapped-nav',template:'<shared-nav></shared-nav>',dependencies:[Nav]}) class Wrapper {}
+    @customElement({name:'unrelated-help',template:'Help'}) class Help {}
+    @route({routes:[${unique}]})
+    @customElement({name:'layout-view',template:nested,dependencies:[Nav,Wrapper,Help]})
+    class Layout { readonly widget = Nav; readonly showNav = true; }
+    @route({routes:[${collision},{path:'users',component:Layout}]})
+    @customElement({name:'root-app',template,dependencies:[Nav]}) class App {}
+  ` + start);
+  app.save('app.html', '<shared-nav></shared-nav>' + viewport);
+  const host = (element: string) => app.save('section.html', element + viewport);
+  const compose = (source: string) => host('<au-compose ' + source + '></au-compose>');
+  compose('component="unrelated-help"');
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const review = () => {
+      const { revision, rows } = runtime.routerMigration({ projectKey, target }).value;
+      const row = rows.find(row => row.text === 'load="reports"')!;
+      return { rows, request: { projectKey, target, revision, siteId: row.siteId } };
+    };
+    const original = review();
+    expect(runtime.routerMigrationEdit(original.request).value.status).toBe('proposed');
+    for (const component of [
+      'component="shared-nav"', 'component.bind="widget"', 'component="wrapped-nav"',
+      'component.bind="showNav ? \'shared-nav\' : \'unrelated-help\'"',
+    ]) {
+      compose(component);
+      const { rows, request } = review();
+      expect(rows.find(row => row.text === 'load="reports"'), component).toMatchObject({
+        status: 'unknown', reason: expect.stringContaining('au-compose'), alternatives: [],
+      });
+      expect(runtime.routerMigrationEdit(request).value.status).toBe('refused');
+    }
+    expect(runtime.routerMigrationEdit(original.request).value.status).toBe('stale');
+    host('<shared-nav></shared-nav>');
+    const direct = review();
+    expect(direct.rows.map(r => r.status).sort()).toEqual(['changed', 'unchanged']);
+    expect(runtime.routerMigrationEdit(direct.request).value.status).toBe('refused');
+    host('<wrapped-nav></wrapped-nav>');
+    const indirect = review();
+    expect(indirect.rows.map(r => r.placement)).toEqual(expect.arrayContaining(['App /', 'App /users']));
+    expect(runtime.routerMigrationEdit(indirect.request).value.status).toBe('refused');
+    compose('component="unrelated-help"');
+    expect(runtime.routerMigrationEdit(review().request).value.status).toBe('proposed');
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 240_000);
