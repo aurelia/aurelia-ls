@@ -49,6 +49,12 @@ test("edits need one owner and a physical target in that app, not just a readabl
     expect(await check("app/shared.html")).toContain("exclusively");
     expect(await check("app/alias/file.html")).toContain("physical alias");
     expect(await check("app/alias/new.html", 1)).toContain("folder");
+
+    // The edit already captured a closed file. Losing it while the project
+    // lookup is pending must not reclassify it as a new, unsaved document.
+    const pending = check("app/allowed.html");
+    unlinkSync(path.join(root, "app/allowed.html"));
+    expect(await pending).toContain("no longer available");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

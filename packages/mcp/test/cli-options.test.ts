@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process';
+import path from 'node:path';
 import { expect, test } from 'vitest';
 import { describeCommand, parseInvocation } from '../src/cli.js';
 import { AureliaMcpSemanticRuntimeAdapter } from '../src/runtime-adapter.js';
@@ -60,6 +61,22 @@ test('CLI distinguishes the wire shape, implicit cwd, and selector errors withou
     expect(lines[index]).not.toHaveProperty('value');
   }
   expect(lines.at(-1)).toMatchObject({ tool: 'aurelia_find_guidance', value: { page: { returnedRows: 1 } } });
+}, 60_000);
+
+test('expert cache lookups reject an empty nested root without losing the next relative workspace', () => {
+  const cwd = path.resolve(import.meta.dirname, '../../semantic-runtime/fixtures/pressure');
+  const input = ['', './app-pattern-minimal-app'].map(workspaceRoot => JSON.stringify({
+    name: 'analysis-cache-overview', arguments: { workspace: { workspaceRoot } },
+  })).join('\n') + '\n';
+  const result = spawnSync(process.execPath, [cli, '--expert', '--jsonl'], {
+    cwd, input, encoding: 'utf8', windowsHide: true,
+  });
+  expect(result.status, result.stderr).toBe(1);
+  const root = path.join(cwd, 'app-pattern-minimal-app');
+  expect(result.stdout.trim().split(/\r?\n/).map(line => JSON.parse(line))).toMatchObject([
+    { error: { message: expect.stringContaining('Empty workspaceRoot') } },
+    { tool: 'aurelia_analysis_cache_overview', workspaceRoot: root, workspaceDescriptor: { workspaceRoot: root } },
+  ]);
 }, 60_000);
 
 test('CLI scalar flags follow the selected strict operation, including selectors previously available only as JSON', async () => {
