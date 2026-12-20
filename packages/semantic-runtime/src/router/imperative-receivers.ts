@@ -8,6 +8,7 @@ import { readAureliaResolverWrapperCall } from '../di/resolver-wrapper-recogniti
 import { DefaultStaticEvaluationGuardrails } from '../evaluation/policy.js';
 import { isAssignmentOperator, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { FrameworkServiceRootBasis } from '../framework/service-root.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { frameworkDeclarationSourceSpec, typeMatchesFrameworkDeclarationSource } from '../type-system/framework-declaration-source.js';
 import type { TypeSystemProject } from '../type-system/project.js';
@@ -184,14 +185,35 @@ export function createRouterServiceReader(
       const site = roots.containerApiCallSite(source, call.getSourceFile(), call);
       if (site == null) return null;
       const container = roots.containerRootIdentityForExpression(source, call.getSourceFile(), site.receiverExpression);
-      if (container?.basis === FrameworkServiceRootBasis.AppTaskDeclaredKey) return key;
-      if (container?.basis === FrameworkServiceRootBasis.DiActivationBacked) {
-        const origin = roots.resolveCallSites.find(site => site.sourcePath === container.sourcePath
-          && site.start === container.evidenceStart && site.end === container.evidenceEnd);
-        const factory = origin == null ? null : imports.value(origin.sourceNode.expression);
-        if (factory?.name === 'resolve') return resolved(key, factory);
+      const origin = container?.basis === FrameworkServiceRootBasis.DiActivationBacked
+        ? roots.resolveCallSites.find(row => row.sourcePath === container.sourcePath
+          && row.start === container.evidenceStart && row.end === container.evidenceEnd) : null;
+      const task = container?.basis === FrameworkServiceRootBasis.AppTaskDeclaredKey
+        ? roots.appTaskCallbackRoots.find(row => row.sourcePath === container.sourcePath
+          && row.parameterStart === container.start && row.parameterEnd === container.end) : null;
+      const token = origin?.keyExpression ?? task?.keyExpression;
+      const supplied = token && imports.value(token);
+      const factory = origin && imports.value(origin.sourceNode.expression);
+      if (supplied?.name !== 'IContainer' || supplied.reason || !supplied.kernelManifest
+        || (!task && (factory?.name !== 'resolve' || factory.reason || !factory.kernelManifest
+          || canonicalTypeSystemPath(factory.kernelManifest) !== canonicalTypeSystemPath(supplied.kernelManifest)))) {
+        return open(key, 'Cannot establish that this container consults the active app router.');
       }
-      return open(key, 'Cannot establish that this container consults the active app router.');
+      // The service-root product identifies where the container came from.
+      // It doesn't guarantee the same value when get() actually runs. Use
+      // this file's checker for writes, not the aggregate Program's node.
+      const owner = unwrapExpression(call.expression.expression);
+      const symbol = symbolAt(types(owner), owner);
+      if (symbol?.declarations?.some(declaration =>
+        (writes ??= receiverWrites(app, admittedSources, signal)).has(declaration))) {
+        return open(key, 'The container supplying the router can be reassigned.');
+      }
+      const result = resolved(key, supplied);
+      if (!ts.isPropertyAccessExpression(owner)) return result;
+      if (!hasLexicalComponentThis(owner)) return open(result, 'The callback can replace the receiver of this container lookup.');
+      // A constructor/field lookup captures its result before host inputs
+      // bind. A method reads the current field, not just its initializer.
+      return inActivation(call) || ts.isPrivateIdentifier(owner.name) ? result : viaMember(result, owner.name.text);
     }
     return null;
   }
@@ -270,7 +292,9 @@ export function createRouterServiceReader(
       const owner = types(variable);
       const type = owner.readProgramTypeAtLocation(variable.initializer);
       const member = type == null ? null : checkerPropertySymbol(owner.checker, type, key.text);
-      return member?.valueDeclaration == null ? null : viaMember(declarationReceiver(member.valueDeclaration), key.text);
+      const result = member?.valueDeclaration == null ? null : viaMember(declarationReceiver(member.valueDeclaration), key.text);
+      return hasLexicalComponentThis(variable.initializer) ? result
+        : open(result, 'The callback can replace the receiver of this destructured service.');
     }
     if (!ts.isParameter(declaration) && !ts.isPropertyDeclaration(declaration)
       && !ts.isPropertyAccessExpression(declaration) && !ts.isBinaryExpression(declaration)) return null;

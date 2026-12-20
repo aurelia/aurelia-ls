@@ -122,3 +122,58 @@ test('a shared link may have a second composed host; do not extend the edit beyo
     expect(runtime.routerMigrationEdit(review().request).value.status).toBe('proposed');
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 240_000);
+
+// A late .get() reads the container left by the parent, not necessarily
+// the one resolve(IContainer) supplied while constructing this component.
+test('container calls follow host inputs on the router and context without losing pre-binding captures', async () => {
+  const app = linkedRouterReviewApp();
+  const script = prelude.replace('import { resolve }', 'import { resolve, IContainer }') + `
+    @customElement({name:'shared-nav',template:'Navigate',bindables:['provider']})
+    class Nav {
+      readonly provider = resolve(IContainer);
+      readonly router = this.provider.get(IRouter);
+      readonly context = resolve(IRouteContext);
+      direct() { return this.provider.get(IRouter).load('reports', {context:this.context}); }
+      alias() { const router = this.provider.get(IRouter); return router.load('reports', {context:this.context}); }
+      contextual() { return this.router.load('reports', {context:this.provider.get(IRouteContext)}); }
+      captured() { return this.router.load('reports', {context:this.context}); }
+    }
+    @route({routes:[${collision}]})
+    @customElement({name:'layout-view',template:nested,dependencies:[Nav]})
+    class Layout {
+      readonly context = resolve(IRouteContext);
+      readonly router = resolve(IRouter);
+      readonly other = {get:(key: unknown) => key===IRouteContext
+        ? this.context.root : {load:(target:string) => this.router.load(target)}};
+    }
+    @route({routes:[${unique},{path:'users',component:Layout}]})
+    @customElement({name:'root-app',template}) class App {}
+  ` + start;
+  app.save('app.ts', script);
+  app.save('app.html', viewport);
+  const local = '<shared-nav></shared-nav>' + viewport;
+  app.save('section.html', local);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const review = () => {
+      const { revision, rows } = runtime.routerMigration({ projectKey, target }).value;
+      const calls = rows.filter(row => row.text === "'reports'").sort((a, b) => a.source.start - b.source.start);
+      expect(calls).toHaveLength(4);
+      return calls.map(row => ({ row, request: { projectKey, target, revision, siteId: row.siteId } }));
+    };
+    const clean = review();
+    expect(clean.every(({ row }) => row.status === 'changed')).toBe(true);
+    expect(runtime.routerMigrationEdit(clean[0]!.request).value.status).toBe('proposed');
+    app.save('section.html', '<shared-nav provider.bind="other"></shared-nav>' + viewport);
+    expect(runtime.routerMigrationEdit(clean[0]!.request).value.status).toBe('stale');
+    const changed = review();
+    for (const { row, request } of changed.slice(0, 3)) {
+      expect(row).toMatchObject({ status: 'unknown', reason: expect.stringContaining('“provider”'), before: null, after: null });
+      expect(runtime.routerMigrationEdit(request).value).toMatchObject({ status: 'refused', edit: null });
+    }
+    expect(runtime.routerMigrationEdit(changed[3]!.request).value.status).toBe('proposed');
+    app.save('section.html', local);
+    expect(runtime.routerMigrationEdit(review()[0]!.request).value.status).toBe('proposed');
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 180_000);
