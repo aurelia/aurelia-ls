@@ -28,6 +28,34 @@ afterEach(async () => {
 });
 
 describe('semantic source-world currentness', () => {
+  test('an ordinal never takes the name of a discovered project, in either discovery order', async () => {
+    const rootDir = await createWorkspace();
+    const add = (folder: string, name: string) =>
+      writeWorkspaceFile(rootDir, folder + '/package.json', JSON.stringify({ name }));
+    const keys = (world: ReturnType<typeof resolveSemanticSourceWorld>) =>
+      Object.fromEntries(world.projects.map(p => [path.basename(p.rootDir), p.projectKey]));
+    await add('day', 'dispatch');
+    await add('night', 'dispatch');
+    const original = resolveSemanticSourceWorld({ rootDir });
+    expect(keys(original)).toEqual({ day: 'dispatch', night: 'dispatch:2' });
+
+    // Local project markers need not be publishable npm package names.
+    // Reserve all explicit spellings before assigning any duplicate suffix.
+    await add('arrival', 'dispatch:2');
+    await add('west', 'dispatch:3');
+    await add('south', 'dispatch');
+    const changed = original.resolveCurrent();
+    expect(changed.kind).toBe(SemanticSourceWorldCurrentnessKind.FreshBootRequired);
+    expect(keys(changed.sourceWorld)).toEqual({
+      arrival: 'dispatch:2', day: 'dispatch', night: 'dispatch:4', south: 'dispatch:5', west: 'dispatch:3',
+    });
+    expect(keys(resolveSemanticSourceWorld({ rootDir }))).toEqual(keys(changed.sourceWorld));
+    for (const dir of ['arrival', 'south', 'west']) await rm(path.join(rootDir, dir), { recursive: true });
+    const restored = changed.sourceWorld.resolveCurrent().sourceWorld;
+    expect(keys(restored)).toEqual(keys(original));
+    expect(restored.sourceWorldRevision).toBe(original.sourceWorldRevision);
+  });
+
   test('re-resolves marker ownership on project creation and deletion', async () => {
     const workspaceRoot = await createWorkspace();
     await writeWorkspaceFile(workspaceRoot, 'src/root.ts', 'export const root = true;\n');

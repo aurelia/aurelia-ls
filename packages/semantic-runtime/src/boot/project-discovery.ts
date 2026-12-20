@@ -120,12 +120,17 @@ export function discoverBootProjects(
     }
   }
   const discoveredRoots = [...retained.values()];
-  const keyCounts = new Map<string, number>();
-  return discoveredRoots.map((project) => {
-    const baseKey = projectKeyForRoot(host, absoluteRoot, project.rootDir);
-    const count = keyCounts.get(baseKey) ?? 0;
-    keyCounts.set(baseKey, count + 1);
-    const projectKey = count === 0 ? baseKey : `${baseKey}:${count + 1}`;
+  const keys = discoveredRoots.map(project => projectKeyForRoot(host, absoluteRoot, project.rootDir));
+  // A local marker can itself be named "dispatch:2". Don't generate that
+  // ordinal for a namesake, even if its owner sorts later in the workspace.
+  const reserved = new Set(keys);
+  const ordinals = new Map<string, number>();
+  return discoveredRoots.map((project, index) => {
+    const baseKey = keys[index]!;
+    let ordinal = (ordinals.get(baseKey) ?? 0) + 1;
+    while (ordinal > 1 && reserved.has(`${baseKey}:${ordinal}`)) ordinal++;
+    ordinals.set(baseKey, ordinal);
+    const projectKey = ordinal === 1 ? baseKey : `${baseKey}:${ordinal}`;
     const nestedProjectRoots = discoveredRoots
       .map((candidate) => candidate.rootDir)
       .filter((candidate) => candidate !== project.rootDir && isHostPathWithin(candidate, project.rootDir));
