@@ -1,4 +1,5 @@
 import { statSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { isRouterEditTarget } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
@@ -75,12 +76,23 @@ export async function handleRouterMigrationEdit(
   // planner considered the whole site. Filtering an inventory page cannot narrow authority.
   const site = operation.routerMigration({ projectKey, target, siteId, page: { size: 50 } });
   const first = site.value.rows[0];
-  const rowIds = new Set(placements.map(row => row.rowId));
-  if (site.value.target !== target || site.value.targetRevision !== result.targetRevision
-    || site.value.activeProfile !== result.activeProfile
-    || site.value.revision !== revision || site.analysisBasis?.revision !== result.inventoryBasisRevision
-    || !first || rowIds.size !== placements.length || placements.length !== site.value.selected.rows
-    || placements.length !== site.value.rows.length || site.value.rows.some(row => row.siteId !== siteId || !rowIds.delete(row.id))) {
+  const pending = new Map(result.placements.map(row => [row.rowId, row]));
+  const { page } = site;
+  // Matching row IDs on a rejected or truncated page are not a second
+  // witness. Require one complete page and the very same whole inventory.
+  if (String(site.result) !== "answered" || !page || page.cursorProblem || site.value.selectionProblem
+    || page.cursor != null || page.nextCursor != null || !page.exhausted || page.returnedRows !== site.value.rows.length
+    || page.totalRows !== placements.length || site.value.pageCounts.rows !== placements.length || site.value.selected.sites !== 1
+    || site.value.projectKey !== projectKey || !ctx.documentUris.sameDocument(site.value.projectRoot, projectRootUri)
+    || !site.analysisBasis?.revision
+    || routerReviewIdentity(scope.project, site.value, ctx.documentUris.key(uri), site.analysisBasis.revision).reviewKey !== reviewKey
+    || !first || pending.size !== placements.length || placements.length !== site.value.selected.rows
+    || placements.length !== site.value.rows.length || site.value.rows.some(row => {
+      const trial = pending.get(row.id);
+      pending.delete(row.id);
+      return row.siteId !== siteId || trial == null || trial.owner !== row.owner
+        || trial.placement !== (row.placement ?? null) || !isDeepStrictEqual(trial.placementSource, row.placementSource ?? null);
+    })) {
     return refuse("The change does not account for every placement of this site. Recheck the project.");
   }
   const { source: span, oldText, newText } = edit;
