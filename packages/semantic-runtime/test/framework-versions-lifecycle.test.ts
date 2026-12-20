@@ -167,3 +167,42 @@ test('rollback preserves the lifecycle distinctions and the frozen self-comparis
     }
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
+
+test('view lifetime follows the detach edge, not the frequency of a value binding', async () => {
+  const { runtime, overlay, compare } = await open();
+  const cases = [
+    '<div if.bind="open"><section with.one-time="model">draft</section></div>',
+    '<div if.bind="!open">other</div><div else><section with.bind="model">draft</section></div>',
+    '<div if.bind="open"><template promise.one-time="result"><i then>ok</i></template></div>',
+    '<div if.bind="open"><section with.bind="model"><template promise.bind="result"><i then>ok</i></template></section></div>',
+    '<span portal="target: .slot; render-context.bind: model; deactivating.bind: log">move</span>',
+    '<span portal="target: #${target}; deactivated.bind: log">move</span>',
+    '<div if="value.bind: open; cache:"><section with.bind="model">draft</section></div>',
+    '<div if="value.bind: open; cache: false; cache.bind: keep"><section with.bind="model">draft</section></div>',
+    '<span portal="target: .slot; position.bind: target; deactivating.bind: log"></span>',
+    '<div if.one-time="open"><section with.one-time="model"></section></div>',
+    '<div if="value.bind: open; cache: false"></div><div else><section with.one-time="model"></section></div>',
+    '<div if.bind="open"><template promise.bind="null"><i then>ok</i></template></div>',
+  ];
+  try {
+    const source = cases.join('\n');
+    overlay.write(view, source);
+    const expected = [
+      ['with-view-reattach', 0, 'with.one-time'],
+      ['with-view-reattach', 1, 'with.bind'],
+      ['promise-after-detach', 2, 'promise.one-time'],
+      ['with-view-reattach', 3, 'with.bind'],
+      ['promise-after-detach', 3, 'promise.bind'],
+      ['portal-deactivation-target', 4, 'portal='],
+      ['portal-deactivation-target', 5, 'portal='],
+      ['with-view-reattach', 6, 'with.bind'],
+      ['with-view-reattach', 7, 'with.bind'],
+      ['if-dispose-uncached', 10, 'if='],
+    ] as const;
+    const rows = compare(FREEZE_PROFILE).filter(row => row.source?.filePath === view)
+      .sort((a, b) => a.source!.start - b.source!.start);
+    expect(rows.map(row => [row.rule, row.source!.start, row.status])).toEqual(expected.map(([rule, line, attr]) =>
+      [rule, cases.slice(0, line).join('\n').length + Number(line > 0) + cases[line]!.indexOf(attr), line === 7 ? 'unknown' : 'changed']));
+    expect(rows.find(row => row.rule === 'portal-deactivation-target')?.after).toContain('element being left');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);

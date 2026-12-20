@@ -13,7 +13,7 @@ import { authoredSourceAddressForAnchorHandle } from '../kernel/source-address.j
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { runtimeOperationMayBeReached } from '../runtime-expression/runtime-operation.js';
 import { bindingExpressionAstForProduct, readTemplateExpressionParse } from '../template/expression-parse-product.js';
-import { HydrateTemplateControllerInstruction, PropertyBindingInstruction, TemplateBindingMode } from '../template/instruction-ir.js';
+import { HydrateTemplateControllerInstruction, InterpolationInstruction, PropertyBindingInstruction, SetPropertyInstruction, TemplateBindingMode } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { IteratorBindingScopeEffect } from '../template/runtime-binding.js';
 import { RuntimeControllerCreationKind, type RuntimeControllerFrame } from '../template/runtime-controller.js';
@@ -21,7 +21,7 @@ import { resourceLocalTemplateInstructions } from '../template/runtime-resource-
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { BuiltInTemplateControllerName, frameworkTemplateControllerSemanticsForInstruction } from '../template/template-controller-semantics.js';
 import {
-  staticTemplateControllerBooleanProperty, templateControllerCaseHasExactMatchDomain, templateControllerValuePropertyBinding,
+  templateControllerCaseHasExactMatchDomain, templateControllerStaticValue, templateControllerValuePropertyBinding,
 } from '../template/template-controller-value.js';
 import { checkerLocalSymbol, checkerValueImportName } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
@@ -172,7 +172,7 @@ export function collectHydrationSites(
             'hydrate runs through start and emits au-started. Use await au.stop(true) before au.dispose(); direct root teardown can leave the app running (AUR0771).', open));
           if (nested && mayHaveNestedViews(node.arguments[0]!)) rows.push(observeRule(site, nested,
             'If the adopted markup has nested views, a following binding can attach inside the nested view. Editing one input can update another field.',
-            'When hydrating an outer view, the binding target scan skips nested views. Verify the values saved from each input independently.', open));
+            'The target scan skips nested controller marker ranges. Check nested custom elements and the following input independently, especially with as-element.', open));
         }
       }
       ts.forEachChild(node, visit);
@@ -189,32 +189,89 @@ function updatingValue(store: ProductDetailReadView, instruction: HydrateTemplat
     && !templateControllerCaseHasExactMatchDomain(store, instruction);
 }
 
-// Only the synthetic view directly owned by a re-evaluable built-in if.
-// An intervening controller can have a different retention policy.
-function owningIf(store: ProductDetailReadView, controller: RuntimeControllerFrame): HydrateTemplateControllerInstruction | null {
-  const view = controller.parent;
-  if (view?.creationKind !== RuntimeControllerCreationKind.SyntheticView || view.syntheticOwnerInstructionProductHandle == null
-    || view.syntheticOwnerInstructionProductHandle !== view.parent?.instructionProductHandle) return null;
-  const owner = store.readProductDetail(TemplateProductDetails.Instruction, view.syntheticOwnerInstructionProductHandle);
-  if (!(owner instanceof HydrateTemplateControllerInstruction)
-    || frameworkTemplateControllerSemanticsForInstruction(store, owner)?.controllerName !== BuiltInTemplateControllerName.If
-    || !updatingValue(store, owner)) return null;
-  return owner;
+// Follow ownership, not markup ancestry. A linked Else borrows the If's
+// cache policy. With forwards detachment but doesn't promise that its own
+// children are retained across releases, so traverse it only for settlement.
+function owningIf(
+  store: ProductDetailReadView,
+  controller: RuntimeControllerFrame,
+  resource: TemplateResourceRuntimeAnalysisEmission,
+  throughWith: boolean,
+): HydrateTemplateControllerInstruction | null {
+  for (let view = controller.parent; view?.creationKind === RuntimeControllerCreationKind.SyntheticView;) {
+    const handle = view.syntheticOwnerInstructionProductHandle;
+    const parent = view.parent;
+    if (!parent || !handle || handle !== parent.instructionProductHandle) return null;
+    const owner = store.readProductDetail(TemplateProductDetails.Instruction, handle);
+    if (!(owner instanceof HydrateTemplateControllerInstruction)) return null;
+    const name = frameworkTemplateControllerSemanticsForInstruction(store, owner)?.controllerName;
+    if (name === BuiltInTemplateControllerName.With && throughWith) {
+      view = parent.parent;
+      continue;
+    }
+    if (name === BuiltInTemplateControllerName.If) return updatingValue(store, owner) ? owner : null;
+    if (name !== BuiltInTemplateControllerName.Else || owner.linkTargetOpen) return null;
+    const link = resource.runtimeAnalysis.scopes.templateControllerLinks.find(item => item.sourceController === parent);
+    const target = link?.targetController.instructionProductHandle;
+    const gate = target && store.readProductDetail(TemplateProductDetails.Instruction, target);
+    return gate instanceof HydrateTemplateControllerInstruction
+      && frameworkTemplateControllerSemanticsForInstruction(store, gate)?.controllerName === BuiltInTemplateControllerName.If
+      && updatingValue(store, gate) ? gate : null;
+  }
+  return null;
 }
 
 function cachePolicy(store: ProductDetailReadView, owner: HydrateTemplateControllerInstruction): boolean | null {
-  const cache = staticTemplateControllerBooleanProperty(store, owner, 'cache', true);
-  if (cache != null) return cache;
-  // An explicit cache.bind: false is as conclusive as cache: false. Do not
-  // infer a lasting setting from the initial value of a mutable expression.
+  let policy: boolean | undefined;
   for (const handle of owner.bindingInstructionProductHandles) {
     const binding = store.readProductDetail(TemplateProductDetails.Instruction, handle);
-    if (!(binding instanceof PropertyBindingInstruction) || binding.targetProperty !== 'cache'
-      || binding.bindingMode === TemplateBindingMode.FromView) continue;
+    if (binding instanceof InterpolationInstruction && binding.target === 'cache') return null;
+    if (!(binding instanceof SetPropertyInstruction || binding instanceof PropertyBindingInstruction)
+      || binding.targetProperty !== 'cache') continue;
+    // Competing writers don't establish a stable policy. If's own setter
+    // treats the empty option specially, unlike Case's boolean coercion.
+    if (policy !== undefined) return null;
+    if (binding instanceof SetPropertyInstruction) {
+      policy = binding.value !== 'false';
+      continue;
+    }
+    if (binding.bindingMode === TemplateBindingMode.FromView) return null;
     const expression = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
-    if (expression?.$kind === 'PrimitiveLiteral' && typeof expression.value === 'boolean') return expression.value;
+    if (expression?.$kind !== 'PrimitiveLiteral') return null;
+    const value = expression.value;
+    policy = value === '' || (!!value && value !== 'false');
   }
-  return null;
+  return policy ?? true;
+}
+
+// A one-time expression is read on binding. It can supply a new model
+// after reattachment or a pending promise without ever changing in place.
+function hasAttachedInput(store: ProductDetailReadView, owner: HydrateTemplateControllerInstruction): boolean {
+  const binding = templateControllerValuePropertyBinding(store, owner);
+  return binding != null && binding.bindingMode !== TemplateBindingMode.FromView
+    && bindingExpressionAstForProduct(store, binding.expressionProductHandle) != null
+    && !templateControllerCaseHasExactMatchDomain(store, owner);
+}
+
+function portalCanChangeTarget(store: ProductDetailReadView, owner: HydrateTemplateControllerInstruction): boolean {
+  if (updatingValue(store, owner)) return true;
+  const selector = templateControllerStaticValue(store, owner);
+  const target = templateControllerValuePropertyBinding(store, owner);
+  const canUseContext = !!selector || !!target && target.bindingMode !== TemplateBindingMode.FromView;
+  return owner.bindingInstructionProductHandles.some(handle => {
+    const binding = store.readProductDetail(TemplateProductDetails.Instruction, handle);
+    if (binding instanceof InterpolationInstruction
+      && (binding.target === 'target' || (binding.target === 'renderContext' && canUseContext))) {
+      return binding.expressionProductHandles.some(expression => {
+        const ast = bindingExpressionAstForProduct(store, expression);
+        return ast != null && ast.$kind !== 'PrimitiveLiteral';
+      });
+    }
+    if (!canUseContext || !(binding instanceof PropertyBindingInstruction) || binding.targetProperty !== 'renderContext'
+      || (binding.bindingMode !== TemplateBindingMode.ToView && binding.bindingMode !== TemplateBindingMode.TwoWay)) return false;
+    const context = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
+    return context != null && context.$kind !== 'PrimitiveLiteral';
+  });
 }
 
 function hasLeavingCallback(store: ProductDetailReadView, controller: HydrateTemplateControllerInstruction): boolean {
@@ -251,7 +308,7 @@ export function collectLifecycleSites(
     const site = { filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end };
     if (kind === BuiltInTemplateControllerName.Portal) {
       const rule = rules?.find(candidate => candidate.id === 'portal-deactivation-target');
-      if (rule && updatingValue(store, instruction) && hasLeavingCallback(store, instruction)) rows.push(observeRule(site, rule,
+      if (rule && portalCanChangeTarget(store, instruction) && hasLeavingCallback(store, instruction)) rows.push(observeRule(site, rule,
         'When the portal changes targets, deactivating and deactivated receive the destination.',
         'When the portal changes targets, deactivating and deactivated receive the element being left. Moves run one at a time.'));
       continue;
@@ -263,10 +320,10 @@ export function collectLifecycleSites(
         'When this uncached branch closes, the view is disposed after deactivation.'));
       continue;
     }
-    const branches = controllers.map(controller => owningIf(store, controller));
+    const branches = controllers.map(controller => owningIf(store, controller, resource, kind === BuiltInTemplateControllerName.Promise));
     if (kind === BuiltInTemplateControllerName.Promise) {
       const rule = rules?.find(candidate => candidate.id === 'promise-after-detach');
-      if (rule && branches.some(Boolean) && updatingValue(store, instruction)) rows.push(observeRule(site, rule,
+      if (rule && branches.some(Boolean) && hasAttachedInput(store, instruction)) rows.push(observeRule(site, rule,
         'If the promise settles after the view detaches, the old handlers can cause an unhandled rejection.',
         'The detached view ignores late settlements. Reopening the branch can still render the result.'));
       continue;
@@ -276,7 +333,7 @@ export function collectLifecycleSites(
     const open = cache.every(Boolean) ? undefined : 'Check whether this if actually retains its view when hidden.';
     if (kind === BuiltInTemplateControllerName.With) {
       const rule = rules?.find(candidate => candidate.id === 'with-view-reattach');
-      if (rule && updatingValue(store, instruction)) rows.push(observeRule(site, rule,
+      if (rule && hasAttachedInput(store, instruction)) rows.push(observeRule(site, rule,
         'Reopening a cached if can create new children inside with and leave earlier subscriptions active.',
         'Reopening a cached if reuses the with view and binds the current model, even if replaced while hidden. This does not cover live replacement.', open));
     } else {
