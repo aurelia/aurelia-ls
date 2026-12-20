@@ -543,8 +543,11 @@ export function assessFrameworkMigration(
       + '. Check the modules loaded by the build and dev server, not just the resolved package files.');
   }
   if (installed.variantIssues) {
-    limitations.push('Entry settings or alternative files differ from the published package. The comparison uses the analyzer’s selection; check which files the app actually loads.');
+    limitations.push('Entry settings or alternative files differ from the reference build. The comparison uses the analyzer’s selection; check which files the app actually loads.');
   }
+  if (installed.freezeEntries) limitations.push(
+    'Some selected files match only the API freeze, not the advertised release. Check all owners and build conditions before selecting the explicit preview.',
+  );
   if (installed.conflicts) limitations.push('Installed implementation does not match the advertised release. Check the resolved entry and its importer.');
   if (installed.unverified) limitations.push('Some package references lack comparable implementation evidence. Check the reported paths.');
   if (installed.unresolved) limitations.push('Missing, unsupported or unresolved package references: ' + installed.unresolved + '.');

@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import { entryLayouts, frameworkBuilds } from './build-catalog.js';
-import type { SemanticFrameworkBuild, SemanticFrameworkPackage, SemanticFrameworkSelection } from './versions.js';
+import { FREEZE_PROFILE, type SemanticFrameworkBuild, type SemanticFrameworkPackage, type SemanticFrameworkSelection } from './versions.js';
 
 type Entry = (typeof frameworkBuilds)[string];
 const byPackage = new Map<string, Map<string, Entry>>();
@@ -49,26 +49,28 @@ export function frameworkBuild(
     return Object.freeze({
       state: 'unavailable', matches: Object.freeze(matches ?? []),
       reason: 'No reference files for the advertised version.'
-        + (matches?.length ? ' The same entry was published in ' + matches.join(', ') + '.' : ''),
+        + (matches?.length ? ' The same entry occurs in ' + matches.join(', ') + '.' : ''),
     });
   }
   if (!matches?.length) {
     return Object.freeze({
       state: 'unrecognized', matches: noMatches,
-      reason: 'The selected entry differs from every catalogued release. Check for a preview, local build or patch.',
+      reason: 'The selected entry differs from every catalogued build. Check for a preview, local build or patch.',
     });
   }
   if (!matches.includes(version)) {
     return Object.freeze({
       state: 'conflict', matches: Object.freeze(matches),
-      reason: 'The entry matches ' + matches.join(', ') + ', not the advertised version. Verify the installed build.',
+      reason: matches.includes(FREEZE_PROFILE)
+        ? 'The entry matches ' + matches.join(', ') + ', not the advertised release. This does not identify the rest of the install.'
+        : 'The entry matches ' + matches.join(', ') + ', not the advertised version. Verify the installed build.',
     });
   }
   return Object.freeze({
     state: 'matched', matches: Object.freeze(matches),
-    reason: !candidates ? 'This custom path has the same implementation text as a published entry in ' + matches.join(', ') + '.'
+    reason: !candidates ? 'This custom path has the same implementation text as a reference entry in ' + matches.join(', ') + '.'
       : matches.length === 1 ? 'The selected entry matches the published ' + version + ' file.'
-        : 'This entry is identical in ' + matches.join(', ') + '. It cannot distinguish those releases.',
+        : 'This entry is identical in ' + matches.join(', ') + '. It cannot distinguish those builds.',
   });
 }
 
@@ -94,39 +96,46 @@ function publishedEntryLayout(manifest: string | undefined, name: string, versio
  * the analyzer resolves the published production entry. Inspect entries
  * within a single package instance, never execute a resolver or bundler. */
 export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal) {
-  const inspected = new Map<string, readonly string[]>();
+  const inspected = new Map<string, { variantFiles: readonly string[]; variantIssues?: readonly string[] }>();
   return (row: SemanticFrameworkPackage): SemanticFrameworkPackage => {
     const { name, version, build, manifest, runtimeFile } = row;
-    if (!name || !version || !manifest || !runtimeFile || build?.state !== 'matched' || build.variantIssues) return row;
-    const key = JSON.stringify([manifest, runtimeFile, version]);
-    let issues = inspected.get(key);
-    if (!issues) {
+    if (!name || !version || !manifest || !runtimeFile || !build || build.variantFiles || build.variantIssues) return row;
+    // A freeze-only file contradicts RC.2 but can still be checked for a
+    // mixed development build. Never check it against the RC.2 layout.
+    const reference = build.state === 'matched' ? version
+      : build.state === 'conflict' && build.matches.includes(FREEZE_PROFILE) ? FREEZE_PROFILE : null;
+    if (!reference) return row;
+    const key = JSON.stringify([manifest, runtimeFile, reference]);
+    let result = inspected.get(key);
+    if (!result) {
+      const files: string[] = [];
       const owner = path.dirname(manifest);
       const found: string[] = [];
       // Extra conditions may select a new file without changing any of the
       // four public entry files. Do not follow arbitrary new export targets.
-      if (!publishedEntryLayout(inputs.host.readFile(manifest), name, version)) found.push('package.json');
+      if (!publishedEntryLayout(inputs.host.readFile(manifest), name, reference)) found.push('package.json');
       for (const [file, entries] of byPackage.get(name)!) {
         signal?.throwIfAborted();
         const candidate = path.join(owner, file);
-        if (candidate === runtimeFile || !Object.values(entries).some(versions => versions.includes(version))) continue;
+        if (candidate === runtimeFile || !Object.values(entries).some(versions => versions.includes(reference))) continue;
+        files.push(file);
         // Don't read through an unexpected redirect outside this owner.
         if (path.normalize(inputs.host.realpath(candidate)) !== candidate) {
           found.push(file);
           continue;
         }
         const digest = inputs.readFileContentDigest(candidate);
-        if (!digest || !entries[digest]?.includes(version)) found.push(file);
+        if (!digest || !entries[digest]?.includes(reference)) found.push(file);
       }
-      issues = Object.freeze(found);
-      inspected.set(key, issues);
+      result = { variantFiles: Object.freeze(files), ...(found.length ? { variantIssues: Object.freeze(found) } : {}) };
+      inspected.set(key, result);
     }
-    if (!issues.length) return row;
+    const issues = result.variantIssues;
     return Object.freeze({
       ...row,
       build: Object.freeze({
-        ...build, variantIssues: issues,
-        reason: build.reason + ' Entry settings or other files differ or are missing: ' + issues.join(', ')
+        ...build, ...result,
+        reason: !issues ? build.reason : build.reason + ' Entry settings or other files differ or are missing: ' + issues.join(', ')
           + '. Check the files selected by the build and dev server.',
       }),
     });
@@ -142,6 +151,6 @@ export function frameworkBuildReview(inputs: SemanticRuntimeInputReadScope, sign
     return packages.some(row => row.build?.variantIssues?.length) ? {
       ...selection, packages,
       summary: selection.summary + ' Entry settings or alternative files differ. Check which entries actually run.',
-    } : selection;
+    } : { ...selection, packages };
   };
 }

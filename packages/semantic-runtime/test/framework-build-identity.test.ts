@@ -7,7 +7,7 @@ import { frameworkBuild, frameworkBuildReview } from '../src/framework/build-ide
 import { frameworkInstallation } from '../src/framework/installation.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
-import { frameworkRevision, SEMANTIC_FRAMEWORK_TARGETS, type SemanticFrameworkPackage } from '../src/framework/versions.js';
+import { FREEZE_PROFILE, frameworkRevision, SEMANTIC_FRAMEWORK_TARGETS, type SemanticFrameworkPackage } from '../src/framework/versions.js';
 import { ProjectModuleResolutionKind } from '../src/project-analysis/project-module-resolution.js';
 import { routerRegistration } from '../src/router/router-package.js';
 
@@ -22,11 +22,16 @@ const { releases } = JSON.parse(readFileSync(new URL('../../../scripts/release-c
   releases: Record<string, { revision: string; packages: Record<string, { files: Record<string, string> }> }>;
 };
 
+const freeze = JSON.parse(readFileSync(new URL('../../../scripts/framework-freeze.json', import.meta.url), 'utf8')) as {
+  label: string; rev: string; packages: (typeof releases)[string]['packages'];
+};
+const builds: Record<string, Pick<(typeof releases)[string], 'packages'>> = { ...releases, [freeze.label]: freeze };
+
 function probe(name: string, advertised: string, actual: string, file = entry) {
   const manifest = path.join(root, 'physical', name, 'package.json');
   const locator = path.join(root, 'linked', name);
   const runtimeFile = path.join(locator, file);
-  const digest = Buffer.from(releases[actual]!.packages[name]!.files[file]!, 'hex').toString('base64url');
+  const digest = Buffer.from(builds[actual]!.packages[name]!.files[file]!, 'hex').toString('base64url');
   return frameworkBuild({ name, locator, runtimeFile, manifest }, advertised, {
     readFileContentDigest: candidate => {
       expect(candidate).toBe(runtimeFile);
@@ -46,16 +51,42 @@ test('the offline catalog matches each release only within the selected package 
     for (const [name, { files }] of Object.entries(packages)) {
       for (const [file, hash] of Object.entries(files)) {
         if (!file.endsWith('js')) continue;
-        const expected = Object.keys(releases).filter(other => releases[other]!.packages[name]?.files[file] === hash);
+        const expected = Object.keys(builds).filter(other => builds[other]!.packages[name]?.files[file] === hash);
         expect(probe(name, version, version, file)).toMatchObject({ state: 'matched', matches: expected });
       }
     }
   }
   expect(probe(compiler, '2.0.0-local', one)).toMatchObject({ state: 'unavailable', matches: [zero, one] });
-  expect(probe('aurelia', two, one)?.matches).toEqual([one, two]);
+  expect(probe('aurelia', two, one)?.matches).toEqual([one, two, FREEZE_PROFILE]);
   expect(probe(compiler, one, zero)?.matches).toEqual([zero, one]);
   expect(probe(compiler, one, zero, 'dist/esm/index.dev.mjs')).toMatchObject({ state: 'conflict', matches: [zero] });
   expect(probe(compiler, two, one)).toMatchObject({ state: 'conflict', matches: [zero, one] });
+});
+
+test('the preview ledger covers conditional entries and never selects a profile by matching one file', () => {
+  expect(freeze.label).toBe(FREEZE_PROFILE);
+  expect(freeze.rev).toBe(frameworkRevision(FREEZE_PROFILE));
+  let shared = 0;
+  for (const [name, { files }] of Object.entries(freeze.packages)) {
+    for (const [file, hash] of Object.entries(files)) {
+      if (!file.endsWith('js')) continue;
+      const same = releases[two]!.packages[name]?.files[file] === hash;
+      if (same && file === entry) ++shared;
+      expect(probe(name, two, FREEZE_PROFILE, file)).toMatchObject({
+        state: same ? 'matched' : 'conflict',
+        matches: Object.keys(builds).filter(other => builds[other]!.packages[name]?.files[file] === hash),
+      });
+    }
+  }
+  expect(shared).toBe(9);
+  const pkg = (name: string) => ({
+    ...edge(name, 'app'), version: two, build: probe(name, two, FREEZE_PROFILE),
+  });
+  const selected = pkg(compiler);
+  const review = selectFramework('installed', [pkg('aurelia'), selected, { ...selected, importer: 'other' }]);
+  expect(review.profile).toBe('installed');
+  expect(frameworkInstallation(review)).toMatchObject({ freezeEntries: 1, conflicts: 2, sharedEntries: 1 });
+  expect(review.rules.find(rule => rule.id === 'let-underscores')!.state).toBe('unknown');
 });
 
 test('missing, unindexed and locally changed implementations are not identified as releases', () => {
@@ -112,6 +143,23 @@ test('a rule can describe the selected compiler without authorizing edits under 
   expect(frameworkRules(two, [redirected]).find(row => row.id === 'let-underscores')!.state).toBe('enabled');
 });
 
+test('explicit freeze spelling follows only its own verified compiler and conditional kernel files', () => {
+  const pkg = (name: string, importer: string): SemanticFrameworkPackage => ({
+    ...edge(name, importer), version: two, build: { ...probe(name, two, FREEZE_PROFILE)!, variantFiles: ['dev.js'] },
+  });
+  const selected = pkg(compiler, 'app');
+  const helper = pkg(kernel, selected.runtimeFile!);
+  const allow = (...packages: SemanticFrameworkPackage[]) =>
+    !frameworkRules(FREEZE_PROFILE, packages).find(row => row.id === 'let-underscores')!.unverifiedTarget;
+  expect(allow(selected, helper)).toBe(true);
+  expect(allow(selected, edge(kernel, helper.importer))).toBe(false);
+  expect(allow(selected, { ...helper, importer: 'somewhere else' })).toBe(false);
+  expect(allow(selected, { ...helper, build: { ...helper.build!, variantIssues: ['dev.js'] } })).toBe(false);
+  expect(allow(selected, helper, { ...pkg('aurelia', 'app'), viteAliasRisk: 'serve' })).toBe(false);
+  expect(allow(selected, helper, { ...edge(compiler, 'sibling'), role: 'other' })).toBe(true);
+  expect(allow()).toBe(false);
+});
+
 test('a review notes conditional drift without replacing active rules or claiming the other entry ran', () => {
   const selected = edge(compiler, 'app');
   const current = selectFramework('installed', [selected, { ...selected, importer: 'sibling' }]);
@@ -120,6 +168,9 @@ test('a review notes conditional drift without replacing active rules or claimin
   const inspected = frameworkBuildReview(scope)(current);
   expect(current.packages[0]?.build?.variantIssues).toBeUndefined();
   expect(inspected.packages[0]?.build?.state).toBe('matched');
+  expect(inspected.packages[0]?.build?.variantFiles).toEqual([
+    'dist/cjs/index.cjs', 'dist/cjs/index.dev.cjs', 'dist/esm/index.dev.mjs',
+  ]);
   expect(inspected.packages[0]?.build?.variantIssues).toEqual([
     'package.json', 'dist/cjs/index.cjs', 'dist/cjs/index.dev.cjs', 'dist/esm/index.dev.mjs',
   ]);

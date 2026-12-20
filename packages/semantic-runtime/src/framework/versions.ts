@@ -72,7 +72,10 @@ export function selectRouterTarget(version: string | null, profile: SemanticFram
  * The same file can appear in more than one release. */
 export interface SemanticFrameworkBuild {
   readonly state: 'matched' | 'conflict' | 'unrecognized' | 'unavailable';
+  /** All identical entry files, including unreleased references. Not a package identity. */
   readonly matches: readonly string[];
+  /** Conditional JS files checked in this package, relative to its manifest. */
+  readonly variantFiles?: readonly string[];
   readonly reason: string;
   /** Entry settings or other published entries with different or missing
    * content. Not evidence of which branch a bundler executed. */

@@ -1,5 +1,5 @@
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import type { SemanticFrameworkSelection } from './versions.js';
+import { FREEZE_PROFILE, type SemanticFrameworkSelection } from './versions.js';
 
 export interface SemanticFrameworkInstallation {
   /** Advertised versions on non-type edges; these do not select an app-wide release. */
@@ -8,7 +8,9 @@ export interface SemanticFrameworkInstallation {
   readonly linked: boolean;
   readonly preview: boolean;
   readonly multipleCopies: readonly string[];
-  /** Distinct selected runtime paths also shipped in another RC. */
+  /** Distinct selected JS paths matching only the frozen preview. Not an install identity. */
+  readonly freezeEntries?: number;
+  /** Distinct selected runtime paths shared with another reference build. */
   readonly sharedEntries?: number;
   /** Resolved package names a configured Vite alias can redirect. */
   readonly remapped?: readonly string[];
@@ -27,6 +29,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const manifests = new Map<string, string>();
   const copies = new Set<string>();
   const shared = new Set<string>();
+  const frozen = new Set<string>();
   const aliases = new Set<string>();
   const risks = new Set<string>();
   const variants = new Set<string>();
@@ -41,6 +44,9 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     if (edge.viteAliasRisk) risks.add(edge.specifier);
     if (edge.status === 'mismatch') continue;
     if (edge.version != null) versions.add(edge.version);
+    if (edge.runtimeFile && edge.build?.matches.length === 1 && edge.build.matches[0] === FREEZE_PROFILE) {
+      frozen.add(canonicalTypeSystemPath(edge.runtimeFile));
+    }
     if (edge.build?.state === 'unrecognized' || edge.build?.state === 'conflict') ++conflicts;
     else if (edge.build?.state !== 'matched') ++unverified;
     else if (edge.runtimeFile && edge.build.matches.length > 1) shared.add(canonicalTypeSystemPath(edge.runtimeFile));
@@ -61,13 +67,15 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(multipleCopies.length ? ['Multiple copies of ' + multipleCopies.join(', ') + '.'] : []),
     ...(preview ? ['A dependency requests a preview build.'] : []),
     ...(unresolved ? ['Unresolved package references: ' + unresolved + '.'] : []),
+    ...(frozen.size ? ['Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + frozen.size
+      + '. The label alone cannot identify this preview.'] : []),
     ...(conflicts ? ['Implementation conflicts: ' + conflicts + '.'] : []),
     ...(remapped.length ? ['Vite may redirect ' + remapped.join(', ') + '.'] : []),
     ...(risks.size ? ['Unverified Vite alias match for ' + [...risks].sort().join(', ') + '.'] : []),
-    ...(shared.size ? ['Selected JS entries shared across releases: ' + shared.size + '.'] : []),
+    ...(shared.size ? ['Selected JS entries shared across builds: ' + shared.size + '.'] : []),
     ...(variants.size ? ['Entry settings or alternative files missing or changed: ' + variants.size + '.'] : []),
     ...(unverified ? ['Unverified implementation references: ' + unverified + '.'] : []),
   ].join(' ');
   return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts,
-    sharedEntries: shared.size, remapped, variantIssues: variants.size, summary };
+    ...(frozen.size ? { freezeEntries: frozen.size } : {}), sharedEntries: shared.size, remapped, variantIssues: variants.size, summary };
 }
