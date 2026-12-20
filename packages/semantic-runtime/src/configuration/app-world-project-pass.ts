@@ -9,6 +9,7 @@ import { collectConstructorObservations } from '../template/constructor-observat
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
+import { collectHydrationSites, collectLifecycleSites, collectPortalCallbackTypeSites } from '../observation/lifecycle-sites.js';
 import { collectKeyedMethodSites } from '../observation/keyed-method-sites.js';
 import { collectCollectionSites } from '../observation/collection-count-sites.js';
 import { observeCompositionRules } from '../observation/rc-compose.js';
@@ -467,6 +468,8 @@ export class AureliaAppWorldProjectEmission {
         ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
+        ...collectPortalCallbackTypeSites(this.typeSystem, this.preTemplate.framework),
+        ...collectHydrationSites(this.project, this.typeSystem, this.preTemplate.framework),
         ...collectPluginSites(this.project, this.typeSystem, this.preTemplate.framework),
         ...this.templates.resources.flatMap(resource => [
           ...observeCompositionRules(this.store, resource, dir),
@@ -478,6 +481,7 @@ export class AureliaAppWorldProjectEmission {
           ...collectNativeTextObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
+          ...collectLifecycleSites(this.store, resource, dir),
           ...collectKeyedMethodSites(this.store, resource, dir),
           ...collectCollectionSites(this.store, resource, dir, this.computedObserverSources),
           ...collectLinkedElseObservations(this.store, resource, dir),

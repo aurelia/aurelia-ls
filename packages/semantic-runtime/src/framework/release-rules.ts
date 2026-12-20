@@ -42,6 +42,14 @@ const rules = {
   'observed-array-arguments': [observation, 'Preserve array method arguments in proxy-observed getters (#2611).'],
   'observed-record-keys': [observation, 'Track record fields named __raw__, constructor or __proto__ in computed getters (#2608).'],
   'keyed-method-receiver': [observation, 'Keep keyed method receivers, tracking and listener callbacks (#2472).'],
+  'promise-after-detach': [[html], 'Ignore late promise settlements after detaching the view (#2572).'],
+  'if-dispose-uncached': [[html], 'Dispose uncached if views after deactivation (#2464).'],
+  'hydrate-lifecycle': [[html], 'Start hydrated applications through the ordinary lifecycle (#2561).'],
+  'hydration-nested-targets': [[html], 'Exclude nested binding targets while hydrating the outer view (#2613).'],
+  'portal-callback-types': [[html], 'Declare a resolved Element for portal lifecycle callbacks (#2569).'],
+  'portal-deactivation-target': [[html], 'Serialize portal moves and pass the previous target to leaving callbacks (#2569).'],
+  'with-view-reattach': [[html], 'Reuse the with view on reattachment (#2603).'],
+  'repeat-row-reattach': [[html], 'Reuse retained repeat rows on owner restart (#2570).'],
   'compat-computed-from-types': [compatibility, 'Declare the computedFrom getter decorator result as any instead of void.'],
   'computed-decorator-types': [observation, 'Return any from the computed decorator factory (#2382).'],
   'computed-universal-types': [observation, 'Declare both getter and method decorator signatures on the computed factory result (#2412).'],
@@ -111,6 +119,14 @@ const rc0 = {
   'observed-array-arguments': false,
   'observed-record-keys': false,
   'keyed-method-receiver': false,
+  'promise-after-detach': false,
+  'if-dispose-uncached': false,
+  'hydrate-lifecycle': false,
+  'hydration-nested-targets': false,
+  'portal-callback-types': false,
+  'portal-deactivation-target': false,
+  'with-view-reattach': false,
+  'repeat-row-reattach': false,
   'compat-computed-from-types': false,
   'computed-decorator-types': false,
   'computed-universal-types': false,
@@ -225,6 +241,12 @@ const master = {
   'computed-getter-options': true,
   'computed-nullable-deep': true,
   'keyed-method-receiver': true,
+  'promise-after-detach': true,
+  'if-dispose-uncached': true,
+  'hydrate-lifecycle': true,
+  'portal-callback-types': true,
+  'portal-deactivation-target': true,
+  'repeat-row-reattach': true,
   'conventions-export': true,
   'linked-else': true,
   'native-text': true,
@@ -259,6 +281,8 @@ const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
     'array-index-resubscribe': true,
     'observed-array-arguments': true,
     'observed-record-keys': true,
+    'hydration-nested-targets': true,
+    'with-view-reattach': true,
   },
   'redesign-2595': originalRedesign,
   'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
@@ -277,7 +301,7 @@ function toolingRule(id: RuleId): boolean {
 
 function declarationRule(id: RuleId): boolean {
   return id === 'compat-computed-from-types' || id === 'computed-decorator-types' || id === 'computed-universal-types'
-    || id === 'element-define-types' || id === 'watch-method-types' || id === 'dialog-when-closed'
+    || id === 'portal-callback-types' || id === 'element-define-types' || id === 'watch-method-types' || id === 'dialog-when-closed'
     || id === 'validation-typed-rules' || id === 'validation-email-deprecated';
 }
 
