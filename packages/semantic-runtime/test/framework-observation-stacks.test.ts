@@ -15,11 +15,23 @@ import { computed, astTrack } from '@aurelia/runtime';
 import template from './app.html';
 
 const opts = {deps:['b']};
+const select = (vm:App)=>vm.a;
 const deps = ['a'];
 function replace(_:Function){return () => 1}
 @customElement({ name: 'app-root', template })
 export class App {
   a = 1; b = 2; xs = [1, 0, 1];
+  @astTrack bare(){return this.a}
+  @astTrack() auto(){return this.a}
+  @astTrack({deps: undefined}) inherited(){return this.a}
+  @astTrack({deps: []}) off(){return this.a}
+  @astTrack({deps: ['b']}) one(){return this.a}
+  @astTrack({deps: (vm:App)=>vm.b}) viaFunction(){return this.a}
+  @astTrack({deps: select}) viaIdentifier(){return this.a}
+  @astTrack({deps: ['a', undefined, select]}) openList(){return this.a}
+  @computed({flush:'sync',deep:false}) get simple(){return this.a}
+  @computed({deps,deep:true}) get unproven(){return this.a}
+  @computed({deps: select, deep: Boolean(0)}) get unknownOptions(){return this.a}
   @computed('a') @computed('b') read(){return this.a+this.b}
   @astTrack('a') @computed('b') cross(){return this.a+this.b}
   @computed({deps:[]}) @astTrack('b') disabled(){return this.b}
@@ -50,6 +62,12 @@ test('only the last applied method marker wins; proxying through getter wrappers
     const methods = sf.statements.filter(ts.isClassDeclaration).flatMap(d => d.members.filter(ts.isMethodDeclaration));
     const read = (name:string) => readTrackableMethodDependency(methods.find(m => m.name.getText() === name)!, checker);
     for (const name of ['read', 'cross']) expect(read(name)).toMatchObject({ dependencyKeys: ['a'] });
+    for (const name of ['bare', 'auto', 'inherited']) expect(read(name)).toMatchObject({ dependencyMode: 'proxy-auto-track' });
+    expect(read('off')).toMatchObject({ dependencyMode: 'disabled', dependencyKeys: [] });
+    expect(read('one')).toMatchObject({ dependencyMode: 'explicit-property-keys', dependencyKeys: ['b'] });
+    expect(read('viaFunction')).toMatchObject({ dependencyMode: 'dependency-function', dependencyFunctionCount: 1 });
+    expect(read('viaIdentifier')).toMatchObject({ dependencyMode: 'open' });
+    expect(read('openList')).toMatchObject({ dependencyMode: 'open', dependencyKeys: ['a'] });
     expect(read('disabled')).toMatchObject({ dependencyMode:'disabled' });
     expect(read('first')).toMatchObject({ dependencyFunctionCount:1, dependencyKeys:[] });
     expect(read('second')).toMatchObject({ dependencyFunctionCount:1, dependencyKeys:['b'] });
@@ -59,6 +77,9 @@ test('only the last applied method marker wins; proxying through getter wrappers
       expect(observer(name).dependencyMode).toBe('open');
       expect(observer(name).observedDependencies).toHaveLength(0);
     }
+    expect(observer('simple')).toMatchObject({ dependencyMode: 'proxy-auto-track', deep: false, flush: 'sync' });
+    expect(observer('unknownOptions')).toMatchObject({ dependencyMode: 'open', deep: null });
+    expect(observer('unproven').dependencyMode).toBe('open');
     expect(observer('positive').dependencyMode).toBe('proxy-auto-track');
     const names = observer('calls').observedDependencies.map(row => row.occurrence.sourceName);
     expect(names).toContain('a');

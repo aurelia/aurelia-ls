@@ -42,6 +42,11 @@ export class App {
   get bracket(){return this.xs['indexOf'](1, 1);}
   get field(){return this.record['constructor'].name;}
   get fixed(){return this.frozen.constructor.name;}
+  groups = [[[1]]];
+  get stacked(){return this.groups.flat(2);}
+  get defaultDepth(){return this.groups.flat();}
+  get picked(){return this.xs.find(function(this:{min:number},item){ return item >= this.min; }, {min:2});}
+  get lexical(){return this.xs.find(item=>item>=2,{min:2});}
   get viaCall(){return this.calculate();}
   calculate(){return this.xs.lastIndexOf(1, 0);}
   @computed method(){return this.xs.includes(1, 1);}
@@ -52,7 +57,7 @@ export class App {
 }`;
 
 const markup = '<output>${nested.index} ${id} ${routeId} ${fakeId} ${direct.id} ${explicit} ${bracket} ${field} ${fixed} '
-  + '${newRows} ${viaCall} ${method()} ${raw()} ${noWrap()} ${argument(xs.indexOf(1, 4))}</output>'
+  + '${stacked} ${defaultDepth} ${picked} ${lexical} ${newRows} ${viaCall} ${method()} ${raw()} ${noWrap()} ${argument(xs.indexOf(1, 4))}</output>'
   + '<button click.trigger="notConnected()"></button><input value.one-time="notConnected()">';
 
 test.each(['installed', FREEZE_PROFILE] as const)('follow actual proxy reads, not ordinary calls or template arguments: %s', async frameworkProfile => {
@@ -72,6 +77,7 @@ test.each(['installed', FREEZE_PROFILE] as const)('follow actual proxy reads, no
       const positions = (id: string) => sites(id).map(row => code.slice(row.start, row.end)).sort();
       const modern = compareTo === FREEZE_PROFILE;
       const arrays = ["this.xs['indexOf'](1, 1)", 'this.xs.indexOf(1, 1)', 'this.xs.lastIndexOf(1, 0)'];
+      arrays.push('this.groups.flat(2)', 'this.xs.find(function(this:{min:number},item){ return item >= this.min; }, {min:2})');
       if (compareTo !== '2.0.0-rc.0') arrays.push('this.xs.includes(1, 1)');
       expect(positions('observed-array-arguments')).toEqual(arrays.sort());
       expect(positions('observed-record-keys')).toEqual(["this.record['constructor']"]);
