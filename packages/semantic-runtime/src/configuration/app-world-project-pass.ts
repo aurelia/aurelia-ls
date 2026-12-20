@@ -7,6 +7,8 @@ import { collectI18nObservations } from '../i18n/translation-observations.js';
 import { collectKeyMappingObservations } from '../template/key-mapping-observations.js';
 import { collectConstructorObservations } from '../template/constructor-observations.js';
 import { collectNativeTextObservations } from '../template/native-text-observations.js';
+import { collectLocalBindableObservations } from '../template/local-bindable-observations.js';
+import { collectCompilerApiSites } from '../observation/compiler-api-sites.js';
 import { collectLetObservations } from '../template/let-observations.js';
 import { collectReactivityObservations } from '../observation/framework-reactivity.js';
 import { collectCountSites } from '../observation/collection-count-sites.js';
@@ -464,6 +466,7 @@ export class AureliaAppWorldProjectEmission {
         ...this.resources.frameworkObservations,
         ...collectDiObservations(this.store, this.typeSystem, this.preTemplate.framework, this.appWorld.diWorld.issues),
         ...collectElementDefineTypeSites(this.typeSystem, this.preTemplate.framework),
+        ...collectCompilerApiSites(this.typeSystem, this.preTemplate.framework),
         ...collectDecoratorTypeSites(this.typeSystem, this.preTemplate.framework),
         ...collectRcObservationSites(this.project, this.typeSystem, this.preTemplate.framework, this.runtimeEffects, this.store),
         ...collectPluginSites(this.project, this.typeSystem, this.preTemplate.framework),
@@ -475,6 +478,7 @@ export class AureliaAppWorldProjectEmission {
           ...collectKeyMappingObservations(this.store, resource, dir),
           ...collectConstructorObservations(this.store, resource, dir),
           ...collectNativeTextObservations(this.store, resource, dir),
+          ...collectLocalBindableObservations(this.store, resource, dir),
           ...collectLetObservations(this.store, resource, dir),
           ...collectReactivityObservations(this.store, resource, dir),
           ...collectCountSites(this.store, resource, dir, this.computedObserverSources),
