@@ -278,6 +278,32 @@ describe('evaluation module package origin', () => {
     expect(origin?.buildLinks).toEqual([]);
     expect(origin?.directImports.map(edge => [hostPathKey(edge.containingFile), edge.moduleSpecifier]))
       .toEqual(consumers.map(consumer => [hostPathKey(consumer), kit]));
+    expect(origin?.directImports.map(edge => hostPathKey(edge.logicalRuntimePath)))
+      .toEqual(consumers.map(() => hostPathKey(entry)));
+  });
+
+  test('two links to one shipped JS entry retain both import paths when the checker follows links', () => {
+    const root = temporaryRoot();
+    const kit = '@acme/cards';
+    const physical = path.join(root, 'shared');
+    const entry = path.join(physical, 'src/index.js');
+    writeJson(path.join(physical, 'package.json'), {
+      name: kit, version: '1.0.0', type: 'module', dependencies: { aurelia: '2.0.0' },
+      exports: { '.': { import: './src/index.js' } },
+    });
+    writeText(entry, 'export class Card {}');
+    const { host } = evaluationHost(root);
+    const paths = ['east', 'west'].map(side => {
+      const importer = path.join(root, side, 'app.ts');
+      const link = path.join(root, side, 'node_modules', kit);
+      writeText(importer, "import { Card } from '@acme/cards';");
+      linkDirectory(physical, link);
+      const target = host.resolveModuleSpecifier(importer, kit, ts.ModuleKind.ESNext);
+      expect(target).not.toBeNull();
+      expectModuleIdentity(root, target!, entry);
+      return hostPathKey(path.join(link, 'src/index.js'));
+    });
+    expect(host.readPackageOrigin(entry)?.directImports.map(edge => hostPathKey(edge.logicalRuntimePath))).toEqual(paths);
   });
 
   test('a declaration sibling cannot resurrect an implementation excluded by the current ES export', () => {

@@ -141,6 +141,7 @@ export class FrameworkPackageGraph {
   private readonly imports = new Map<string, Map<number, SemanticFrameworkPackage>>();
   private readonly children = new Map<SemanticFrameworkPackage, readonly SemanticFrameworkPackage[]>();
   private readonly logicalEntries = new Map<SemanticFrameworkPackage, string>();
+  private readonly linkedImporters = new Map<string, readonly string[]>();
 
   constructor(
     private readonly typeSystem: TypeSystemProject,
@@ -208,9 +209,14 @@ export class FrameworkPackageGraph {
     };
     const seen = new Set<string>();
     for (const evaluation of [app, tooling]) {
-      for (const { sourceFile } of evaluation.readEvaluatedSources()) {
+      for (const { sourceFile, packageOrigin } of evaluation.readEvaluatedSources()) {
         if (!path.isAbsolute(sourceFile.fileName)) continue;
         const key = canonicalTypeSystemPath(sourceFile.fileName);
+        if (packageOrigin?.directImports.length && !packageOrigin.buildLinks.length) {
+          const paths = new Set(this.linkedImporters.get(key));
+          for (const edge of packageOrigin.directImports) paths.add(edge.logicalRuntimePath);
+          this.linkedImporters.set(key, [...paths]);
+        }
         if (seen.has(key)) continue;
         seen.add(key);
         const roots = new Map<number, SemanticFrameworkPackage>();
@@ -314,6 +320,12 @@ export class FrameworkPackageGraph {
     this.packages = Object.freeze([...rows.values()].sort((a, b) =>
       a.importer.localeCompare(b.importer) || a.specifier.localeCompare(b.specifier) || a.kind.localeCompare(b.kind)));
     this.divergentDeclarations = divergentConsumerDeclarations(this.packages, inputs);
+  }
+
+  /** The consuming JS module can itself be the target of a package link.
+   * Preserve each admitted locator independently of TS's module identity. */
+  logicalImportersFor(row: SemanticFrameworkPackage): readonly string[] | undefined {
+    return this.linkedImporters.get(canonicalTypeSystemPath(row.importer));
   }
 
   disagreesWithDedupe(edge: SemanticFrameworkPackage, root: string): boolean {

@@ -237,7 +237,10 @@ export class EvaluationPackageSourceResolver {
         && resolutionMode === ts.ModuleKind.ESNext
         && packageNameForBareModuleSpecifier(moduleSpecifier) === packageInstance.name
         && /\.[cm]?js$/u.test(physicalFileName)
-        ? { containingFile: fromAbsolute, moduleSpecifier }
+        ? {
+          containingFile: fromAbsolute, moduleSpecifier,
+          logicalRuntimePath: path.resolve(resolvedModuleOriginalPath(resolved) ?? resolvedFileName),
+        }
         : null;
       this.originIndex.remember(modulePath, physicalFileName, packageInstance, packageSourceScope!, null, directImport);
     }

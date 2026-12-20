@@ -29,7 +29,7 @@ export class ResolvedEvaluationModuleBuildLink {
   ) {}
 }
 
-type DirectImport = Pick<ResolvedEvaluationModuleBuildLink, 'containingFile' | 'moduleSpecifier'>;
+type DirectImport = Pick<ResolvedEvaluationModuleBuildLink, 'containingFile' | 'moduleSpecifier' | 'logicalRuntimePath'>;
 
 /** Package provenance for one evaluator module, independent from exact boot ownership/editability. */
 export class ResolvedEvaluationModuleOrigin {
