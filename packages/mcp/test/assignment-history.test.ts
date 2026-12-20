@@ -14,6 +14,7 @@ const form = 'src/routes/task-item-list-route.html';
 const owner = 'src/routes/task-item-list-route.ts';
 const peer = 'src/routes/review-item-list-route.html';
 const detail = 'src/routes/task-item-detail-route.html';
+const state = 'src/task-item-browse-state.ts';
 const method = 'projectLabelForTaskItem';
 const binding = 'value.bind="title"';
 
@@ -102,6 +103,31 @@ test('a saved check tracks both assignment consumers through separate repairs in
         expect(repair.totals).toEqual({ added: 0, absent: 2, relocated: 0, unchanged: 2 });
         for (const row of repair.rows as FindingChange[]) {
           expect(row).toMatchObject({ kind: 'absent', finding: { source: uses[0] } });
+        }
+      }
+      if (id === 'list' || id === 'complete') {
+        // Until detail is repaired, renaming back would silently capture
+        // its old lookup without showing it as part of the edit plan.
+        const selected = 'projectTitleForTaskItem';
+        const offset = read(state).indexOf(selected + '(');
+        const reverse = await ask({ name: 'aurelia_rename', arguments: {
+          workspaceRoot, filePath: state, offset, expectedText: selected, newName: method,
+        } });
+        if (id === 'list') {
+          expect(reverse).toMatchObject({
+            status: 'not-available', reason: 'name-conflict', edits: [], recheckCall: null,
+            displayText: expect.stringContaining(detail),
+          });
+        } else {
+          const targets = [...uses, { path: state, start: offset, end: offset + selected.length }];
+          expect(reverse).toMatchObject({ status: 'available', editCount: 3 });
+          expect(reverse.edits).toHaveLength(3);
+          for (const source of targets) {
+            expect(read(source.path).slice(source.start, source.end)).toBe(selected);
+            expect(reverse.edits).toContainEqual(expect.objectContaining({
+              source: expect.objectContaining(source), oldText: selected, newText: method,
+            }));
+          }
         }
       }
       if (id === 'restore') expect((await ask(plan)).edits).toMatchObject(edits);
