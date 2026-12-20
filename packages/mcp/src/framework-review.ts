@@ -317,6 +317,7 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
     }
     for (const row of selection.observations) {
       lines.push(`${label} ${row.state}${renameNotice(row)} ${site(row)}: ${row.message}`);
+      if (row.impact) lines.push('  Static comparison: ' + row.impact);
     }
     for (const row of selection.rules) {
       if (first || cited.has(row.id)) lines.push(`${label} rule ${row.id} [${row.state}]: ${ruleExplanation(row)}`);
