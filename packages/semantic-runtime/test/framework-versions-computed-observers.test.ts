@@ -68,11 +68,11 @@ test('admit observed getters and real decorator or batch imports; keep controls 
         '@calc()', '@calc({deps: (vm: App) => vm.message, ...opts})', '@calc({deps: (vm: App) => vm.message})',
       ]);
       expect(snippets('computed-nullable-deep')).toEqual(["@calc({deps: ['selected'], deep: true})"]);
-      expect(snippets('observable-field-initializer')).toEqual(['@observable', '@rt.observable()']);
+      expect(snippets('observable-field-instance')).toEqual(['@observable', '@rt.observable()']);
       expect(snippets('batch-notifications')).toEqual(['edit', 'rt.batch']);
       const revised = !compareTo.startsWith('2.0.');
       for (const id of ['observed-array-arguments', 'observed-record-keys', 'computed-getter-options',
-        'computed-nullable-deep', 'observable-field-initializer', 'batch-notifications']) {
+        'computed-nullable-deep', 'observable-field-instance', 'batch-notifications']) {
         for (const site of sites(id)) {
           const enabled = id.startsWith('observed-') ? compareTo === FREEZE_PROFILE : revised;
           expect(site.value).toBe(code.slice(site.start, site.end).includes('...opts') ? 'unknown' : enabled ? 'enabled' : 'disabled');

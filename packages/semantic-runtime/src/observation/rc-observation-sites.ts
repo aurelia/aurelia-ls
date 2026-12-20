@@ -27,14 +27,13 @@ import {
   AURELIA_COMPUTED_DECORATOR_MODULES, configuredGetterSelector, observationDecorators, readComputedDependency, type ComputedDecoratorRead,
 } from './computed-observation-recognition.js';
 import { closedObservationOptions, hasObservationOwner, observationImport } from './rc-observation-authority.js';
-import { declarationHasObservableDecorator } from './observable-decorator-recognition.js';
 import { observeRule, type ObservationSite } from './release-observation.js';
 import { watchCountReads } from './rc-watch-counts.js';
 import { RuntimeEffectKind, type RuntimeEffect, type RuntimeEffectProjectResult } from './runtime-effect.js';
 import { expressionCreatesObservationRoot } from './runtime-effect-materializer.js';
 
 const queueFunctions = new Set(['configureTaskQueue', 'getTaskQueueOptions']);
-const apiNames = new Set(['computed', 'astTrack', 'observable', 'batch', 'IObservation', 'TaskQueueAggregateError', ...queueFunctions]);
+const apiNames = new Set(['computed', 'astTrack', 'batch', 'IObservation', 'TaskQueueAggregateError', ...queueFunctions]);
 
 /** RuntimeEffect already admitted the resolution. A type annotation alone
  * also creates a possible effect, but cannot prove an installed receiver. */
@@ -196,20 +195,6 @@ export function collectRcObservationSites(
       if (standard && (ts.isMethodDeclaration(node) || ts.isGetAccessorDeclaration(node)) && node.body != null) {
         for (const { decorator, computed, unverified } of observationDecorators(node, bindings, checker, framework)) {
           decoratorSite(node, decorator, computed, unverified);
-        }
-      }
-      if (standard && ts.isPropertyDeclaration(node) && node.initializer
-        && !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static)
-        && !ts.isPrivateIdentifier(node.name) && ts.canHaveDecorators(node)
-        && ts.getDecorators(node)?.length && declarationHasObservableDecorator(node, checker)) {
-        for (const decorator of ts.getDecorators(node)!) {
-          const value = unwrapExpression(decorator.expression);
-          const api = ts.isCallExpression(value) ? value.expression : value;
-          if (readImportedExportName(api, bindings, apiNames) === 'observable') {
-            record(decorator, api, 'observable-field-initializer',
-              'The first read can use the value initialized for a later instance.',
-              'The observable field captures its initial value on each instance.');
-          }
         }
       }
       if (ts.isCallExpression(node) || ts.isNewExpression(node)) {
