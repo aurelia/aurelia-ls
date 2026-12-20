@@ -146,6 +146,8 @@ export class ProjectConfigurationResult {
     readonly diagnostics: readonly SemanticProjectConfigurationDiagnostic[],
     private readonly inputReadScope: SemanticRuntimeProjectInputReadScope,
     readonly frameworkProfile: ActiveFrameworkProfile = AURELIA_PROJECT_CONFIGURATION_CATALOG.frameworkProfile.default,
+    /** A fallback source inventory is useful for reading but cannot establish edit ownership. */
+    readonly unappliedSourceScope = applicationState === SemanticProjectConfigurationApplicationState.Rejected,
   ) {
     if (exists === (applicationState === SemanticProjectConfigurationApplicationState.Absent)) {
       throw new Error(
@@ -192,6 +194,7 @@ interface ParsedProjectConfiguration {
   readonly acceptedVersion: AureliaProjectConfigurationVersion | null;
   readonly applicationState: SemanticProjectConfigurationApplicationState;
   readonly frameworkProfile?: ActiveFrameworkProfile;
+  readonly unappliedSourceScope?: boolean;
   readonly excludedSourceRootDirs: readonly string[];
   readonly findingPolicy: SemanticProjectFindingPolicy;
   readonly diagnostics: readonly SemanticProjectConfigurationDiagnostic[];
@@ -250,6 +253,7 @@ export function buildProjectConfigurationResult(
     parsed.diagnostics,
     inputReadScope,
     parsed.frameworkProfile,
+    parsed.unappliedSourceScope,
   );
 }
 
@@ -521,6 +525,9 @@ function parseProjectConfiguration(
       ? SemanticProjectConfigurationApplicationState.Applied
       : SemanticProjectConfigurationApplicationState.Partial,
     frameworkProfile,
+    // Keep the section provenance: e.g. an unknown field in findings does
+    // not have the same editing implications as one in authoredSources.
+    unappliedSourceScope: authoredSourceDiagnostics.length > 0 || excludedRootDiagnostics.length > 0,
     excludedSourceRootDirs: boundary.excludedRootDirs,
     findingPolicy: Object.freeze({
       rules: Object.freeze([...acceptedFindingRules].sort((left, right) => left.ruleId.localeCompare(right.ruleId))),

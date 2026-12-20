@@ -446,6 +446,9 @@ export class SemanticAppTemplateQueries {
       );
     }
     const { context, activeSource, activeRow } = selected;
+    if (this.emission.project.projectConfiguration.unappliedSourceScope) {
+      return this.unappliedScopeRefusal(context, activeSource);
+    }
     const refusal = this.renameFamilyRefusal(context, activeSource, query.newName);
     if (refusal != null) return refusal;
     if (activeRow.referenceKind === SemanticTemplateReferenceKind.BindableAttribute
@@ -737,6 +740,18 @@ export class SemanticAppTemplateQueries {
     return { refusal: null, callbacks, edits, participates: notifications.participates };
   }
 
+  private unappliedScopeRefusal(
+    context: TemplateReferenceContext | TypeScriptReferenceContext,
+    activeSource: SemanticSourceReference | null,
+  ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> {
+    return templateRenameUnavailable(
+      SemanticTemplateRenameUnavailableReason.SourceNotEditable,
+      unappliedScopeMessage, context.selectedMemberName, context.targetSource, activeSource,
+      SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
+      { candidateRows: context.candidateRows, templateReferenceCount: context.templateUsageRows.length },
+    );
+  }
+
   private renameFamilyRefusal(
     context: TemplateReferenceContext | TypeScriptReferenceContext,
     activeSource: SemanticSourceReference | null,
@@ -932,6 +947,10 @@ export class SemanticAppTemplateQueries {
       );
     }
 
+    // Keep unrelated script-only symbols with their native provider.
+    if (this.emission.project.projectConfiguration.unappliedSourceScope) {
+      return this.unappliedScopeRefusal(context, context.activeSource);
+    }
     const blocker = typeScriptRenameBlocker(relatedMemberRead, placeholder)
       ?? firstTypeScriptRenameBlocker(callbackFamilyReads, `${placeholder}Changed callback`);
     if (blocker != null) {
@@ -1072,6 +1091,11 @@ export class SemanticAppTemplateQueries {
     }
     const cursor = query.cursor;
 
+    if (this.emission.project.projectConfiguration.unappliedSourceScope) {
+      return answer(SemanticRuntimeAnswerResult.Answered, unappliedScopeMessage, { displayText: unappliedScopeMessage, rows: [] }, {
+        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open,
+      });
+    }
     const { rows: diagnostics } = scanTemplateDiagnostics(
       this.store,
       this.workspaceRootDir,
@@ -2230,6 +2254,8 @@ function templateMemberHasTypeScriptDeclaration(
   return sourceReferencesMatchExactSpan(declarationSource, targetSource);
 }
 
+const unappliedScopeMessage = 'Aurelia could not apply the source boundary in aurelia.project.json. Check the configuration and its exclusions before editing.';
+
 function semanticEditSourceIsEditable(
   emission: AureliaAppWorldProjectEmission,
   source: SemanticSourceReference | null,
@@ -3024,7 +3050,7 @@ function unresolvedCandidateRenameSummary(
   const count = candidates.length;
   return `Rename for '${selectedMemberName}' was refused because ${count} same-name authored ${
     count === 1 ? 'location has' : 'locations have'
-  } an unresolved target identity; candidateRows preserves every exact location and reason.`;
+  } an unresolved target identity. Inspect all candidate locations and reasons before editing.`;
 }
 
 function activeTemplateReferenceContext(
