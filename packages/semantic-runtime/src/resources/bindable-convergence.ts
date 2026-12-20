@@ -282,8 +282,12 @@ export function readBindables(
           `${child} can add '${field.bindable.name}' to ${parent} metadata. Later definitions can read that shared input.`,
           `${child} declares '${field.bindable.name}' without changing ${parent} or its other subclasses.`);
       }
-      if (baseMetadata === classPrototypeChain[1] && mode !== 'unknown') {
-        reads.push(...earlierSiblingInputs(store, owner, baseMetadata, targetClass, mode, local, ownerIdentityHandle, provenanceHandle));
+      // The metadata object can be inherited through an otherwise empty
+      // parent. Sibling order belongs to that parent, not the ancestor
+      // which first installed a bindable.
+      const parent = classPrototypeChain[1];
+      if (parent && mode !== 'unknown' && context.readAdmittedNodeContext(parent)?.metadataOwner === owner.metadataOwner) {
+        reads.push(...earlierSiblingInputs(store, owner, parent, targetClass, mode, local, ownerIdentityHandle, provenanceHandle));
       }
     }
     reads.push(...fields);
@@ -457,7 +461,10 @@ function earlierSiblingInputs(
     ];
     for (const entry of fields) {
       const site = entry.declaration;
-      if (!site || !ts.isDecorator(site) || !entry.bindable || !hasMetadataDecoratorOwner(context, site)) continue;
+      if (!site || !entry.bindable) continue;
+      // declaredInputs has already checked API identity, target, lexical
+      // ordering and unconditional execution for a top-level define call.
+      if (ts.isDecorator(site) ? !hasMetadataDecoratorOwner(context, site) : !ts.isCallExpression(site)) continue;
       const input = entry.bindable.attribute;
       const name = receiver.name?.text ?? 'the later component';
       observeClassMetadata(context, 'bindable-inheritance', site, receiver, mode,

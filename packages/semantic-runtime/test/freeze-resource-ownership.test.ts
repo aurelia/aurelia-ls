@@ -63,6 +63,56 @@ test('a later sibling can receive an input through shared RC metadata, not on th
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 120_000);
 
+test.each(['imperative', 'intermediate'] as const)('follow %s writes to a later RC sibling, but not across reordering or isolated metadata', async kind => {
+  const { root, save, dispose } = linkedRouterReviewApp();
+  const ancestor = 'class Quote { @input price = 3; }';
+  const early = kind === 'imperative' ? `class Cash extends Quote { currency='MYR'; }
+    CustomElement.define({ name:'cash-box',bindables:['currency'] }, Cash);`
+    : `class Cash extends Middle { @input currency='MYR'; }`;
+  const later = order.replace('extends Quote', kind === 'imperative' ? 'extends Quote' : 'extends Middle')
+    .replace('@input item', "currency='EUR'; @input item");
+  const source = (first:boolean) => [imports,ancestor,'class Middle extends Quote {}',
+    ...first ? [early,later] : [later,early], panel('Order')].join('\n');
+  save('app.ts', source(true));
+  save('app.html', '<ticket-order currency.bind="code" item.bind="code"></ticket-order>');
+  save('aurelia.project.json', config('installed'));
+  const runtime = await createSemanticRuntime({workspaceRoot: root, projectDiscovery: 'single-root'});
+  const open = () => runtime.openApp({analysisDepth:'binding-observation',includeAuthoringTemplates:true});
+  const rename = (app: SemanticApp, marker: string, text = source(true)) => {
+    const offset = text.indexOf(marker)+2;
+    return app.ask({kind:'template-rename-from-typescript',newName:'money',
+      cursor:{filePath:'app.ts',offset,line:0,character:offset}}).value as SemanticTemplateRenameResult;
+  };
+  try {
+    const active = await open();
+    expect(fields(active,'ticket-order')).toContainEqual(['currency','currency']);
+    expect(selected(active)).toContain('Selected bindable: currency');
+    for (const token of ["currency='MYR'", "currency='EUR'"]) {
+      const r = rename(active,token);
+      expect(r,r.displayText).toMatchObject({reason:'unresolved-candidates',edits:[]});
+      expect(r.displayText).toMatch(/shared/i);
+    }
+    const safe = active.ask({kind:'template-rename',cursor:{...currency,offset:36,character:36},newName:'title'}).value;
+    expect(safe).toMatchObject({status:'available'});
+    save('app.ts',source(false));
+    const reordered = await open();
+    expect(active.isCurrent()).toBe(false);
+    expect(fields(reordered,'ticket-order')).not.toContainEqual(['currency','currency']);
+    save('app.ts',source(true));
+    save('aurelia.project.json',config(freeze));
+    const isolated = await open();
+    expect(fields(isolated,'ticket-order')).not.toContainEqual(['currency','currency']);
+    expect(rename(isolated,"currency='EUR'").status).toBe('available');
+    save('aurelia.project.json',config('installed'));
+    expect(rename(await open(),"currency='EUR'").reason).toBe('unresolved-candidates');
+    if (kind === 'imperative') {
+      const dynamic = source(true).replace("currency='EUR';", '');
+      save('app.ts', dynamic);
+      expect(rename(await open(),"currency='MYR'",dynamic).reason).toBe('unresolved-candidates');
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 120_000);
+
 test.each(['sibling', 'base'] as const)('a shared %s key cannot be moved for an independent member family', async kind => {
   const { root, save, dispose } = linkedRouterReviewApp();
   const content = [

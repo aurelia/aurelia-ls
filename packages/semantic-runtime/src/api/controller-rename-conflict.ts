@@ -153,6 +153,7 @@ export function controllerRenameConflict(
   // Exact TS references to one child do not authorize a change to the key
   // that also drives its sibling, even if only one child has a template use.
   const bindings = new Map<string, boolean>();
+  const shared = new Map<string, string>();
   const definitions = emission.resources.readDefinitions();
   for (const definition of definitions) {
     if (!('bindables' in definition)) continue;
@@ -162,10 +163,10 @@ export function controllerRenameConflict(
       if (!key) continue;
       const property = sourceKey(describeAddress(store, binding.propertyTarget?.addressHandle ?? null));
       const included = declarations.has(property ?? key);
-      if ((included || declarations.has(key)) && definition.contributions.some(row => row.bindables.some(entry =>
+      if (definition.contributions.some(row => row.bindables.some(entry =>
         entry.contributionKind === BindableContributionKind.SharedMetadata
         && entry.nameSourceAddressHandle === binding.nameSourceAddressHandle))) {
-        return { uncertain: true, message: `'${oldName}' on '${definition.name}' comes from a sibling's shared bindable metadata. Declare the input on its intended owner before renaming.` };
+        shared.set(key, definition.name);
       }
       if (!property) continue;
       if (bindings.has(key) && bindings.get(key) !== included) {
@@ -173,6 +174,13 @@ export function controllerRenameConflict(
       }
       bindings.set(key, included);
     }
+  }
+  // The key may be a literal in define(), not the declaration being moved.
+  // A sibling without a declared property can still receive a runtime write.
+  for (const [key, owner] of shared) {
+    if (bindings.get(key) || declarations.has(key)) return {
+      uncertain: true, message: `'${oldName}' on '${owner}' comes from a sibling's shared bindable metadata. Declare the input on its intended owner before renaming.`,
+    };
   }
   if (!writers.size && !hooks.size && !elementHook && !controller) return null;
   const access = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
