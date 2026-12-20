@@ -90,6 +90,13 @@ export function checkPublishedPackage(census, directory, record) {
   assert.ok(pin, 'Outside the RC census: ' + name + '@' + version);
   assert.equal(integrity, pin.integrity, 'Archive integrity mismatch for ' + name);
   assert.equal(resolved, pin.tarball, 'Archive origin mismatch for ' + name);
+  checkPackageEntries(directory, name, version, pin);
+  assert.equal(record.esmSha256, pin.files['dist/esm/index.mjs'], 'Unexpected module entry: ' + name);
+}
+
+// Staged workspace tests can verify what a consumer reads without claiming
+// the checkout files came from an npm tarball or a specific lockfile.
+export function checkPackageEntries(directory, name, version, pin) {
   const manifest = JSON.parse(readFileSync(path.join(directory, 'package.json'), 'utf8'));
   assert.equal(manifest.name, name);
   assert.equal(manifest.version, version);
@@ -110,7 +117,6 @@ export function checkPublishedPackage(census, directory, record) {
     assert.equal(createHash('sha256').update(readFileSync(physical)).digest('hex'), hash,
       'Installed file differs from RC census: ' + name + '@' + version + ' ' + file);
   }
-  assert.equal(record.esmSha256, pin.files['dist/esm/index.mjs'], 'Unexpected module entry: ' + name);
 }
 
 export const activeControls = [

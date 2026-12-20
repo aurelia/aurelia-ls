@@ -4,10 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { digest, filesUnder, sha } from '../release-hosts/install.mjs';
+import { checkPackageEntries, published } from '../release-versions-matrix.mjs';
 import { stageDispatchHistory } from './dispatch.mjs';
 
 const packages = fileURLToPath(new URL('../../aurelia/packages/', import.meta.url));
 const read = file => readFileSync(file, 'utf8');
+const pins = JSON.parse(read(new URL('../release-census.json', import.meta.url))).releases[published.rc2].packages;
 
 /** Give each replay its own physical packages. Sharing the framework
  * checkout via symlinks would change the very resolution being tested. */
@@ -21,8 +23,7 @@ export function createDispatchWorld() {
       const source = path.join(packages, name.split('/')[1]);
       const pkg = JSON.parse(read(path.join(source, 'package.json')));
       assert.equal(pkg.name, name);
-      assert.equal(pkg.version, '2.0.0-rc.2', 'Use the RC.2 framework control');
-      for (const dependency of Object.keys(pkg.dependencies ?? {})) pending.add(dependency);
+      assert.equal(pkg.version, published.rc2, 'Use the RC.2 framework control');
       const target = path.join(parent, 'node_modules', name);
       const dist = filesUnder(path.join(source, 'dist')).filter(file => !file.endsWith('.map'));
       for (const relative of ['package.json', ...dist.map(file => 'dist/' + file)]) {
@@ -30,6 +31,8 @@ export function createDispatchWorld() {
         mkdirSync(path.dirname(output), { recursive: true });
         copyFileSync(path.join(source, relative), output);
       }
+      checkPackageEntries(target, name, published.rc2, pins[name]);
+      for (const dependency of Object.keys(pkg.dependencies ?? {})) pending.add(dependency);
     }
     const app = stageDispatchHistory(parent);
     // Hash only the shared input set. A profile that adds another consumer,
@@ -54,7 +57,7 @@ export function observeDispatch(h) {
     else throw new Error('Unrecognized dispatch provider');
   }
   const dir = path.dirname(h.night);
-  const script = read(h.night).match(/^  (driver|leader) = 'Noah';/m)?.[1];
+  const script = read(h.night).match(/^ {2}(driver|leader) = 'Noah';/m)?.[1];
   const view = read(path.join(dir, 'shift.html')).match(/id="driver">\$\{(driver|leader)\}/)?.[1];
   const policy = read(h.config).match(/preserveSymlinks: (true|false)/)?.[1];
   const project = JSON.parse(read(path.join(dir, 'package.json'))).name;

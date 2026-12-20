@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 import { fixtureInputs } from '../release-hosts/install.mjs';
+import { checkPackageEntries, published } from '../release-versions-matrix.mjs';
 import { dispatchPaths } from './dispatch.mjs';
 import { createDispatchWorld, observeDispatch } from './dispatch-world.mjs';
 
@@ -32,4 +34,16 @@ test('a link-only change has its own identity, and a restored app matches a sepa
   first.dispose();
   assert.equal(existsSync(first.root), false);
   assert.equal(observeDispatch(second).provider, 'night');
+});
+
+test('the same release label does not admit a different staged compiler', t => {
+  const world = createDispatchWorld();
+  t.after(world.dispose);
+  const name = '@aurelia/template-compiler';
+  const directory = path.resolve(world.root, '../node_modules', name);
+  const census = JSON.parse(readFileSync(new URL('../release-census.json', import.meta.url), 'utf8'));
+  const check = () => checkPackageEntries(directory, name, published.rc2, census.releases[published.rc2].packages[name]);
+  check();
+  appendFileSync(path.join(directory, 'dist/esm/index.mjs'), '\n// changed\n');
+  assert.throws(check, /Installed file differs from RC census/);
 });
