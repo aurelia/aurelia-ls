@@ -28,6 +28,7 @@ function calls(file, code) {
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'load') {
       let target = node.arguments[0];
       if (ts.isObjectLiteralExpression(target)) target = target.properties[0].initializer;
+      if (ts.isPropertyAccessExpression(target)) target = target.name;
       const owner = ts.findAncestor(node, ts.isClassDeclaration).name.text;
       const method = ts.findAncestor(node, ts.isMethodDeclaration).name.text;
       const receiver = node.expression.expression.getText();

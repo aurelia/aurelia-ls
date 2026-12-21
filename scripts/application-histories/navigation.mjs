@@ -213,7 +213,8 @@ export class South {}
       assert.ok(body >= start && body < code.indexOf('\n}', start), method);
       const call = code.slice(body, code.indexOf(';', body));
       const token = call.match(/\.load\((?:\{ route: )?'?([^',}) ]+)/)[1];
-      add(id, file, body + call.lastIndexOf(token), token, visits, id === 'profile-tab' ? 'negative' : 'call');
+      const selected = token.replace(/^this\./, '');
+      add(id, file, body + call.lastIndexOf(selected), selected, visits, id === 'profile-tab' ? 'negative' : 'call');
     }
   }
 
