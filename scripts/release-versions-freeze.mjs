@@ -6,9 +6,9 @@ import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { filesUnder } from './release-hosts/install.mjs';
 import { versionPackages } from './release-workspace.mjs';
+import { checkFreeze, freezeProfile, freezeRevision } from './release-versions-targets.mjs';
 
-export const freezeProfile = 'freeze-5ca34bb1f0';
-export const freezeRevision = '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d';
+export { freezeProfile, freezeRevision };
 const tooling = ['@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
 
 export function frozenOwner(label, name) {
@@ -17,9 +17,7 @@ export function frozenOwner(label, name) {
 
 export function freezeReference() {
   const pin = JSON.parse(readFileSync(new URL('./framework-freeze.json', import.meta.url), 'utf8'));
-  assert.equal(pin.schema, 1);
-  assert.equal(pin.label, freezeProfile);
-  assert.equal(pin.rev, freezeRevision);
+  checkFreeze(pin);
   return pin;
 }
 

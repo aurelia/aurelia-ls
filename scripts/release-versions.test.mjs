@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
+import { checkCensus, checkEntries, checkFreeze, published } from './release-versions-targets.mjs';
 import { checkFrozenPackage, freezeOverrides, freezeProfile, freezeReference, readFreeze } from './release-versions-freeze.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
 import { checkComparison, checkDirections, checkMutableWatch, checkOwners } from './release-versions-compare.mjs';
 
-const versions = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'];
+const versions = Object.values(published);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const owner = '@aurelia/plugin-conventions';
 const files = ['dist/cjs/index.cjs', 'dist/esm/index.mjs', 'dist/esm/index.dev.mjs', 'dist/types/index.d.ts'];
@@ -46,6 +47,49 @@ test('the offline audit covers packages outside the browser fixture and their de
   assert.throws(corrupt(packages => {
     packages['@aurelia/runtime'].manifest.dependencies['@aurelia/kernel'] = versions[0];
   }), /Unexpected framework dependency/);
+});
+
+test('changing every apparent witness does not rewrite a reviewed publication or preview', () => {
+  const dropped = census();
+  for (const release of Object.values(dropped.releases)) delete release.packages['@aurelia/babel-jest'];
+  assert.throws(() => nativePlan(dropped), /Changed public release record/);
+  const retagged = census();
+  const rc = retagged.releases[versions[1]];
+  rc.revision = 'b'.repeat(40);
+  for (const pkg of Object.values(rc.packages)) pkg.gitHead = rc.revision;
+  assert.throws(() => checkCensus(retagged, { discovery: true }), /Changed public release record/);
+  const drift = census();
+  const row = drift.releases[versions[0]].packages.aurelia;
+  row.manifest.exports = Object.fromEntries(Object.entries(row.manifest.exports).reverse());
+  assert.throws(() => nativePlan(drift), /Changed public release record/);
+  const preview = freezeReference();
+  preview.packages[owner].files['dist/esm/index.mjs'] = digest('modified');
+  assert.throws(() => checkFreeze(preview), /Changed freeze ledger/);
+});
+
+test('release discovery reports missing heads and changed package sets without authorizing another target', () => {
+  const data = census();
+  const version = '2.0.0-rc.3';
+  const next = data.releases[version] = JSON.parse(JSON.stringify(data.releases[versions[2]]).replaceAll(versions[2], version));
+  delete next.packages['@aurelia/babel-jest'];
+  delete next.packages.aurelia.gitHead;
+  const [discovery] = checkCensus(data, { discovery: true });
+  assert.equal(discovery.version, version);
+  assert.deepEqual(discovery.missingGitHead, ['aurelia']);
+  assert.deepEqual(discovery.removed, ['@aurelia/babel-jest']);
+  assert.throws(() => nativePlan(data), /RC census/);
+  next.packages.aurelia.gitHead = 'f'.repeat(40);
+  assert.throws(() => checkCensus(data, { discovery: true }), /Conflicting gitHead/);
+});
+
+test('a root declaration wrapper and a tooling subpath are both part of release intake', () => {
+  const pin = freezeReference();
+  for (const [name, file] of [['@aurelia/vite-plugin', 'index.d.mts'], [owner, 'dist/esm/node.mjs']]) {
+    const { manifest, files } = pin.packages[name];
+    assert.ok(checkEntries(name, manifest, files).some(entry => entry.file === file));
+    delete files[file];
+    assert.throws(() => checkEntries(name, manifest, files), /missing/);
+  }
 });
 
 test('a shared entry is not authority for an entire frozen archive or its alternate conditions', t => {

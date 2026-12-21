@@ -6,19 +6,18 @@ import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { checkCensus, entryPath, exportFiles, isRelease } from './release-versions-targets.mjs';
 import { declarationFiles } from './framework-declarations.mjs';
 
 const root = fileURLToPath(new URL('../aurelia/', import.meta.url));
 const ledger = new URL('./release-census.json', import.meta.url);
 const { values } = parseArgs({ options: {
-  write: { type: 'boolean' }, details: { type: 'string' }, organization: { type: 'boolean' },
+  write: { type: 'boolean' }, candidate: { type: 'string' }, details: { type: 'string' }, organization: { type: 'boolean' },
 } });
+assert.ok(!values.write || !values.candidate, 'Choose --write or --candidate, not both');
 const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const read = (ref, file) => JSON.parse(git('show', ref + ':' + file));
 const sha = data => createHash('sha256').update(data).digest('hex');
-// Discovery is not support. A stable publication must surface for review,
-// even if the package never ships another release candidate.
-const isRelease = value => /^2\.\d+\.\d+(?:-rc(?:[.-].+)?)?$/i.test(value);
 const byName = (a, b) => a.localeCompare(b, 'en');
 const ordered = map => Object.fromEntries(Object.entries(map).sort(([a], [b]) => byName(a, b)));
 
@@ -41,13 +40,13 @@ function inspect(bytes, packageName, version, dist) {
   const manifest = JSON.parse(contents('package/package.json'));
   assert.equal(manifest.name, packageName);
   assert.equal(manifest.version, version);
-  const leaves = declarationFiles(packageName);
+  const leaves = [...declarationFiles(packageName), ...exportFiles(manifest.exports).map(entry => entry.file)];
   const entry = manifest.types?.replace(/^\.\//, '');
   for (const file of members.sort()) {
-    if (!file.startsWith('package/dist/')) continue;
+    if (!file.startsWith('package/')) continue;
     const relative = file.slice('package/'.length);
-    if (!/\.[cm]?js$/.test(relative) && relative !== entry && !leaves.includes(relative)) continue;
-    assert.match(relative, /^dist\/[\w./-]+$/);
+    if (!/^dist\/.*\.[cm]?js$/.test(relative) && relative !== entry && !leaves.includes(relative)) continue;
+    assert.match(relative, entryPath);
     files[relative] = sha(contents(file));
   }
   assert.ok(Object.keys(files).some(file => /\.[cm]?js$/.test(file)), packageName + ': no dist JS');
@@ -101,7 +100,14 @@ for (const name of [...names].sort(byName)) {
 }
 const census = JSON.stringify({ schema: 1, releases: ordered(releases) }, null, 2) + '\n';
 if (values.details) writeFileSync(values.details, JSON.stringify(details, null, 2) + '\n');
-if (values.write) writeFileSync(ledger, census);
+if (values.candidate) {
+  // A discovery is a new review artifact, not a support decision.
+  writeFileSync(values.candidate, census, { flag: 'wx' });
+  console.log('Review candidate; no profile changed:', values.candidate);
+} else if (values.write) {
+  checkCensus(JSON.parse(census));
+  writeFileSync(ledger, census);
+}
 // A condition moving ahead of another condition changes resolution. Object
 // equality would ignore key order, including nested export conditions.
 else assert.equal(census, readFileSync(ledger, 'utf8').replaceAll('\r\n', '\n'), 'Release census changed; audit before updating.');

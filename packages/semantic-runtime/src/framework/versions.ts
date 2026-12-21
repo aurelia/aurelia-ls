@@ -1,9 +1,10 @@
 /** Editing profiles, not build-ABI promises. A development name always denotes the same revision. */
-const published = ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2'] as const;
+import { FREEZE_PROFILE, freezeRevision, published, publishedProfiles } from './target-identities.js';
+
 // Preserve the meaning of the original project setting, even when the proposal advances.
 export const LATEST_ROUTER_MIGRATION_TARGET = 'redesign-2595-a46dfd2565' as const;
 /** Frozen full-stack source. Neither its RC.2 manifest nor a shared entry selects this profile. */
-export const FREEZE_PROFILE = 'freeze-5ca34bb1f0' as const;
+export { FREEZE_PROFILE };
 const routerSnapshots = ['redesign-2595', LATEST_ROUTER_MIGRATION_TARGET] as const;
 export const SEMANTIC_ROUTER_MIGRATION_TARGETS = Object.freeze([...routerSnapshots, FREEZE_PROFILE] as const);
 export type SemanticRouterMigrationTarget = typeof SEMANTIC_ROUTER_MIGRATION_TARGETS[number];
@@ -30,10 +31,8 @@ export type SemanticFrameworkProfile = 'installed' | SemanticFrameworkTarget;
 
 const profiles = {
   installed: { label: 'Installed packages', revision: null },
-  '2.0.0-rc.0': { label: 'Aurelia 2.0.0-rc.0', revision: '9316e3eb9d18e4975b9fab4b9fb61e5ffc5ae39d' },
-  '2.0.0-rc.1': { label: 'Aurelia 2.0.0-rc.1', revision: 'df25c70f86355288b0ba1da7da5112bd30b25d1a' },
-  '2.0.0-rc.2': { label: 'Aurelia 2.0.0-rc.2', revision: '4ff60906593bdedc9f9dc6003606ba138df87f0e' },
-  [FREEZE_PROFILE]: { label: 'Aurelia 2 API freeze at 5ca34bb1f0 (unreleased)', revision: '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d' },
+  ...publishedProfiles,
+  [FREEZE_PROFILE]: { label: 'Aurelia 2 API freeze at 5ca34bb1f0 (unreleased)', revision: freezeRevision },
   'master-af62886741': { label: 'Development: master at af62886741', revision: 'af62886741e5f4fbf6a7ca386565c163cd03e374' },
   'redesign-2595': { label: 'Router snapshot #2595 at 1f1641b78b (router only)', revision: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423' },
   'redesign-2595-a46dfd2565': { label: 'Router snapshot #2595 at a46dfd2565 (router only)', revision: 'a46dfd25650105672933a1769d71f0c33fce3a5c' },

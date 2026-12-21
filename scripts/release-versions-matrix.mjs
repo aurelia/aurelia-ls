@@ -4,15 +4,10 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { versionPackages } from './release-workspace.mjs';
+import { checkCensus, entryPath, published } from './release-versions-targets.mjs';
 import { checkFrozenPackage, freezeProfile, freezeRevision, frozenOwner } from './release-versions-freeze.mjs';
 
-// A row means there is an explicit native oracle. Keep previews out of this table.
-export const published = {
-  rc0: '2.0.0-rc.0',
-  rc1: '2.0.0-rc.1',
-  rc2: '2.0.0-rc.2',
-};
+export { published };
 export const revisions = {
   master: 'af62886741e5f4fbf6a7ca386565c163cd03e374',
   redesign: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423',
@@ -20,35 +15,7 @@ export const revisions = {
 };
 
 export function nativePlan(census, previews = [], freeze = null) {
-  assert.equal(census.schema, 1, 'Expected a release census');
-  const versions = Object.keys(census.releases);
-  assert.deepEqual(versions.sort(), Object.values(published).sort(),
-    'RC census and native fixtures differ. Review missing versions and all incoming and outgoing comparisons.');
-  // This is the union of the audited distributions, not the smaller set
-  // installed in the browser app. A new or retired package needs a decision.
-  const packages = new Set([...versionPackages,
-    ...Object.values(census.releases).flatMap(release => Object.keys(release.packages))]);
-  for (const [version, release] of Object.entries(census.releases)) {
-    assert.match(release.revision, /^[a-f0-9]{40}$/, version);
-    for (const name of packages) {
-      const row = release.packages[name];
-      assert.equal(row?.version, version, 'Missing package in release census: ' + name + '@' + version);
-      assert.equal(row.gitHead, release.revision, name);
-      assert.match(row.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/, name);
-      assert.equal(row.tarball, 'https://registry.npmjs.org/' + name + '/-/' + name.split('/').at(-1) + '-' + version + '.tgz');
-      assert.ok(row.manifest?.exports, 'Missing package entry conditions: ' + name);
-      for (const group of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
-        for (const [dependency, requested] of Object.entries(row.manifest[group] ?? {})) {
-          if (dependency !== 'aurelia' && !dependency.startsWith('@aurelia/')) continue;
-          assert.equal(requested, version, 'Unexpected framework dependency: ' + name + ' → ' + dependency);
-          assert.ok(packages.has(dependency), 'Missing framework dependency: ' + dependency);
-        }
-      }
-      for (const file of ['dist/esm/index.mjs', 'dist/cjs/index.cjs', 'dist/types/index.d.ts']) {
-        assert.match(row.files[file], /^[a-f0-9]{64}$/, name + ' missing ' + file);
-      }
-    }
-  }
+  checkCensus(census);
   for (const label of previews) assert.ok(Object.hasOwn(revisions, label), label);
   const labels = [...Object.keys(published), 'skew', 'shadow', ...previews];
   if (freeze) {
@@ -110,7 +77,7 @@ export function checkPackageEntries(directory, name, version, pin) {
     .filter(js).map(file => 'dist/' + file.split(path.sep).join('/')).sort();
   assert.deepEqual(installed, Object.keys(pin.files).filter(js).sort(), 'Different dist JavaScript set for ' + name);
   for (const [file, hash] of Object.entries(pin.files)) {
-    assert.match(file, /^dist\/(?:[\w-]+\/)*[\w.-]+$/);
+    assert.match(file, entryPath);
     const target = path.join(directory, file);
     const physical = realpathSync(target);
     assert.ok(physical === target && physical.startsWith(directory + path.sep), 'Unexpected package link: ' + target);
