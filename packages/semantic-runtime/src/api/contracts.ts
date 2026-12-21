@@ -910,6 +910,8 @@ export interface SemanticAppQuery {
   readonly templateAnalysisBreadth?: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}` | null;
   /** Explicit rule-only target for one template cursor. Never changes the installed app. */
   readonly routerComparison?: SemanticRouterMigrationTarget;
+  /** On navigation-context only, collect static examples which reach the selected parameter read. */
+  readonly includeIncoming?: boolean;
   readonly kind: SemanticAppQueryKind | `${SemanticAppQueryKind}`;
   readonly page?: SemanticRuntimePageInput;
   readonly detail?: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`;

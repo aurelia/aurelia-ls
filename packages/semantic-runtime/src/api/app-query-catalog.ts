@@ -81,7 +81,7 @@ const semanticAppQueryCatalogRows = [
   queryRow(SemanticAppQueryKind.FrameworkCapabilityDemands, 'framework', 'Authored framework/plugin capability demands with registration admission, package/import availability evidence, and source-backed actionability posture.', 'row-table', { pagingKind: 'offset-cursor', supportsDetail: true, supportsSourceFile: true, ...resourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.FrameworkCapabilityExplanation, 'framework', 'Engine-authored causal explanation for the exact template-authored framework capability demand selected at a source cursor.', 'cursor-locus', { requiresCursor: true, ...resourceLocalTemplateAnalysis }),
   queryRow(SemanticAppQueryKind.RouterOverview, 'router', 'Summary-first route, viewport, route-tree, navigation, and router issue overview; opt into row samples with page.size or rowPageSize.', 'overview', { pagingKind: 'row-sample', supportsDetail: true }),
-  queryRow(SemanticAppQueryKind.NavigationContext, 'router', 'Active routing origin, lookup, destination and URL evidence per placement at a template link or script call.', 'cursor-locus', { requiresCursor: true, materializationPolicy: 'query-type-projection', minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
+  queryRow(SemanticAppQueryKind.NavigationContext, 'router', 'Active route, lookup and parameter sources at a link, script call or parameter read. Set includeIncoming to inspect authored examples for a read.', 'cursor-locus', { requiresCursor: true, materializationPolicy: 'query-type-projection', minimumAnalysisDepth: SemanticAppAnalysisDepth.BindingObservation, ...resourceLocalTemplateAnalysis }),
   ...semanticRouteQueryDescriptors.map((descriptor) =>
     queryRow(
       descriptor.queryKind,
@@ -228,6 +228,7 @@ export function semanticAppQueryCatalogShape(
     ...(query.inquiryProfile == null ? {} : { inquiryProfile: query.inquiryProfile }),
     ...(query.continuationIntents == null ? {} : { continuationIntents: query.continuationIntents }),
     ...(query.page == null || !row.supportsPaging ? {} : { page: query.page }),
+    ...(query.kind === SemanticAppQueryKind.NavigationContext && query.includeIncoming === true ? { includeIncoming: true } : {}),
     ...(query.kind === SemanticAppQueryKind.TemplateCursorInfo && query.routerComparison != null
       ? { routerComparison: query.routerComparison } : {}),
     ...(query.detail == null || !row.supportsDetail ? {} : { detail: query.detail }),
@@ -289,6 +290,8 @@ export function unsupportedSemanticAppQuerySelectorFields(
 ): readonly string[] {
   const row = semanticAppQueryCatalogRow(query.kind);
   const unsupportedFields: string[] = [];
+  if (query.includeIncoming !== undefined && (query.kind !== SemanticAppQueryKind.NavigationContext
+    || typeof query.includeIncoming !== 'boolean')) unsupportedFields.push('includeIncoming');
   if (query.routerComparison != null && (query.kind !== SemanticAppQueryKind.TemplateCursorInfo
     || !isRouterMigrationTarget(query.routerComparison))) unsupportedFields.push('routerComparison');
   if (query.page != null && !row.supportsPaging) {

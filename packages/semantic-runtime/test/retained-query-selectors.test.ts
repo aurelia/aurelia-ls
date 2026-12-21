@@ -24,6 +24,26 @@ function setup() {
 const cursor = { filePath: 'app.html', line: 0, character: 6 };
 const request = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app' } as const;
 
+test('an incoming parameter search cannot reuse a cheap cursor answer or broaden another query', async () => {
+  const local = { kind: 'navigation-context', cursor } as const;
+  const key = semanticAppQueryKey(local);
+  expect(semanticAppQueryKey({ ...local, includeIncoming: false })).toBe(key);
+  expect(semanticAppQueryKey({ ...local, includeIncoming: true })).not.toBe(key);
+  const app = setup();
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    for (const selector of [
+      { kind: 'template-cursor-info' as const, includeIncoming: true },
+      { kind: 'router-overview' as const, includeIncoming: false },
+      { kind: 'navigation-context' as const, includeIncoming: 'false' as unknown as boolean },
+    ]) {
+      expect(await runtime.answerAppQuery({ ...local, ...selector })).toMatchObject({
+        result: 'unsupported', value: { unsupportedFields: expect.arrayContaining(['includeIncoming']) },
+      });
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+});
+
 test('literal escaped text cannot borrow a selector with separators or control characters', () => {
   const specials = ['\0', '\n', '\u001f', '\u007f', '\u0085', '\u009f', '%', '|', ',', ':', '\\'];
   const inputs = specials.flatMap(char => [char, '%' + char.charCodeAt(0).toString(16).padStart(2, '0')]);

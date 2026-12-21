@@ -636,6 +636,7 @@ function answerSemanticAppQuerySelectorProblem(
       catalogRow,
       acceptedQueryKinds: {
         routerComparison: [SemanticAppQueryKind.TemplateCursorInfo],
+        includeIncoming: [SemanticAppQueryKind.NavigationContext],
         sourceFile: catalogRows.filter((row) => row.supportsSourceFile).map((row) => row.queryKind),
         paging: catalogRows.filter((row) => row.supportsPaging).map((row) => row.queryKind),
         detail: catalogRows.filter((row) => row.supportsDetail).map((row) => row.queryKind),
