@@ -1,5 +1,6 @@
 import type { ExpressionAstNode } from '../expression/ast.js';
 import { bindingReadDiagnostic, bindingWriteDiagnostic } from './binding-diagnostic-text.js';
+import { reverseConverterMethod, type ReverseConverterMethod } from './reverse-converter.js';
 import {
   TemplateCompletionSiteKind,
   type TemplateCompletionCursorContext,
@@ -214,6 +215,7 @@ export function bindingSourceAssignmentDiagnostic(
       ?? null,
   );
   const valueTypeDisplay = dataFlow.targetToSourceValueType?.display ?? null;
+  const reverse = reverseConverterMethod(store, dataFlow);
   const suggestion = bindingSourceAssignmentSuggestion(
     dataFlow,
     source,
@@ -222,6 +224,7 @@ export function bindingSourceAssignmentDiagnostic(
     runtimeNoop,
     frameworkManaged,
     valueTypeDisplay,
+    reverse,
   );
 
   return {
@@ -235,7 +238,7 @@ export function bindingSourceAssignmentDiagnostic(
       : 'semantic-runtime-product',
     frameworkErrorCode,
     severity: frameworkRuntimeError ? 'error' : 'warning',
-    ...bindingWriteDiagnostic(store, dataFlow, reasonKinds),
+    ...bindingWriteDiagnostic(store, dataFlow, reasonKinds, reverse),
     missingInput: `binding-source-assignment:${primaryReasonKind}`,
     missingInputs: reasonKinds.map((reasonKind) => `binding-source-assignment:${reasonKind}`),
     source,
@@ -1650,6 +1653,7 @@ function bindingSourceAssignmentSuggestion(
   runtimeNoop: boolean,
   frameworkManaged: boolean,
   valueTypeDisplay: string | null,
+  reverse: ReverseConverterMethod,
 ): BindingSourceAssignmentSuggestionPolicy {
   if (frameworkManaged) {
     return {
@@ -1704,7 +1708,7 @@ function bindingSourceAssignmentSuggestion(
       suggestionKind: 'align-assignment-type',
       actionKind: 'change-member-type',
       actionTarget: bindingSourceAssignmentActionTarget(dataFlow, source, ownerSource, false),
-      summary: bindingSourceAssignmentTypeMismatchSummary(dataFlow),
+      summary: bindingSourceAssignmentTypeMismatchSummary(dataFlow, reverse),
       valueTypeSource: valueTypeDisplay == null ? null : 'assignment-target',
     };
   }
@@ -1720,8 +1724,13 @@ function bindingSourceAssignmentSuggestion(
 
 function bindingSourceAssignmentTypeMismatchSummary(
   dataFlow: RuntimeBindingDataFlow,
+  reverse: ReverseConverterMethod,
 ): string {
-  if (dataFlow.valueConverterWritebackStages.length > 0) {
+  if (reverse?.state === 'absent') {
+    return `'${reverse.name}' has no fromView. Convert the control value before assigning it or accept its type.`;
+  }
+  if (reverse?.state === 'unknown') return 'Check whether the converters produce the expected type on writeback.';
+  if (reverse?.state === 'present') {
     return 'Check that the result of fromView matches the type of the property receiving it.';
   }
   switch (dataFlow.valueChannel?.channelKind) {

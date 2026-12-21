@@ -24,8 +24,7 @@ import { ResourceLocalBindings } from '../template/runtime-resource-ownership.js
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { isRuntimeArrayInstanceType, namedTypeSymbolName } from '../type-system/checker-collection-types.js';
 import { readCheckerTypeShape } from '../type-system/checker-type-shape-access.js';
-import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
-import { checkerTypeShapeHasUnresolvedBase } from '../type-system/checker-related-types.js';
+import { reverseConverterMethod } from './reverse-converter.js';
 import { RuntimeValueConverterWritebackStageState } from '../type-system/value-converter-writeback.js';
 import { TypeSystemHotDetails } from '../type-system/product-details.js';
 import type { SemanticFormWrite } from './contracts.js';
@@ -150,24 +149,11 @@ export function formWriteAtCursor(
   const converter = chain.length === 1 && applications.length === 1 && applications[0]!.expression === chain[0]
     ? readVisibleTemplateResourceDefinition(store, applications[0]!.resource) : null;
   const converterSource = semanticExactSourceReference(describeAddress(store, converter?.target.addressHandle ?? null));
-  const converterShape = readCheckerTypeShape(store, converter?.target.targetType);
-  const converterType = converterShape?.carrier;
-  const method = converterType && checkerPropertySymbol(converterType.checker, converterType.type, 'fromView');
-  const declaration = method?.declarations?.find(d => ts.isMethodDeclaration(d) && !!d.body);
-  const fromViewSource = effect === 'assignment' && converterSource && declaration && ts.isMethodDeclaration(declaration)
-    ? sourceReferenceForProjectTsNode(emission.project, declaration.name) : null;
-  const stage = flow.valueConverterWritebackStages.length === 1 ? flow.valueConverterWritebackStages[0] : null;
-  // An equal input/output type does not imply a missing method. A generic
-  // identity method also preserves it. Only trust pass-through on a closed
-  // class, with the actual projector stage and no corresponding member.
-  const absent = !method && converterSource && converterType?.type.isClass()
-    && !checkerTypeShapeHasUnresolvedBase(converterShape)
-    && stage?.projectionState === RuntimeValueConverterWritebackStageState.Type
-    && stage.inputType?.productHandle != null && stage.inputType.productHandle === stage.outputType?.productHandle
-    && converterType.type.symbol?.declarations?.some(d => ts.isClassDeclaration(d) && !d.getSourceFile().isDeclarationFile
-      && !d.members.some(m => ts.isConstructorDeclaration(m) || (m.name && ts.isComputedPropertyName(m.name))));
+  const reverse = effect === 'assignment' && converterSource ? reverseConverterMethod(store, flow) : null;
+  const fromViewSource = reverse?.state === 'present'
+    ? sourceReferenceForProjectTsNode(emission.project, reverse.method.name) : null;
   const fromView = !converters.length ? null : effect === 'unknown' ? 'unknown' : effect !== 'assignment' ? 'bypassed'
-    : fromViewSource ? 'present' : absent ? 'absent' : 'unknown';
+    : reverse?.state ?? 'unknown';
   const destination = effect === 'assignment' && exact ? flow.sourceAssignmentTargetType?.display : null;
   const write = effect === 'assignment' ? flow.targetToSourceValueType : null;
   const preservesInput = flow.valueConverterWritebackStages.every(s =>

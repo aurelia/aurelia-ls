@@ -11,6 +11,7 @@ import { TemplateProductDetails } from '../template/product-details.js';
 import { HtmlIrNodeKind } from '../template/html-ir.js';
 import { describeAddress } from './source-reference.js';
 import type { SemanticDiagnosticRelatedInformation } from './contracts.js';
+import type { ReverseConverterMethod } from './reverse-converter.js';
 
 /** Present the direction and value already proved by the binding analysis.
  * The property used to display a value need not be what the model receives. */
@@ -18,6 +19,7 @@ export function bindingWriteDiagnostic(
   store: KernelStore,
   flow: Flow,
   reasons: readonly Reason[],
+  reverse: ReverseConverterMethod,
 ): { summary: string; relatedInformation?: readonly SemanticDiagnosticRelatedInformation[] } {
   const field = flow.sourceName ? `'${flow.sourceName}'` : 'this expression';
   const problem = writeProblem(field, reasons);
@@ -27,7 +29,7 @@ export function bindingWriteDiagnostic(
   const incoming = flow.targetToSourceValueType?.display;
   const expected = flow.sourceAssignmentTargetType?.display;
   const kind = flow.valueChannel?.channelKind;
-  const converted = flow.valueConverterWritebackStages.length > 0;
+  const converted = reverse != null && reverse.state !== 'absent';
   const handle = flow.valueChannel?.productHandle;
   const channel = !converted && handle != null
     ? store.readProductDetail(ObservationProductDetails.RuntimeBindingValueChannel, handle) : null;
@@ -54,7 +56,10 @@ export function bindingWriteDiagnostic(
     : text ? 'text' : typeLabel(incoming);
   const control = writer(store, flow);
   const issue = `${control} can write ${supplied} to ${field}, which expects ${typeLabel(expected)}.`;
-  const advice = converted ? "Check the converter's fromView result." : writeAdvice(kind, expected, option?.target, text);
+  const advice = reverse?.state === 'absent' ? `'${reverse.name}' has no fromView to convert it.`
+    : reverse?.state === 'present' ? "Check the converter's fromView result."
+    : reverse?.state === 'unknown' ? 'Check whether the converters produce the expected type on writeback.'
+    : writeAdvice(kind, expected, option?.target, text);
   return { summary: [problem, issue, advice].filter(Boolean).join(' '), relatedInformation };
 }
 

@@ -31,6 +31,12 @@ test('the same control text may pass through or feed a real reverse method; neve
     expect(absent.summary).toContain('has no fromView');
     expect(absent.detail).toMatch(/write text.*expects number/);
     expect(absent.fromViewSource).toBeUndefined();
+    const warning = () => f.app.appDiagnostics({kind:'app-diagnostics',sourceFile:{filePath:view},page:{size:100}})
+      .value.rows.find(row => row.source?.start === html.indexOf('reminder'));
+    expect(warning()).toMatchObject({
+      summary:expect.stringContaining("This select can write text to 'reminder', which expects a number. 'clock' has no fromView to convert it."),
+      suggestion:{summary:expect.stringContaining("'clock' has no fromView")},
+    });
     expect(f.at('exact')).toMatchObject({fromView:'present',textWrite:true,mismatch:true});
     expect(f.at('unchecked')).toMatchObject({fromView:'unknown'});
     expect(f.at('unchecked')!.summary).not.toContain('through');
@@ -38,8 +44,10 @@ test('the same control text may pass through or feed a real reverse method; neve
     const repaired = f.at('reminder')!;
     expect(repaired).toMatchObject({fromView:'present',controlText:true,writeType:'number'});
     expect(repaired.mismatch).toBeUndefined();
+    expect(warning()).toBeUndefined();
     await f.change(script,scriptText);
     expect(f.at('reminder')).toEqual(absent);
+    expect(warning()?.summary).toContain("'clock' has no fromView");
   } finally { f.dispose(); }
 },60_000);
 
