@@ -5297,6 +5297,10 @@ export enum SemanticTemplateReferenceKind {
   BindableAttribute = 'bindable-attribute',
   /** Non-declaration TypeScript identifier usage of the selected symbol. */
   TypeScriptUsage = 'typescript-usage',
+  /** One source location in an explicit computed dependency, not an ordinary expression in a template. */
+  ComputedDependency = 'computed-dependency',
+  /** One key supplied to a programmatic Aurelia observation API. */
+  ObservationDependency = 'observation-dependency',
 }
 
 export enum SemanticTemplateResourceUsageKind {
@@ -5338,6 +5342,8 @@ export enum SemanticTemplateReferenceCandidateReason {
   TargetOpen = 'target-open',
   /** The occurrence is governed only by an index signature, not one property identity. */
   IndexSignatureTarget = 'index-signature-target',
+  /** A dependency parameter might select this field, but its exact effect or editable spelling is unproven. */
+  ObservationTargetUnverified = 'observation-target-unverified',
 }
 
 export interface SemanticTemplateReferenceRow {
@@ -5384,8 +5390,8 @@ export type SemanticTemplateBindingUncertainty = 'let-target-unverified' | 'list
 
 export interface SemanticTemplateReferencesResult {
   readonly displayText: string;
-  /** Why the compiler cannot establish the complete family. Not edit permission or a reason to hide proven rows. */
-  readonly editBlocker?: SemanticTemplateBindingUncertainty;
+  /** Why the complete family is unverified. Not edit permission or a reason to hide proven rows. */
+  readonly editBlocker?: SemanticTemplateBindingUncertainty | 'observation-target-unverified';
   /** Authority selected at the initiating cursor, independent of file extension and returned page. */
   readonly origin: 'typescript-member' | 'typescript-resource' | 'template' | null;
   readonly selectedMemberName: string | null;
@@ -5433,6 +5439,8 @@ export enum SemanticTemplateRenameEditKind {
   /** Authored bindable metadata that names a distinct TypeScript property target. */
   BindablePropertyDeclaration = 'bindable-property-declaration',
   WatchExpression = 'watch-expression',
+  ComputedDependency = 'computed-dependency',
+  ObservationDependency = 'observation-dependency',
   BindableAttribute = 'bindable-attribute',
   BindableAttributeAliasDeclaration = 'bindable-attribute-alias-declaration',
   ResourceNameDeclaration = 'resource-name-declaration',
@@ -5456,7 +5464,9 @@ export interface SemanticTemplateRenameResult {
   readonly status: SemanticTemplateRenameStatus | `${SemanticTemplateRenameStatus}`;
   readonly reason: SemanticTemplateRenameUnavailableReason | `${SemanticTemplateRenameUnavailableReason}` | null;
   /** Specific, owner-reported qualification for a refusal; never infer one from the error text. */
-  readonly editBlocker?: 'resource-declaration-not-editable' | SemanticTemplateBindingUncertainty;
+  readonly editBlocker?: 'resource-declaration-not-editable' | SemanticTemplateReferencesResult['editBlocker'];
+  /** Known cause of a refusal (including capture of an untouched dependency), distinct from the initiating cursor. */
+  readonly blockingSource?: SemanticSourceReference;
   readonly selectedMemberName: string | null;
   readonly placeholder: string | null;
   readonly targetSource: SemanticSourceReference | null;
