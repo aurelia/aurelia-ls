@@ -442,7 +442,7 @@ Repeat local.
   "outcome": "result",
   "result": {
     "contentsKind": "markdown",
-    "markdownCodePoints": 76,
+    "markdownCodePoints": 245,
     "range": {
       "end": {
         "character": 27,
@@ -460,13 +460,14 @@ Repeat local.
 
 ### Hover markdown
 
-````markdown
-```text
-(route path) "items/item-1"
+```markdown
+**Aurelia** · `items/item-1` → no match · `AUR3401` · Active: RC.2
+In `App`
+Lookup starts in `App` · ID or path
+Declaration: route path · configured ID `item-detail`
+Generated href `/#/details`
+**F1** · Aurelia: Inspect Routing Context
 ```
-
-Configured route id: `item-detail`.
-````
 
 ## router-query-no-hover
 

@@ -697,7 +697,7 @@
         "anchor": "load=\"items/item-1?ref=featured#details\"",
         "at": "item-1",
         "verdict": "correct",
-        "reason": "Hover preserves the exact authored parameterized path, discloses the distinct configured route id, and ranges only the path before query and fragment text.",
+        "reason": "The exact path identifies the item-detail declaration, but RC.2 hash navigation reads details and fails. Hover distinguishes the generated href from dispatch; query and fragment text are outside the path range.",
         "note": "B2 exact-route witness: the selected route target authenticates the configured pattern match without replacing the author's concrete path with `items/:itemId`."
       },
       {

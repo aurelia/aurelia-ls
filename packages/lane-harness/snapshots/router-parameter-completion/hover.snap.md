@@ -32,7 +32,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
   "outcome": "result",
   "result": {
     "contentsKind": "markdown",
-    "markdownCodePoints": 39,
+    "markdownCodePoints": 295,
     "range": {
       "end": {
         "character": 39,
@@ -50,11 +50,14 @@ This snapshot records observed language-server behavior. Operator verdicts live 
 
 ### Hover markdown
 
-````markdown
-```text
-(route id) 'product-detail'
+```markdown
+**Aurelia** · `'product-detail'` → no match · `AUR3401` · Active: RC.2
+In `RouterParameterCompletionApp` › `ParameterWorkspace`
+Lookup starts in `ParameterWorkspace` · ID or path
+Declaration: route ID
+Generated href `/workspace/product-detail`
+**F1** · Aurelia: Inspect Routing Context
 ```
-````
 
 ## router-open-context-route-id
 
@@ -82,7 +85,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
   "outcome": "result",
   "result": {
     "contentsKind": "markdown",
-    "markdownCodePoints": 21,
+    "markdownCodePoints": 267,
     "range": {
       "end": {
         "character": 32,
@@ -101,5 +104,9 @@ This snapshot records observed language-server behavior. Operator verdicts live 
 ### Hover markdown
 
 ```markdown
-Dynamic route target.
+**Aurelia** · `product-detail` → destination unknown · Active: RC.2
+In `RouterParameterCompletionApp` › `ParameterWorkspace` · explicit context
+Lookup start unknown
+No single routing context is proved for this source.
+**F1** · Aurelia: Inspect Routing Context
 ```

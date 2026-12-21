@@ -207,24 +207,38 @@ const weakOwnerIdentityHoverMarkdown = [
   "source: unknown",
   "```",
 ].join("\n");
+const inspectRouting = "**F1** · Aurelia: Inspect Routing Context";
 const staticRoutePathHoverMarkdown = [
-  "```text",
-  '(route path) "items"',
-  "```",
-].join("\n");
+  "**Aurelia** · `items` → `ItemListRoute` · Active: RC.2",
+  "In `App`",
+  "Lookup starts in `App` · matched by ID",
+  "href `/#/items` · Address if accepted: `/#/items@main`",
+  inspectRouting,
+].join("  \n");
+// The path has a valid declaration. RC.2 fragment routing instead tries
+// 'details' from this compound URL, so the generated href isn't a match.
 const parameterizedRoutePathHoverMarkdown = [
-  "```text",
-  '(route path) "items/item-1"',
-  "```",
-  "",
-  "Configured route id: `item-detail`.",
-].join("\n");
+  "**Aurelia** · `items/item-1` → no match · `AUR3401` · Active: RC.2",
+  "In `App`",
+  "Lookup starts in `App` · ID or path",
+  "Declaration: route path · configured ID `item-detail`",
+  "Generated href `/#/details`",
+  inspectRouting,
+].join("  \n");
 const quotedRouteIdHoverMarkdown = [
-  "```text",
-  "(route id) 'item-detail'",
-  "```",
-].join("\n");
-const dynamicRouteHoverMarkdown = "Dynamic route target.";
+  "**Aurelia** · `'item-detail'` → `ItemDetailRoute` · Active: RC.2",
+  "In `App`",
+  "Lookup starts in `App` · matched by ID",
+  "href `/#/items/item-1` · Address if accepted: `/#/items/item-1@main`",
+  inspectRouting,
+].join("  \n");
+const dynamicRouteHoverMarkdown = [
+  "**Aurelia** · `item-detail` → destination unknown · Active: RC.2",
+  "In `App` · explicit context",
+  "Lookup start unknown",
+  "No single routing context is proved for this source.",
+  inspectRouting,
+].join("  \n");
 const nativeTitleAliasHoverMarkdown = [
   "```text",
   "(custom attribute) title",

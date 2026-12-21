@@ -67,10 +67,16 @@ test("route hover keeps authored string literals closed beside a dynamic context
     changeDocument(server.connection, htmlUri, htmlText, 2);
     await server.pullDiagnostics(htmlUri, 120_000);
 
+    // This copy has no router implementation. A literal can still name
+    // a declaration; neither that nor the dynamic context proves dispatch.
+    const unavailable = "Cannot resolve the installed @aurelia/router provider. Check the package entry and dependencies at the registration.";
+    const inspect = "**F1** · Aurelia: Inspect Routing Context";
     expect(await hoverAtRouteTarget(server.connection, htmlUri, htmlText, "route.bind: 'item-detail'"))
-      .toBe("```text\n(route id) 'item-detail'\n```");
+      .toBe(["**Aurelia** · `'item-detail'` → destination unknown", "In `App`", "Declaration: route ID",
+        unavailable, inspect].join("  \n"));
     expect(await hoverAtRouteTarget(server.connection, htmlUri, htmlText, "route: item-detail"))
-      .toBe("Dynamic route target.");
+      .toBe(["**Aurelia** · `item-detail` → destination unknown", "In `App` · explicit context",
+        unavailable, inspect].join("  \n"));
   } finally {
     server.dispose();
     server.child.kill("SIGKILL");

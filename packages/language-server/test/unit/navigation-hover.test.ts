@@ -68,6 +68,16 @@ test("separates address roles and retained IDs even when components are identica
   expect(render({ match: "path" })).not.toContain("Reload");
 });
 
+test("a failed click can still produce a useful copied link under the preview", () => {
+  const result = markdown({ ...context, kind: "template", rows: [{
+    ...row, activeProfile: "freeze-5ca34bb1f0", status: "failure", failureCode: "AUR3401",
+    outcome: { ...row.outcome!, destination: null, address: null, reload: null, copied: destination, disposition: "no-match" },
+  }] });
+  expect(result).toContain("no match · `AUR3401` · Active: 2.0 preview");
+  expect(result).toContain("Generated href `/reports` · Copied link: `Shared`");
+  expect(result).not.toMatch(/5ca34bb1|freeze|→ `Shared`/u);
+});
+
 test("unknown placements are counted even when neither of the first two is unknown", () => {
   const branch = (location: string) => ({ ...row, placement: location });
   const result = markdown({ ...context, rows: [branch("App /north"), branch("App /south"), {
