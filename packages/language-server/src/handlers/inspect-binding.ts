@@ -66,6 +66,7 @@ export async function inspectBinding(
     attribute: site.attribute, control, direction, effect, summary, detail, sourceName, converters,
     sourceType: display(write.sourceType), valueType: display(write.valueType),
     ...(writeType && { writeType }), ...(destinationType && { destinationType }),
+    ...(write.fromView && { reverseMethod: write.fromView }), ...(write.mismatch && { mismatch: write.mismatch }),
     ...(write.controlText && { controlText: write.controlText }), ...(write.textWrite && { textWrite: write.textWrite }),
     binding, expression: resolve(site.expression), declaration: resolve(declaration),
     supplier: valueLocation, matcher: matcherLocation,

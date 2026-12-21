@@ -30,24 +30,29 @@ function named(label: string, name: string | undefined) {
 }
 
 function explanation(review: BindingInspection) {
-  const rows = [review.summary, review.detail, "", `${review.control} · ${directions[review.direction]}`];
+  const rows = [review.summary, review.detail, ""];
   const type = (label: string, value: string | null | undefined) => {
     if (value) rows.push(`${label}: ${value}`);
   };
-  if (review.supplier) type("Supplied by", review.valueName);
-  if (review.matcher) type("Matcher", review.matcherName);
   const control = review.controlText ? "text" : review.valueType;
   if (review.effect === "assignment") {
     type("From control", control);
-    if (review.converters.length) {
+    if (review.reverseMethod === "present") {
+      type("Converter", review.converters[0] + ".fromView");
+      type("Result type", review.textWrite ? "text" : review.writeType);
+    } else if (review.reverseMethod === "absent") {
+      type("Converter", review.converters[0] + " (no fromView)");
+    } else if (review.converters.length) {
       type("Converters as written", review.converters.join(" | "));
-      type("After conversion", review.textWrite ? "text" : review.writeType);
     }
     type(review.sourceName ? `Destination · ${review.sourceName}` : "Destination type", review.destinationType);
   } else {
-    if (review.converters.length) type("Converters as written", review.converters.join(" | "));
+    if (review.converters.length > 1) type("Converters as written", review.converters.join(" | "));
     if (review.direction !== "target-to-source") type("Type reaching the control", review.sourceType);
-    type(review.effect === "map-entry" ? "Key type" : "Item type", control);
+    const item = review.effect === "map-entry" ? "Key" : "Item";
+    if (review.supplier && review.valueName) rows.push(control ? `${item}: ${review.valueName} · ${control}` : `${item}: ${review.valueName}`);
+    else type(`${item} type`, control);
+    if (review.matcher) type("Matcher", review.matcherName);
   }
   return rows.filter(line => line != null).join("\n");
 }
@@ -56,7 +61,8 @@ function choices(ctx: ClientContext, review: BindingInspection, unsaved: boolean
   const { vscode } = ctx;
   const project = projectLabel(ctx, { rootUri: review.projectRootUri, projectKey: review.projectKey });
   const direction = directions[review.direction];
-  const title = [review.attribute, review.sourceName, project, unsaved && "unsaved"].filter(Boolean).join(" · ");
+  const title = [review.mismatch && "Type mismatch", review.attribute, review.sourceName, project, unsaved && "unsaved"]
+    .filter(Boolean).join(" · ");
   const items: Choice[] = [{
     action: "read", label: review.summary, detail: review.detail ?? undefined, description: direction,
   }];
@@ -71,8 +77,9 @@ function choices(ctx: ClientContext, review: BindingInspection, unsaved: boolean
   const converter = review.converters.length === 1 ? review.converters[0] : undefined;
   if (review.fromView && review.effect === "assignment") jump(named("Go to fromView", converter), review.fromView);
   else jump(named("Go to converter", converter), review.converter);
-  if (review.getter && review.direction !== "target-to-source") jump("Go to getter", review.getter);
+  if (review.effect !== "assignment" && review.direction !== "target-to-source") jump("Go to getter", review.getter);
   if (review.effect !== "none") jump("Go to setter", review.setter);
+  if (review.effect === "assignment" && review.direction === "two-way") jump("Go to getter", review.getter);
   if (!review.getter && !review.setter) jump("Go to declaration", review.declaration);
   jump(named("Go to supplied value", review.valueName), review.supplier);
   jump(named("Go to matcher", review.matcherName), review.matcher);
@@ -147,7 +154,8 @@ async function inspect(ctx: ClientContext, editor: TextEditor, cancellation: Can
       if (choice.action === "recheck") return "recheck";
       if (!await fresh()) return await stale();
       if (choice.action === "open") return await guard.navigate(choice.source, watch) || await stale();
-      const selected = await showDetails(vscode, model.title, model.text, [{ title: "Back" }],
+      const selected = await showDetails(vscode, `${directions[review.direction]} ${review.control} · ${model.title}`,
+        model.text, [{ title: "Back" }],
         async () => await fresh() || "recheck");
       if (!selected) return false;
       if (selected === "recheck" || !await fresh()) return await stale();

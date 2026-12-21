@@ -186,7 +186,9 @@ export class AppRoot { lead = 5; code = ''; account = { live: true }; }`;
     }
     expect(await inspect("lead")).toMatchObject({ status: "review", control: "select" });
     const converted = await inspect("lead", "</select>");
-    expect(converted).toMatchObject({ status: "review", converters: ["minutes"], sourceName: "lead" });
+    expect(converted).toMatchObject({
+      status: "review", converters: ["minutes"], sourceName: "lead", effect: "unknown", fromView: null,
+    });
     // A repeat in this minimal app leaves lifecycle reachability open. Remove
     // only the repeat and check the same converter when activation is closed.
     const direct = markup.replace('repeat.for="n of [5,10]" value.bind="n"', 'value="5"');
@@ -204,9 +206,29 @@ export class AppRoot { lead = 5; code = ''; account = { live: true }; }`;
     );
     expect(confirmed).toMatchObject({
       status: "review", converters: ["minutes"], sourceName: "lead",
-      controlText: true, writeType: "number", destinationType: "number",
+      controlText: true, reverseMethod: "present", writeType: "number", destinationType: "number",
       fromView: { uri: fileUri(app, "src/app.ts"), range: span(source, "fromView") },
     });
+    expect(confirmed).not.toHaveProperty("mismatch");
+    const raw = await connection.sendRequest<BindingInspectionResponse>(
+      AureliaProtocolRequest.InspectBinding, { uri, position: span(direct, "value.bind").start, documentVersion: 2 },
+    );
+    expect(raw).toMatchObject({
+      status: "review", converters: [], controlText: true, textWrite: true, destinationType: "number", mismatch: true,
+    });
+    const noReverse = source.replace("fromView(v: string) { return Number(v); }", "");
+    openDocument(connection, fileUri(app, "src/app.ts"), "typescript", noReverse);
+    const again = () => connection.sendRequest<BindingInspectionResponse>(
+      AureliaProtocolRequest.InspectBinding, { uri, position: span(direct, "value.bind", "</select>").start, documentVersion: 2 },
+    );
+    expect(await again()).toMatchObject({
+      status: "review", reverseMethod: "absent", fromView: null, destinationType: "number",
+      controlText: true, textWrite: true, mismatch: true, summary: expect.stringMatching(/no fromView/iu),
+    });
+    changeDocument(connection, fileUri(app, "src/app.ts"), source, 2);
+    const restored = await again();
+    expect(restored).toMatchObject({ status: "review", reverseMethod: "present", writeType: "number" });
+    expect(restored).not.toHaveProperty("mismatch");
   } finally {
     dispose();
     child.kill("SIGKILL");

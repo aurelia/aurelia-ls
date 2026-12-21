@@ -653,7 +653,8 @@ export interface CursorReviewParams {
 
 export interface BindingInspection extends CursorReviewParams,
   Pick<SemanticFormWrite, "control" | "direction" | "effect" | "summary" | "detail" | "sourceName" | "sourceType"
-    | "valueType" | "converters" | "valueName" | "matcherName" | "destinationType" | "controlText" | "textWrite" | "writeType"> {
+    | "valueType" | "converters" | "valueName" | "matcherName" | "destinationType" | "controlText" | "textWrite"
+    | "writeType" | "mismatch"> {
   readonly status: "review";
   readonly projectKey: string;
   readonly projectRootUri: string;
@@ -666,6 +667,7 @@ export interface BindingInspection extends CursorReviewParams,
   readonly getter?: ReviewLocation | null;
   readonly setter?: ReviewLocation | null;
   readonly converter?: ReviewLocation | null;
+  readonly reverseMethod?: SemanticFormWrite["fromView"];
   readonly fromView?: ReviewLocation | null;
   readonly evidenceKey: string;
 }

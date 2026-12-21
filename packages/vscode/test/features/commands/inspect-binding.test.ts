@@ -155,7 +155,7 @@ test("distinguishes an assigned converter result from mutation of a converted co
   const converted: BindingInspection = {
     ...review, sourceName: "lead", control: "select", attribute: "value.bind", effect: "assignment",
     converters: ["minutes"], converter: review.declaration, controlText: true,
-    destinationType: "number", writeType: "number", fromView: review.declaration, supplier: null,
+    destinationType: "number", writeType: "number", reverseMethod: "present", fromView: review.declaration, supplier: null,
     summary: "Selection updates lead through minutes.", detail: null,
   };
   const h = harness(converted);
@@ -165,7 +165,22 @@ test("distinguishes an assigned converter result from mutation of a converted co
   pick.accept(0);
   await pending;
   expect(h.message.mock.calls.at(-1)?.[1]?.detail).toContain(
-    "From control: text\nConverters as written: minutes\nAfter conversion: number\nDestination · lead: number");
+    "From control: text\nConverter: minutes.fromView\nResult type: number\nDestination · lead: number");
+  const clock = harness({
+    ...converted, converters: ["clock"], reverseMethod: "absent", fromView: null, textWrite: true,
+    summary: "'clock' has no fromView. Writes text to 'lead'.", mismatch: true, writeType: "string",
+    detail: "'lead' expects number.",
+  });
+  const omitted = clock.run();
+  const bad = await clock.picker();
+  expect(bad.pick.title).toContain("Type mismatch");
+  expect(bad.items[0]?.detail).toContain("expects number");
+  expect(bad.items[1]?.label).toBe("Go to converter · clock");
+  bad.pick.accept(0);
+  await omitted;
+  const detail = clock.message.mock.calls.at(-1)?.[1]?.detail;
+  expect(detail).toContain("From control: text\nConverter: clock (no fromView)\nDestination · lead: number");
+  expect(detail).not.toContain("Result type");
   const detached = harness({ ...review, converters: ["copy"], converter: review.declaration });
   const other = detached.run();
   const copy = await detached.picker();
