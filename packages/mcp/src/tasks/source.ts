@@ -70,11 +70,28 @@ export function validateRename(input: RenameInput) {
   if (input.expectedText != null && !input.newName) throw new TypeError('expectedText requires a newName.');
 }
 
-function compilerReview(input: PointTask, projectKey: string, blocker: unknown) {
+function pointCall(input: PointTask, projectKey: string, name: 'aurelia_rename' | 'aurelia_explain') {
+  const { filePath, line, character, offset } = input;
+  return { name, arguments: { ...taskWorkspace(input), projectKey, filePath, offset, line, character } };
+}
+
+// The client may permit map, check, explain and rename without the
+// framework inventory. A refusal must be useful under that same scope.
+function recovery(input: PointTask, projectKey: string, blocker: unknown, offerReferences = false) {
   const packagesCall = needsCompilerReview(blocker) ? packageCall(input, projectKey) : null;
+  const referencesCall = offerReferences ? pointCall(input, projectKey, 'aurelia_rename') : null;
   return {
-    fields: packagesCall ? { packagesCall } : {},
-    lines: packagesCall ? ['Check the compiler and its imports: ' + JSON.stringify(packagesCall)] : [],
+    fields: { ...(packagesCall ? { packagesCall } : {}), ...(referencesCall ? { referencesCall } : {}) },
+    lines: [
+      ...(packagesCall ? [
+        'Verify the app’s template compiler import, build aliases and registered commands. If package review is unavailable, report the disputed use and the unverified importer.',
+      ] : []),
+      ...(referencesCall ? [
+        'Inspect known uses, not replacement spans. After resolving the blocker, save and request a fresh preview.',
+        'References only: ' + JSON.stringify(referencesCall),
+      ] : []),
+      ...(packagesCall ? ['Check the compiler and its imports: ' + JSON.stringify(packagesCall)] : []),
+    ],
   };
 }
 
@@ -150,15 +167,10 @@ export async function renameTask(
   if (newName == null || refs.selection !== Selection.Exact || !refs.value.origin) {
     const candidates = candidateEvidence(input, projectKey, refs);
     if ('answer' in candidates) return candidates;
-    const review = compilerReview(input, projectKey, refs.value.editBlocker);
+    const review = recovery(input, projectKey, refs.value.editBlocker, newName != null && ambiguous);
     const value = { ...refs.value, ...candidates.fields, ...review.fields };
     const notice = editNotice(refs.coverage, refs.summary, value);
-    const explainCall = ambiguous && value.origin === 'template' ? {
-      name: 'aurelia_explain', arguments: {
-        ...taskWorkspace(input), projectKey, filePath: input.filePath,
-        offset: input.offset, line: input.line, character: input.character,
-      },
-    } : null;
+    const explainCall = ambiguous && value.origin === 'template' ? pointCall(input, projectKey, 'aurelia_explain') : null;
     const lines = [
       ...(notice && notice !== refs.summary ? [notice] : []),
       newName == null ? 'References only; no edits. Locations are half-open UTF-16 offsets.'
@@ -213,7 +225,7 @@ export async function renameTask(
   const recheckCall = pageCall(name, { ...taskWorkspace(input), projectKey, ...at, newName, expectedText }, first, 10);
   const partial = edits.length > window.rows.length;
   const editKinds = [...new Set(edits.map(edit => edit.editKind))];
-  const review = compilerReview(input, projectKey, plan.value.editBlocker);
+  const review = recovery(input, projectKey, plan.value.editBlocker, plan.value.status !== 'available');
   const value = {
     ...plan.value, origin: refs.value.origin, edits: window.rows, editCount: edits.length,
     ...review.fields,
@@ -236,7 +248,7 @@ export async function renameTask(
   const heading = edits.length
     ? `Selected ${JSON.stringify(selectedText ?? plan.value.placeholder)} → ${JSON.stringify(newName)} · ${window.rows.length} of ${edits.length} edits shown`
       + ` · projectKey=${projectKey} · coverage=${plan.coverage}.`
-    : review.fields.packagesCall ? `No rename to ${JSON.stringify(newName)} · projectKey=${projectKey} · coverage=${plan.coverage}.`
+    : review.fields.referencesCall ? `No rename to ${JSON.stringify(newName)} · projectKey=${projectKey} · coverage=${plan.coverage}.`
       : undefined;
   if (edits.length) {
     lines.unshift(`Verify declaration/scope at ${sourceLocation(plan.value.targetSource)}, not just spelling. Use saved UTF-16 positions including BOM and original line endings.`);
@@ -292,12 +304,12 @@ export async function explainTask(context: Context, projectKey: string, input: E
   const owners = sharedOwnerContexts?.slice(0, 8).map(owner =>
     owner.selectedBindable?.attributeOrigin === 'open' ? { ...owner, selectedBindable: null } : owner);
   const details = displayText === answer.summary ? [] : displayText.split('\n');
-  const review = compilerReview(input, projectKey, uncertainty?.category);
-  details.push(...review.lines);
+  const review = recovery(input, projectKey, uncertainty?.category);
   if (sharedOwnerContexts?.length) {
     details.unshift(`Multiple template owners: ${sharedOwnerContexts.length}. The cursor preview is not a shared contract.`);
   }
   if (activeSource) details.push('Source: ' + sourceLocation(activeSource));
+  details.push(...review.lines);
   const attributeValueSource = adjacentAttributeValue(answer);
   const checkCall = attributeValueSource && {
     name: 'aurelia_check', arguments: { ...taskWorkspace(input), projectKey, filePath },

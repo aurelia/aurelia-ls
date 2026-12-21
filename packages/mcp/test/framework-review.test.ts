@@ -343,7 +343,9 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     const reply = await client.callTool(input) as CallToolResult;
     const text = reply.content.map(item => item.type === 'text' ? item.text : '').join('\n');
     expect(reply.isError, text).not.toBe(true);
-    const answer = reply.structuredContent!.value as SemanticRuntimeAnswer<{ explainCall: Call; packagesCall: Call; nextCall: Call; rows: unknown[] }>;
+    const answer = reply.structuredContent!.value as SemanticRuntimeAnswer<{
+      explainCall: Call; packagesCall: Call; referencesCall: Call; nextCall: Call; rows: unknown[];
+    }>;
     return { ...answer, text };
   }
   try {
@@ -352,15 +354,27 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     const script = readFileSync(path.join(root, 'app.ts'), 'utf8').replace('message =', 'reviewName = "fallback"; message =');
     app.write('app.ts', script);
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [server] }));
+    // Model the documented client filter, not an unrestricted server
+    // substituting an unavailable operation.
+    const provider = readFileSync(new URL('../docs/providers/codex.md', import.meta.url), 'utf8');
+    const allowed = JSON.parse(provider.match(/^enabled_tools = (.+)$/m)![1]!) as string[];
+    const restricted = (call: Call) => {
+      expect(allowed).toContain(call.name);
+      return ask(call);
+    };
+    expect(allowed).not.toContain('aurelia_framework');
     const plan = { ...scope, newName: 'label', expectedText: 'reviewName' };
     const token = { filePath: app.file, offset: html.indexOf('${reviewName}') + 2 };
-    const ambiguous = await ask({ name: 'aurelia_rename', arguments: { ...plan, ...token } });
+    const ambiguous = await restricted({ name: 'aurelia_rename', arguments: { ...plan, ...token } });
     expect(ambiguous).toMatchObject({ selection: 'ambiguous', coverage: 'open', value: { nextCall: null } });
     expect(ambiguous.value).not.toHaveProperty('edits');
     expect(ambiguous.text).toContain('No edit plan.');
     const { explainCall } = ambiguous.value;
     expect(explainCall).toEqual({ name: 'aurelia_explain', arguments: { ...scope, ...token, projectKey: expect.any(String) } });
-    const inspected = await ask(explainCall);
+    expect(ambiguous.value.referencesCall).toEqual({ name: 'aurelia_rename', arguments: explainCall.arguments });
+    expect(ambiguous.text.indexOf('If package review is unavailable')).toBeGreaterThan(0);
+    expect(ambiguous.text.indexOf('If package review is unavailable')).toBeLessThan(ambiguous.text.indexOf('References only: {'));
+    const inspected = await restricted(explainCall);
     expect(inspected.text.split(inspected.summary)).toHaveLength(2);
     expect(inspected.value).toMatchObject({ uncertainty: { category: 'let-target-unverified' }, selectedMember: null });
     expect(ambiguous.value).toMatchObject({ editBlocker: 'let-target-unverified', packagesCall: inspected.value.packagesCall });
@@ -429,7 +443,7 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     expect(tail.text).toContain(JSON.stringify(compiler.packagesCall));
     expect(tail.value).not.toHaveProperty('edits');
     expect(tail.text).not.toContain('Add newName');
-    const rename = (expectedText: string) => ask({ name: 'aurelia_rename', arguments: {
+    const rename = (expectedText: string) => restricted({ name: 'aurelia_rename', arguments: {
       ...plan, expectedText, filePath: 'first/app.ts', offset: listeners.indexOf(expectedText + '()'),
     } });
     const stopped = await rename('mark');
@@ -440,6 +454,12 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     expect(stopped.text).toContain('No edit plan.');
     expect(stopped.text).toContain('No rename to "label"');
     expect(stopped.text).toContain(JSON.stringify(stopped.value.packagesCall));
+    const recovered = await restricted(stopped.value.referencesCall);
+    expect(recovered).toMatchObject({ selection: 'exact', coverage: 'open', value: compiler });
+    expect(recovered.value.rows).toEqual(tail.value.rows);
+    expect(recovered.value).not.toHaveProperty('referencesCall');
+    expect(recovered.value).not.toHaveProperty('edits');
+    expect(readFileSync(app.file, 'utf8')).toBe(buttons);
     const safe = await rename('print');
     expect(safe.value).toMatchObject({ status: 'available', editCount: 2, recheckCall: expect.any(Object) });
     expect(safe.value).not.toHaveProperty('packagesCall');

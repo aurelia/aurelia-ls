@@ -41,8 +41,11 @@ export function renameLines(result: SemanticTemplateRenameResult & CandidatePrev
   const lines = [
     `Rename: ${status}${reason ? ' (' + reason + ')' : ''}${targetSource ? '; target ' + sourceLocation(targetSource) : ''}.`,
   ];
-  if (status !== 'available') lines.push('No edit plan. Do not treat unresolved candidates as references.');
-  else if (edits.length === 0) lines.push('No edits returned. Supply newName for an edit plan.');
+  if (status !== 'available') {
+    lines.push('No edit plan. Do not treat unresolved candidates as references.');
+    if (result.blockingSource) lines.push('Blocked at ' + sourceLocation(result.blockingSource)
+      + (reason === 'name-conflict' ? '. Choose a name that will not capture this use.' : '.'));
+  } else if (edits.length === 0) lines.push('No edits returned. Supply newName for an edit plan.');
   else {
     lines.push('Proposed edits (half-open UTF-16 offsets; no writes):');
     for (const edit of edits.slice(0, maxEdits)) {
@@ -61,12 +64,16 @@ export function renameLines(result: SemanticTemplateRenameResult & CandidatePrev
 interface CandidatePreview {
   readonly candidateRows: readonly SemanticTemplateReferenceRow[];
   readonly candidateCount?: number;
+  readonly editBlocker?: SemanticTemplateRenameResult['editBlocker'];
 }
 
-function candidateLines({ candidateRows, candidateCount = candidateRows.length }: CandidatePreview): string[] {
-  if (!candidateCount) return [];
+function candidateLines({ candidateRows, candidateCount = candidateRows.length, editBlocker }: CandidatePreview): string[] {
+  const review = editBlocker === 'observation-target-unverified'
+    ? ['Verify which object and path this dependency observes. Check every consumer before changing a shared key.'] : [];
+  if (!candidateCount) return review;
   const preview = candidateRows.slice(0, 5);
   return [
+    ...review,
     `Unproven candidates: ${candidateCount}.`,
     ...preview.map(row => '  ' + referenceLine(row)),
     ...(candidateCount > preview.length ? [`Only the first ${preview.length} candidates shown.`] : []),
