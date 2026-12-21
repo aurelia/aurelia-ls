@@ -16,6 +16,7 @@ import {
   type CompletionItem,
   type CompletionList,
   type Hover,
+  type Position,
   type Location,
   type LocationLink,
   type WorkspaceEdit,
@@ -91,6 +92,8 @@ import {
 import type { SemanticRuntimeLspDocumentSnapshot } from "../runtime/semantic-runtime-session.js";
 import { SourceDocument } from "../runtime/source-document.js";
 import { workspaceEditConflictFailures } from "./workspace-edit-conflicts.js";
+import { navigationSite } from "./navigation-site.js";
+import { navigationHover } from "./navigation-hover.js";
 
 export type LookupReadableDocumentFn = (uri: DocumentUri) => TextDocument | null;
 export type LookupDocumentSnapshotFn = (
@@ -807,6 +810,7 @@ function semanticRuntimeCompletionDetail(
 export function mapSemanticRuntimeTemplateHover(
   answer: SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>,
   options: {
+    readonly position?: Position;
     readonly documentUris: WorkspaceDocumentUris;
     readonly originDocument: TextDocument;
   },
@@ -820,14 +824,15 @@ export function mapSemanticRuntimeTemplateHover(
   const category = answer.value.uncertainty?.category;
   const uncertainBinding = answer.selection === SemanticRuntimeAnswerSelection.Ambiguous
     && (category === "let-target-unverified" || category === "listener-target-unverified");
-  if (!uncertainBinding && answer.selection !== SemanticRuntimeAnswerSelection.Exact) {
-    // Hover is a single optional card. A successful query can legitimately have no unique subject.
-    return { value: null, failures: [] };
-  }
-
   const value = answer.value;
-  if (!semanticRuntimeHoverHasPotentialCard(value)) {
-    return { value: null, failures: [] };
+  const context = value.navigationContext;
+  const site = options.position && context
+    ? navigationSite(context, options.documentUris, options.originDocument, options.position) : null;
+  if ((!uncertainBinding && answer.selection !== SemanticRuntimeAnswerSelection.Exact)
+    || !semanticRuntimeHoverHasPotentialCard(value)) {
+    // There may be no single route declaration. A proved occurrence can
+    // still explain its multiple placements or a failure to resolve.
+    return { value: site && context ? navigationHover(context, site) : null, failures: [] };
   }
   if (!semanticRuntimeHoverHtmlNamespaceIsValid(value.html.namespace)) {
     return { value: null, failures: ["Hover HTML namespace has an unsupported value."] };
@@ -876,6 +881,29 @@ export function mapSemanticRuntimeTemplateHover(
   );
   if (cardMapping.failures.length > 0) {
     return { value: null, failures: cardMapping.failures };
+  }
+  // Do not turn a property, bindable or expression hover into a routing
+  // result merely because it occurs in an attribute used for navigation.
+  const card = cardMapping.value;
+  if (site && context && (!card?.locus || card.locus === "route-target")) {
+    const hover = navigationHover(context, site, {
+      // A precise, per-placement answer supersedes generic "dynamic"
+      // or "ambiguous" cursor uncertainty, but never a real diagnostic.
+      status: card?.status?.kind === "uncertainty" && value.uncertainty?.affectedDomain === "route"
+        ? null : card?.status,
+      comparison: currentRouterComparison(value, source, options.documentUris, options.originDocument),
+      declaration: value.selectedRouteTarget ? {
+        kind: value.selectedRouteTarget.targetKind,
+        id: value.selectedRouteTarget.routeConfigId,
+      } : undefined,
+    });
+    // Preserve the established F12-sized identity for a selected route
+    // inside a larger path, query, multi-binding or viewport instruction.
+    if (card?.locus === "route-target" && source.start != null && source.end != null
+      && source.start <= site.offset && site.offset < source.end && source.start >= site.selection.start && source.end <= site.selection.end) {
+      hover.range = range;
+    }
+    return { value: hover, failures: [] };
   }
   if (cardMapping.value == null) {
     return { value: null, failures: [] };
@@ -971,7 +999,7 @@ function semanticRuntimeHoverCard(
   activeText: string,
   documentUris: WorkspaceDocumentUris,
   originDocument: TextDocument,
-): SemanticRuntimeReadMapping<HoverCard | null> {
+): SemanticRuntimeReadMapping<(HoverCard & { locus?: SemanticRuntimeHoverLocus }) | null> {
   const selection = semanticRuntimeHoverSelection(
     value,
     activeSource,
@@ -991,13 +1019,8 @@ function semanticRuntimeHoverCard(
   if (status.failures.length > 0) return { value: null, failures: status.failures };
   // The result can explain why a target is unknown. Don't require a declaration, but do
   // require the same authored attribute and current value before showing its comparison.
-  const review = value.routerComparison;
-  const reviewLines = review != null
-    && sameExactSourceReference(review.source, value.html.attributeSource, documentUris)
-    && semanticRuntimeExactSourceContains(value.html.attributeValueSource, activeSource, documentUris)
-    && semanticRuntimeHtmlAttributeValueIsCurrent(value, documentUris, originDocument)
-      ? review.hoverLines.map(prefix => ({ prefix }))
-      : [];
+  const review = currentRouterComparison(value, activeSource, documentUris, originDocument);
+  const reviewLines = review?.hoverLines.map(prefix => ({ prefix })) ?? [];
   const identity = selection.value?.identity ?? (reviewLines.length > 0 && !/[\r\n]/u.test(activeText)
     ? { language: "text" as const, authored: activeText }
     : null);
@@ -1005,11 +1028,22 @@ function semanticRuntimeHoverCard(
   return {
     value: {
       identity,
+      locus: selection.value?.locus,
       context: [...reviewLines, ...(selection.value?.context ?? [])],
       status: status.value,
     },
     failures: [],
   };
+}
+
+function currentRouterComparison(
+  value: SemanticTemplateCursorInfoResult, activeSource: SemanticSourceReference,
+  documentUris: WorkspaceDocumentUris, originDocument: TextDocument,
+) {
+  const review = value.routerComparison;
+  return review && sameExactSourceReference(review.source, value.html.attributeSource, documentUris)
+    && semanticRuntimeExactSourceContains(value.html.attributeValueSource, activeSource, documentUris)
+    && semanticRuntimeHtmlAttributeValueIsCurrent(value, documentUris, originDocument) ? review : undefined;
 }
 
 function semanticRuntimeHoverSelection(

@@ -18,6 +18,7 @@ import {
   handleRename,
   registerFeatureHandlers,
 } from "../../src/handlers/features.js";
+import { OpenDocumentSourceTextOverlay } from "../../src/runtime/open-document-source-text-overlay.js";
 import { SemanticRuntimeLspRequestAbortedError } from "../../src/runtime/semantic-runtime-session.js";
 import { workspaceEditChanges } from "../../src/mapping/lsp-types.js";
 import {
@@ -2304,6 +2305,24 @@ describe("handleCompletion", () => {
 });
 
 describe("handleHover", () => {
+  test("leaves an ordinary script hover to the native provider before acquiring an app", async () => {
+    const { ctx, getConfiguration, managedAdmission } = createInlayRegistrationHarness();
+    const text = "const port = 'users'; this.router.load('users', { context: this.scope });";
+    const document = TextDocument.create(definitionLspUri, "typescript", 7, text);
+    ctx.presentations = new OpenDocumentSourceTextOverlay({
+      all: () => [document], get: uri => uri === document.uri ? document : undefined,
+      onDidOpen: () => {}, onDidChangeContent: () => {}, onDidClose: () => {},
+    }, documentUris);
+    const hover = ctx.connection.onHover.mock.calls[0]![0] as (params: unknown, token: unknown) => Promise<unknown>;
+    for (const token of ["port", "users", "load", "context", "scope"]) {
+      const params = { textDocument: { uri: document.uri }, position: document.positionAt(text.indexOf(token) + 1) };
+      expect(await hover(params, { isCancellationRequested: false })).toBeNull();
+    }
+    expect(managedAdmission).not.toHaveBeenCalled();
+    expect(getConfiguration).not.toHaveBeenCalled();
+    expect(ctx.presentations.mayBeNavigationTarget(document.uri, document.positionAt(text.lastIndexOf("users")))).toBe(true);
+  });
+
   const params = {
     textDocument: { uri: templateUri },
     position: { line: 0, character: 14 },

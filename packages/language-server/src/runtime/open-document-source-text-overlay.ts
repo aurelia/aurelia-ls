@@ -1,7 +1,9 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import type { TextDocument } from "vscode-languageserver-textdocument";
+import type { Position } from "vscode-languageserver/node";
 import {
+  maybeImperativeNavigationTarget,
   SemanticRuntimeProjectInputCurrentnessMode,
   SemanticRuntimeProjectInputReadKind,
   type SemanticRuntimeProjectInputCurrentnessPolicy,
@@ -70,7 +72,7 @@ interface EditBlocker {
 
 /** Handlers never acquire live text through presentation metadata. */
 export type EditorPresentations = Pick<OpenDocumentSourceTextOverlay,
-  "metadata" | "inspect" | "capture" | "editBlockers" | "synchronizedInputs" | "watchedInputs">;
+  "metadata" | "inspect" | "capture" | "mayBeNavigationTarget" | "editBlockers" | "synchronizedInputs" | "watchedInputs">;
 
 interface CanonicalOpenDocumentBucket {
   readonly aliases: Map<string, IndexedOpenDocument>;
@@ -133,6 +135,16 @@ export class OpenDocumentSourceTextOverlay implements
     return current != null && this.documentUris.workspaceHostPath(current.uri) != null
       ? current
       : null;
+  }
+
+  /** Cheap negative gate for script hovers. An editor can rule out a
+   * syntactic position before we acquire an app, never prove a receiver.
+   * If there is no editor, defer to the operation-owned document. */
+  mayBeNavigationTarget(uri: string, position: Position): boolean {
+    const file = this.documentUris.authoredHostPath(uri);
+    if (!file) return false;
+    const editor = this.openDocument(uri);
+    return !editor || maybeImperativeNavigationTarget(file, editor.getText(), editor.offsetAt(position));
   }
 
   metadata(uri: string): SemanticRuntimeLspOpenDocumentMetadata | null {

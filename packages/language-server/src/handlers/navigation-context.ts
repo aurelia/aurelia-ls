@@ -1,8 +1,9 @@
-import type { SemanticNavigationContext, SemanticNavigationLevel } from "@aurelia-ls/semantic-runtime";
-import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
+import type { SemanticNavigationContext, SemanticNavigationLevel, SemanticTemplateCursorInfoResult } from "@aurelia-ls/semantic-runtime";
+import { ErrorCodes, ResponseError, type LocationLink, type Position } from "vscode-languageserver/node";
+import type { TextDocument } from "vscode-languageserver-textdocument";
 import type { ServerContext } from "../context.js";
 import { navigationOffset, navigationSite } from "../mapping/navigation-site.js";
-import type { NavigationContextParams, NavigationContextResponse, NavigationContextRow, NavigationLevel } from "../protocol.js";
+import type { ActiveNavigationProjection, NavigationContextParams, NavigationContextResponse, NavigationContextRow, NavigationLevel } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isScriptDocument, isTemplateDocument } from "../utils/document-kind.js";
 import { stableDigest } from "../utils/stable-digest.js";
@@ -19,6 +20,38 @@ function* sourcePaths(context: SemanticNavigationContext) {
     }
     yield* routerOutcomePaths(row.outcome);
   }
+}
+
+/** Only fill an absent HTML definition. A path is not a declaration;
+ * use the proved active placement's destination, not an href, a fallback
+ * route, a comparison or another app's similarly named registration. */
+export async function parentRouteDefinition(
+  ctx: ServerContext, operation: SemanticRuntimeLspOperation, document: TextDocument,
+  position: Position, cursor: SemanticTemplateCursorInfoResult,
+): Promise<(LocationLink & ActiveNavigationProjection)[] | null> {
+  const value = cursor.navigationContext;
+  if (!value || value.kind !== "template" || value.operation !== "load" || value.reason
+    || value.rows.length !== 1 || cursor.html.attributeName !== "load"
+    || cursor.selectedExpression || cursor.selectedMember
+    // A literal load still has a primary path/route bindable. The
+    // attribute name, other bindables and commands are not this operand.
+    || (cursor.selectedBindable && cursor.selectedBindable.usagePresentationKind !== "resource-primary")) return null;
+  const row = value.rows[0]!;
+  const target = row.outcome?.destination;
+  if (row.prefix !== "parent" || row.explicitContext || row.status !== "planned" || row.reason
+    || !row.origin || !row.start || !row.matched || !row.activeProfile
+    || !target?.declaration || (target.match !== "path" && target.match !== "id")) return null;
+  const site = navigationSite(value, ctx.documentUris, document, position);
+  if (!site || !site.token.startsWith("../")) return null;
+  const scope = await selectReviewProject(ctx, { uri: document.uri, documentVersion: document.version }, operation);
+  if (scope.status !== "ready") return null;
+  const locate = await scope.locations([target.declaration.filePath]);
+  const source = locate(target.declaration);
+  if (!source?.range || ctx.presentations.inspect(source.uri)?.issue) return null;
+  return [{
+    aureliaNavigation: true, originSelectionRange: site.range,
+    targetUri: source.uri, targetRange: source.range, targetSelectionRange: source.range,
+  }];
 }
 
 /** Inspect one live source. No comparison target, project, offset, or

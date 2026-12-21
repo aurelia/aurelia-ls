@@ -371,6 +371,16 @@ function fencedCode(language: HoverCardCodeLanguage, value: string): string {
   return `${delimiter}${language}\n${value}${value.endsWith("\n") ? "" : "\n"}${delimiter}`;
 }
 
+/** Inline fragments for cards whose evidence must stay on distinct rows.
+ * The size limit applies before Markdown escaping; callers bound the card too. */
+export function hoverCode(value: string, limit = HOVER_CARD_AUTHORED_TOKEN_LIMIT): string {
+  return inlineCode(clipLeaf(value.replace(/[\r\n]+/gu, " "), limit));
+}
+
+export function hoverProse(value: string, limit = HOVER_CARD_CONTEXT_LINE_LIMIT): string {
+  return escapeMarkdownProse(clipLeaf(normalizeProse(value), limit));
+}
+
 function inlineCode(value: string): string {
   const delimiter = "`".repeat(Math.max(1, longestBacktickRun(value) + 1));
   const needsPadding = /^[\s`]|[\s`]$/u.test(value);

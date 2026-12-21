@@ -478,7 +478,8 @@ test("router migration pages follow the selected app, closed JS and TS sites, di
     openDocument(connection, template, "html", html);
     openDocument(connection, other, "html", html);
     const before = await ordinary();
-    expect(before.hover).toContain('(route id) "reports"');
+    expect(before.hover).toContain("`reports` → `Archive` · Active: RC.2");
+    expect(before.hover).toContain("matched by ID");
     expect(before.definition).toHaveLength(1);
     expect(before.problems).toEqual([]);
     await expect(send({ uri: template, documentVersion: 1 })).rejects.toMatchObject({ code: ErrorCodes.InvalidParams });

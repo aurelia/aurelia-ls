@@ -624,6 +624,13 @@ export type FrameworkReportResponse =
   | FrameworkMigrationReview
   | FrameworkReview;
 
+/** Additional wire metadata on a route hover or a navigation-derived
+ * definition link. Lets a host with unseen drafts withhold this projection
+ * before conversion, without parsing Markdown or affecting other providers. */
+export interface ActiveNavigationProjection {
+  readonly aureliaNavigation: true;
+}
+
 /** A single active routing operation, not a comparison or an edit request. */
 export interface NavigationContextParams {
   readonly uri: string;

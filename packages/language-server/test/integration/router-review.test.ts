@@ -116,7 +116,9 @@ test("router preview follows an unsaved route declaration and undo without chang
     openDocument(connection, html, "html", shell);
     openDocument(connection, script, "typescript", declarations);
     const ordinary = await hover(0);
-    expect(ordinary).toContain('(route id) "reports"');
+    expect(ordinary).toContain("**Aurelia** · `reports` → `Archive` · Active: RC.2");
+    expect(ordinary).toContain("Lookup starts in `App` · matched by ID");
+    expect(ordinary).toContain("href `/reports` · Address if accepted: `/archive`");
     expect(ordinary).not.toContain("#2595");
     configuration["aurelia.routerComparison"] = "redesign-2595";
     const original = await hover(0);
@@ -124,14 +126,16 @@ test("router preview follows an unsaved route declaration and undo without chang
     expect(original).toMatch(/#2595.*report/i);
     expect(original).toContain("/reports");
     expect(await hover(1, 17)).toMatch(/#2595.*Archive at \/archive/i);
-    expect(await hover(2)).toContain('(route path) "archive"');
+    expect(await hover(2)).toContain("`archive` → `Archive`");
+    expect(await hover(2)).toContain("matched by path");
     await target(0, "id:'reports'");
     await target(1, "id:'reports'");
 
     changeDocument(connection, script, declarations.replace("id:'reports'", "id:'records'"), 2);
     expect(readFileSync(path.join(app.root, "app.ts"), "utf8")).toBe(declarations);
     const changed = await hover(0);
-    expect(changed).toContain('(route path) "reports"');
+    expect(changed).toContain("`reports` → `Report` · Active: RC.2");
+    expect(changed).toContain("matched by path");
     expect(changed).not.toMatch(/archive/i);
     expect(await hover(1, 17)).toMatch(/no href/i);
     await target(0, "path:'reports'");
@@ -158,7 +162,8 @@ test("router preview follows an unsaved route declaration and undo without chang
     for (const [line, row] of rows.entries()) {
       const start = row.indexOf("reports");
       const response = await connection.sendRequest(HoverRequest.type, cursor(line, start + 1));
-      expect(decodeHover(response)).toContain('(route id) "reports"');
+      expect(decodeHover(response)).toContain("→ `Archive` · Active: RC.2");
+      expect(decodeHover(response)).toContain("matched by ID");
       expect(response?.range).toEqual({ start: { line, character: start }, end: { line, character: start + 7 } });
       const offToken = line === 0 ? start - 1 : start + 8;
       expect(await connection.sendRequest(DefinitionRequest.type, cursor(line, offToken))).toBeNull();
@@ -192,7 +197,8 @@ test("the corrected proposal is hover-only until an active project profile chang
     const tokenStart = position.position.character - 1;
     const range = { start: { line, character: tokenStart }, end: { line, character: tokenStart + "reports".length } };
     const card = await connection.sendRequest(HoverRequest.type, position);
-    expect(decodeHover(card)).toContain(`(route ${kind}) "reports"`);
+    expect(decodeHover(card)).toContain(`\`reports\` → \`${component}\``);
+    expect(decodeHover(card)).toMatch(kind === "id" ? /matched by ID|ID search starts/ : /matched by path|Path starts/);
     expect(card?.range).toEqual(range);
     const links = await connection.sendRequest(DefinitionRequest.type, position) as LocationLink[];
     const start = declarations.indexOf("'reports'", declarations.indexOf(`${kind}:'reports'`));
@@ -229,7 +235,8 @@ test("the corrected proposal is hover-only until an active project profile chang
 
     configuration["aurelia.routerComparison"] = freeze;
     const frozen = await hover();
-    expect(frozen).toContain("5ca34bb1f0");
+    expect(frozen).toContain("**Compare** · 2.0 preview");
+    expect(frozen).not.toMatch(/5ca34bb1f0|API freeze/u);
     expect(frozen).not.toContain("a46dfd2565");
     expect(frozen).toContain("Archive");
     expect(frozen).toContain("Report");
@@ -254,7 +261,7 @@ test("the corrected proposal is hover-only until an active project profile chang
     const local = declarations.replace("@route(", "@customAttribute('load') class LoadCustomAttribute {}\n@route(")
       .replace("name:'router-app',", "name:'router-app', dependencies:[LoadCustomAttribute],");
     changeDocument(connection, script, local, 2);
-    expect(await hover()).not.toMatch(/#2595|\(route (?:id|path)\)/u);
+    expect(await hover()).not.toMatch(/#2595|Inspect Routing Context|\(route (?:id|path)\)/u);
     expect(await completions(0)).toEqual([]);
     changeDocument(connection, script, declarations, 3);
     expect(await hover()).toBe(comparison);

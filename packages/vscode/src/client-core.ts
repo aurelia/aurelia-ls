@@ -1263,16 +1263,14 @@ export class AureliaLanguageClient {
       // diagnostic collection itself.
       diagnosticPullOptions: { onChange: false, onFocus: true },
       errorHandler: restartControl.handler,
-      middleware: {
-        ...createMiddleware(this.#vscode, this.#logger, middlewareClient, nativeOwnership, this.#supportReport),
-        ...(this.#supportReport == null ? {} : {
-          sendRequest: this.#supportReport.diagnosticRequestMiddleware(
-            admission.folder.uri.toString(),
-            () => client == null ? null : middlewareClient.currentIncarnation(client),
-            this.#logger,
-          ),
-        }),
-      },
+      middleware: createMiddleware(
+        this.#vscode, this.#logger, middlewareClient, nativeOwnership, this.#supportReport,
+        this.#supportReport?.diagnosticRequestMiddleware(
+          admission.folder.uri.toString(),
+          () => client == null ? null : middlewareClient.currentIncarnation(client),
+          this.#logger,
+        ),
+      ),
     };
     const workspace: AureliaWorkspaceIdentity = {
       key,

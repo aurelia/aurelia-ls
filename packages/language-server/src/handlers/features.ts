@@ -7,6 +7,7 @@
  */
 import {
   isRouterMigrationTarget,
+  maybeImperativeNavigationTarget,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
   type SemanticRuntimeAnswer,
@@ -82,6 +83,9 @@ import {
 } from "./request-guard.js";
 import { SemanticRuntimeLspRequestAbortedError, type SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isScriptDocument, isTemplateDocument } from "../utils/document-kind.js";
+import { navigationHover } from "../mapping/navigation-hover.js";
+import { parentRouteDefinition } from "./navigation-context.js";
+import { navigationOffset, navigationSite } from "../mapping/navigation-site.js";
 
 // ============================================================================
 // Completion Handler
@@ -135,6 +139,15 @@ export async function handleHover(
 ): Promise<Hover | null> {
   const doc = operation.documents.ensureProgramDocument(params.textDocument.uri);
   if (!doc) return null;
+  if (isScriptDocument(doc)) {
+    const file = ctx.documentUris.authoredHostPath(doc.uri);
+    const offset = navigationOffset(doc, params.position);
+    if (!file || offset == null || !maybeImperativeNavigationTarget(file, doc.getText(), offset)) return null;
+    const answer = await operation.navigationContext(doc.uri, params.position);
+    if (answer.result !== SemanticRuntimeAnswerResult.Answered) return null;
+    const site = navigationSite(answer.value, ctx.documentUris, doc, params.position);
+    return site ? navigationHover(answer.value, site) : null;
+  }
   if (!isTemplateDocument(doc)) return null;
 
   const response = routerComparison == null
@@ -143,6 +156,7 @@ export async function handleHover(
   const mapping = mapSemanticRuntimeTemplateHover(response, {
     documentUris: ctx.documentUris,
     originDocument: doc,
+    position: params.position,
   });
   if (mapping.failures.length > 0) {
     throw new ResponseError(
@@ -218,7 +232,7 @@ export async function handleDefinition(
       message: `[definition] omitted unmapped declaration targets: ${mapping.failures.join(" ")}`,
     });
   }
-  return mapping.value;
+  return mapping.value ?? parentRouteDefinition(ctx, operation, doc, params.position, response.value);
 }
 
 // ============================================================================
@@ -610,9 +624,14 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
   ctx.connection.onHover(async (params, token) => {
     const uri = params.textDocument.uri;
     const assertCurrent = capturePresentation(ctx, uri);
+    if (!token.isCancellationRequested && isScriptDocument(params.textDocument)
+      && !ctx.presentations.mayBeNavigationTarget(uri, params.position)) return null;
     const target = await hoverRouterComparison(ctx, uri, token);
-    return documentRequest(ctx, "hover", token, uri, () => null,
-      (guard) => handleHover(ctx, params, guard, target), assertCurrent);
+    return documentRequest(ctx, "hover", token, uri, () => null, async guard => {
+      const hover = await handleHover(ctx, params, guard, target);
+      assertCurrent();
+      return hover;
+    }, assertCurrent);
   });
   ctx.connection.onDefinition((params, token) => documentRequest(ctx, "definition", token, params.textDocument.uri,
     () => null,

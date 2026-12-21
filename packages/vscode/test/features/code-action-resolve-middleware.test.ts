@@ -173,6 +173,46 @@ function createHarness(options: {
   };
 }
 
+describe("active navigation responses", () => {
+  const request = <T>(h: ReturnType<typeof createHarness>, method: string, value: T, during?: () => void) =>
+    h.middleware.sendRequest!(method, { textDocument: { uri: h.source.uri.toString() } }, undefined, async () => {
+      during?.();
+      return value;
+    });
+  const hover = { aureliaNavigation: true, contents: { kind: "markdown", value: "Not a magic prefix" } };
+  const definition = [{ aureliaNavigation: true, targetUri: "file:///app.ts" }];
+
+  test("qualifies only active routing evidence when a client has an unseen draft", async () => {
+    const h = createHarness();
+    const settings = { ...h.source, uri: new StubUri("file:///tsconfig.json"), languageId: "jsonc", isDirty: true };
+    h.vscode.workspace.textDocuments.push(settings);
+    expect(await request(h, "textDocument/hover", hover)).toMatchObject({
+      contents: { kind: "plaintext", value: expect.stringContaining("tsconfig.json") },
+    });
+    expect(await request(h, "textDocument/definition", definition)).toBeNull();
+    const ordinary = { contents: { kind: "markdown", value: "**Aurelia** · Inspect Routing Context" } };
+    expect(await request(h, "textDocument/hover", ordinary)).toBe(ordinary);
+    settings.isDirty = false;
+    expect(await request(h, "textDocument/hover", hover)).toBe(hover);
+    expect(await request(h, "textDocument/definition", definition)).toBe(definition);
+    settings.uri = new StubUri("file:///other/tsconfig.json");
+    settings.isDirty = true;
+    expect(await request(h, "textDocument/hover", hover)).toBe(hover);
+  });
+
+  test("withdraws an answer after an editor, dependent input or Worker changes", async () => {
+    const h = createHarness();
+    expect(await request(h, "textDocument/hover", hover, () => h.source.version++)).toBeNull();
+    expect(await request(h, "textDocument/hover", hover, () => {
+      h.vscode.workspace.textDocuments.splice(1, 1, { ...h.source });
+    })).toBeNull();
+    expect(await request(h, "textDocument/definition", definition, () => {
+      void h.middleware.didChange!({ contentChanges: [{}] } as never, async () => {});
+    })).toBeNull();
+    expect(await request(h, "textDocument/hover", hover, () => h.setIncarnation(2))).toBeNull();
+  });
+});
+
 describe("code-action resolve middleware", () => {
   test("keeps global topology watchers as the sole delivery owner for their scoped files", async () => {
     const harness = createHarness({ workspaceUri: "file:///work/dist/app" });

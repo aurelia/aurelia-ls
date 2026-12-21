@@ -5,6 +5,7 @@ import type * as LanguageClientProtocol from "vscode-languageclient/node";
 import {
   AURELIA_TEMPLATE_CODE_ACTION_RESOLVE_SCHEMA,
   templateCodeActionResolveRefusalFromData,
+  type ActiveNavigationProjection,
   type TemplateCodeActionResolveRefusalKind,
 } from "@aurelia-ls/language-server/protocol";
 import {
@@ -50,12 +51,14 @@ export function createMiddleware(
   client: MiddlewareLanguageClient,
   nativeOwnership?: NativeTypeScriptProblemOwnership,
   support?: Pick<SupportReportService, "acceptDiagnosticResult">,
+  observeRequest?: Middleware["sendRequest"],
 ): Middleware {
   // A dependent template can still have the same version when its owner changes.
   // Count this client's synchronized inputs, not all edits in the VS Code window.
   let inputRevision = 0;
   return {
     ...providerMiddleware(vscode, client, () => inputRevision, nativeOwnership, support),
+    sendRequest: navigationRequests(vscode, client, () => inputRevision, observeRequest),
     didOpen: (document, next) => {
       // A clean presentation can displace a linked dirty dependency. Directory links
       // preserve the leaf name; use that as a conservative invalidation filter only.
@@ -160,6 +163,39 @@ export function createMiddleware(
         return refuse(error instanceof Error ? error.message : "the current edit could not be verified");
       }
     },
+  };
+}
+
+/** Inspect the typed projection before conversion drops its wire metadata.
+ * A hidden draft can change the router in a different file without changing
+ * the cursor. Never infer the kind of hover from its Markdown. */
+function navigationRequests(
+  vscode: VscodeApi, client: MiddlewareLanguageClient, revision: () => number,
+  observe?: Middleware["sendRequest"],
+): NonNullable<Middleware["sendRequest"]> {
+  const marked = (value: unknown): value is ActiveNavigationProjection =>
+    typeof value === "object" && value != null && "aureliaNavigation" in value && value.aureliaNavigation === true;
+  return (type, params, token, next) => {
+    const method = typeof type === "string" ? type : type.method;
+    if (method !== "textDocument/hover" && method !== "textDocument/definition") {
+      return observe ? observe(type, params, token, next) : next(type, params, token);
+    }
+    const key = (params as { textDocument?: { uri?: string } } | undefined)?.textDocument?.uri;
+    const raw = client.client;
+    const incarnation = raw && key ? client.currentIncarnation(raw, key) : null;
+    const document = vscode.workspace.textDocuments.find(open => !open.isClosed && open.uri.toString() === key);
+    const version = document?.version;
+    const inputs = revision();
+    return next(type, params, token).then(result => {
+      if (!(Array.isArray(result) ? result.some(marked) : marked(result))) return result;
+      if (!raw || incarnation == null || client.currentIncarnation(raw, key) !== incarnation
+        || token?.isCancellationRequested || !document || document.isClosed || document.version !== version
+        || !vscode.workspace.textDocuments.includes(document) || revision() !== inputs) return null as typeof result;
+      const hidden = unsynchronizedInput(vscode, uri => client.currentIncarnation(raw, uri.toString()) === incarnation);
+      if (!hidden) return result;
+      if (method === "textDocument/definition") return null as typeof result;
+      return { ...result, contents: { kind: "plaintext", value: `Routing context unavailable. ${hidden}` } };
+    });
   };
 }
 

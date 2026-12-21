@@ -1,0 +1,99 @@
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { expect, test } from "vitest";
+import type { SemanticNavigationContext, SemanticNavigationContextRow, SemanticRouterMigrationDestination } from "@aurelia-ls/semantic-runtime";
+import { SourceDocument } from "../../src/runtime/source-document.js";
+import { navigationSite } from "../../src/mapping/navigation-site.js";
+import { navigationHover } from "../../src/mapping/navigation-hover.js";
+import { HOVER_CARD_LOGICAL_LINE_LIMIT, HOVER_CARD_MARKDOWN_LIMIT } from "../../src/mapping/hover-card.js";
+import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
+
+const folder = path.resolve("routes");
+const filePath = path.join(folder, "branch.ts");
+const uris = new WorkspaceDocumentUris();
+uris.configure(pathToFileURL(folder).href);
+const text = "\uFEFF/* 📦 */ router.load('reports');\r\nlocal.load('reports');";
+const document = new SourceDocument({ uri: pathToFileURL(filePath).href, languageId: "typescript", version: null, text });
+const literal = "'reports'";
+const start = text.lastIndexOf(literal);
+const selection = { filePath, start, end: start + literal.length };
+const position = document.positionAt(start + 1);
+const owner = { depth: 0, label: "App /", component: "App", source: null };
+const destination: SemanticRouterMigrationDestination = {
+  component: "Shared", id: "current", parameters: { period: "May" }, match: "id", viewport: "left", declaration: null,
+};
+const row: SemanticNavigationContextRow = {
+  owner: "App", ownerSource: null, placement: "App /", placementSource: null,
+  activeProfile: "2.0.0-rc.2", installedVersion: "2.0.0-rc.2", registration: null,
+  chain: [owner], receiver: "IRouter", explicitContext: false, context: "root", origin: owner, start: owner,
+  prefix: "relative", parentSteps: 0, mode: "id-or-path", matched: owner, ancestor: false,
+  status: "planned", failureCode: null, reason: null,
+  outcome: { destination, href: "/reports", address: "/current", reload: destination,
+    copied: destination, summary: "Planned", disposition: "planned" },
+};
+const context: SemanticNavigationContext = {
+  source: selection, selection, text: literal, kind: "imperative", operation: "load", reason: null, rows: [row],
+};
+const site = () => navigationSite(context, uris, document, position)!;
+const markdown = (source: SemanticNavigationContext) => {
+  const { contents } = navigationHover(source, site());
+  if (typeof contents !== "object" || !("value" in contents)) throw new Error("Expected Markdown");
+  return contents.value;
+};
+
+test("a navigation projection authenticates the complete source and precise selection, not just matching text", () => {
+  expect(site().range).toEqual({ start: { line: 1, character: 11 }, end: { line: 1, character: 20 } });
+  for (const point of [
+    document.positionAt(text.indexOf(literal) + 1), document.positionAt(selection.end),
+    { line: 1, character: -1 }, { line: 9, character: 0 }, { line: 1, character: 11.5 },
+  ]) expect(navigationSite(context, uris, document, point)).toBeNull();
+  const foreign = { ...selection, filePath: path.join(folder, "other.ts") };
+  for (const override of [
+    { text: "'records'" }, { source: foreign }, { selection: foreign },
+    { selection: { ...selection, start: start - 1 } }, { source: { ...selection, start: start + 1 } },
+  ]) expect(navigationSite({ ...context, ...override }, uris, document, position)).toBeNull();
+});
+
+test("separates address roles and retained IDs even when components are identical", () => {
+  expect(markdown(context)).not.toContain("href");
+  const render = (other: Partial<SemanticRouterMigrationDestination>) => markdown({
+    ...context, kind: "template", rows: [{ ...row, receiver: "template",
+      outcome: { ...row.outcome!, reload: { ...destination, ...other }, copied: { ...destination, match: "path" } } }],
+  });
+  const result = render({ id: "prior" });
+  expect(result).toContain("href `/reports` · Address if accepted: `/current` · Reload: ID `prior`");
+  expect(result).not.toContain("Copied link");
+  expect(render({ parameters: { period: "April" } })).toContain("Reload differs");
+  expect(render({ viewport: "right" })).toContain("Reload differs");
+  expect(render({ match: "path" })).not.toContain("Reload");
+});
+
+test("unknown placements are counted even when neither of the first two is unknown", () => {
+  const branch = (location: string) => ({ ...row, placement: location });
+  const result = markdown({ ...context, rows: [branch("App /north"), branch("App /south"), {
+    ...row, status: "unknown", reason: "Pending routes", outcome: null,
+  }] });
+  expect(result).toContain("3 placements · 1 unknown");
+  expect(result).toContain("App /north");
+  expect(result).toContain("App /south");
+  expect(result).toContain("Inspect Routing Context");
+});
+
+test("hostile and oversized text cannot promote an address or displace a diagnostic", () => {
+  const hostile = "`".repeat(90) + "\n[run](command:unwanted)";
+  const repeated = { ...owner, component: hostile };
+  const rendered = navigationHover({ ...context, kind: "template", rows: [{
+    ...row, status: "failure", failureCode: "AUR3401", chain: [repeated, repeated, repeated], start: repeated,
+    outcome: { ...row.outcome!, disposition: "no-match", destination: null },
+  }] }, { ...site(), token: hostile }, {
+    status: { kind: "diagnostic", code: "AUR3401", severity: "error", summary: "Cannot proceed" },
+  });
+  const result = (rendered.contents as { value: string }).value;
+  expect(result).toContain("no match");
+  expect(result.match(/AUR3401/g)).toHaveLength(1);
+  expect(result).toContain("Cannot proceed");
+  expect(result).toContain("Inspect Routing Context");
+  expect(result).not.toMatch(/command:|href|Address if accepted/u);
+  expect(Array.from(result).length).toBeLessThanOrEqual(HOVER_CARD_MARKDOWN_LIMIT);
+  expect(result.split("\n").length).toBeLessThanOrEqual(HOVER_CARD_LOGICAL_LINE_LIMIT);
+});
