@@ -185,14 +185,19 @@ export class AppRoot { lead = 5; code = ''; account = { live: true }; }`;
       expect(card).not.toContain("Inspect Binding");
     }
     expect(await inspect("lead")).toMatchObject({ status: "review", control: "select" });
-    const converted = await inspect("lead", "</select>");
-    expect(converted).toMatchObject({
-      status: "review", converters: ["minutes"], sourceName: "lead", effect: "unknown", fromView: null,
-    });
-    // A repeat in this minimal app leaves lifecycle reachability open. Remove
-    // only the repeat and check the same converter when activation is closed.
+    // The sibling repeat can leave activation open. It doesn't change this
+    // binding's reverse conversion or the source location of its method.
+    const expectMinutesWrite = (result: BindingInspectionResponse) => {
+      expect(result).toMatchObject({
+        status: "review", converters: ["minutes"], sourceName: "lead", effect: "assignment",
+        controlText: true, reverseMethod: "present", writeType: "number", destinationType: "number",
+        fromView: { uri: fileUri(app, "src/app.ts"), range: span(source, "fromView") },
+      });
+      expect(result).not.toHaveProperty("textWrite");
+      expect(result).not.toHaveProperty("mismatch");
+    };
+    expectMinutesWrite(await inspect("lead", "</select>"));
     const direct = markup.replace('repeat.for="n of [5,10]" value.bind="n"', 'value="5"');
-    expect(converted).not.toHaveProperty("textWrite");
     expect(await inspect("minutes")).toEqual({ status: "not-at-binding" });
     expect(await inspect("account")).toEqual({ status: "not-at-binding" });
     expect(await inspect("live")).toMatchObject({ status: "review", sourceName: "account.live" });
@@ -204,12 +209,7 @@ export class AppRoot { lead = 5; code = ''; account = { live: true }; }`;
     const confirmed = await connection.sendRequest<BindingInspectionResponse>(
       AureliaProtocolRequest.InspectBinding, { uri, position: span(direct, "lead", "</select>").start, documentVersion: 2 },
     );
-    expect(confirmed).toMatchObject({
-      status: "review", converters: ["minutes"], sourceName: "lead",
-      controlText: true, reverseMethod: "present", writeType: "number", destinationType: "number",
-      fromView: { uri: fileUri(app, "src/app.ts"), range: span(source, "fromView") },
-    });
-    expect(confirmed).not.toHaveProperty("mismatch");
+    expectMinutesWrite(confirmed);
     const raw = await connection.sendRequest<BindingInspectionResponse>(
       AureliaProtocolRequest.InspectBinding, { uri, position: span(direct, "value.bind").start, documentVersion: 2 },
     );
