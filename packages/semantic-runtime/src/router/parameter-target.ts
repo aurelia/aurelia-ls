@@ -23,6 +23,8 @@ export interface ParameterTarget {
   readonly key: string | null;
   /** Ordinary fields between a consumer and its call; a template may have supplied another value. */
   readonly storageMembers?: readonly string[];
+  /** One or more routed owners do not keep this member on the path from the call to the use. */
+  readonly partial?: string;
 }
 
 interface ReaderEvidence {
@@ -49,14 +51,17 @@ function readerIndex(app: App): ReaderIndex {
   if (!declared.length) return index;
   const program = navigationProgram(app);
   const owners = createImperativeOwnerReader(app, program.classes);
-  const service = createImperativeReceiverReader(app, undefined, program.sources);
   const writes = receiverWrites(app, new Set(program.sources));
-  const declarations = new Map<string, Read[]>();
+  const service = createImperativeReceiverReader(app, undefined, program.sources, writes);
+  const declarations = new Map<string, Map<number, Read[]>>();
   for (const read of declared) {
     if (!read.call) continue;
-    const rows = declarations.get(read.call.filePath);
+    const { filePath, start } = read.call;
+    let file = declarations.get(filePath);
+    if (!file) declarations.set(filePath, file = new Map<number, Read[]>());
+    const rows = file.get(start);
     if (rows) rows.push(read);
-    else declarations.set(read.call.filePath, [read]);
+    else file.set(start, [read]);
   }
   for (const [filePath, rows] of declarations) {
     const types = app.typeSystem.forSourceFile(filePath);
@@ -67,11 +72,11 @@ function readerIndex(app: App): ReaderIndex {
     const calls = new Map<ts.CallExpression, ParameterTarget>();
 
     // Only the call matched by the materializer, never a structurally compatible local method.
-    parameterCandidates(file, (node, token) => {
+    parameterCandidates(file, (node, token, receiver) => {
       if (ts.isCallExpression(node)) {
         const method = parameterMethod(node);
         const source = imperativeSource(node);
-        const reads = rows.filter(row => row.call?.start === source.start && row.call.end === source.end);
+        const reads = rows.get(source.start)?.filter(row => row.call?.end === source.end) ?? [];
         const read = reads[0];
         if (!read || !method) return;
         const receiver = service(method.expression);
@@ -92,8 +97,8 @@ function readerIndex(app: App): ReaderIndex {
         sites.push(target);
         return;
       }
-      if (typescriptAccessModeForExpression(node) !== TypeScriptAccessMode.Read) return;
-      let value = unwrapExpression(node.expression);
+      if (!receiver || !ts.isBindingElement(node) && typescriptAccessModeForExpression(node) !== TypeScriptAccessMode.Read) return;
+      let value = receiver;
       const seen = new Set<ts.Node>();
       const storageMembers: string[] = [];
       while (!ts.isCallExpression(value)) {
@@ -115,9 +120,13 @@ function readerIndex(app: App): ReaderIndex {
       }
       const target = calls.get(value);
       if (!target) return;
-      const key = ts.isPropertyAccessExpression(node) ? node.name.text : readString(app, token);
+      const key = ts.isPropertyAccessExpression(node) ? node.name.text
+        : ts.isBindingElement(node) && (ts.isIdentifier(token) || ts.isStringLiteralLike(token)) ? token.text
+        : readString(app, token);
       if (key == null) return;
-      sites.push({ ...target, source: imperativeSource(node), selection: imperativeSource(token), key, storageMembers });
+      const selection = imperativeSource(token);
+      const source = ts.isBindingElement(node) ? selection : imperativeSource(node);
+      sites.push({ ...target, source, selection, key, storageMembers });
     });
   }
   byEmission.set(app, index);

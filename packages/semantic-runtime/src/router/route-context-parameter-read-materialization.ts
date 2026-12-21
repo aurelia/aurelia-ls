@@ -47,7 +47,6 @@ import type { RouteRecognizerMaterializationProjectResult } from './route-recogn
 import type {
   ConfigurableRouteModel,
   RouteConfigModel,
-  RouteConfigReference,
   RouteContextParameterMergeStrategy,
   RouteContextParameterReadAlignment,
   RouteableComponentReference,
@@ -305,12 +304,7 @@ function routeableComponentIdentityForClass(
   resourceIndex: ResourceDefinitionIndex,
   declaration: ts.ClassDeclaration,
 ): IdentityHandle | null {
-  const moduleKey = typeSystem.readModuleKeyForSourceFile(declaration.getSourceFile());
-  const localName = declaration.name?.text ?? null;
-  if (moduleKey == null || localName == null) {
-    return null;
-  }
-  const definition = resourceIndex.lookupByModuleLocal(moduleKey, localName);
+  const definition = resourceIndex.lookupByTypeScriptDeclaration(typeSystem, declaration);
   return definition?.type === ResourceDefinitionKind.CustomElement
     ? definition.target.identityHandle
     : null;
@@ -330,6 +324,8 @@ function recordRouteContextParameterReadSite(
   const access = parameterMethod(node);
   if (!access || !isAureliaRouteContextGetRouteParameters(typeSystem, access, sourcePathByFileName)) return;
   const declared = declaredRouteParameterKeys(typeSystem, node);
+  const local = ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)
+    ? node.parent.name.text : enclosingMemberName;
   sites.push({
     ...sourceSiteForNode(context, node, {
       sourceFile: context.sourceFile,
@@ -337,7 +333,7 @@ function recordRouteContextParameterReadSite(
       method: parameterKeyToken(access),
       enclosingClassName,
       enclosingClass,
-      enclosingMemberName,
+      enclosingMemberName: local,
       declaredKeys: declared.keys,
       declaredOpenKeySpace: declared.openKeySpace,
       ...routeParameterOptions(node, typeSystem),

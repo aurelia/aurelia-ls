@@ -55,8 +55,9 @@ function contract(key: ServiceReceiver | null): ServiceReceiver | null {
  * registration and the router version used to interpret the call. */
 export function createImperativeReceiverReader(
   app: AureliaAppWorldProjectEmission, signal?: AbortSignal, sources?: readonly ts.SourceFile[],
+  writes?: ReturnType<typeof receiverWrites>,
 ): (receiver: ts.Expression) => ImperativeReceiver | null {
-  const read = createRouterServiceReader(app, signal, sources);
+  const read = createRouterServiceReader(app, signal, sources, writes);
   return receiver => {
     const result = read(receiver);
     return result?.receiver === 'IRouterEvents' ? null : result;
@@ -69,6 +70,7 @@ export function createRouterServiceReader(
   app: AureliaAppWorldProjectEmission,
   signal?: AbortSignal,
   sources = imperativeSources(app),
+  writes?: ReturnType<typeof receiverWrites>,
 ): (receiver: ts.Expression) => ServiceReceiver | null {
   const admittedSources = new Set(sources);
   const imports = new NavigationImports(app.typeSystem, admittedSources);
@@ -77,7 +79,6 @@ export function createRouterServiceReader(
   const cache = new WeakMap<ts.Expression, ServiceReceiver | null>();
   const lazy = new WeakSet<ServiceReceiver>();
   const reading = new Set<ts.Declaration>();
-  let writes: ReturnType<typeof receiverWrites> | undefined;
   const types = (node: ts.Node) => app.typeSystem.forSourceFile(node.getSourceFile().fileName);
   const sourcePath = (node: ts.Node) => app.project.sourceOwnership.admissionForHostPath(node.getSourceFile().fileName)?.path;
 

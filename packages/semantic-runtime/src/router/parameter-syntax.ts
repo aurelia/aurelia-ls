@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 
 export type ParameterAccess = ts.PropertyAccessExpression | ts.ElementAccessExpression;
+type Consumption = { node: ParameterAccess | ts.BindingElement; receiver: ts.Expression; key: ts.Expression };
 
 export function parameterMethod(call: ts.CallExpression): ParameterAccess | null {
   const access = unwrapExpression(call.expression);
@@ -27,12 +28,17 @@ function nameForUse(expression: ts.Expression): string | null {
 
 /** Cheap syntax-only index. Follow just possible result bindings in this script, not all member
  * accesses. Identically named fields and shadows need a later declaration/receiver check. */
-export function parameterCandidates(file: ts.SourceFile, accept: (node: ts.CallExpression | ParameterAccess, key: ts.Expression) => void) {
+export function parameterCandidates(
+  file: ts.SourceFile,
+  accept: (node: ts.CallExpression | ParameterAccess | ts.BindingElement, key: ts.Expression, receiver?: ts.Expression) => void,
+  onCall?: (node: ts.CallExpression) => void,
+) {
   const names = new Set<string>();
   const aliases = new Map<string, string[]>();
-  const sites: ParameterAccess[] = [];
+  const sites: Consumption[] = [];
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
+      onCall?.(node);
       const method = parameterMethod(node);
       if (method) accept(node, parameterKeyToken(method));
     }
@@ -50,18 +56,28 @@ export function parameterCandidates(file: ts.SourceFile, accept: (node: ts.CallE
         }
       }
     }
-    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) sites.push(node);
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      sites.push({ node, receiver: node.expression, key: parameterKeyToken(node) });
+    } else if (ts.isVariableDeclaration(node) && ts.isObjectBindingPattern(node.name) && node.initializer) {
+      // The token names the input property, not the local variable (which can have a default).
+      for (const binding of node.name.elements) {
+        const key = binding.propertyName ?? binding.name;
+        if (!binding.dotDotDotToken && (ts.isIdentifier(key) || ts.isStringLiteralLike(key))) {
+          sites.push({ node: binding, receiver: node.initializer, key });
+        }
+      }
+    }
     ts.forEachChild(node, visit);
   }
   visit(file);
   // Set iteration includes newly discovered aliases and terminates on repeated names.
   for (const name of names) for (const alias of aliases.get(name) ?? []) names.add(alias);
   for (const site of sites) {
-    const receiver = unwrapExpression(site.expression);
-    const key = parameterKeyToken(site);
+    const receiver = unwrapExpression(site.receiver);
+    const key = site.key;
     if (!ts.isIdentifier(key) && !ts.isStringLiteralLike(key)) continue;
     if (ts.isCallExpression(receiver) ? parameterMethod(receiver) != null : names.has(nameForUse(receiver) ?? '')) {
-      accept(site, key);
+      accept(site.node, key, receiver);
     }
   }
 }

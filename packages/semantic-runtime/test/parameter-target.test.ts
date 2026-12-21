@@ -117,13 +117,17 @@ test.each(['ts', 'js'])('a .%s property use needs a real reader and a stable bin
     let moving = this.params;
     const fake = arbitrary.getRouteParameters();
     const direct = this.scope.getRouteParameters().id;
+    const { id } = this.params;
+    const { id: selected = 'unknown', ...rest } = copy;
+    const { 'id': named } = this.scope.getRouteParameters();
+    const { id: other } = fake;
     return [copy.id, this.params?.id, this.byKey['id'], this.params[key], moving.id, fake.id,
       this.params.id.extra, this.params['i\\x64'], this.params[key + 'x']];
   }
   other() { const copy = { id: 'shadow' }; return copy.id; }
   setValue() { this.params.id = 'write'; }
   `, ext);
-  expect(f.values()).toHaveLength(3);
+  expect(f.values()).toHaveLength(4);
   const primary = f.at('params = this.scope.|getRouteParameters')!.read;
   for (const marker of ['[copy.|id', 'this.params?.|id', 'this.params[|key]', "this.params[|'i\\x64']"]) {
     expect(f.at(marker)?.key, marker).toBe('id');
@@ -133,8 +137,11 @@ test.each(['ts', 'js'])('a .%s property use needs a real reader and a stable bin
   expect(f.at("this.byKey[|'id']")!.read.mergeStrategy).toBe('append');
   expect(f.token("scope[|'getRouteParameters']")).toBe("'getRouteParameters'");
   expect(f.at('getRouteParameters().|id')!.read).not.toBe(primary);
+  expect(f.at('const { |id }')?.read).toBe(primary);
+  expect(f.at('{ |id: selected')?.read).toBe(primary);
+  expect(f.at("const { |'id': named")?.key).toBe('id');
   for (const marker of ['arbitrary.|getRouteParameters', 'fake.|id', 'moving.|id', 'return copy.|id',
-    'params.id.|extra', 'params.|id =', "this.params[|key + 'x']"]) {
+    'params.id.|extra', 'params.|id =', "this.params[|key + 'x']", 'id: |selected', "...|rest", "id: selected = '|unknown", "{ |id: other"]) {
     expect(f.at(marker), marker).toBeNull();
   }
   await f.change(f.original.replace('setValue() {', 'setValue() { this.params = {};'));
@@ -167,3 +174,24 @@ test('runtime options, not type arguments, decide merge and query authority', as
   expect(row('explicit')).toMatchObject({ mergeStrategy: 'by-route', includeQueryParams: false });
   expect(row('alias')).toMatchObject({ mergeStrategy: 'parent-first', includeQueryParams: true });
 }, 60_000);
+
+test('receiver proof stays separate from a valid Aurelia declaration and can be restored', async () => {
+  const f = await fixture(`scope = get(Context);
+  route = this.scope.getRouteParameters();
+  get id() { return this.route.id; }
+  read(other: Context) {
+    const external = other.getRouteParameters();
+    const parent = this.scope.parent?.getRouteParameters();
+    return [external.id, parent?.id];
+  }
+  update(other: Context) { /* source */ }`);
+  expect(f.problem('this.route.|id')).toBeNull();
+  expect(f.problem('external.|id')).toMatch(/suppl|caller|instance/);
+  expect(f.problem('parent?.|id')).toMatch(/context/);
+  for (const text of ['this.scope = other;', "Reflect.set(this, 'scope', other);"]) {
+    await f.change(f.original.replace('/* source */', text));
+    expect(f.problem('this.route.|id')).toMatch(/reassigned/);
+    await f.change(f.original);
+    expect(f.problem('this.route.|id')).toBeNull();
+  }
+}, 90_000);

@@ -98,21 +98,25 @@ export function maybeImperativeNavigationTarget(filePath: string, text: string, 
   if (candidates?.filePath !== filePath || candidates.text !== text) {
     const spans: Span[] = [];
     // Escaped identifiers and bracketed string keys need the parser's decoded method name.
-    const escaped = text.includes('\\');
+    const escaped = /\\[ux]/.test(text);
     const navigation = methodText.test(text) || escaped;
     const parameters = text.includes('getRouteParameters') || escaped;
     if (navigation || parameters) {
       const file = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, false);
-      const visit = (node: ts.Node): void => {
-        if (ts.isCallExpression(node)) {
-          const token = imperativeNavigationToken(node, file);
-          if (token) spans.push(token);
-        }
-        ts.forEachChild(node, visit);
+      const call = (node: ts.CallExpression) => {
+        const token = imperativeNavigationToken(node, file);
+        if (token) spans.push(token);
       };
       if (!file.isDeclarationFile) {
-        if (navigation) visit(file);
-        if (parameters) parameterCandidates(file, (_node, key) => spans.push({ start: key.getStart(file), end: key.end }));
+        if (parameters) parameterCandidates(file,
+          (_node, key) => spans.push({ start: key.getStart(file), end: key.end }), navigation ? call : undefined);
+        else {
+          const visit = (node: ts.Node): void => {
+            if (ts.isCallExpression(node)) call(node);
+            ts.forEachChild(node, visit);
+          };
+          visit(file);
+        }
       }
     }
     candidates = { filePath, text, spans };
