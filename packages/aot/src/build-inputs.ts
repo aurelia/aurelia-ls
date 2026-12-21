@@ -64,6 +64,7 @@ export class BuildInputs {
           break;
         case Read.DirectoryExistence:
           if (value !== false || !canonicalTypeSystemPath(descriptor.directoryName).split('/').includes('node_modules')) continue;
+          compare = 'negative-probe';
           break;
         case Read.FileContent:
         case Read.FileExistence: {
@@ -80,7 +81,13 @@ export class BuildInputs {
               : typeof value === 'string' || project.authoredSources.contains(descriptor.fileName)
           ));
           if (watched) files.add(descriptor.fileName);
-          if (resolution) break;
+          if (resolution) {
+            // An optimizer cache can replace a missing package directory with
+            // new child misses. Ignore those for reuse, but keep a watched
+            // local or config manifest as a dependency in its own right.
+            if (!watched && (value == null || value === false)) compare = 'negative-probe';
+            break;
+          }
           if (!watched) continue;
           scope = operand ? 'compiler' : 'project';
           if (typeof value === 'string') compare = 'text';
@@ -88,10 +95,6 @@ export class BuildInputs {
         }
         default: continue;
       }
-      // Creating a cache can replace a negative directory probe with
-      // negative child probes. Invalidate the held generation, but do not
-      // infer a different package across two independently closed builds.
-      if (scope === 'resolution' && value !== true && typeof value !== 'string') compare = 'negative-probe';
       this.#facts.push({ descriptor, readKey, observedRevision, scope, compare });
     }
     if (this.#sources.size !== selected.size) {

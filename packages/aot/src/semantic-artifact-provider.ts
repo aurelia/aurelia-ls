@@ -751,6 +751,7 @@ export class SemanticAotArtifactProvider {
     });
     let session: SemanticAotBuildSession;
     let watchRegistered = false;
+    let recoverySources: readonly string[] = [];
     try {
       // Pin the control too: a project can explicitly use a development interpretation for editing.
       runtime.frameworkSupport.selectBuildCompilerTarget(compilerTarget);
@@ -781,6 +782,9 @@ export class SemanticAotArtifactProvider {
         app,
         includeAuthoringResources: false,
       });
+      // The first admission can fail before source capture or Vite's module
+      // graph. Keep the known operands for repair, not as approved inputs.
+      recoverySources = batch.compilerResourceSourcePaths;
       const compilation = planSemanticAotCompilation(batch.resources, compilationMode, runtimeTemplates);
       const inputs = { root: app.project.rootDir, host: app.project.inputGeneration.host };
       // Compiler replacement is downstream of template compilation. Never report the secondary
@@ -940,6 +944,7 @@ export class SemanticAotArtifactProvider {
         for (const project of runtime.workspace.projects) {
           for (const file of new BuildInputs(project).watchFiles) recovery.add(file);
         }
+        for (const file of recoverySources) recovery.add(file.replaceAll('\\', '/'));
         // A missing explicit selector may have no read: the compiler checks cohort membership.
         for (const file of runtimeTemplates?.files.values() ?? []) recovery.add(file.replaceAll('\\', '/'));
         for (const file of recovery) request.onWatchFile(file);

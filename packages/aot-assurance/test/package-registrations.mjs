@@ -133,6 +133,34 @@ async function read(browser, root, directory = resolve(root, 'dist')) {
   }
 }
 
+test('a first registration refusal can be repaired by editing only the installed card', async t => {
+  const app = await stage(t, false);
+  await app.author('named');
+  await writeFile(app.entry, app.original + "\nif (window.document) ReleaseCard.$au.name = 'other-card';\n");
+  const provider = new SemanticAotArtifactProvider();
+  const receipts = [];
+  const watcher = await deliver(app, 'strict', {
+    provider, watch: { buildDelay: 100 }, onReceipt: receipt => receipts.push(receipt),
+  });
+  try {
+    const refused = await nextBuild(watcher, 'conditional registration');
+    assert.equal(refused.code, 'ERROR');
+    assert.match(refused.error.message, /conditional write leaves this dependency.*registration keys open/);
+    assert.equal(provider.evidence(), null);
+    assert.equal(receipts.length, 0);
+    const retry = nextBuild(watcher, 'package-only repair');
+    await writeFile(app.entry, app.original);
+    const built = await retry;
+    if (built.code === 'ERROR') throw built.error;
+    assert.equal(receipts.length, 1);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    assert.deepEqual(await read(browser, app.root), { owner: ['Package card'], peer: [''], compilations: 0 });
+  } finally {
+    await watcher.close();
+  }
+});
+
 test('a late edit to an installed compiler operand withdraws the watch build until recovery', async t => {
   const app = await stage(t, false);
   await app.author('named');

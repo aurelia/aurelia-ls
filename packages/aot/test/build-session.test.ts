@@ -3,11 +3,43 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+import { createSemanticRuntime } from '@aurelia-ls/semantic-runtime';
+import { BuildInputs } from '../src/build-inputs.js';
 import { SemanticAotArtifactProvider } from '../src/index.js';
 
 const options = { mode: 'development', environmentName: 'client', sourcemap: true };
 
 describe('repeated semantic AOT builds', () => {
+  it('distinguishes a watched absent local manifest from a package-search miss in the reuse proof', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'aot-manifest-'));
+    const view = path.join(root, 'view.html');
+    const local = path.join(root, 'components/package.json');
+    const installed = path.join(root, 'node_modules/unused/package.json');
+    try {
+      await writeFile(view, '<p>Ready</p>');
+      const runtime = await createSemanticRuntime({ workspaceRoot: root, projectDiscovery: 'single-root' });
+      try {
+        const project = runtime.workspace.projects[0]!;
+        const host = project.inputGeneration.host;
+        const first = new BuildInputs(project);
+        expect(host.readFile(installed)).toBeUndefined();
+        const searched = new BuildInputs(project);
+        expect(searched.revisionExceptTextOf(view)).toBe(first.revisionExceptTextOf(view));
+        expect(host.fileExists(local)).toBe(false);
+        const watched = new BuildInputs(project);
+        expect(watched.watchFiles.map(file => path.normalize(file))).toContain(local);
+        expect(watched.revisionExceptTextOf(view)).not.toBe(searched.revisionExceptTextOf(view));
+        await mkdir(path.dirname(local));
+        await writeFile(local, '{}');
+        expect(path.normalize(watched.changed('compiler')!)).toBe(local);
+      } finally {
+        runtime.retireWorkspaceIncarnation();
+      }
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  });
+
   it('keeps installed compiler operands in the watch and reuse boundary, not the whole package', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'aot-installed-'));
     const kit = path.join(root, 'node_modules/@release/card-kit');
@@ -33,6 +65,12 @@ describe('repeated semantic AOT builds', () => {
       ].join('\n'));
       await writeFile(view, '<release-card></release-card>');
       const before = await readFile(entry, 'utf8');
+      await writeFile(entry, before + "\nif (window.document) ReleaseCard.$au.name = 'other-card';\n");
+      await expect(open()).rejects.toThrow(/conditional write leaves this dependency.*registration keys open/);
+      expect(provider.evidence()).toBeNull();
+      expect(observed).toContain(entry);
+      await writeFile(entry, before);
+      observed.length = 0;
       const first = await open();
       expect(first.ownsSource({ sourcePath: entry })).toBe(true);
       expect(first.isCurrent()).toBe(true);
