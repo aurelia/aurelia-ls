@@ -1,5 +1,6 @@
 import {
-  SemanticRuntimeAnswerCoverage, type SemanticNavigationContext, type SemanticNavigationLevel, type SemanticTemplateCursorInfoResult,
+  navigationLookupOpen, SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerSelection,
+  type SemanticNavigationContext, type SemanticNavigationLevel, type SemanticTemplateCursorInfoResult,
 } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError, type LocationLink, type Position } from "vscode-languageserver/node";
 import type { TextDocument } from "vscode-languageserver-textdocument";
@@ -170,8 +171,16 @@ export async function handleNavigationContext(
       })),
     };
   }
+  // A parameter may be unsettled while the dispatch is closed. Don't
+  // promote an ambiguous or incomplete lookup just to enable comparison.
+  const lookupCoverage = !reader && value.rows.some(row => row.parameters)
+    ? navigationLookupOpen(value)
+      || (coverage !== SemanticRuntimeAnswerCoverage.Complete && answer.selection !== SemanticRuntimeAnswerSelection.Exact)
+      ? "open" as const : "complete" as const
+    : undefined;
   const review = {
     ...scope.project, uri, position, source, selection, text: site.text,
+    ...(lookupCoverage && { lookupCoverage }),
     kind: value.kind, operation: value.operation, rows: value.rows.map(placement),
     ...(reader && { reader }), reason: value.reason, coverage,
   };

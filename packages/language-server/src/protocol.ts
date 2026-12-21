@@ -694,6 +694,8 @@ export interface NavigationContextReview extends NavigationContextParams,
   readonly text: string;
   readonly rows: readonly NavigationContextRow[];
   readonly reader?: NavigationReader;
+  /** Dispatch only. An unresolved parameter read need not leave the lookup unresolved. */
+  readonly lookupCoverage?: "complete" | "open";
   readonly coverage: `${SemanticRuntimeAnswer<unknown>["coverage"]}`;
   /** Includes the selected cursor, interpretation, located sources and semantic read revision. */
   readonly evidenceKey: string;
