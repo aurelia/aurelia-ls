@@ -10,6 +10,55 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = 'src/my-app.html';
 const script = 'src/my-app.ts';
 
+test('the item and the scalar branch have separate types, converter paths and diagnostics', async () => {
+  const scriptText = model.replace('@customElement({', `
+    @valueConverter('ids') class Ids {
+      toView(list:string[]):number[] { return list.map(Number); }
+      fromView(list:number[]):string[] { return list.map(String); }
+    }
+    @valueConverter('pick') class Pick {
+      toView(list:number[]):boolean { return list.length > 0; }
+      fromView(checked:boolean):number[] { return checked ? [1] : []; }
+    }
+    @customElement({`).replace('Copy,Minutes','Copy,Minutes,Ids,Pick').replace('areas =',
+    "maybe:number[]|null=null; badItems:boolean|number[]=false; labels=['3']; choices=[2]; areas =");
+  const html = [
+    '<input type="checkbox" checked.bind="maybe" model.bind="id">',
+    '<input type="checkbox" checked.bind="dynamic" model.bind="id">',
+    '<input type="checkbox" checked.bind="badItems" value="x">',
+    '<input type="checkbox" checked.bind="labels | ids" model.bind="id">',
+    '<input type="checkbox" checked.bind="choices | pick" model.bind="id">',
+    '<label repeat.for="area of areas"><input type="checkbox" checked.bind="copyRows | copy" model.bind="area"></label>',
+  ].join('\n');
+  const f = await fixture(html, scriptText);
+  try {
+    const flows = f.app.bindingDataFlows({size:100}).value.rows;
+    const flow = (name:string) => flows.find(row => row.sourceName === name && row.targetProperty === 'checked');
+    expect(flow('maybe')).toMatchObject({
+      targetValueType:'number',targetToSourceValueType:'boolean',sourceToTargetAssignable:true,
+      targetToSourceAssignable:false,sourceAssignmentReasonKinds:['target-to-source-type-mismatch'],
+    });
+    expect(flow('dynamic')).toMatchObject({targetToSourceAssignable:true,targetToSourceValueType:'boolean'});
+    expect(flow('badItems')).toMatchObject({targetToSourceAssignable:false,sourceAssignmentReasonKinds:[]});
+    for (const field of ['labels','copyRows']) {
+      expect(flow(field), field).toMatchObject({
+        sourceAssignmentKind:null,targetToSourceAssignable:true,valueConverterWritebackStages:[],
+      });
+      expect(f.at(field)).toMatchObject({effect:'array-membership',setter:'bypassed'});
+    }
+    expect(flow('choices')).toMatchObject({
+      targetToSourceAssignable:true,targetToSourceValueType:'number[]',valueConverterWritebackStages:[{converterName:'pick'}],
+    });
+    expect(f.at('choices')).toMatchObject({effect:'assignment',setter:'possible',converters:['pick']});
+    const rows = f.app.appDiagnostics({kind:'app-diagnostics',sourceFile:{filePath:view},page:{size:100}}).value.rows;
+    const warnings = rows.filter(row => row.diagnosticKind === 'binding-source-assignment-strictness');
+    expect(warnings).toMatchObject([{source:{start:html.indexOf('maybe')},summary:expect.stringMatching(/true or false/),
+      suggestion:{valueTypeDisplay:'boolean'}}]);
+    expect(rows.some(row => row.source?.start === html.indexOf('badItems') && row.summary.includes('items or keys'))).toBe(true);
+  } finally { f.dispose(); }
+},60_000);
+
+
 test('the checked supplier is the winning property, not the closest attribute or raw interpolation', async () => {
   const cases = [
     ['first', 'radio', 'model="y" value="x"', "'x'", 'x', undefined],

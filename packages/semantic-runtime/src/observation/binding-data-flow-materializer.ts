@@ -1047,7 +1047,7 @@ class RuntimeBindingDataFlowDraftMaterializer {
     const sourceAssignment = sourceAssignmentForDataFlow({
       direction,
       sourceWriteCapability: sourceProjection.sourceInfo.sourceWriteCapability,
-      targetToSourceAssignable: assignability.targetToSourceAssignable,
+      targetToSourceAssignable: assignability.assignmentAssignable,
       valueChannel: target.valueChannel,
       sourceAssignmentValueType: sourceProjection.sourceAssignmentValueType,
       targetToSourceValueType: sourceProjection.targetToSourceValueType,
@@ -1264,13 +1264,18 @@ class BindingDataFlowSourceProjector {
           localKey: `${expressionFacts.expressionTypeLocal}:source`,
           sourceScope,
         });
+    // The dynamic checkbox has two different recipients. Its model/value
+    // is a collection item or key. Only the boolean checked state can enter
+    // the scalar assignment (and any fromView chain).
+    const assignmentInput = target.valueChannel?.channelKind === RuntimeBindingValueChannelKind.CheckedDynamicModelValue
+      ? targetTypes.targetPropertyType : targetTypes.targetValueType;
     const sourceInfo = this.dataFlowSourceInfo(
-      binding,
+      bindingValueChannelMutatesCollection(target.valueChannel),
       expressionSite,
       evaluator,
       needsSourceWriteCapability,
       expressionFacts,
-      binding instanceof SpreadValueBinding ? null : targetTypes.targetValueType,
+      binding instanceof SpreadValueBinding ? null : assignmentInput,
     );
     const sourceEvaluation = expressionSite == null
       || expressionSite.kind === RuntimeBindingSourceExpressionProjectionKind.Open
@@ -1313,7 +1318,7 @@ class BindingDataFlowSourceProjector {
     const targetToSourceValueType = needsSourceWriteCapability
       ? sourceInfo.targetToSourceValueTypeHint !== undefined
         ? sourceInfo.targetToSourceValueTypeHint
-        : targetTypes.targetValueType
+        : assignmentInput
       : null;
     return {
       sourceInfo: targetTypes.spreadTargetProperty == null
@@ -1339,7 +1344,7 @@ class BindingDataFlowSourceProjector {
   }
 
   private dataFlowSourceInfo(
-    binding: RuntimeDataFlowBinding,
+    mutationOnly: boolean,
     expressionSite: RuntimeBindingSourceExpressionProjection | null,
     evaluator: CheckerExpressionTypeEvaluator,
     needsSourceWriteCapability: boolean,
@@ -1356,6 +1361,7 @@ class BindingDataFlowSourceProjector {
       evaluator,
       needsSourceWriteCapability,
       targetValueType,
+      mutationOnly,
     );
   }
 }

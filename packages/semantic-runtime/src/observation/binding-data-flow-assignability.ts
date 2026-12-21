@@ -74,6 +74,8 @@ export interface BindingDataFlowAssignabilityTypeAccess {
 /** Directional assignment facts published by binding data-flow after value-channel policy is applied. */
 export type BindingDataFlowAssignability = {
   readonly sourceToTargetAssignable: boolean | null;
+  /** Assignment-only result, not a verdict on collection item insertion. */
+  readonly assignmentAssignable: boolean | null;
   readonly targetToSourceAssignable: boolean | null;
   readonly sourceToTargetTypeMismatchKinds: readonly RuntimeBindingDataFlowTypeMismatchKind[];
   readonly targetToSourceTypeMismatchKinds: readonly RuntimeBindingDataFlowTypeMismatchKind[];
@@ -119,11 +121,16 @@ export class BindingDataFlowAssignabilityEvaluator {
     const sourceToTargetAssignable = bindingDataFlowDirectionIncludesSourceToTarget(direction)
       ? this.isSourceAssignableToTarget(sourceType, targetValueType, valueChannel, targetAccess)
       : null;
-    const targetToSourceAssignable = bindingDataFlowDirectionIncludesTargetToSource(direction)
+    const writes = bindingDataFlowDirectionIncludesTargetToSource(direction);
+    const assignmentAssignable = writes
       ? this.isTargetAssignableToSource(targetToSourceValueType, sourceAssignmentValueType, valueChannel, preservesChannelType)
       : null;
+    const targetToSourceAssignable = writes && valueChannel?.channelKind === RuntimeBindingValueChannelKind.CheckedDynamicModelValue
+      ? combineDynamicCheckedAssignment(assignmentAssignable, this.collectionMutationAssignable(sourceType, valueChannel))
+      : assignmentAssignable;
     return {
       sourceToTargetAssignable,
+      assignmentAssignable,
       targetToSourceAssignable,
       sourceToTargetTypeMismatchKinds: sourceToTargetAssignable === false
         && this.nullishTypeBlocksAssignment(sourceType, targetValueType)
@@ -197,7 +204,8 @@ export class BindingDataFlowAssignabilityEvaluator {
     if (primitiveValueDomain.length > 0 && valueChannel?.channelKind === RuntimeBindingValueChannelKind.CheckedRadioValue) {
       return this.isPrimitiveDomainAssignableToType(primitiveValueDomain, sourceType);
     }
-    if (bindingValueChannelMutatesCollection(valueChannel)) {
+    if (bindingValueChannelMutatesCollection(valueChannel)
+      || valueChannel?.channelKind === RuntimeBindingValueChannelKind.CheckedDynamicModelValue) {
       return primitiveValueDomain.length > 0
         ? this.isPrimitiveDomainObservableFromSourceCollection(primitiveValueDomain, sourceType, valueChannel)
         : this.isTypeObservableFromSourceCollection(targetType, sourceType, valueChannel);
@@ -283,7 +291,6 @@ export class BindingDataFlowAssignabilityEvaluator {
         return !this.typeAccess.isRuntimeArrayInstanceType(sourceType);
       case RuntimeBindingValueChannelKind.CheckedRadioValue:
       case RuntimeBindingValueChannelKind.CheckedBoolean:
-      case RuntimeBindingValueChannelKind.CheckedDynamicModelValue:
         return true;
       case RuntimeBindingValueChannelKind.RouterParameters:
         return this.isSyntheticObjectAssignableToStringIndexedTarget(sourceType, targetType);
@@ -419,24 +426,14 @@ export class BindingDataFlowAssignabilityEvaluator {
     }
     if (selectCollectionDomainOpen(valueChannel)) return null;
     const valueDomain = valueChannel?.valueDomain ?? [];
-    const primitiveValueDomain = this.primitiveValueDomain(valueChannel);
     if (valueChannel?.channelKind === RuntimeBindingValueChannelKind.CheckedDynamicModelValue) {
-      return primitiveValueDomain.length > 0
-        ? this.isPrimitiveDomainAssignableToDynamicCheckedSource(primitiveValueDomain, sourceType, valueChannel)
-        : this.isTypeAssignableToDynamicCheckedSource(targetType, sourceType, valueChannel);
+      return this.isTypeAssignable(targetType, sourceType);
     }
     if (valueChannelHasCoupling(valueChannel, RuntimeBindingValueChannelCouplingKind.SelectDynamicArraySourceShape)) {
       return null;
     }
-    if (bindingValueChannelMutatesCollection(valueChannel)) {
-      // SelectValueObserver mutates the selected array in place with option
-      // values. It does not assign the result of a scalar fromView call.
-      const mutationType = valueChannel?.channelKind === RuntimeBindingValueChannelKind.SelectMultipleOptionValues
-        ? valueChannel.runtimeValueType
-        : targetType;
-      return primitiveValueDomain.length > 0
-        ? this.isPrimitiveDomainAssignableToSourceMutation(primitiveValueDomain, sourceType, valueChannel)
-        : this.isTypeAssignableToSourceMutationValue(mutationType, sourceType, valueChannel);
+    if (valueChannel && bindingValueChannelMutatesCollection(valueChannel)) {
+      return this.collectionMutationAssignable(sourceType, valueChannel);
     }
     const checkerAssignable = this.isTypeAssignable(targetType, sourceType);
     if (checkerAssignable != null) {
@@ -603,34 +600,14 @@ export class BindingDataFlowAssignabilityEvaluator {
     return keyAssignable && this.isBooleanAssignableToMapValue(sourceCarrier.checker, sourceCarrier.type);
   }
 
-  private isPrimitiveDomainAssignableToDynamicCheckedSource(
-    values: readonly RuntimeBindingPrimitiveValue[],
+  private collectionMutationAssignable(
     sourceType: CheckerTypeReference | null,
-    valueChannel: RuntimeBindingValueChannel | null,
+    valueChannel: RuntimeBindingValueChannel,
   ): boolean | null {
-    const booleanAssignable = this.isBooleanAssignableToSource(sourceType);
-    const mutationAssignable = this.isPrimitiveDomainAssignableToSourceMutation(values, sourceType, valueChannel);
-    return combineDynamicCheckedAssignment(booleanAssignable, mutationAssignable);
-  }
-
-  private isTypeAssignableToDynamicCheckedSource(
-    valueType: CheckerTypeReference | null,
-    sourceType: CheckerTypeReference | null,
-    valueChannel: RuntimeBindingValueChannel | null,
-  ): boolean | null {
-    const booleanAssignable = this.isBooleanAssignableToSource(sourceType);
-    const mutationAssignable = this.isTypeAssignableToSourceMutationValue(valueType, sourceType, valueChannel);
-    return combineDynamicCheckedAssignment(booleanAssignable, mutationAssignable);
-  }
-
-  private isBooleanAssignableToSource(
-    sourceType: CheckerTypeReference | null,
-  ): boolean | null {
-    const sourceShape = this.typeAccess.readTypeShape(sourceType);
-    const sourceCarrier = sourceShape?.carrier ?? null;
-    return sourceCarrier == null
-      ? null
-      : checkerPrimitiveTypeAssignableToType(sourceCarrier.checker, 'boolean', sourceCarrier.type);
+    const values = this.primitiveValueDomain(valueChannel);
+    return values.length > 0
+      ? this.isPrimitiveDomainAssignableToSourceMutation(values, sourceType, valueChannel)
+      : this.isTypeAssignableToSourceMutationValue(valueChannel.runtimeValueType, sourceType, valueChannel);
   }
 
   private hasReadonlyCollectionSource(

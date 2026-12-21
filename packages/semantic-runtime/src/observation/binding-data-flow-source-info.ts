@@ -78,11 +78,14 @@ export class BindingDataFlowSourceInfoProjector {
     evaluator: CheckerExpressionTypeEvaluator,
     needsSourceWriteCapability: boolean,
     targetValueType: CheckerTypeReference | null,
+    mutationOnly: boolean,
   ): SourceExpressionInfo {
     const expression = expressionSite.expression;
     const checkerContext = checkerContextForRuntimeBindingSourceExpressionProjection(expressionSite, false);
     const unwrapped = runtimeAssignmentTargetAstForExpression(expression);
-    const writeback = needsSourceWriteCapability
+    // Both checked and multiple-select observers return after mutating
+    // their current collection. No item flows through astAssign/fromView.
+    const writeback = needsSourceWriteCapability && !mutationOnly
       ? this.valueConverterWritebackProjection(
         expression,
         unwrapped,

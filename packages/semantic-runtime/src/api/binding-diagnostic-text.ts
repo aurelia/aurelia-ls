@@ -32,6 +32,9 @@ export function bindingWriteDiagnostic(
   const channel = !converted && handle != null
     ? store.readProductDetail(ObservationProductDetails.RuntimeBindingValueChannel, handle) : null;
   const option = kind === Channel.SelectSingleOptionValue ? channel?.soleOptionBinding : null;
+  if (kind === Channel.CheckedDynamicModelValue && !converted) {
+    return { summary: `When ${field} isn't a collection, this checkbox can write true or false. ${field} expects ${typeLabel(expected)}.` };
+  }
   const source = option && describeAddress(store, option.expressionSourceAddressHandle);
   const relatedInformation = source ? [{
     source,
@@ -82,6 +85,8 @@ export function bindingReadDiagnostic(flow: Flow, nullish: boolean, property: st
       return `The option values (${target ?? 'unknown'}) do not match the items in '${name}' (${source}).`;
     case Channel.CheckedCollectionMembership:
       return `The checkbox value (${target ?? 'unknown'}) does not match the items in '${name}' (${source}).`;
+    case Channel.CheckedDynamicModelValue:
+      return `When '${name}' is a collection, the checkbox value (${target ?? 'unknown'}) doesn't fit its items or keys (${source}).`;
     case Channel.CheckedMapKeyedBoolean:
       return `The checkbox value (${target ?? 'unknown'}) does not match the keys in '${name}' (${source}).`;
     default:
