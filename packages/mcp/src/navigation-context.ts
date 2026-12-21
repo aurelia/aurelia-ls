@@ -27,9 +27,28 @@ function table(level: SemanticNavigationLevel | null) {
 
 function target(destination: SemanticRouterMigrationDestination | null) {
   if (!destination) return 'not established';
+  const id = destination.id == null ? '' : ' (ID ' + label(JSON.stringify(destination.id)) + ')';
   const params = Object.keys(destination.parameters).length ? ' ' + label(JSON.stringify(destination.parameters)) : '';
   const viewport = destination.viewport && destination.viewport !== 'default' ? ' @' + label(destination.viewport) : '';
-  return label(destination.component) + params + viewport;
+  return label(destination.component) + id + params + viewport;
+}
+
+// Different lookup strategies can reach the same registration. Conversely,
+// two different route IDs can invoke the same class with different data.
+function differs(from: SemanticRouterMigrationDestination, to: SemanticRouterMigrationDestination | null) {
+  return to != null && (from.component !== to.component || from.id !== to.id || from.viewport !== to.viewport
+    || Object.keys(from.parameters).length !== Object.keys(to.parameters).length
+    || Object.entries(from.parameters).some(([name, value]) => to.parameters[name] !== value));
+}
+
+function failure(disposition?: string) {
+  switch (disposition) {
+    case 'no-match': return 'No matching route';
+    case 'no-href': return 'No generated href';
+    case 'throws': return 'Instruction throws';
+    case 'rejected': return 'Navigation rejected';
+    default: return 'Navigation fails';
+  }
 }
 
 function placement(row: Row, link: boolean, shared: boolean): string[] {
@@ -50,21 +69,31 @@ function placement(row: Row, link: boolean, shared: boolean): string[] {
     '  ' + from + ' · Lookup ' + table(row.start) + (search ? ' (' + search + ')' : ''),
   ];
   const destination = outcome?.destination;
-  if (status === 'planned' && destination) {
+  const detail = row.reason ?? outcome?.summary;
+  if (status === 'generated') {
+    // The generator returns a value; it did not write the browser's URL.
+    lines.push('  Generated path ' + label(JSON.stringify(outcome?.address ?? null)) + ' · no navigation.');
+    if (detail) lines.push('  ' + label(detail, 640));
+    return lines;
+  }
+  if ((status === 'planned' || status === 'unknown') && destination) {
     const how = destination.match === 'id' ? 'ID' : destination.match;
     const match = 'Match ' + how + (matched ? ' in ' + table(matched) : '') + (row.ancestor ? ' (ancestor)' : '');
-    lines.push('  ' + match + ' · Target ' + target(destination));
+    const warnings = [
+      ...(link && differs(destination, outcome.copied) ? ['Copied link differs'] : []),
+      ...(differs(destination, outcome.reload) ? ['Reload differs'] : []),
+    ];
+    lines.push('  ' + [...warnings, match, (status === 'unknown' ? 'Conditional target ' : 'Target ') + target(destination)].join(' · '));
+    if (status === 'unknown' && detail) lines.push('  ' + label(detail, 640));
   } else {
-    const state = status === 'failure' ? 'Lookup failed' : status === 'native' ? 'Native link'
-      : status === 'generated' ? 'Generated only' : 'Target not established';
-    lines.push('  ' + state + (row.failureCode ? ' ' + row.failureCode : '')
-      + (row.reason || outcome?.summary ? ': ' + label(row.reason ?? outcome?.summary, 640) : ''));
+    const state = status === 'failure' ? failure(outcome?.disposition) : status === 'native' ? 'No router click' : 'Target not established';
+    lines.push('  ' + state + (row.failureCode ? ' ' + row.failureCode : '') + (detail ? ': ' + label(detail, 640) : ''));
   }
   if (link && outcome?.href != null) {
     const role = status === 'failure' ? 'Generated href' : 'href';
     lines.push('  ' + role + ' ' + label(JSON.stringify(outcome.href)) + ' · Copied link → ' + target(outcome.copied));
   }
-  if (outcome?.address != null) {
+  if (status === 'planned' && outcome?.address != null) {
     lines.push('  Written address ' + label(JSON.stringify(outcome.address)) + ' · Reload → ' + target(outcome.reload));
   }
   return lines;

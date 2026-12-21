@@ -356,7 +356,9 @@ export async function explainTask(context: Context, projectKey: string, input: E
     if (binding.propertySource) details.push('Property: ' + sourceLocation(binding.propertySource));
   }
   if (selectedMember?.source) details.push('Member: ' + sourceLocation(selectedMember.source));
-  if (selectedRouteTarget?.source) details.push('Route: ' + sourceLocation(selectedRouteTarget.source));
+  if (selectedRouteTarget?.source) {
+    details.push((route ? 'Template route declaration: ' : 'Route: ') + sourceLocation(selectedRouteTarget.source));
+  }
   if (bindablesCall) details.push('Bindables call: ' + JSON.stringify(bindablesCall));
   const shown = diagnostics.slice(0, 5);
   for (const row of shown) {

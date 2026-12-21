@@ -9,6 +9,8 @@ import type {
   SemanticNavigationContext, SemanticNavigationContextRow, SemanticRuntimeAnswer,
 } from '@aurelia-ls/semantic-runtime';
 import { declarations, linkedRouterReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
+import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
+import { aureliaTaskOperations } from '../src/tasks/index.js';
 import { navigationReview } from '../src/navigation-context.js';
 import { cli, server } from './support/entries.js';
 
@@ -122,6 +124,44 @@ test('expert single and mixed-batch CLI reads separate active navigation from an
   } finally { app.dispose(); }
 }, 120_000);
 
+test('a route ID can change the record without changing classes; generating a path does not write or reload it', async () => {
+  const app = linkedRouterReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  const task = aureliaTaskOperations(sessions).find(t => t.name === 'aurelia_explain')!;
+  const model = script.replace('@route({routes:[', `
+@customElement({ name: 'shared-view', template: '<h1>Shared</h1>' }) export class Shared {}
+@route({routes:[
+  { id: 'list', path: 'prior', component: Shared, data: { view: 'old' } },
+  { id: 'new-list', path: 'list', component: Shared, data: { view: 'new' } },`)
+    .replace("  note = 'reports';", `  open(){ return this.router.load({component:'new-list'}); }
+  generate(){ return this.router.generatePath('reports'); }`);
+  const view = `<a load.bind="{component:'new-list'}">Shared</a><au-viewport></au-viewport>`;
+  const inspect = async (filePath: string, offset: number) => {
+    const reply = await task.invoke({ workspaceRoot: app.root, filePath, offset, view: 'navigation' });
+    const text = reply.content.map(item => item.type === 'text' ? item.text : '').join('\n');
+    return { text, ...reply.structuredContent.value as SemanticRuntimeAnswer<Explain> };
+  };
+  try {
+    app.save('app.ts', model);
+    app.save('app.html', view);
+    for (const [file, contents] of [['app.html', view], ['app.ts', model]] as const) {
+      const loaded = await inspect(file, contents.lastIndexOf('new-list') + 1);
+      expect(loaded.value.navigationContext?.rows, loaded.text).toMatchObject([{ outcome: {
+        destination: { component: 'Shared', id: 'new-list' }, reload: { component: 'Shared', id: 'list' },
+      } }]);
+      expect(loaded.text).toContain('Target Shared (ID "new-list")');
+      expect(loaded.text).toContain('Reload → Shared (ID "list")');
+      expect(loaded.text).toContain('Reload differs');
+      if (file === 'app.html') expect(loaded.text).toContain('Copied link differs');
+      else expect(loaded.text).not.toContain('Copied link');
+    }
+    const generated = await inspect('app.ts', model.indexOf("'reports'", model.indexOf('generatePath')) + 1);
+    expect(generated.value.navigationContext?.rows, generated.text).toMatchObject([{ status: 'generated' }]);
+    expect(generated.text).toContain('Generated path');
+    expect(generated.text).not.toMatch(/Written address|Reload →|Copied link/);
+  } finally { await sessions.disposeAll(); app.dispose(); }
+}, 120_000);
+
 test('a large placement or a misleading name cannot swallow a later failure or invent a task instruction', () => {
   const start = { depth: 0, label: 'Desk', component: 'Desk', source: null };
   const row: SemanticNavigationContextRow = {
@@ -145,4 +185,37 @@ test('a large placement or a misleading name cannot swallow a later failure or i
   expect(text).not.toContain('\nNext call:');
   expect(text).not.toContain('x'.repeat(80));
   expect(text).not.toContain('Target Desk');
+});
+
+test('native, failed and conditional outcomes retain distinct explanations and compare parameters, not match modes', () => {
+  const destination = { component: 'Shared', id: 'id', match: 'id' as const, viewport: 'panel', parameters: { key: 'x' }, declaration: null };
+  const outcome = {
+    disposition: 'planned', summary: 'Entry', destination, href: '/x', address: '/x',
+    copied: { ...destination, match: 'path' as const }, reload: { ...destination, parameters: { key: 'y' } },
+  };
+  const row: SemanticNavigationContextRow = {
+    owner: 'Desk', ownerSource: null, placement: null, placementSource: null,
+    activeProfile: null, installedVersion: null, registration: null, chain: [],
+    receiver: 'template', explicitContext: false, context: 'unknown', origin: null,
+    start: null, prefix: null, parentSteps: null, mode: null, matched: null,
+    ancestor: false, status: 'planned', failureCode: null, reason: null, outcome,
+  };
+  const render = (overrides: Partial<SemanticNavigationContextRow>) => navigationReview({
+    kind: 'template', operation: 'load', text: 'id', rows: [{ ...row, ...overrides }], reason: null,
+    source: null, selection: null,
+  }, undefined).lines.join('\n');
+  expect(render({})).toContain('Reload differs');
+  expect(render({})).not.toContain('Copied link differs');
+  expect(render({})).toContain('{"key":"y"} @panel');
+  expect(render({ outcome: { ...outcome, reload: { ...destination, viewport: 'other' } } })).toContain('Reload differs');
+  const conditional = render({ status: 'unknown', reason: 'Check the guard.' });
+  expect(conditional).toContain('Conditional target Shared');
+  expect(conditional).toContain('Check the guard.');
+  expect(conditional).not.toContain('Written address');
+  const failed = (disposition: string) => render({ status: 'failure', outcome: { ...outcome, destination: null, disposition } });
+  expect(failed('no-match')).toContain('No matching route');
+  expect(failed('no-href')).toContain('No generated href');
+  expect(failed('throws')).toContain('Instruction throws');
+  expect(failed('rejected')).toContain('Navigation rejected');
+  expect(render({ status: 'native', outcome: null })).toContain('No router click');
 });
