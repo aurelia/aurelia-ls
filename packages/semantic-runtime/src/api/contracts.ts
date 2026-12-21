@@ -5747,6 +5747,9 @@ export interface SemanticFormWrite {
   readonly declarationSource: SemanticSourceReference | null;
   readonly valueSource: SemanticSourceReference | null;
   readonly matcherSource: SemanticSourceReference | null;
+  /** Direct, source-backed member paths only; never inferred from literal or interpolation text. */
+  readonly valueName?: string;
+  readonly matcherName?: string;
   readonly summary: string;
   readonly detail: string | null;
 }

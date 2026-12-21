@@ -5,6 +5,7 @@ import { SourceSpanRole } from '../kernel/address.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { ObservationProductDetails } from '../observation/product-details.js';
+import { checkedElementValueSource } from '../observation/binding-value-channel-draft-support.js';
 import {
   type RuntimeBindingDataFlow, type RuntimeBindingValueChannel,
   RuntimeBindingDataFlowDirection as Direction, RuntimeBindingDataFlowSourceAssignmentKind as Assignment,
@@ -12,9 +13,9 @@ import {
 } from '../observation/runtime-binding-observation.js';
 import { RuntimeOperationReachability } from '../runtime-expression/runtime-operation.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
-import { HtmlElement, HtmlNamespaceKind } from '../template/html-ir.js';
+import { HtmlAttribute, HtmlElement, HtmlNamespaceKind } from '../template/html-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
-import { PropertyBinding, RuntimeBindingTargetAccessStrategy as Strategy, RuntimeBindingTargetKind } from '../template/runtime-binding.js';
+import { PropertyBinding, InterpolationBinding, RuntimeBindingTargetAccessStrategy as Strategy, RuntimeBindingTargetKind } from '../template/runtime-binding.js';
 import { resourceLocalBindingDataFlows, resourceLocalRuntimeBindingExpressionAccessResolutions } from '../template/runtime-resource-ownership.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { isRuntimeArrayInstanceType, namedTypeSymbolName } from '../type-system/checker-collection-types.js';
@@ -59,6 +60,9 @@ export function formWriteAtCursor(
   if (attrNamed('is')) return;
   const tag = node.tagName.toLowerCase();
   const checked = tag === 'input' && target.targetProperty === 'checked' && target.strategy === Strategy.CheckedObserver;
+  if (rendering.bindings.some(b => (b instanceof PropertyBinding || b instanceof InterpolationBinding)
+    && b.node.productHandle === node.productHandle && (b.target === 'type' || (b.target === target.targetProperty
+      && b.productHandle !== flow.binding.productHandle)))) return;
   const type = attrNamed('type')?.value.toLowerCase();
   let control: Write['control'];
   if (checked && (type === 'checkbox' || type === 'radio')) control = type;
@@ -94,21 +98,32 @@ export function formWriteAtCursor(
     const binding = row.binding.productHandle && rendering.readBinding(row.binding.productHandle);
     return binding instanceof PropertyBinding && binding.node.productHandle === node.productHandle;
   });
-  const value = companion('model') ?? companion('value');
   const matcher = companion('matcher');
   const matcherType = matcher && readCheckerTypeShape(store, matcher.sourceType)?.carrier?.type;
   const matcherKind = !channel.usesCustomMatcher ? 'default'
     : matcher && matcher.direction !== Direction.TargetToSource && matcherType?.getCallSignatures().length ? 'custom' : 'unknown';
-  const expressionOf = (row: RuntimeBindingDataFlow | undefined) => {
-    const binding = row?.binding.productHandle && rendering.readBinding(row.binding.productHandle);
-    const input = binding instanceof PropertyBinding && binding.attribute?.productHandle
-      ? store.readProductDetail(TemplateProductDetails.HtmlAttribute, binding.attribute.productHandle) : null;
-    return input?.rawValue ? semanticExactSourceReference(describeAddress(store, input.valueAddressHandle)) : null;
+  const supplier = (binding: PropertyBinding | InterpolationBinding | HtmlAttribute | null | undefined) => {
+    if (binding instanceof HtmlAttribute) return {source: semanticExactSourceReference(describeAddress(store, binding.valueAddressHandle))};
+    if (!binding?.attribute?.productHandle) return;
+    const input = store.readProductDetail(TemplateProductDetails.HtmlAttribute, binding.attribute.productHandle);
+    if (!input?.rawValue) return;
+    const source = semanticExactSourceReference(describeAddress(store, input.valueAddressHandle));
+    const value = binding instanceof PropertyBinding && bindingExpressionAstForProduct(store, binding.expressionProductHandle);
+    const row = flows.find(f => f.binding.productHandle === binding.productHandle);
+    if (source && value && (value.$kind === 'AccessScope' || value.$kind === 'AccessMember')
+      && row?.sourceName && row.sourceType && row.sourceTypeOpenReason == null && !row.openReason
+      && value.span.start === source.start && value.span.end === source.end) return {source, name:row.sourceName};
+    return {source};
   };
-  const effect = writeEffect(store, flow, channel, control);
+  const effect = writeEffect(store, flow, channel);
   const compares = effect !== 'none' && (control === 'radio' || control === 'select'
     || control === 'checkbox' && channel.channelKind !== Channel.CheckedBoolean);
   const item = effect !== 'none' && (control === 'radio' || control === 'checkbox' && channel.channelKind !== Channel.CheckedBoolean);
+  const selected = item && checked
+    ? checkedElementValueSource(node, attrs, rendering, resource.runtimeAnalysis.expressionResourcePlan) : null;
+  const supplied = supplier(selected);
+  const matcherBinding = matcher?.binding.productHandle && rendering.readBinding(matcher.binding.productHandle);
+  const comparison = compares && matcherBinding instanceof PropertyBinding ? supplier(matcherBinding) : null;
   const facts: Facts = {
     control, direction, effect,
     setter: effect === 'unknown' ? 'unknown' : effect === 'assignment' ? 'possible' : 'bypassed',
@@ -116,15 +131,18 @@ export function formWriteAtCursor(
     sourceName: flow.sourceName, sourceType: flow.sourceType?.display ?? null,
     valueType: effect === 'unknown' || effect === 'none' ? null : channel.runtimeValueType?.display ?? null,
     converters, bindingSource, expressionSource, declarationSource,
-    valueSource: item ? expressionOf(value) ?? describeAddress(store, attrNamed('value')?.valueAddressHandle ?? null)
+    valueSource: item ? supplied?.source ?? null
       : control === 'select' && effect !== 'none' ? describeAddress(store, channel.soleOptionBinding?.expressionSourceAddressHandle ?? null) : null,
-    matcherSource: compares ? expressionOf(matcher) : null,
+    matcherSource: comparison?.source ?? null,
+    ...(supplied?.name ? {valueName:supplied.name} : {}),
+    ...(comparison?.name ? {matcherName:comparison.name} : {}),
   };
-  return explain(facts, flow, getter, !!setter, !!matcher);
+  return explain(facts, flow, getter, !!setter, !!matcher,
+    selected instanceof PropertyBinding && selected.target === 'model');
 }
 
 function writeEffect(
-  store: KernelStore, flow: RuntimeBindingDataFlow, channel: RuntimeBindingValueChannel, control: Write['control'],
+  store: KernelStore, flow: RuntimeBindingDataFlow, channel: RuntimeBindingValueChannel,
 ): Write['effect'] {
   if (flow.sourceEvaluationReachability !== RuntimeOperationReachability.Reached || flow.frameworkErrorCode) return 'unknown';
   if (flow.direction === Direction.SourceToTarget) return 'none';
@@ -150,7 +168,7 @@ function writeEffect(
   }
 }
 
-function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, setter: boolean, hasMatcher: boolean): Write {
+function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, setter: boolean, hasMatcher: boolean, model: boolean): Write {
   const name = facts.sourceName ? `'${facts.sourceName}'` : 'the bound property';
   const converted = facts.converters.length > 0;
   const reverseOnly = flow.direction === Direction.TargetToSource;
@@ -175,23 +193,24 @@ function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, se
     case 'array-selection':
     case 'map-entry': {
       const kind = facts.effect === 'set-membership' ? 'set' : facts.effect === 'map-entry' ? 'map' : 'array';
-      const holder = converted ? `the ${kind} returned by '${facts.converters.at(-1)!}'`
-        : getter ? `the ${kind} returned by ${name}` : `the existing ${kind} in ${name}`;
-      summary = `Updates ${holder} in place. ${setter ? 'This write skips its setter.' : `It doesn't reassign ${name}.`}`;
+      const holder = converted ? `the ${kind} after '${facts.converters.at(-1)!}'`
+        : getter ? `the ${kind} returned by ${name}` : `the ${kind} in ${name}`;
+      summary = `Changes ${holder} in place. ${setter ? `Skips the setter for ${name}.` : `It doesn't reassign ${name}.`}`;
+      if (converted) parts.push(`This may be a copy of ${name}. This change bypasses fromView.`);
+      else if (getter) parts.push('If the getter returns a copy, the stored collection may not change.');
       if (facts.effect === 'array-selection') {
         parts.push('Adds missing selections and removes items with no selected match. A matching item can keep its identity.');
       } else if (facts.effect === 'map-entry') {
         parts.push('Sets the matching key to true or false. Without a match the key may be undefined.');
       } else {
-        parts.push('Checking adds the item if none matches. Unchecking removes the first match.');
+        parts.push(`Checking adds the ${model ? 'model' : 'value'} if none matches. Unchecking removes the first match.`);
       }
-      if (converted) parts.push(`This bypasses fromView. The returned ${kind} may be a copy of ${name}.`);
-      else if (getter) parts.push('If the getter returns a copy, the stored collection may not change.');
+      if (facts.matcher === 'custom') parts.push('A match need not be the same object.');
       break;
     }
     case 'assignment': {
       const supplied = facts.control === 'checkbox' ? 'true or false'
-        : facts.control === 'radio' ? 'the selected value'
+        : facts.control === 'radio' ? model ? 'its model' : 'its value'
         : facts.control === 'select' ? 'the selected option value'
         : flow.targetAccess?.targetProperty === 'valueAsNumber' ? 'a number' : 'text';
       const through = converted ? ` through ${facts.converters.map(c => `'${c}'`).reverse().join(' then ')}` : '';
@@ -199,7 +218,7 @@ function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, se
         ? `Selecting this radio writes ${supplied}${through} to ${name}.`
         : `Writes ${supplied}${through} to ${name}.`;
       if (reverseOnly && (facts.control === 'checkbox' || facts.control === 'radio' || facts.control === 'select')) {
-        parts.push(`This binding doesn't seed the control from ${name}. Its initial value can be undefined.`);
+        parts.push(`This binding doesn't read ${name} first. It can write undefined at startup.`);
       }
       if (converted) parts.push('Writeback uses fromView when available.');
       if (setter) parts.push('A changed value can reach the setter.');

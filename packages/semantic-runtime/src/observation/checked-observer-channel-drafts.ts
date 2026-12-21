@@ -5,6 +5,7 @@ import { nativeInputCheckedBindingSemantics } from '../template/native-form-cont
 import { TemplateBindingMode } from '../template/instruction-ir.js';
 import {
   PropertyBinding,
+  InterpolationBinding,
   type RuntimeBindingTargetAccess,
 } from '../template/runtime-binding.js';
 import type {
@@ -48,7 +49,10 @@ export class CheckedObserverChannelDrafts {
     }
 
     const usesCustomMatcher = this.owner.hasCustomMatcherBinding(input, context);
-    const type = (this.owner.attributeValue(input, 'type') ?? 'text').toLowerCase();
+    const varies = context.input.runtimeBindings.bindings.some(row =>
+      (row instanceof PropertyBinding || row instanceof InterpolationBinding)
+      && row.node.productHandle === input.productHandle && row.target === 'type');
+    const type = varies ? 'dynamic' : (this.owner.attributeValue(input, 'type') ?? 'text').toLowerCase();
     switch (type) {
       case nativeInputCheckedBindingSemantics.inputTypes[1]:
         return this.checkedRadioValueChannelDraft(local, binding, targetAccess, input, context, usesCustomMatcher);
@@ -76,7 +80,7 @@ export class CheckedObserverChannelDrafts {
     context: BindingValueChannelDraftContext,
     usesCustomMatcher: boolean,
   ): RuntimeBindingValueChannelDraft {
-    const elementValue = this.owner.inputRuntimeValue(local, input, context);
+    const elementValue = this.owner.inputRuntimeValue(local, input, context, targetAccess.propertyType);
     if (elementValue.valueType == null && elementValue.valueDomain.length === 0 && elementValue.primitiveValueDomain.length === 0) {
       return {
         channelKind: RuntimeBindingValueChannelKind.CheckedModel,
@@ -159,7 +163,7 @@ export class CheckedObserverChannelDrafts {
     context: BindingValueChannelDraftContext,
     usesCustomMatcher: boolean,
   ): RuntimeBindingValueChannelDraft {
-    const elementValue = this.owner.inputRuntimeValue(local, input, context);
+    const elementValue = this.owner.inputRuntimeValue(local, input, context, targetAccess.propertyType);
     if (elementValue.valueType == null && elementValue.valueDomain.length === 0 && elementValue.primitiveValueDomain.length === 0) {
       return {
         channelKind: RuntimeBindingValueChannelKind.CheckedDynamicModelValue,
@@ -197,7 +201,7 @@ export class CheckedObserverChannelDrafts {
     context: BindingValueChannelDraftContext,
     usesCustomMatcher: boolean,
   ): RuntimeBindingValueChannelDraft {
-    const elementValue = this.owner.inputRuntimeValue(local, input, context);
+    const elementValue = this.owner.inputRuntimeValue(local, input, context, targetAccess.propertyType);
     const valueDomain = elementValue.valueDomain;
     if (elementValue.valueType == null && valueDomain.length === 0 && elementValue.primitiveValueDomain.length === 0) {
       return {

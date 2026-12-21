@@ -9,6 +9,41 @@ import { MutableProjectSourceOverlay } from './support/incremental-conformance.j
 const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-convention-minimal-app');
 const view = 'src/my-app.html';
 const script = 'src/my-app.ts';
+
+test('the checked supplier is the winning property, not the closest attribute or raw interpolation', async () => {
+  const cases = [
+    ['first', 'radio', 'model="y" value="x"', "'x'", 'x', undefined],
+    ['second', 'radio', 'model.bind="id" value="x"', 'number', 'id', 'id'],
+    ['third', 'radio', 'value.bind="id" model="${id}"', 'string', '${id}', undefined],
+    ['fourth', 'radio', 'model="y" value="${id}"', 'string', '${id}', undefined],
+    ['fifth', 'checkbox', 'model="x"', "'on'", undefined, undefined],
+    ['sixth', 'checkbox', 'model="y" value="x"', "'x'", 'x', undefined],
+    ['seventh', 'checkbox', 'model.bind="id" value="x"', 'number', 'id', 'id'],
+    ['eighth', 'checkbox', 'model="${id}" value.bind="id"', 'string', '${id}', undefined],
+    ['ninth', 'checkbox', 'value="&#120;"', "'x'", '&#120;', undefined],
+  ] as const;
+  const html = cases.map(([field,kind,attrs]) => `<input type="${kind}" ${attrs} checked.bind="${field}">`).join('\n')
+    + '\n<input type="checkbox" type.bind="kind" model.bind="id" checked.from-view="changing">'
+    + '\n<input type="checkbox" checked.bind="one" checked.two-way="two">'
+    + '\n<input type="radio" model.from-view="id" checked.bind="notAssigned">';
+  const f = await fixture(html, model.replace('areas =', `first:'x'='x'; second=0; third=''; fourth=''; fifth:string[]=[]; sixth:string[]=[];
+    seventh:number[]=[]; eighth:string[]=[]; ninth:string[]=[]; kind='radio'; changing:number[]=[];
+    one=false; two=false; notAssigned=5; areas =`));
+  try {
+    for (const [field,control,,type,value,name] of cases) {
+      const row = f.at(field);
+      expect(row,field).toMatchObject({control,valueType:type,effect:control==='checkbox'?'array-membership':'assignment'});
+      const source = row!.valueSource;
+      expect(source ? html.slice(source.start!, source.end!) : undefined, field).toBe(value);
+      expect(row?.valueName,field).toBe(name);
+    }
+    for (const marker of ['changing','one"', 'two"']) expect(f.at(marker),marker).toBeUndefined();
+    expect(f.at('notAssigned')?.effect).toBe('unknown');
+    const issues = f.app.appDiagnostics({kind:'app-diagnostics',sourceFile:{filePath:view},page:{size:100}}).value.rows;
+    expect(issues.filter(issue => issue.diagnosticKind === 'binding-source-assignment-strictness')).toHaveLength(0);
+  } finally { f.dispose(); }
+},60_000);
+
 const model = `import {customElement, valueConverter} from 'aurelia';
 import template from './my-app.html';
 interface Area { id: number; }
@@ -75,7 +110,7 @@ test('membership, assignment and conversion are scoped to one authored form writ
     const row = f.at('selected');
     expect(row).toMatchObject({
       control:'checkbox',effect:'array-membership',direction:'two-way',setter:'bypassed',matcher:'custom',
-      sourceName:'selected',sourceType:'Area[]',converters:[],
+      sourceName:'selected',sourceType:'Area[]',converters:[],valueName:'area',matcherName:'same',
       declarationSource:{path:script,start:model.indexOf('set selected')+4},
     });
     expect(row!.summary).toMatch(/array returned by 'selected'.*setter/i);
@@ -99,8 +134,9 @@ test('membership, assignment and conversion are scoped to one authored form writ
     expect(before.isCurrent()).toBe(false);
     const copy = f.at('selected')!;
     expect(copy).toMatchObject({effect:'array-membership',converters:['copy'],setter:'bypassed'});
-    expect(copy.summary).toContain("returned by 'copy'");
-    expect(copy.detail).toMatch(/bypasses fromView.*copy/i);
+    expect(copy.summary).toContain("array after 'copy'");
+    expect(copy.summary).toContain("setter for 'selected'");
+    expect(copy.detail).toMatch(/copy.*bypasses fromView/i);
     await f.change(view,html);
     expect(f.at('selected')).toEqual(row);
   } finally { f.dispose(); }

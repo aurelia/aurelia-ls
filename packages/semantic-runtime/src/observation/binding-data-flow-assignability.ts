@@ -168,6 +168,7 @@ export class BindingDataFlowAssignabilityEvaluator {
     valueChannel: RuntimeBindingValueChannel | null,
     targetAccess: RuntimeBindingTargetAccess | null,
   ): boolean | null {
+    if (valueChannel?.channelKind === RuntimeBindingValueChannelKind.CheckedModel) return null;
     if (selectCollectionDomainOpen(valueChannel)) return null;
     const setter = this.nativeDomStringSetter(targetAccess, valueChannel);
     if (setter === 'type-dependent') return null;
@@ -409,6 +410,7 @@ export class BindingDataFlowAssignabilityEvaluator {
     valueChannel: RuntimeBindingValueChannel | null,
     preservesChannelType: boolean,
   ): boolean | null {
+    if (valueChannel?.channelKind === RuntimeBindingValueChannelKind.CheckedModel) return null;
     if (valueChannel?.channelKind === RuntimeBindingValueChannelKind.SelectSingleOptionValue
       || valueChannel?.channelKind === RuntimeBindingValueChannelKind.SelectDynamicOptionValue) {
       // Never substitute option literals for a fromView result (including an open one).

@@ -14,7 +14,7 @@ import {
   HtmlIrNodeKind,
   HtmlText,
   normalizeHtmlTagName,
-  type HtmlAttribute,
+  HtmlAttribute,
   type HtmlNodeReference,
 } from '../template/html-ir.js';
 import { bindingExpressionAstForProduct, readTemplateExpressionParse } from '../template/expression-parse-product.js';
@@ -615,30 +615,20 @@ export class RuntimeBindingValueChannelDraftSupport {
     local: string,
     input: HtmlElement,
     context: BindingValueChannelDraftContext,
+    checkerSource: CheckerTypeReference | null,
   ): BindingValueExpression {
-    const modelBinding = this.propertyBindingForNodeTarget(
-      input,
-      context.input,
-      [nativeInputCheckedBindingSemantics.modelTarget],
-    );
-    if (modelBinding != null) {
-      return this.bindingValueExpression(`${local}:element-model`, modelBinding, context);
+    const source = checkedElementValueSource(input, this.attributesFor(input), context.input.runtimeBindings, context.input.expressionResourcePlan);
+    if (source === undefined) return {valueType:null, valueDomain:[], primitiveValueDomain:[]};
+    if (source == null || source instanceof HtmlAttribute) return staticStringValue(source?.value ?? 'on');
+    if (source instanceof InterpolationBinding) {
+      return {
+        valueType: this.types.stringValueType(`${local}:interpolation`, source, checkerSource),
+        valueDomain: [], primitiveValueDomain: [],
+      };
     }
-    const model = this.attributeValue(input, nativeInputCheckedBindingSemantics.modelTarget);
-    if (model != null) {
-      return staticStringValue(model);
-    }
-    const valueBinding = this.propertyBindingForNodeTarget(
-      input,
-      context.input,
-      [nativeInputCheckedBindingSemantics.valueTarget],
-    );
-    if (valueBinding != null) {
-      return this.domValueBindingExpression(`${local}:element-value`, valueBinding, context, '');
-    }
-    return staticStringValue(
-      this.attributeValue(input, nativeInputCheckedBindingSemantics.valueTarget) ?? 'on',
-    );
+    return source.target === String(nativeInputCheckedBindingSemantics.modelTarget)
+      ? this.bindingValueExpression(`${local}:element-model`, source, context)
+      : this.domValueBindingExpression(`${local}:element-value`, source, context, '');
   }
 
   optionRuntimeValue(
@@ -1059,6 +1049,33 @@ export class RuntimeBindingValueChannelDraftSupport {
       candidate.rawName.toLowerCase() === rawName.toLowerCase()
     );
   }
+}
+
+/** CheckedObserver prefers an own model property, not a literal model
+ * attribute. Null means the native "on" default; undefined is unproved.
+ * The channel and its explanation must identify the same supplier. */
+export function checkedElementValueSource(
+  input: HtmlElement, attributes: readonly HtmlAttribute[], rendering: RuntimeRenderingEmission,
+  plan: BindingValueChannelDraftContext['input']['expressionResourcePlan'],
+): PropertyBinding | InterpolationBinding | HtmlAttribute | null | undefined {
+  for (const target of nativeInputCheckedBindingSemantics.elementValueTargets) {
+    const matches = rendering.bindings.filter((binding): binding is PropertyBinding | InterpolationBinding =>
+      (binding instanceof PropertyBinding || binding instanceof InterpolationBinding)
+      && binding.node.productHandle === input.productHandle && binding.target === target);
+    if (matches.length > 1) return undefined;
+    const binding = matches[0];
+    if (!binding) continue;
+    if (binding instanceof PropertyBinding) {
+      const mode = plan.effectivePropertyBindingMode(binding);
+      if (mode === TemplateBindingMode.Open) return undefined;
+      if (mode === TemplateBindingMode.FromView) {
+        if (target === nativeInputCheckedBindingSemantics.modelTarget) return undefined;
+        continue;
+      }
+    }
+    return binding;
+  }
+  return attributes.find(attr => attr.rawName.toLowerCase() === 'value') ?? null;
 }
 
 function nearestTemplateControllerAncestor(
