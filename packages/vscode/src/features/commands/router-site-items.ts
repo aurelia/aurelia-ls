@@ -164,13 +164,21 @@ export function projectItems(
 
 export function siteItems(
   vscode: VscodeApi, review: RouterMigrationSiteReview, site: RouterMigrationSite, rows: readonly RouterMigrationEntry[],
-  hasRelatedSources: boolean, allowPreview = true,
+  hasRelatedSources: boolean, allowPreview = true, inspectedRelease?: string,
 ) {
   const items: MigrationItem[] = [];
+  if (inspectedRelease && !allowPreview) items.push({
+    action: "coverage", label: "Compare only · no automatic edit", description: inspectedRelease,
+    detail: "Review each placement and test its URLs. Automatic changes require installed and active RC.2 rules.",
+    explanation: "This router is older than RC.2. The edit check starts at RC.2, not this installation. "
+      + "Compare each placement, then verify the link, the click and the reloaded address in your app. "
+      + "Changing the editor profile does not upgrade the router.",
+  });
   if (allowPreview && previewTarget(review)) items.push({
     action: "change", label: "Review Change", description: countText(rows.length, "placement"),
     detail: "Check one source edit across every placement or see why it cannot be proposed.",
   });
+  if (inspectedRelease) items.push({ action: "back", label: "Back to Routing Context", description: site.text });
   if (site.source) items.push({ action: "open", label: "Open Source", description: location(vscode, site.source) });
   if (hasRelatedSources) {
     items.push({ action: "related", label: "Related Sources", detail: "Owners, registrations, route declarations and mounts" });
@@ -190,7 +198,7 @@ export function siteItems(
     ...rows.map(row => placementItem(vscode, row, review.targetRevision.slice(0, 10), review.target)));
   items.push({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label: "Review" },
     { action: "manual", label: "Manual Checks", detail: "Review this site's URLs and assumptions" },
-    { action: "guide", label: "Open Guide" }, { action: "recheck", label: "Recheck Project" },
-    { action: "back", label: "Back to Project" });
+    { action: "guide", label: "Open Guide" }, { action: "recheck", label: inspectedRelease ? "Recheck at cursor" : "Recheck Project" });
+  if (!inspectedRelease) items.push({ action: "back", label: "Back to Project" });
   return items;
 }

@@ -1,5 +1,5 @@
 import type { CancellationTokenSource } from "vscode";
-import type { RouterMigrationParams, RouterMigrationSiteReview } from "@aurelia-ls/language-server/protocol";
+import type { NavigationContextReview, RouterMigrationParams, RouterMigrationSiteReview } from "@aurelia-ls/language-server/protocol";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
@@ -20,6 +20,7 @@ import { RouterReviewMemory } from "./router-review-memory.js";
 import { readRouterSites, sameRouterInventory, sameRouterSelection } from "./router-review-pages.js";
 import { projectItems } from "./router-site-items.js";
 import { inspectRouterSite, ReviewChanged } from "./router-site-review.js";
+import { comparableRelease, inspectedSite } from "./inspected-site.js";
 
 const unavailable = "Open a template, script or aurelia.project.json in the Aurelia app to review.";
 const failed = "Aurelia could not review this app's router migration. Check Aurelia Output and retry.";
@@ -62,6 +63,35 @@ export function createRouterMigrationReview(ctx: ClientContext, own: OwnContribu
       review(cancellation, tools, { target: freeze, filter: {}, applied: false })),
     command: projectReviewCommand(ctx, own, failed, cancellation =>
       review(cancellation, tools, { target: corrected, filter: {}, applied: false })),
+    // This is an explicit site migration request, not the read-only framework
+    // handoff. No command arguments, stored project selection or previous site ID.
+    fromCursor: async (
+      cancellation: CancellationTokenSource, session: NonNullable<ReturnType<typeof projectReviewSession>>,
+      active: NavigationContextReview, fresh: () => Promise<boolean>,
+    ) => {
+      const owner = ctx.languageClient.sessionForUri(session.params.uri);
+      const release = comparableRelease(active);
+      if (!owner || !release) return "unavailable" as const;
+      const inputs = session.watchProject();
+      const current = () => session.current() && !inputs.revision && !unsynchronizedReviewInput(ctx, session.params.uri);
+      try {
+        const index = await session.read(() => readRouterSites(ctx.lsp, {
+          ...session.params, target: freeze, currentFile: true,
+        }, cancellation.token));
+        if (!current() || index.status === "stale") throw new ReviewChanged();
+        if (index.status !== "review") return "unavailable" as const;
+        const site = inspectedSite(active, index.first, index.rows);
+        if (!site) return "unavailable" as const;
+        const checks = tools.checks.forReview(ctx.vscode, owner, index, tools.memory.history(owner, index.first));
+        return await inspectRouterSite(ctx, session, cancellation, index.first, site, current, {
+          ...tools, checks, inputs, compare: release === "2.0.0-rc.2" ? tools.compare : null,
+          cursor: { active, fresh, release },
+        });
+      } catch (error) {
+        if (error instanceof ReviewChanged) return "stale" as const;
+        throw error;
+      } finally { inputs.dispose(); }
+    },
     // Framework comparison is inspection only. Keep the diff/apply path
     // unreachable there, including after switching app, pin or rechecking.
     inspect: (cancellation: CancellationTokenSource, target: Scope["target"], app: ActiveApp, handoff?: Scope["handoff"]) =>

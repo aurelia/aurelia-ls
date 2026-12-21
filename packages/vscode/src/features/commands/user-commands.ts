@@ -186,7 +186,8 @@ export const UserCommandsFeature: ClientFeature = {
     own(vscode.commands.registerCommand(AureliaCommand.CheckActiveFile, () =>
       run("checkActiveFile", checkActive)));
 
-    const inspectRoutingContext = createRoutingContextInspection(ctx, own);
+    const reviewRouterMigration = createRouterMigrationReview(ctx, own);
+    const inspectRoutingContext = createRoutingContextInspection(ctx, own, reviewRouterMigration.fromCursor);
     own(vscode.commands.registerCommand(AureliaCommand.InspectRoutingContext, () =>
       run("inspectRoutingContext", inspectRoutingContext)));
 
@@ -194,7 +195,6 @@ export const UserCommandsFeature: ClientFeature = {
     own(vscode.commands.registerCommand(AureliaCommand.ReviewBuildProfile, () =>
       run("reviewBuildProfile", reviewBuild)));
 
-    const reviewRouterMigration = createRouterMigrationReview(ctx, own);
     const reviewFramework = createFrameworkReview(ctx, own, reviewRouterMigration.inspect);
     own(vscode.commands.registerCommand(AureliaCommand.ReviewFramework, () =>
       run("reviewFramework", reviewFramework)));

@@ -8,6 +8,7 @@ import {
   type RouterMigrationEditParams, type RouterMigrationEditResponse, type RouterMigrationResponse, type RouterMigrationReview,
   type RouterMigrationSite, type RouterMigrationSiteReview, type RouterMigrationSitesParams, type RouterMigrationSitesResponse,
   type RouterProjectsResponse,
+  type NavigationContextReview, type NavigationContextResponse,
 } from "@aurelia-ls/language-server/protocol";
 import { UserCommandsFeature } from "../../../out/features/commands/user-commands.js";
 import {
@@ -142,6 +143,7 @@ function harness() {
     _params: RouterMigrationSitesParams, _token: CancellationToken,
   ): Promise<RouterMigrationSitesResponse> => index);
   const getRouterMigration = vi.fn(async (_params: RouterMigrationParams, _token: CancellationToken): Promise<RouterMigrationResponse> => review);
+  const getNavigationContext = vi.fn(async (): Promise<NavigationContextResponse> => ({ status: "unavailable" }));
   const getRouterMigrationEdit = vi.fn(async (
     _params: RouterMigrationEditParams, _token: CancellationToken,
   ): Promise<RouterMigrationEditResponse> => ({ status: "unavailable" }));
@@ -149,7 +151,7 @@ function harness() {
   const contributions: Disposable[] = [];
   UserCommandsFeature.activate({
     vscode: api, extension: stubExtensionContext(vscode), errors, logger,
-    lsp: { getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, getRouterProjects, getFrameworkReport,
+    lsp: { getNavigationContext, getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, getRouterProjects, getFrameworkReport,
       onAnalysisChanged: subscription },
     languageClient: { sessions: [], sessionForUri, onDidChangeSessions: sessionsChanged.event },
   } as never, contribution => { contributions.push(contribution); return contribution; });
@@ -185,7 +187,8 @@ function harness() {
   const open = vi.fn(async (uri: { toString(): string }) => buffer(uri.toString(), 1));
   Object.assign(vscode, { ProgressLocation: { Notification: 15 } });
   Object.assign(vscode.window, {
-    activeTextEditor: { document: active }, createQuickPick, showInformationMessage: message,
+    activeTextEditor: { document: active, selection: { active: { line: 0, character: 19 } }, selections: [{}] },
+    onDidChangeTextEditorSelection: subscription, createQuickPick, showInformationMessage: message,
     showQuickPick: (items: readonly Item[], options: { canPickMany?: boolean }) => options.canPickMany ? checks(items) : pick(items),
     withProgress: (_: unknown, task: (reporter: object, token: typeof progress.token) => Promise<unknown>) => task({}, progress.token),
   });
@@ -200,10 +203,101 @@ function harness() {
     getRouterMigrationSites.mockResolvedValue({ ...index, rows: [{ ...site, source }, ...controls] });
     getRouterMigration.mockResolvedValue({ ...review, rows: review.rows.map(row => ({ ...row, source })) });
   };
-  return { run, pick, checks, message, getRouterProjects, getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, useSource,
+  return { run, pick, checks, message, getNavigationContext, getRouterProjects, getRouterMigrationSites, getRouterMigration, getRouterMigrationEdit, useSource,
     recorded, active, config, session, sibling, open, progress, buffer, vscode, watcher, sessionsChanged, sessionForUri, getFrameworkReport,
     dispose: () => contributions.forEach(item => item.dispose()) };
 }
+
+function inspectSite(version: "2.0.0-rc.2" | "2.0.0-rc.1" | "2.0.0-rc.0" = "2.0.0-rc.2") {
+  const h = harness();
+  const operation = source("app/main.ts", 1);
+  const identity = { target: freeze, targetRevision: frozenRevision, reviewKey: "active-comparison" } as const;
+  const entries = review.rows.map(row => ({ ...row, source: operation, activeProfile: version, installedVersion: version }));
+  const active: NavigationContextReview = {
+    uri: origin, documentVersion: 1, position: { line: 0, character: 19 },
+    status: "review", projectKey: review.projectKey, projectRootUri: review.projectRootUri,
+    configuration: review.configuration, evidenceKey: "live", coverage: "complete", source: operation,
+    selection: { ...operation, range: { ...range, start: { line: 0, character: 18 } } },
+    kind: entry.kind, operation: entry.operation, text: entry.text, reason: null,
+    rows: entries.map(row => ({
+      ...row, placement: row.placement ?? null, status: "planned", outcome: row.before, reason: null, failureCode: null,
+      chain: [], context: "owner", receiver: "IContextRouter", explicitContext: false, origin: null,
+      start: null, matched: null, prefix: null, parentSteps: null, mode: "id", ancestor: false,
+    })),
+  };
+  const selected = { ...site, source: operation, activeProfiles: [version], installedVersions: [version] };
+  const sites: RouterMigrationSiteReview = { ...index, ...identity, rows: [selected], page: page(1) };
+  h.getNavigationContext.mockResolvedValue(active);
+  h.getRouterMigrationSites.mockResolvedValue(sites);
+  h.getRouterMigration.mockResolvedValue({ ...review, ...identity, rows: entries });
+  const inspect = () => h.recorded.commandHandlers.get(AureliaCommand.InspectRoutingContext)!({
+    uri: call.uri, target, siteId: "other", owner: "South", currentFile: false,
+  });
+  const compare = (items: readonly Item[]) => items.find(i => i.label === "Review against API freeze");
+  return { ...h, activeReview: active, selected, sites, entries, inspect, compare };
+}
+
+test.each(["2.0.0-rc.0", "2.0.0-rc.1", "2.0.0-rc.2"] as const)(
+  "inspecting South compares the exact operation across both placements on %s, then returns to South", async version => {
+    const h = inspectSite(version);
+    h.pick.mockImplementationOnce(items => items.find(item => item.label.startsWith("South")))
+      .mockImplementationOnce(h.compare)
+      .mockImplementationOnce(items => items.find(item => item.label === "Back to Routing Context"));
+    await h.inspect();
+    expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: freeze, currentFile: true });
+    expect(h.getRouterMigration.mock.calls[0]?.[0]).toEqual({ ...placementRequest, target: freeze, reviewKey: "active-comparison" });
+    const items = h.pick.mock.calls[2]![0];
+    expect(items.filter(item => item.action === "placement").map(item => item.entry?.placement)).toEqual(["North", "South"]);
+    expect(items.some(item => item.action === "change")).toBe(version === "2.0.0-rc.2");
+    if (version !== "2.0.0-rc.2") expect(items[0]?.detail).toContain("require installed and active RC.2");
+    expect(h.pick.mock.calls[3]![0][0]?.detail).toContain("South");
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+    expect(h.getRouterProjects).not.toHaveBeenCalled();
+  },
+);
+
+test.each(["another app", "other file", "token only", "duplicate", "stale cursor", "lost South", "wrong revision"])(
+  "does not substitute another site while moving from Inspect to migration: %s", async mode => {
+    const h = inspectSite();
+    if (mode === "stale cursor") {
+      h.getNavigationContext.mockResolvedValueOnce(h.activeReview).mockResolvedValueOnce(h.activeReview)
+        .mockResolvedValue({ ...h.activeReview, evidenceKey: "changed" });
+    } else if (mode === "lost South") {
+      h.getRouterMigration.mockResolvedValue({ ...review, target: freeze, targetRevision: frozenRevision,
+        reviewKey: "active-comparison", rows: [h.entries[0]!, { ...h.entries[1]!, placementSource: placement }] });
+    } else {
+      const source = mode === "other file" ? call : mode === "token only" ? h.activeReview.selection : h.selected.source;
+      const sites = mode === "duplicate" ? [h.selected, { ...h.selected, siteId: "duplicate" }] : [{ ...h.selected, source }];
+      h.getRouterMigrationSites.mockResolvedValue({ ...h.sites,
+        ...(mode === "another app" && { projectRootUri: "file:///repo/other" }),
+        ...(mode === "wrong revision" && { targetRevision: review.targetRevision }),
+        rows: sites, page: page(sites.length) });
+    }
+    h.pick.mockImplementationOnce(h.compare);
+    await h.inspect();
+    expect(h.getRouterMigrationSites).toHaveBeenCalledOnce();
+    expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+    expect(h.getRouterProjects).not.toHaveBeenCalled();
+    expect(h.pick.mock.calls.flatMap(([items]) => items).some(item => item.action === "change")).toBe(false);
+    if (mode === "lost South" || mode === "stale cursor") expect(h.pick.mock.calls[1]?.[0][0]?.label).toBe("Recheck at cursor");
+    else expect(h.message.mock.calls.at(-1)?.[0]).toContain("No exact migration site");
+  },
+);
+
+test.each(["already active", "mixed", "unknown", "not installed"])(
+  "no implicit migration target for an incomparable active review (%s)", async mode => {
+    const h = inspectSite();
+    h.getNavigationContext.mockResolvedValue({ ...h.activeReview, rows: h.activeReview.rows.map((row, i) => ({
+      ...row, ...(mode === "already active" && { activeProfile: freeze }), ...(mode === "not installed" && { installedVersion: null }),
+      ...(mode === "mixed" && i && { activeProfile: "2.0.0-rc.1" as const, installedVersion: "2.0.0-rc.1" }),
+      ...(mode === "unknown" && { status: "unknown" as const }),
+    })) });
+    h.pick.mockImplementationOnce(h.compare);
+    await h.inspect();
+    expect(h.compare(h.pick.mock.calls[0]![0])).toBeUndefined();
+    expect(h.getRouterMigrationSites).not.toHaveBeenCalled();
+  },
+);
 
 test.each([
   ["app.html", "plaintext"], ["app.ts", "plaintext"], ["package.json", "json"], ["tsconfig.app.json", "jsonc"],

@@ -1,14 +1,16 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
   NavigationContextReview, NavigationContextRow, NavigationLevel, ReviewLocation, RouterMigrationDestination,
 } from "@aurelia-ls/language-server/protocol";
 import type { QuickPickItem } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import { projectLabel, type ReviewChoices } from "./review-picker.js";
+import { comparableRelease } from "./inspected-site.js";
 import { location } from "./router-migration-items.js";
 import { brief, entryDestination, urlSample } from "./router-url-entries.js";
 
 export type ContextChoice = QuickPickItem & (
-  | { action: "recheck" | "back" | "details" }
+  | { action: "recheck" | "back" | "details" | "compare" }
   | { action: "placement"; row: NavigationContextRow }
   | { action: "open"; source: ReviewLocation }
 );
@@ -46,18 +48,38 @@ function result(row: Row) {
     case "native": return "No router click";
     case "generated": return "Path generation only";
     case "unknown": return row.outcome?.destination
-      ? `${entryDestination(row.outcome.destination)} (conditional)` : "Destination unresolved";
+      ? `${reading(row, row.outcome.destination)} (conditional)` : "Destination unresolved";
     case "failure": return row.outcome?.disposition === "no-href" ? "No generated href"
       : join("Navigation fails", row.failureCode);
-    case "planned": return row.outcome?.destination ? entryDestination(row.outcome.destination) : "Destination unresolved";
+    case "planned": return row.outcome?.destination ? reading(row, row.outcome.destination) : "Destination unresolved";
   }
+}
+
+// Two registrations can share one component. Match mode and source spans alone
+// are not proof that entering the URL selects a different destination.
+function differs(left: RouterMigrationDestination, right: RouterMigrationDestination) {
+  return left.component !== right.component || !isDeepStrictEqual(left.parameters, right.parameters)
+    || (left.id != null && right.id != null && left.id !== right.id)
+    || (left.viewport != null && right.viewport != null && left.viewport !== right.viewport);
+}
+
+function reading(row: Row, value: RouterMigrationDestination | null) {
+  const name = entryDestination(value);
+  if (!value || !row.outcome) return name;
+  const { destination, copied, reload } = row.outcome;
+  const also = [destination, copied, reload].filter(other => other?.component === value.component);
+  return join(name,
+    also.some(other => other?.id != null && value.id != null && other.id !== value.id) && "ID " + value.id,
+    also.some(other => other?.viewport != null && value.viewport != null && other.viewport !== value.viewport)
+      && "viewport " + value.viewport);
 }
 
 function notice(row: Row) {
   const { destination, copied, reload } = row.outcome ?? {};
   if (!destination) return;
-  if (reload && reload.component !== destination.component) return "Reload differs";
-  if (copied && copied.component !== destination.component) return "Copied link differs";
+  const copy = copied && differs(destination, copied);
+  if (reload && differs(destination, reload)) return copy ? "Copy and reload differ" : "Reload differs";
+  if (copy) return "Copied link differs";
 }
 
 function match(row: Row) {
@@ -89,7 +111,7 @@ export function contextDetails(review: NavigationContextReview, row: Row | undef
   const value = row?.outcome;
   return [
     join(review.projectKey, row && profile(row), row?.installedVersion && `manifest ${row.installedVersion}`),
-    join(review.operation, JSON.stringify(review.text)),
+    review.kind === "template" ? review.text : join(review.operation, review.text),
     row && `In: ${chain(row)}`,
     row && join(row.placement, row.owner && `owner ${row.owner}`),
     row && context(row),
@@ -120,11 +142,11 @@ function placementChoices(ctx: ClientContext, review: NavigationContextReview, r
   }
   if (value?.href != null) {
     items.push({ action: "details", label: `Href  ${urlSample(value.href)}`,
-      detail: `Copied link → ${entryDestination(value.copied)}` });
+      detail: `Copied link → ${reading(row, value.copied)}` });
   }
   if (value?.address != null && row.status === "planned") {
     items.push({ action: "details", label: `Written address  ${urlSample(value.address)}`,
-      detail: `Reload → ${entryDestination(value.reload)}` });
+      detail: `Reload → ${reading(row, value.reload)}` });
   } else if (value?.address != null && row.status === "generated") {
     items.push({ action: "details", label: `Generated path  ${urlSample(value.address)}` });
   }
@@ -182,6 +204,15 @@ export function contextChoices(
   if (!review.rows.length) {
     items.push({ action: "details", label: "No routing context established",
       detail: review.reason ?? "Check the app's router registration and the active route." });
+  }
+  const release = comparableRelease(review);
+  if (release) {
+    const firstJump = items.findIndex(item => item.action === "open");
+    items.splice(firstJump < 0 ? items.length : firstJump, 0, {
+      action: "compare", label: "Review against API freeze", description: "5ca34bb1f0 · all placements",
+      detail: release === "2.0.0-rc.2" ? "Compare this site without installing anything. Review a change where supported."
+        : "Compare only · no install. Automatic changes require installed and active RC.2 rules.",
+    });
   }
   if (review.configuration?.diagnosticCount && review.configuration.source) {
     items.push({ action: "open", source: review.configuration.source,

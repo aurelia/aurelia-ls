@@ -161,7 +161,7 @@ test("separates the origin, the first lookup table, the ID match, the copied lin
     } }] });
   const pending = h.run();
   const { pick, items } = await h.picker();
-  expect(items[0]?.description).toBe("(ID in Users · Reload differs)");
+  expect(items[0]?.description).toBe("(ID in Users · Copy and reload differ)");
   expect(items[1]).toMatchObject({ label: "Lookup starts at Members", detail: "From Members · explicit context · IRouter" });
   expect(items[2]?.detail).toContain("Reports");
   expect(items[3]?.detail).toContain("Account");
@@ -278,4 +278,26 @@ test("rechecks the actual cursor after a delayed reply, never the aborted positi
   next.pick.hide();
   await pending;
   expect(h.open).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["id", { id: "list" }, "ID list"],
+  ["parameter", { parameters: { page: "3" } }, "page=3"],
+  ["viewport", { viewport: "left" }, "viewport left"],
+  ["source only", { match: "path", declaration: null }, null],
+] as const)("copy and reload compare more than just a component's name: %s", async (_name, patch, marker) => {
+  const planned = { ...destination, component: "Shared", id: "new-list", viewport: "right", match: "id" as const };
+  const entry = { ...planned, ...patch };
+  const h = harness({ ...review, rows: [{ ...row, outcome: { ...outcome, destination: planned, copied: entry, reload: entry } }] });
+  const pending = h.run();
+  const { pick, items } = await h.picker();
+  if (marker) {
+    expect(items[0]?.description).toContain("Copy and reload differ");
+    expect(items[2]?.detail).toContain(marker);
+    expect(items[3]?.detail).toContain(marker);
+  } else {
+    expect(items[0]?.description).not.toContain("differ");
+  }
+  pick.hide();
+  await pending;
 });

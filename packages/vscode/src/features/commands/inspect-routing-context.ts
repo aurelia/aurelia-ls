@@ -12,6 +12,9 @@ import { projectReviewCommand, projectReviewSession } from "./project-review.js"
 import { explainInactiveReview, pickReview, type ReviewChoices } from "./review-picker.js";
 import { showRouterDetails } from "./router-details.js";
 import { contextChoices, contextDetails, recheckRouting, type ContextChoice } from "./routing-context-items.js";
+import type { createRouterMigrationReview } from "./review-router-migration.js";
+
+type CompareSite = ReturnType<typeof createRouterMigrationReview>["fromCursor"];
 
 const target = "Place one cursor on a load target or a router call argument.";
 const unavailable = "Aurelia couldn't inspect this routing context. Check Aurelia LS (Client) in Output.";
@@ -31,7 +34,7 @@ function refusal(value: Exclude<NavigationContextResponse, NavigationContextRevi
 
 /** Read the editor at invocation. Neither contributed commands nor deep links can
  * provide a project, cursor, migration target or a source for the jump. */
-export function createRoutingContextInspection(ctx: ClientContext, own: OwnContribution) {
+export function createRoutingContextInspection(ctx: ClientContext, own: OwnContribution, compareSite: CompareSite) {
   return projectReviewCommand(ctx, own, unavailable, async cancellation => {
     const { vscode } = ctx;
     const editor = vscode.window.activeTextEditor;
@@ -46,14 +49,16 @@ export function createRoutingContextInspection(ctx: ClientContext, own: OwnContr
         await vscode.window.showInformationMessage(target);
         return false;
       }
-      const result = await inspect(ctx, editor, cancellation);
+      const result = await inspect(ctx, editor, cancellation, compareSite);
       if (result !== "recheck") return result;
     }
     return false;
   });
 }
 
-async function inspect(ctx: ClientContext, editor: TextEditor, cancellation: CancellationTokenSource): Promise<boolean | "recheck"> {
+async function inspect(
+  ctx: ClientContext, editor: TextEditor, cancellation: CancellationTokenSource, compareSite: CompareSite,
+): Promise<boolean | "recheck"> {
   const { vscode, lsp } = ctx;
   const { document } = editor;
   const { token } = cancellation;
@@ -115,6 +120,20 @@ async function inspect(ctx: ClientContext, editor: TextEditor, cancellation: Can
       switch (choice.action) {
         case "placement": row = choice.row; break;
         case "back": row = undefined; break;
+        case "compare": {
+          const result = await compareSite(cancellation, session, review, fresh);
+          if (result === "opened" || result === "applied") return true;
+          if (result === "recheck" || result === "applied-recheck") return "recheck";
+          if (!here() || result === "cancelled") return false;
+          if (result === "stale" || !await fresh()) return await stale();
+          if (result === "unavailable") {
+            await vscode.window.showInformationMessage(
+              "No exact migration site matched this operation in the active app. Check the whole app with Review Router Migration to API Freeze.",
+            );
+            return false;
+          }
+          break;
+        }
         case "details": {
           const selected = await showRouterDetails(vscode, model.title, contextDetails(review, row), [{ title: "Back" }],
             async () => await fresh() || "recheck");

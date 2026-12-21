@@ -151,6 +151,6 @@ export function routerChangeItems(vscode: VscodeApi, change: RouterChange): Chan
     describe("On the active router", row.before, row.editedBefore);
     describe("With LegacyUrlSyntax", row.legacy, row.editedLegacy);
   }
-  items.push({ action: "back", label: "Back to project" });
+  items.push({ action: "back", label: "Back to site" });
   return items;
 }

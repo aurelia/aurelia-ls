@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import type { CancellationTokenSource } from "vscode";
-import type { RouterMigrationSite, RouterMigrationSiteReview } from "@aurelia-ls/language-server/protocol";
+import type { NavigationContextReview, RouterMigrationSite, RouterMigrationSiteReview } from "@aurelia-ls/language-server/protocol";
 import type { ClientContext } from "../../core/context.js";
 import type { PreviewDiff } from "./edit-preview.js";
 import type { projectReviewSession } from "./project-review.js";
@@ -11,6 +11,8 @@ import { countText, location, relatedSources, totalsText } from "./router-migrat
 import { siteItems, guideTopic } from "./router-site-items.js";
 import { readRouterPlacements, sameRouterInventory } from "./router-review-pages.js";
 import { routerPick } from "./router-pick.js";
+import { pickReview } from "./review-picker.js";
+import { sameInspectedPlacements } from "./inspected-site.js";
 import { showGuideAndReturn } from "./router-guide-return.js";
 import type { createRouterGuide } from "./router-guide.js";
 import type { RouterReviewMemory } from "./router-review-memory.js";
@@ -25,6 +27,7 @@ export async function inspectRouterSite(
     memory: RouterReviewMemory; compare: PreviewDiff | null; guide: ReturnType<typeof createRouterGuide>;
     checks: ReturnType<RouterChecks["forReview"]>;
     inputs: ReturnType<typeof session.watchProject>;
+    cursor?: { active: NavigationContextReview; fresh(): Promise<boolean>; release: string };
   },
 ): Promise<"back" | "cancelled" | "recheck" | "applied-recheck" | "applied" | "opened"> {
   const { vscode, lsp } = ctx;
@@ -49,6 +52,10 @@ export async function inspectRouterSite(
   const { first, rows } = evidence;
   const entry = rows.find(row => row.id === site.rowId);
   if (!entry || !isDeepStrictEqual(entry.source, site.source)) throw new ReviewChanged();
+  const { cursor } = tools;
+  if (cursor && (!sameInspectedPlacements(cursor.active, rows) || !await cursor.fresh() || !ready())) {
+    throw new ReviewChanged();
+  }
   tools.memory.select(owner, index, site);
   const related = rows.flatMap(row => relatedSources(vscode, row, index.target).map(item => ({
     ...item, detail: [row.owner, row.placement].filter(Boolean).join(" · "),
@@ -60,19 +67,24 @@ export async function inspectRouterSite(
     if (!current() || !await read(evidence.revalidate) || !current()) throw new ReviewChanged();
     return true;
   };
-  const items = siteItems(vscode, index, site, rows, related.length > 0, tools.compare != null);
+  const items = siteItems(vscode, index, site, rows, related.length > 0, tools.compare != null, cursor?.release);
   const placements = countText(rows.length, "placement");
   const target = previewTarget(index);
   const mode = tools.compare && target ? "" : " · read-only";
-  const title = `${location(vscode, site.source)} · ${placements} · ${routerName(index.target)} ${index.targetRevision.slice(0, 10)}${mode}`;
+  const scope = cursor ? `${index.projectKey} · ${cursor.release}` : location(vscode, site.source);
+  const pin = `${routerName(index.target)} ${index.targetRevision.slice(0, 10)}`;
+  const title = cursor ? `${scope} → ${pin} · All ${placements}${mode}` : `${scope} · ${placements} · ${pin}${mode}`;
   const placeholder = rows.length > 1
     ? `All ${placements} · ${totalsText(site.counts, "nonzero")} · Search mounts or URLs`
     : "Select a placement to compare outcomes";
   const back = { title: "Back" };
   while (current()) {
-    const picked = await routerPick(vscode, token, { title, items, back: true, placeholder });
-    if (!picked) return "cancelled";
-    const { item } = picked;
+    const item = cursor ? await pickReview(ctx, vscode.window.activeTextEditor!.document, token, tools.inputs,
+      { title, placeholder, items },
+      { title: "Migration · inputs changed", placeholder: "Inspect again before comparing.",
+        items: [{ action: "recheck", label: "Recheck at cursor" }] })
+      : (await routerPick(vscode, token, { title, items, back: true, placeholder }))?.item;
+    if (!item) return "cancelled";
     if (item.action === "back") return "back";
     if (item.action === "recheck") {
       if (!session.sameOrigin()) throw new ReviewChanged();
