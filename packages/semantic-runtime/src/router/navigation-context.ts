@@ -196,7 +196,7 @@ function inspect(
   if (app.project.inputGeneration.host.readFile(source.filePath)?.slice(source.start, source.end) !== text) {
     return absent('The navigation source no longer matches the authored text.');
   }
-  const resolver = new NavigationResolver(index, true);
+  const resolver = new NavigationResolver(index, 'inspection');
   const parameters = new NavigationParameters(index);
   const rows = selected.map(row => {
     signal?.throwIfAborted();
@@ -299,7 +299,7 @@ export function readContext(
   let reason = target.partial ?? read.reason ?? owners.find(owner => owner.reason)?.reason
     ?? (owners.length ? null : 'No routed owner was proved for this parameter read.');
   if (examples && owners.some(owner => !owner.reason)) {
-    const resolver = new NavigationResolver(index, true);
+    const resolver = new NavigationResolver(index, 'inspection');
     for (const site of candidates(index)) {
       signal?.throwIfAborted();
       const { source, operation, kind, text } = site.input;

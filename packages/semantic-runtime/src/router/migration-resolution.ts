@@ -93,7 +93,7 @@ export class NavigationResolver {
   private readonly children = new Map<Placement, Map<RouteConfigModel, Placement[]>>();
   private readonly agentViewports = new Map<IdentityHandle, Set<IdentityHandle | null>>();
 
-  constructor(readonly index: MigrationContexts, private readonly keepEndpoints = false) {
+  constructor(readonly index: MigrationContexts, readonly purpose: 'migration' | 'inspection' = 'migration') {
     for (const agent of index.app.routeRuntimeTopology.readViewportAgents()) {
       const ids = this.agentViewports.get(agent.identityHandle) ?? new Set<IdentityHandle | null>();
       ids.add(agent.viewport.identityHandle);
@@ -181,7 +181,7 @@ export class NavigationResolver {
     };
     const child = this.child(pick);
     const problem = this.registration(scope) ?? (child && this.registration(child));
-    if (problem || !this.keepEndpoints) return problem ?? pick;
+    if (problem || this.purpose !== 'inspection') return problem ?? pick;
     const ownUndefined = recognized?.filter(p => !p.isResidue && !p.isFulfilled).map(p => p.name) ?? [];
     return { ...pick, endpoints: [{ scope, config, placement: child, pattern, configurable,
       id: pick.destination.id, parameters, ownUndefined }] };
@@ -415,7 +415,7 @@ export class NavigationResolver {
           && child.viewports.some(view => view.defaultComponent == null)) {
           return open('With eager loading, this router can throw a TypeError looking for a default below the cached parent. Check direct entry and an explicit child path.');
         }
-        return { ...pick, guarded, scope: root, path: text, ...(this.keepEndpoints && { endpoints }) };
+        return { ...pick, guarded, scope: root, path: text, ...(this.purpose === 'inspection' && { endpoints }) };
       }
       const nested = this.child(pick);
       if (!nested) return open('The eager match has no single child context.');

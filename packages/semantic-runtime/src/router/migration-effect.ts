@@ -424,8 +424,13 @@ function resolveInput(
   if (path.split('/').some(part => part === '.' || part === '..')) {
     return failed(selected.scope, open('Check interior dot traversal and context rebasing.'));
   }
+  // A scalar load's query does not change lookup. Active inspection can
+  // explain the separate hook/helper inputs when the option is settled;
+  // this does not establish migration equivalence or justify an edit.
+  const projectQuery = resolver.purpose === 'inspection' && scope.options.treatQueryAsParameters === true
+    && (scope.options.activeProfile === FREEZE_PROFILE || publishedFrameworkTarget(scope.options.activeProfile) != null);
   if (input.kind === 'imperative' && input.operation === 'load' && scope.options.treatQueryAsParameters !== false
-    && (input.queryParams != null || selected.text[path.length] === '?')) {
+    && (input.queryParams != null || (!projectQuery && selected.text[path.length] === '?'))) {
     return failed(selected.scope, open('Check treatQueryAsParameters: loading can receive query values as route parameters.'));
   }
   if (input.queryParams != null && (!/^[\w.-]+(?:\/[\w.-]+)*$/u.test(path)

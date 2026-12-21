@@ -194,3 +194,28 @@ test('reverse hook examples preserve their channel and do not invent invocations
     }
   } finally { close(); }
 },90_000);
+
+test.each([null,FREEZE_PROFILE])('a contextual scalar query can be inspected without claiming hook execution (%s)', async profile => {
+  const localCall = "this.router.load('notes/new?id=q&ref=a&ref=b',{context:this.scope})";
+  const variant = script.replace('import { route,', 'import { IRouter, route,')
+    .replace('class Account {', `class Account {
+      scope=resolve(IRouteContext);
+      router=resolve(IRouter);
+      go() { return ${localCall}; }`);
+  const {ask,close} = await appFor(profile,variant);
+  try {
+    const row = (await ask('app.ts',localCall,'notes/new')).rows[0]!;
+    expect(row).toMatchObject({
+      status:'unknown', reason:expect.stringMatching(/guard/i), explicitContext:true, start:{component:'Account'},
+      outcome:{destination:{component:'Note'},address:null},
+    });
+    const outputs = row.parameters!.reads;
+    expect(outputs.some(read=>read.owner==='Account'&&read.hook)).toBe(false);
+    const load = outputs.find(read=>read.hook==='loading'&&read.channel==='params')!;
+    expect(field(load,'id').values).toMatchObject([{origin:'path',value:'new'}]);
+    expect(field(load,'ref').values).toMatchObject([{origin:'query',value:['a','b']}]);
+    expect(field(outputs.find(read=>!read.hook&&read.includesQuery)!,'id').values).toMatchObject([{origin:'query',value:'q'}]);
+    const incoming = (await ask('app.ts','String(params.id','id',true)).reader!.incoming!;
+    expect(incoming.find(example=>example.kind==='imperative')?.read).toEqual(load);
+  } finally { close(); }
+},90_000);
