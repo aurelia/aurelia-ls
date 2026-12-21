@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+### Why F2 stops at `disabled.bind`
+
+Here `disabled` names a property on the view model and one on the
+button:
+
+```html
+<button disabled.bind>Approve</button>
+```
+
+Changing `disabled.bind` to `isDisabled.bind` would rename the target
+on the button too. **Approve** could stay enabled when it shouldn’t.
+Aurelia now stops that edit in **F2** and **Aurelia: Preview Rename**,
+even when you start on the property in TypeScript.
+
+Write `disabled.bind="disabled"` first. Press **F2** on the name
+**inside the quotes** and enter `isDisabled`. Look for
+`disabled.bind="isDisabled"`, then check that the button stays
+disabled when `isDisabled` is true.
+
+### When a link starts pointing to a different file
+
+If you opened a template through a symbolic link, your draft may
+still belong to the old file. Aurelia can now stop a rename in
+another project that uses that draft. Keep a copy of your edits,
+reopen the linked file and check which template you’re editing
+before you retry.
+
 ### Compare an app with the API freeze
 
 **Aurelia: Review Framework Version** now offers the unreleased snapshot

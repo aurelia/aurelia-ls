@@ -1,5 +1,36 @@
 # Aurelia MCP and CLI · Unreleased
 
+## No edits, nine places to check
+
+Suppose your class has a property called `selected` and another
+declared as `opaque: unknown`. The template reads `${selected}`
+once and `${opaque.selected}` nine times.
+
+Call `aurelia_rename` on the declaration of `selected` with
+`newName: "chosen"`. The tool can identify the first use, but it
+can’t tell whether `opaque` refers to the same object. It returns
+**no edits**.
+
+The [source build](../README.md#develop-from-source) now lets you
+[inspect all nine locations](../docs/task-comparison.md#explain-and-rename-a-token):
+
+- `candidateCount` is 9. The first reply shows five.
+- Follow `candidateCall` in the same session for the other four,
+  even though there’s no next page of edits.
+- Omit `newName` from the original request to list known references.
+  Keep the nine possible uses separate. Check what `opaque` holds
+  before deciding which names should change.
+
+## Did a warning disappear because you fixed it?
+
+You’re paging through an [`aurelia_check` comparison](../docs/task-comparison.md#compare-saved-checks)
+of an HTML file. The only component using it switches to an inline
+template. The next page now returns `result: "invalid"`.
+
+A fresh check of the old file can show zero findings. If
+`templateScope.representation` is `"unrepresented"`, the tool
+didn’t check those bindings. Don’t count the warnings as fixed.
+
 ## Compare the Aurelia 2 API freeze
 
 The [source build](../README.md#develop-from-source), not the published

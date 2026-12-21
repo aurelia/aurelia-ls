@@ -4,6 +4,27 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
+### Why the invoice card started saying “unset”
+
+This invoice card displays its `caption`. The default is `unset`, but
+the caller supplies `panel`:
+
+```html
+<invoice-card caption="panel"></invoice-card>
+```
+
+We renamed `caption` to `ref` in the class, the card’s own template and
+the caller. The app still ran, but the card went back to **unset**.
+
+On RC.2, `ref="panel"` gives the caller a reference to the element
+instead of passing the text to the card. The tools now refuse that
+rename. Choose `heading` instead and the card still says **panel**.
+
+What if the only caller already uses `caption.bind="panel"`?
+Renaming `caption` to `ref` still works in this example.
+`ref.bind="panel"` passes the value of the caller’s `panel` property
+to the card.
+
 ### One click can queue two shipping labels
 
 On every published RC, clicking [Print label](docs/freeze-upgrades.md#one-click-two-listeners)
