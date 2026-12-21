@@ -30,6 +30,14 @@ import {
 
 export const SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND = 'semantic-runtime-analysis-receipt/1' as const;
 
+/** Opaque graph leases also need to be genuine runtime receipts before we can compose their reads. */
+export function requireAnalysisReceipt(lease: QueryClaimAnswerLease): SemanticRuntimeAnalysisReceipt {
+  if (!(lease instanceof SemanticRuntimeAnalysisReceipt)) {
+    throw new Error(`Semantic answer lease '${lease.kind}' is not a semantic-runtime analysis receipt.`);
+  }
+  return lease;
+}
+
 const PORTABLE_SEMANTIC_FACT_DOMAINS = new Set([
   'project-compiler-options-environment',
   'static-project-evaluation-profile',

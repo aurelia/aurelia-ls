@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vitest';
+import { SemanticAnswerTransaction } from '../src/api/analysis-answer-transaction.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { SemanticRuntimeAnalysisReceipt, semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { SemanticRuntimeInputReadScope } from '../src/kernel/project-input.js';
@@ -23,6 +24,45 @@ async function workspace() {
   onTestFinished(() => runtime.retireWorkspaceIncarnation());
   return { runtime, config, initial };
 }
+
+test('a child savepoint cannot reopen a root that has already proved its answer', async () => {
+  const { runtime } = await workspace();
+  const transaction = new SemanticAnswerTransaction();
+  const savepoint = transaction.savepoint();
+  const builder = runtime.createAnalysisReceiptBuilder();
+  const boundary = transaction.boundaryFor(builder);
+  const proof = builder.seal();
+  try {
+    boundary.didValidateAnswerLease(proof);
+    expect(() => transaction.rollbackTo(savepoint)).toThrow(/proof-validated/);
+    expect(() => boundary.assertAnswerAdmissionOpen()).toThrow(/proof-validated/);
+    transaction.commit();
+  } finally {
+    proof.dispose();
+  }
+});
+
+test('a proof failure cannot replace the original materialization error or leave its transaction active', async () => {
+  const { runtime } = await workspace();
+  const bodyError = new Error('materialization failed');
+  const proofError = new Error('sealing failed');
+  const body = vi.spyOn(runtime as unknown as { readSummary(): never }, 'readSummary')
+    .mockImplementationOnce(() => { throw bodyError; });
+  const seal = vi.spyOn(runtime, 'sealAnalysisReceipt').mockImplementationOnce(() => { throw proofError; });
+  let fault: unknown;
+  try {
+    runtime.summary();
+  } catch (error) {
+    fault = error;
+  } finally {
+    seal.mockRestore();
+    body.mockRestore();
+  }
+  expect(fault).toBeInstanceOf(AggregateError);
+  expect((fault as AggregateError).errors).toEqual([bodyError, proofError]);
+  expect((fault as AggregateError).errors[0]).toBe(bodyError);
+  expect(semanticRuntimeAnalysisReceiptFor(runtime.summary())?.isCurrent()).toBe(true);
+});
 
 test.each(['none', 'ordinary', 'currentness'])('a conflicting late read unwinds even with a primary failure: %s', async mode => {
   const { runtime, config, initial } = await workspace();

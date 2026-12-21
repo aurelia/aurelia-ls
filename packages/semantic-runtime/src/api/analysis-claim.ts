@@ -2,7 +2,6 @@ import type {
   QueryClaimAnswerBoundary,
   QueryClaimAnswerDisposalCollector,
   QueryClaimAnswerDisposalSummary,
-  QueryClaimAnswerLease,
   QueryClaimGraph,
   QueryClaimProvisionalAnswerHandle,
   QueryClaimRequestInput,
@@ -14,7 +13,8 @@ import type { KernelStore } from '../kernel/store.js';
 import { SemanticAnswerTransaction } from './analysis-answer-transaction.js';
 import {
   SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND,
-  SemanticRuntimeAnalysisReceipt,
+  requireAnalysisReceipt,
+  type SemanticRuntimeAnalysisReceipt,
   type SemanticRuntimeAnalysisReceiptBuilder,
   withSemanticRuntimeAnalysisReceipt,
 } from './analysis-receipt.js';
@@ -49,13 +49,6 @@ export function failureWithEvidence(error: unknown, evidenceError: unknown, mess
   return isSemanticRuntimeAnalysisCurrentnessError(error) ? error : new AggregateError([error, evidenceError], message);
 }
 
-function requireReceipt(lease: QueryClaimAnswerLease): SemanticRuntimeAnalysisReceipt {
-  if (!(lease instanceof SemanticRuntimeAnalysisReceipt)) {
-    throw new Error(`Semantic answer lease '${lease.kind}' is not a semantic-runtime analysis receipt.`);
-  }
-  return lease;
-}
-
 /**
  * The one synchronous publication protocol for runtime, routed, batch and direct app claims.
  * Each child owns its read set and savepoint; only the outermost call can publish the answers.
@@ -82,10 +75,10 @@ export function answerAnalysisClaim<T>(
     answerTransaction,
     requiredAnswerLeaseKind: SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND,
     shouldReuseRetainedAnswer: inputs.shouldReuseRetainedAnswer,
-    composeRetainedAnswerLease: lease => runtime.composeRetainedAnalysisReceipt(builder, requireReceipt(lease)),
+    composeRetainedAnswerLease: lease => runtime.composeRetainedAnalysisReceipt(builder, requireAnalysisReceipt(lease)),
     sealAnswerLease: seal,
     observeAnswerLease: lease => {
-      delivery.receipt = transaction.observeReceipt(builder, requireReceipt(lease));
+      delivery.receipt = transaction.observeReceipt(builder, requireAnalysisReceipt(lease));
     },
     readKernelSnapshot: () => store.readTelemetrySnapshot(),
     readKernelMarker: kernel === 'observe-only' ? undefined : () => store.markLifetime(),

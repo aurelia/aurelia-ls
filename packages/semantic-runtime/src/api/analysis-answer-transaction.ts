@@ -7,7 +7,8 @@ import type {
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
 import { SemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-currentness.js';
 import {
-  SemanticRuntimeAnalysisReceipt,
+  requireAnalysisReceipt,
+  type SemanticRuntimeAnalysisReceipt,
   type SemanticRuntimeAnalysisReceiptBuilder,
 } from './analysis-receipt.js';
 
@@ -104,24 +105,15 @@ export class SemanticAnswerTransaction {
     return true;
   }
 
+  /** A child may withdraw its work only while the root is still materializing.
+   * Validation closes admission permanently; a root failure withdraws the whole group. */
   rollbackTo(savepoint: number): void {
-    if (
-      this.phase !== SemanticAnswerTransactionPhase.Open
-      && this.phase !== SemanticAnswerTransactionPhase.ProofValidated
-    ) {
-      throw new Error(`Cannot roll back a semantic answer savepoint while phase is '${this.phase}'.`);
-    }
+    this.assertOpen();
     if (savepoint < 0 || savepoint > this.provisionalAnswers.length) {
       throw new Error(`Invalid semantic answer transaction savepoint '${savepoint}'.`);
     }
     const disposals: (() => void)[] = [];
     this.withdrawAnswersFrom(savepoint, (disposal) => disposals.push(disposal));
-    if (this.phase === SemanticAnswerTransactionPhase.ProofValidated) {
-      this.rootValidatedReceipt?.dispose();
-      this.rootValidatedReceipt = null;
-      this.rootValidatedMutationOrdinal = null;
-      this.phase = SemanticAnswerTransactionPhase.Open;
-    }
     this.runDeferredDisposals(disposals);
   }
 
@@ -228,7 +220,7 @@ export class SemanticAnswerTransaction {
     lease: QueryClaimAnswerLease,
   ): boolean {
     this.assertOpen();
-    const receipt = semanticAnalysisReceipt(lease);
+    const receipt = requireAnalysisReceipt(lease);
     const rootBuilder = this.requireRootBuilder();
     if (owner === rootBuilder) {
       for (const deferred of this.deferredReceipts) {
@@ -253,7 +245,7 @@ export class SemanticAnswerTransaction {
       return;
     }
     this.assertOpen();
-    const receipt = semanticAnalysisReceipt(lease);
+    const receipt = requireAnalysisReceipt(lease);
     for (const deferred of this.deferredReceipts) {
       rootBuilder.assertSubsumesReceipt(deferred);
     }
@@ -275,11 +267,4 @@ export class SemanticAnswerTransaction {
       throw new Error(`Semantic answer transaction is not open (phase '${this.phase}').`);
     }
   }
-}
-
-function semanticAnalysisReceipt(lease: QueryClaimAnswerLease): SemanticRuntimeAnalysisReceipt {
-  if (!(lease instanceof SemanticRuntimeAnalysisReceipt)) {
-    throw new Error(`Semantic answer lease '${lease.kind}' is not a semantic-runtime analysis receipt.`);
-  }
-  return lease;
 }
