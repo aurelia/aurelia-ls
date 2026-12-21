@@ -22,6 +22,7 @@ import {
   type SemanticRuntimeSessionRegistryClearResult,
   type SemanticRuntimeSessionRegistryOverview,
 } from './session-registry.js';
+import { pageCall } from './continuation.js';
 import { isFrameworkReviewPage, pageFrameworkReport, type AureliaMcpFrameworkReview } from './framework-review.js';
 import { expertBatch, expertCatalog, expertQuery, expertWorkspace } from './query-guidance.js';
 import {
@@ -146,10 +147,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
               name: aureliaMcpToolNames.projectConfigurations,
               arguments: { ...input, view: 'router-migration' as const, page: { size: 0 } },
             } : null;
-            const nextCall = page.nextCursor ? {
-              name: aureliaMcpToolNames.projectConfigurations,
-              arguments: { ...input, page: { size: page.size || 10, cursor: page.nextCursor } },
-            } : null;
+            const nextCall = pageCall(aureliaMcpToolNames.projectConfigurations, input, page, 10);
             if (!nextCall && !navigationCall) return result;
             return { ...result, value: { ...result.value, ...(nextCall ? { nextCall } : {}),
               ...(navigationCall ? { navigationCall } : {}) } };

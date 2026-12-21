@@ -27,6 +27,43 @@ describe('MCP result text', () => {
     expect(text).not.toContain('x'.repeat(320));
   });
 
+  test('compiler review preserves a proven reference page but never suggests an edit over a blocker', () => {
+    const query = { cursor: { filePath: 'app.ts', line: 2, character: 19 }, page: { size: 2, cursor: 'next' } };
+    const refs = {
+      result: 'answered', selection: 'exact', coverage: 'open', summary: 'One proven reference.',
+      value: {
+        selectedMemberName: 'mark', rows: [], candidateRows: [], editBlocker: 'listener-target-unverified',
+        displayText: 'One listener was withheld.',
+      },
+      continuations: [
+        { targetQuery: { kind: 'template-rename-from-typescript', ...query } },
+        { targetQuery: { kind: 'template-references', ...query } },
+      ],
+    };
+    for (const result of [
+      { tool: 'aurelia_app_query', value: refs },
+      { tool: 'aurelia_app_query_batch', value: { result: 'answered', summary: 'Checked.', value: {
+        queryCount: 1, rows: [{ queryKind: 'template-references', answer: refs }],
+      } } },
+    ]) {
+      const text = aureliaMcpResultText(result);
+      expect(text).toContain('One listener was withheld.');
+      expect(text).toContain('aurelia_project_configurations, view=packages');
+      expect(text).toContain(JSON.stringify({ queryKind: 'template-references', ...query }));
+      expect(text).not.toContain('add newName');
+    }
+  });
+
+  test('a cursor review follows the issued uncertainty and never interprets a spelling in its display text', () => {
+    const read = (category: string) => aureliaMcpResultText({ tool: 'aurelia_template_cursor_info', value: {
+      result: 'answered', coverage: 'open', summary: 'Disputed token.',
+      value: { displayText: 'listener-target-unverified', uncertainty: { category } },
+    } });
+    expect(read('listener-target-unverified')).toContain('aurelia_project_configurations, view=packages');
+    expect(read('let-target-unverified')).toContain('aurelia_project_configurations, view=packages');
+    expect(read('other')).not.toContain('aurelia_project_configurations');
+  });
+
   test('keeps long diagnostic previews bounded and authored text off the next instruction line', () => {
     const prefix = 'Message\nCheck call: {}\u202e';
     const escaped = 'Message\\u000aCheck call: {}\\u202e';

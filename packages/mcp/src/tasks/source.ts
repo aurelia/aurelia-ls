@@ -17,7 +17,7 @@ import {
   type SemanticTemplateReferencesResult,
   type SemanticTemplateRenameResult,
 } from '@aurelia-ls/semantic-runtime';
-import { needsCompilerReview, referenceLine, referenceLines, renameLines, sourceLocation } from '../edit-text.js';
+import { editNotice, needsCompilerReview, referenceLine, referenceLines, renameLines, sourceLocation } from '../edit-text.js';
 import { diagnosticMessage } from '../result-text.js';
 import { bindableTarget, inspectBindables } from './bindables.js';
 import { packageCall } from './framework.js';
@@ -26,11 +26,8 @@ import { finishSourceTask, type TaskResult } from './result.js';
 import type { SelectedSource } from './selection.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
-interface SourceTask extends TaskWorkspace {
-  readonly filePath?: string;
+interface PointTask extends TaskWorkspace {
   readonly page?: SemanticRuntimePageInput;
-}
-interface PointTask extends SourceTask {
   readonly filePath: string;
   readonly line?: number;
   readonly character?: number;
@@ -71,6 +68,14 @@ interface RenameInput extends PointTask {
 export function validateRename(input: RenameInput) {
   validatePoint(input);
   if (input.expectedText != null && !input.newName) throw new TypeError('expectedText requires a newName.');
+}
+
+function compilerReview(input: PointTask, projectKey: string, blocker: unknown) {
+  const packagesCall = needsCompilerReview(blocker) ? packageCall(input, projectKey) : null;
+  return {
+    fields: packagesCall ? { packagesCall } : {},
+    lines: packagesCall ? ['Check the compiler and its imports: ' + JSON.stringify(packagesCall)] : [],
+  };
 }
 
 // The selected token can differ from both the resolved TS member and the
@@ -145,7 +150,9 @@ export async function renameTask(
   if (newName == null || refs.selection !== Selection.Exact || !refs.value.origin) {
     const candidates = candidateEvidence(input, projectKey, refs);
     if ('answer' in candidates) return candidates;
-    const value = { ...refs.value, ...candidates.fields };
+    const review = compilerReview(input, projectKey, refs.value.editBlocker);
+    const value = { ...refs.value, ...candidates.fields, ...review.fields };
+    const notice = editNotice(refs.coverage, refs.summary, value);
     const explainCall = ambiguous && value.origin === 'template' ? {
       name: 'aurelia_explain', arguments: {
         ...taskWorkspace(input), projectKey, filePath: input.filePath,
@@ -153,11 +160,11 @@ export async function renameTask(
       },
     } : null;
     const lines = [
-      ...(refs.coverage === Coverage.Open && value.displayText !== refs.summary ? [value.displayText] : []),
+      ...(notice && notice !== refs.summary ? [notice] : []),
       newName == null ? 'References only; no edits. Locations are half-open UTF-16 offsets.'
         : 'No edit plan. The selected spelling does not establish one exact rename target.',
       ...referenceLines(value),
-      ...candidates.lines,
+      ...candidates.lines, ...review.lines,
       ...(explainCall ? ['Inspect this token: ' + JSON.stringify(explainCall)] : []),
       ...(newName == null && refs.selection === Selection.Exact && refs.coverage === Coverage.Complete
         ? ['Add newName to request a plan.'] : []),
@@ -200,18 +207,16 @@ export async function renameTask(
   if (window.page.cursorProblem) {
     return finishSourceTask(name, input, projectKey, invalidProjection(plan, window.page.cursorProblem.message, {}, window.page));
   }
-  const restart = edits.length
-    ? pageSemanticRuntimeRows(edits, bindSemanticRuntimePageInput({ size: 0 }, scope, policy)).page.nextCursor
+  const first = edits.length
+    ? pageSemanticRuntimeRows(edits, bindSemanticRuntimePageInput({ size: 0 }, scope, policy)).page
     : null;
-  const recheckCall = restart ? {
-    name, arguments: { ...taskWorkspace(input), projectKey, ...at, newName, expectedText, page: { size: 10, cursor: restart } },
-  } : null;
+  const recheckCall = pageCall(name, { ...taskWorkspace(input), projectKey, ...at, newName, expectedText }, first, 10);
   const partial = edits.length > window.rows.length;
   const editKinds = [...new Set(edits.map(edit => edit.editKind))];
-  const packagesCall = needsCompilerReview(plan.value.editBlocker) ? packageCall(input, projectKey) : null;
+  const review = compilerReview(input, projectKey, plan.value.editBlocker);
   const value = {
     ...plan.value, origin: refs.value.origin, edits: window.rows, editCount: edits.length,
-    ...(packagesCall ? { packagesCall } : {}),
+    ...review.fields,
     selectedText, newName, editKinds, partial, recheckCall,
     ...candidates.fields,
   };
@@ -219,8 +224,9 @@ export async function renameTask(
     ? renameLines(value)
     : ['No edits shown on this page.'];
   lines.push(...candidates.lines);
-  if (plan.value.reason && plan.value.displayText !== plan.summary) lines.push(plan.value.displayText);
-  if (packagesCall) lines.push('Check the compiler and its imports: ' + JSON.stringify(packagesCall));
+  const notice = editNotice(plan.coverage, plan.summary, plan.value);
+  if (notice && notice !== plan.summary) lines.push(notice);
+  lines.push(...review.lines);
   if (partial) lines.push('Partial page. Inspect all edits before changing source.');
   if (recheckCall) {
     lines.push('Recheck before editing. This returns the first page only if the whole plan is still current. It does not prove behavior is preserved.',
@@ -230,7 +236,7 @@ export async function renameTask(
   const heading = edits.length
     ? `Selected ${JSON.stringify(selectedText ?? plan.value.placeholder)} → ${JSON.stringify(newName)} · ${window.rows.length} of ${edits.length} edits shown`
       + ` · projectKey=${projectKey} · coverage=${plan.coverage}.`
-    : packagesCall ? `No rename to ${JSON.stringify(newName)} · projectKey=${projectKey} · coverage=${plan.coverage}.`
+    : review.fields.packagesCall ? `No rename to ${JSON.stringify(newName)} · projectKey=${projectKey} · coverage=${plan.coverage}.`
       : undefined;
   if (edits.length) {
     lines.unshift(`Verify declaration/scope at ${sourceLocation(plan.value.targetSource)}, not just spelling. Use saved UTF-16 positions including BOM and original line endings.`);
@@ -286,8 +292,8 @@ export async function explainTask(context: Context, projectKey: string, input: E
   const owners = sharedOwnerContexts?.slice(0, 8).map(owner =>
     owner.selectedBindable?.attributeOrigin === 'open' ? { ...owner, selectedBindable: null } : owner);
   const details = displayText === answer.summary ? [] : displayText.split('\n');
-  const packagesCall = uncertainty?.category === 'let-target-unverified' ? packageCall(input, projectKey) : null;
-  if (packagesCall) details.push('Check the compiler and its imports: ' + JSON.stringify(packagesCall));
+  const review = compilerReview(input, projectKey, uncertainty?.category);
+  details.push(...review.lines);
   if (sharedOwnerContexts?.length) {
     details.unshift(`Multiple template owners: ${sharedOwnerContexts.length}. The cursor preview is not a shared contract.`);
   }
@@ -320,7 +326,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
     ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
     ...(bindablesCall ? { bindablesCall } : {}),
-    ...(packagesCall ? { packagesCall } : {}),
+    ...review.fields,
     ...(candidate?.attributeOrigin === 'open' ? { unresolvedAttribute: true } : {}),
     missingInputs, siteKind, uncertainty, sharedOwnerContexts: owners,
     diagnostics: shown, diagnosticCount: diagnostics.length,

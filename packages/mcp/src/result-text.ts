@@ -1,7 +1,7 @@
 import type { AureliaDocsFetchResult, AureliaPatternExample, AureliaPatternMenuItem } from '@aurelia-ls/patterns';
 import { isRouterMigrationTarget, semanticFrameworkProfileLabel } from '@aurelia-ls/semantic-runtime';
 import { frameworkReviewText, isFrameworkReviewPage } from './framework-review.js';
-import { editEvidence, needsCompilerReview } from './edit-text.js';
+import { editEvidence, editNotice, needsCompilerReview } from './edit-text.js';
 import { isRouterMigration, oneLine, routerMigrationText } from './router-migration.js';
 
 export function aureliaMcpResultText(value: unknown): string {
@@ -205,27 +205,21 @@ function semanticAnswerDisplayText(value: unknown): string | null {
       lines.push('For more project keys, pass nextCursor as projectPage.cursor with a positive projectPage.size.');
     }
   }
-  const edits = value.result === 'answered' ? editEvidence(value.value) : null;
-  if (edits) lines.push(...edits, ...editFollowUp(value));
+  const edits = editPreview(value);
+  if (edits) lines.push(...edits.lines);
   const rowPreview = edits || isRouterMigration(value.value) ? null : semanticAnswerRowPreview(value.value);
   if (rowPreview != null) {
     lines.push(rowPreview);
   }
   if (isRecord(value.value) && Array.isArray(value.value.rows) && typeof value.value.queryCount === 'number') {
     for (const [index, child] of value.value.rows.entries()) {
-      if (!isRecord(child) || !isRecord(child.answer) || child.answer.result !== 'answered') continue;
-      const evidence = editEvidence(child.answer.value);
-      if (evidence == null) continue;
+      if (!isRecord(child) || !isRecord(child.answer)) continue;
+      const preview = editPreview(child.answer);
+      if (!preview) continue;
       // Batch summaries are sampled. A later refusal still needs the
       // issuer's reason at this query, not just a generic status code.
-      const blocked = isRecord(child.answer.value) && child.answer.value.reason != null;
-      const open = child.answer.coverage === 'open' || child.answer.coverage === 'truncated';
-      // A reference summary may report only the proven row count while
-      // its display text explains why other occurrences were withheld.
-      const message = isRecord(child.answer.value) && typeof child.answer.value.displayText === 'string'
-        ? child.answer.value.displayText : child.answer.summary;
-      const notice = (blocked || open) && typeof message === 'string' ? ' ' + diagnosticMessage(message) : '';
-      lines.push(`#${index + 1} ${String(child.queryKind)}:${notice}`, ...evidence, ...editFollowUp(child.answer));
+      const notice = preview.message == null ? '' : ' ' + diagnosticMessage(preview.message);
+      lines.push(`#${index + 1} ${String(child.queryKind)}:${notice}`, ...preview.lines);
       const childPage = semanticAnswerPageText(child.answer.page);
       if (childPage) lines.push(childPage);
     }
@@ -258,18 +252,34 @@ function nestedPageHints(body: Record<string, unknown>): string[] {
   return lines.length === 0 ? [] : ['Next pages: aurelia_app_query on the same workspace and project, before other app queries:', ...lines];
 }
 
-function editFollowUp(answer: Record<string, unknown>): string[] {
-  if (isRecord(answer.value) && needsCompilerReview(answer.value.editBlocker)) {
-    return ['Check the compiler and its imports with aurelia_project_configurations, view=packages and the same workspace scope and projectKey.'];
-  }
-  if (!Array.isArray(answer.continuations)) return [];
+function editPreview(answer: Record<string, unknown>) {
+  if (answer.result !== 'answered' || !isRecord(answer.value)) return null;
+  const { value } = answer;
+  const review = needsCompilerReview(value.editBlocker)
+    || (isRecord(value.uncertainty) && needsCompilerReview(value.uncertainty.category));
+  const evidence = editEvidence(value);
+  if (!evidence && !review) return null;
+  return {
+    message: editNotice(answer.coverage, answer.summary, value),
+    lines: [...(evidence ?? []), ...editFollowUp(answer, review)],
+  };
+}
+
+function editFollowUp(answer: Record<string, unknown>, review: boolean): string[] {
+  // A compiler-dependent edit can still have proven references to page.
+  // Don't offer a fresh rename as a way around the issuer's refusal.
+  const lines = review ? [
+    'Check the compiler and its imports with aurelia_project_configurations, view=packages and the same workspace scope and projectKey.',
+  ] : [];
+  if (!Array.isArray(answer.continuations)) return lines;
   const next: unknown = answer.continuations.find(item => isRecord(item) && isRecord(item.targetQuery)
+    && (!review || item.targetQuery.kind === 'template-references')
     && ['template-rename-from-typescript', 'template-rename', 'template-references'].includes(String(item.targetQuery.kind))
     && item.targetQuery.cursor != null && (!Array.isArray(item.blockers) || item.blockers.length === 0));
-  if (!isRecord(next) || !isRecord(next.targetQuery)) return [];
+  if (!isRecord(next) || !isRecord(next.targetQuery)) return lines;
   const { kind: queryKind, ...selectors } = next.targetQuery;
   const hint = queryKind === 'template-references' ? '' : '; add newName for an edit plan';
-  return [`aurelia_app_query selectors (same workspace/project; no sourceFilePath${hint}): ${JSON.stringify({ queryKind, ...selectors })}`];
+  return [...lines, `aurelia_app_query selectors (same workspace/project; no sourceFilePath${hint}): ${JSON.stringify({ queryKind, ...selectors })}`];
 }
 
 /** A batch has one selected project. Show its overview once, even if several rows requested it. */

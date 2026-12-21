@@ -1,5 +1,6 @@
 import type {
   SemanticSourceReference,
+  SemanticTemplateBindingUncertainty,
   SemanticTemplateReferenceRow,
   SemanticTemplateReferencesResult,
   SemanticTemplateRenameResult,
@@ -19,9 +20,19 @@ export function referenceLine(row: SemanticTemplateReferenceRow): string {
   return `${sourceLocation(row.source)} ${row.referenceKind} ${JSON.stringify(row.name)}${form}${caveat}`;
 }
 
+// A row count alone cannot describe references withheld by the issuer.
+// The message explains a typed fact; its wording never determines that fact.
+export function editNotice(
+  coverage: unknown, summary: unknown, value: { readonly reason?: unknown; readonly displayText?: unknown },
+) {
+  if (value.reason == null && coverage !== 'open' && coverage !== 'truncated') return null;
+  const message = value.displayText ?? summary;
+  return typeof message === 'string' ? message : null;
+}
+
 // Other unresolved candidates (including dynamic resource ownership)
 // are not necessarily compiler-version questions.
-export function needsCompilerReview(editBlocker: unknown) {
+export function needsCompilerReview(editBlocker: unknown): editBlocker is SemanticTemplateBindingUncertainty {
   return editBlocker === 'let-target-unverified' || editBlocker === 'listener-target-unverified';
 }
 

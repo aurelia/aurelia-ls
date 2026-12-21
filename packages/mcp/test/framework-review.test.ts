@@ -343,7 +343,7 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     const reply = await client.callTool(input) as CallToolResult;
     const text = reply.content.map(item => item.type === 'text' ? item.text : '').join('\n');
     expect(reply.isError, text).not.toBe(true);
-    const answer = reply.structuredContent!.value as SemanticRuntimeAnswer<{ explainCall: Call; packagesCall: Call }>;
+    const answer = reply.structuredContent!.value as SemanticRuntimeAnswer<{ explainCall: Call; packagesCall: Call; nextCall: Call; rows: unknown[] }>;
     return { ...answer, text };
   }
   try {
@@ -363,6 +363,8 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     const inspected = await ask(explainCall);
     expect(inspected.text.split(inspected.summary)).toHaveLength(2);
     expect(inspected.value).toMatchObject({ uncertainty: { category: 'let-target-unverified' }, selectedMember: null });
+    expect(ambiguous.value).toMatchObject({ editBlocker: 'let-target-unverified', packagesCall: inspected.value.packagesCall });
+    expect(ambiguous.text).toContain(JSON.stringify(ambiguous.value.packagesCall));
     const member = await ask({ name: 'aurelia_rename', arguments: {
       ...plan, filePath: 'first/app.ts', offset: script.indexOf('reviewName'),
     } });
@@ -394,11 +396,39 @@ test('a guarded rename preserves open ownership and leads back to the compiler e
     // second listener's activation depends on the unverified compiler.
     const listeners = script.replace('message =', 'mark() {} print() {} message =');
     app.write('app.ts', listeners);
-    app.write('app.html', [
+    const buttons = [
       '<button click.trigger:left.stop.prevent="mark()"></button>',
       '<button click.trigger:left+stop+prevent="mark()"></button>',
       '<button click.trigger:left+stop+prevent="print()"></button>',
-    ].join('\n'));
+    ].join('\n');
+    app.write('app.html', buttons);
+    const compiler = { editBlocker: 'listener-target-unverified', packagesCall: inspected.value.packagesCall };
+    const dispute = await ask({ name: 'aurelia_rename', arguments: {
+      ...scope, filePath: app.file, offset: buttons.indexOf('mark()'), newName: 'label', expectedText: 'mark',
+    } });
+    expect(dispute).toMatchObject({ selection: 'ambiguous', coverage: 'open', value: compiler });
+    expect(dispute.value).not.toHaveProperty('edits');
+    const listener = await ask(dispute.value.explainCall);
+    expect(listener.value).toMatchObject({
+      uncertainty: { category: 'listener-target-unverified' }, selectedMember: null, packagesCall: inspected.value.packagesCall,
+    });
+
+    // The declaration is exact. The second occurrence is still a valid
+    // reference, even though the first prevents a whole-family edit.
+    const proven = await ask({ name: 'aurelia_rename', arguments: {
+      ...scope, filePath: 'first/app.ts', offset: listeners.indexOf('mark()'), page: { size: 0 },
+    } });
+    expect(proven).toMatchObject({ selection: 'exact', coverage: 'open', value: {
+      ...compiler, rows: [], candidateRows: [expect.objectContaining({ source: expect.objectContaining({ start: buttons.indexOf('mark()') }) })],
+    } });
+    const tail = await ask(proven.value.nextCall);
+    expect(tail.value.rows).toContainEqual(expect.objectContaining({
+      source: expect.objectContaining({ start: buttons.lastIndexOf('mark()') }),
+    }));
+    expect(tail.value).toMatchObject(compiler);
+    expect(tail.text).toContain(JSON.stringify(compiler.packagesCall));
+    expect(tail.value).not.toHaveProperty('edits');
+    expect(tail.text).not.toContain('Add newName');
     const rename = (expectedText: string) => ask({ name: 'aurelia_rename', arguments: {
       ...plan, expectedText, filePath: 'first/app.ts', offset: listeners.indexOf(expectedText + '()'),
     } });
