@@ -583,7 +583,7 @@ You don’t need to choose an upgrade.
 - Check which component owns the code. A shared template can appear
   under several parents. Choose a placement, then use **Back to all
   placements** to check the others. The editor can’t see your browser.
-- Check where lookup starts. On RC.2, `IContextRouter` starts in
+- Check [where lookup starts](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md). On RC.2, `IContextRouter` starts in
   the routed component by default. `IRouter` starts at the app root.
   An explicit context can override that choice. In `../security`,
   `../` goes up one routing level, even if that level adds nothing

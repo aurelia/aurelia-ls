@@ -4,6 +4,17 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
+### The copied link works. Why doesn’t the click?
+
+In our example on the unreleased API freeze, two links on the same
+screen both copy as `/accounts/42/security`. Paste that address and
+the sign-in settings open. Click the link in the layout and it works
+too. Click the one inside Profile and you stay on Profile.
+
+Use **Aurelia: Inspect Routing Context** or `aurelia_explain` to
+[see which route table gets the first look](docs/routing-context.md).
+You can inspect a link or a router call without comparing versions.
+
 ### The price went up. Why did the total stay at 14?
 
 Two tickets cost 7 each. Here’s how our example calculates the total:

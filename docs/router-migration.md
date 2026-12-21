@@ -1,5 +1,9 @@
 # Router migration: which address did you save?
 
+Debugging the app you have now? In a source build you can
+[inspect where a link or router call starts](routing-context.md)
+without comparing versions.
+
 Moving between RC.0, RC.1 and RC.2? [Check the published routers](#moving-between-published-rcs).
 For the [unreleased API freeze](#comparing-with-the-api-freeze), use the
 separate target in a source build of the language tools.
@@ -340,7 +344,8 @@ settings:
 { "aurelia.routerComparison": "redesign-2595-a46dfd2565" }
 ```
 
-Hover `offers` in the original link. Look for `Contract (id) → Offers (path)`.
+Hover `offers` in the original link. Look for `Contract` by ID on RC.2
+and `Offers` by path on the snapshot.
 **F12 still goes to the active declaration.** Suggestions and Problems
 also use the active project. Hover covers supported static links, not
 guard outcomes or live state. Set the option back to `"off"` to hide the
@@ -608,6 +613,15 @@ separates discovery, review and editing. None of these requests writes files.
 Clients without `workspace/configuration` can enable comparison on hover
 with `"routerComparison": "redesign-2595-a46dfd2565"` in
 `initializationOptions`.
+
+For [one link or call under the active rules](routing-context.md),
+the source build accepts `aurelia/navigationContext` with the open
+document’s `uri`, `documentVersion` and cursor `position`. No target
+is needed. For a `review`, show each placement separately. Check
+`coverage` and `reason` before interpreting an empty list. Recheck
+the current position and response before opening a source location.
+
+For a comparison with another router:
 
 1. **Choose an app.** Send `aurelia/routerProjects` with `{}`. Before
    switching editors, recheck the selected project's identity, source

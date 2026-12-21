@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Where does `../reports` start?
+
+One Dispatch page serves two branches. Hover over `../reports` in
+the template or in `this.local.load('../reports')`. Press **F1** and
+run **Aurelia: Inspect Routing Context** to see how the same code
+reaches NorthReports under North and SouthReports under South.
+
+Choose a placement to see where lookup starts. You can
+[trace the link or call](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#one-link-under-two-parents)
+with `aurelia.routerComparison` off.
+
 ### Why F2 stops at `disabled.bind`
 
 Here `disabled` names a property on the view model and one on the

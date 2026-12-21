@@ -62,6 +62,9 @@ and see how one click can queue two shipping labels.
 
 ## Working from source
 
+[Where does this `load` start?](docs/routing-context.md) Inspect a link
+or router call in your app without choosing an upgrade.
+
 The [language server](packages/language-server) connects VS Code to the
 [semantic runtime](packages/semantic-runtime/README.md) shared with MCP
 and the CLI.
