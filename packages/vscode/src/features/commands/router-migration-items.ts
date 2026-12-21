@@ -5,7 +5,7 @@ import type {
 import type { QuickPickItem } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
 import { detailPages } from "./router-details.js";
-import { routerName } from "./router-target.js";
+import { routerName, routerProfile } from "./router-target.js";
 import { activeUrls, entryDestination, urlSample } from "./router-url-entries.js";
 
 type Counts = RouterMigrationReview["totals"];
@@ -149,7 +149,7 @@ function entryComparison(row: RouterMigrationEntry, pin: string, proposal: strin
     entries.push(`${role} ${urlSample(url)}: ${entryDestination(after[field])} → ${entryDestination(legacy[field])}`);
   }
   const text = [
-    `Current source · Active ${row.activeProfile} → ${proposal} ${pin}`,
+    `Current source · Active ${routerProfile(row.activeProfile)} → ${proposal} ${pin}`,
     `Destination: ${entryDestination(before.destination)} → ${entryDestination(after.destination)}`,
     `Rendered href: ${before.href} → ${after.href ?? "—"}`,
     `Written address: ${before.address} → ${after.address ?? "—"}`,

@@ -34,6 +34,8 @@ export interface ReviewChoices<Choice extends QuickPickItem> {
   readonly title: string;
   readonly placeholder: string;
   readonly items: readonly Choice[];
+  /** Keyboard equivalent is also an item in the list. */
+  readonly back?: Choice;
 }
 
 /** Remove obsolete ranges even while the picker is open. Never force a
@@ -45,9 +47,12 @@ export function pickReview<Choice extends QuickPickItem>(
 ): Promise<Choice | undefined> {
   const { vscode } = ctx;
   const picker = vscode.window.createQuickPick<Choice>();
+  let back: Choice | undefined;
   picker.matchOnDetail = true;
   picker.matchOnDescription = true;
   const show = (model: ReviewChoices<Choice>) => {
+    back = model.back;
+    picker.buttons = back ? [vscode.QuickInputButtons.Back] : [];
     picker.title = model.title;
     picker.placeholder = model.placeholder;
     picker.value = "";
@@ -64,6 +69,7 @@ export function pickReview<Choice extends QuickPickItem>(
       resolve(choice);
     };
     subs.push(picker.onDidAccept(() => finish(picker.selectedItems[0])),
+      picker.onDidTriggerButton(button => { if (back && button === vscode.QuickInputButtons.Back) finish(back); }),
       picker.onDidHide(() => finish()), token.onCancellationRequested(() => finish()),
       vscode.window.onDidChangeActiveTextEditor(editor => { if (editor?.document !== document) finish(); }));
     show(initial);

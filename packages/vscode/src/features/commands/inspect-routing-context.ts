@@ -128,7 +128,7 @@ async function inspect(
           if (result === "stale" || !await fresh()) return await stale();
           if (result === "unavailable") {
             await vscode.window.showInformationMessage(
-              "No exact migration site matched this operation in the active app. Check the whole app with Review Router Migration to API Freeze.",
+              "No exact migration site matched this operation in the active app. Check the whole app with Review Router Migration to 2.0.",
             );
             return false;
           }

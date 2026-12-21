@@ -97,7 +97,7 @@ test.each(["current", "new evidence", "changed location", "wrong project", "wron
     const pending = h.run();
     const { pick, items } = await h.picker();
     expect(pick.title).toContain("warehouse");
-    expect(pick.title).toContain("freeze-5ca34bb1f0");
+    expect(pick.title).toContain("2.0 preview");
     expect(items[0]).toMatchObject({ label: "../admins → Admins", description: "(path in Users)", detail: "In App › Users › Members" });
     expect(items[1]).toMatchObject({ label: "Lookup starts at Users", description: "(one parent up)", detail: "From Members · template link" });
     if (mode === "new evidence") h.request.mockResolvedValueOnce({ ...review, evidenceKey: "changed" });
@@ -137,7 +137,7 @@ test("the same input has two placements, not a single live route", async () => {
   const pending = h.run();
   const all = await h.picker();
   expect(all.pick.title).toContain("2 placements");
-  expect(all.pick.title).toContain("Active freeze-5ca34bb1f0");
+  expect(all.pick.title).toContain("Active 2.0 preview");
   expect(all.items[0]?.label).toMatch(/Users.*Admins/);
   expect(all.items[1]?.label).toMatch(/South.*AUR3401/);
   expect(all.items.some(item => item.label.startsWith("Open"))).toBe(false);
@@ -147,7 +147,8 @@ test("the same input has two placements, not a single live route", async () => {
   expect(branch.items[0]?.label).toContain("Navigation fails");
   expect(branch.items[2]).toMatchObject({ label: 'Href  "/south/admins"', detail: "Copied link → unresolved" });
   expect(branch.items.some(item => item.label.startsWith("Written address"))).toBe(false);
-  branch.pick.accept(branch.items.findIndex(item => item.label.includes("Back to all")));
+  expect(branch.items.some(item => item.label === "Back to all placements")).toBe(true);
+  branch.pick.back();
   (await h.picker(2)).pick.hide();
   await pending;
   expect(h.open).not.toHaveBeenCalled();

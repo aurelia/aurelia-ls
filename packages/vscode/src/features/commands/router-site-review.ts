@@ -71,16 +71,16 @@ export async function inspectRouterSite(
   const placements = countText(rows.length, "placement");
   const target = previewTarget(index);
   const mode = tools.compare && target ? "" : " · read-only";
-  const scope = cursor ? `${index.projectKey} · ${cursor.release}` : location(vscode, site.source);
+  const scope = cursor ? `${index.projectKey} · ${cursor.release.replace("2.0.0-rc.", "RC.")}` : location(vscode, site.source);
   const pin = `${routerName(index.target)} ${index.targetRevision.slice(0, 10)}`;
-  const title = cursor ? `${scope} → ${pin} · All ${placements}${mode}` : `${scope} · ${placements} · ${pin}${mode}`;
+  const title = cursor ? `${scope} → ${pin} · ${rows.length > 1 ? "All " : ""}${placements}${mode}` : `${scope} · ${placements} · ${pin}${mode}`;
   const placeholder = rows.length > 1
     ? `All ${placements} · ${totalsText(site.counts, "nonzero")} · Search mounts or URLs`
     : "Select a placement to compare outcomes";
   const back = { title: "Back" };
   while (current()) {
     const item = cursor ? await pickReview(ctx, vscode.window.activeTextEditor!.document, token, tools.inputs,
-      { title, placeholder, items },
+      { title, placeholder, items, back: items.find(candidate => candidate.action === "back") },
       { title: "Migration · inputs changed", placeholder: "Inspect again before comparing.",
         items: [{ action: "recheck", label: "Recheck at cursor" }] })
       : (await routerPick(vscode, token, { title, items, back: true, placeholder }))?.item;

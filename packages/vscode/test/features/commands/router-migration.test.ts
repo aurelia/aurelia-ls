@@ -233,7 +233,7 @@ function inspectSite(version: "2.0.0-rc.2" | "2.0.0-rc.1" | "2.0.0-rc.0" = "2.0.
   const inspect = () => h.recorded.commandHandlers.get(AureliaCommand.InspectRoutingContext)!({
     uri: call.uri, target, siteId: "other", owner: "South", currentFile: false,
   });
-  const compare = (items: readonly Item[]) => items.find(i => i.label === "Review against API freeze");
+  const compare = (items: readonly Item[]) => items.find(i => i.label === "Review for Aurelia 2.0");
   return { ...h, activeReview: active, selected, sites, entries, inspect, compare };
 }
 
@@ -248,6 +248,7 @@ test.each(["2.0.0-rc.0", "2.0.0-rc.1", "2.0.0-rc.2"] as const)(
     expect(h.getRouterMigration.mock.calls[0]?.[0]).toEqual({ ...placementRequest, target: freeze, reviewKey: "active-comparison" });
     const items = h.pick.mock.calls[2]![0];
     expect(items.filter(item => item.action === "placement").map(item => item.entry?.placement)).toEqual(["North", "South"]);
+    expect(items[version === "2.0.0-rc.2" ? 0 : 1]?.action).toBe("placement");
     expect(items.some(item => item.action === "change")).toBe(version === "2.0.0-rc.2");
     if (version !== "2.0.0-rc.2") expect(items[0]?.detail).toContain("require installed and active RC.2");
     expect(h.pick.mock.calls[3]![0][0]?.detail).toContain("South");
@@ -320,7 +321,7 @@ test.each([
 
 function frozenReview(h: ReturnType<typeof harness>, self = false) {
   const activeProfile = self ? freeze : "installed";
-  const label = "Aurelia 2 API freeze at 5ca34bb1f0 (unreleased)";
+  const label = "Aurelia 2.0 preview (5ca34bb1f0, unreleased)";
   const initial: FrameworkReview = {
     status: "review", projectKey: review.projectKey, projectRootUri: review.projectRootUri,
     documentVersion: 1, configuration: review.configuration, activeKey: "active", evidenceKey: "one",
@@ -364,7 +365,7 @@ test.each(["current", "self", "changed during handoff", "different revision"])(
     expect(h.getRouterMigrationSites.mock.calls[0]![0]).toEqual({ ...siteRequest, target: freeze });
     if (mode === "current" || mode === "self") {
       const [items, picker] = h.pick.mock.calls[3]!;
-      expect(picker?.title).toContain("API freeze 5ca34bb1f0 · read-only");
+      expect(picker?.title).toContain("2.0 preview 5ca34bb1f0 · read-only");
       expect(items.some(i => i.action === "change")).toBe(false);
       expect(items.filter(i => i.action === "placement")).toHaveLength(2);
       expect(h.getRouterMigration.mock.calls[0]?.[0]).toMatchObject({ target: freeze, reviewKey: identity.reviewKey });
@@ -389,7 +390,7 @@ test.each(["edit", "self", "rules"])("dedicated freeze command ignores target ar
   }
   await h.recorded.commandHandlers.get(AureliaCommand.ReviewFrozenRouterMigration)!({ target, uri: "file:///other" });
   expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: freeze });
-  expect(h.pick.mock.calls[0]?.[1]?.title).toContain("API freeze 5ca34bb1f0");
+  expect(h.pick.mock.calls[0]?.[1]?.title).toContain("2.0 preview 5ca34bb1f0");
   if (mode === "rules") {
     const items = h.pick.mock.calls[1]![0];
     expect(items.some(i => i.label === "Native text")).toBe(true);
@@ -399,7 +400,7 @@ test.each(["edit", "self", "rules"])("dedicated freeze command ignores target ar
     expect(h.pick.mock.calls[2]?.[0][1]?.label).toBe("Review Framework Rules");
   } else if (mode === "edit") {
     expect(h.getRouterMigrationEdit.mock.calls[0]?.[0]).toMatchObject({ target: freeze, siteId: site.siteId, reviewKey: identity.reviewKey });
-    expect(h.pick.mock.calls[1]?.[0].find(i => i.action === "placement")?.outcomes).toContain("API freeze at 5ca34bb1f0");
+    expect(h.pick.mock.calls[1]?.[0].find(i => i.action === "placement")?.outcomes).toContain("2.0 preview at 5ca34bb1f0");
   } else {
     expect(h.pick.mock.calls[1]?.[1]?.title).toContain("read-only");
     expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
@@ -414,7 +415,7 @@ test("a route's starting owner is shown with its placement and outcomes, not inf
   const placement = placementItem(vscode as unknown as VscodeApi, {
     ...entry, after: { ...entry.after!, lookup },
   }, frozenRevision.slice(0, 10), freeze);
-  expect(placement.explanation).toContain("API freeze: " + lookup);
+  expect(placement.explanation).toContain("2.0 preview: " + lookup);
   expect(placement.outcomes).toContain(lookup);
   expect(placement.outcomes).not.toContain("#2595");
   expect(placementItem(vscode as unknown as VscodeApi, entry, frozenRevision.slice(0, 10), freeze)

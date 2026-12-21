@@ -1,6 +1,6 @@
 import type { FrameworkReview } from "@aurelia-ls/language-server/protocol";
 import type { ReviewItem } from "./framework-review-items.js";
-import { freeze } from "./router-target.js";
+import { freeze, routerProfile } from "./router-target.js";
 
 type Installation = FrameworkReview["installed"];
 type Edge = FrameworkReview["active"]["packages"][number];
@@ -17,8 +17,8 @@ export function advertised({ versions }: Installation): string {
 export function importWarnings(info: Installation, packages: readonly Edge[]): string {
   const [first, ...rest] = info.differentFromFreeze ?? [];
   return [
-    first && `Differs from freeze: ${first}${rest.length ? ` +${rest.length}` : ""}`,
-    info.freezeEntries && `${info.freezeEntries} JS file${info.freezeEntries === 1 ? "" : "s"} match${info.freezeEntries === 1 ? "es" : ""} only freeze`,
+    first && `Differs from 2.0 preview: ${first}${rest.length ? ` +${rest.length}` : ""}`,
+    info.freezeEntries && `${info.freezeEntries} JS file${info.freezeEntries === 1 ? "" : "s"} match${info.freezeEntries === 1 ? "es" : ""} only the 2.0 preview`,
     info.declarationIssues && `Check ${info.declarationIssues} type file${info.declarationIssues === 1 ? "" : "s"} vs release`,
     info.remapped?.length && "Vite may redirect imports",
     packages.some(tsRedirect) && "Check TypeScript redirects",
@@ -49,10 +49,10 @@ function implementation({ kind, build }: Edge): string {
   if (kind === "type") return "Types only · not a runtime import";
   switch (build?.state) {
     case "matched":
-      return build.matches.length > 1 ? `Selected JS shared by ${build.matches.join(", ")}` : "Selected JS matches";
+      return build.matches.length > 1 ? `Selected JS shared by ${build.matches.map(routerProfile).join(", ")}` : "Selected JS matches";
     case "conflict": return build.matches.length === 1 && build.matches[0] === freeze
-      ? "Selected JS matches only the API freeze · not the published release"
-      : `JS conflicts with manifest · matches ${build.matches.join(", ")}`;
+      ? "Selected JS matches only the 2.0 preview · not the published release"
+      : `JS conflicts with manifest · matches ${build.matches.map(routerProfile).join(", ")}`;
     case "unrecognized": return "JS not recognized";
     default: return "JS not verified";
   }
@@ -79,14 +79,14 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   const ts = tsRedirect(edge);
   const possible = edge.viteAliasRisk && `Possible Vite alias (${command(edge.viteAliasRisk)})`;
   const qualifiers = [
-    different?.length && "Differs from freeze",
+    different?.length && "Differs from 2.0 preview",
     redirect, possible, ts && "TypeScript redirect",
     checkTypes && "Declaration mismatch",
     edge.previewRequest && "PR request", variants?.length && "Check other entries", edge.status !== "resolved" && edge.status,
     edge.linked && "linked", edge.mode, edge.role, edge.kind,
   ].filter(Boolean).join(" · ");
   const lines = [
-    different?.length && `Missing or different from ${freeze}: ${different.join(", ")}. Verify the files used by this app.`,
+    different?.length && `Missing or different from the 2.0 preview: ${different.join(", ")}. Verify the files used by this app.`,
     redirect && `${redirect}: check aliases, deduplication and preserveSymlinks against the file Vite actually loads.`,
     ts && "TypeScript and bare JavaScript resolution disagree. Check your path mappings against the module your app loads.",
     possible && `${possible}: the analyzer cannot tell whether the pattern matches this import. Check which file Vite actually loads.`,
@@ -95,7 +95,7 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
     checkTypes,
     checkTypes && "These declarations are missing or differ from the advertised release. This can be expected for an unreleased build. Check the types your project resolves separately from the JavaScript it runs.",
     basis,
-    includesFreeze && `${freeze} is an unreleased reference. This file does not identify the entire installation.`,
+    includesFreeze && `The 2.0 preview at 5ca34bb1f0 is unreleased. This file does not identify the entire installation.`,
     edge.build?.reason,
     edge.previewRequest && "Check which build is installed. A PR can advertise the version of a different release.",
     `${edge.specifier} (${qualifiers}) from ${edge.importer}`,
@@ -107,7 +107,7 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
   ];
   return {
     label: `${label} · ${declared}`, description: qualifiers,
-    detail: [different?.length && `vs freeze: ${different.join(", ")}`,
+    detail: [different?.length && `vs 2.0 preview: ${different.join(", ")}`,
       (redirect || possible) && "Check Vite resolution", ts && "Check TypeScript paths",
       basis, variants?.length && `Check ${variants.join(", ")}`,
       checkTypes, `from ${from}`]

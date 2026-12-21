@@ -50,7 +50,7 @@ export function frameworkChoices(review: FrameworkReview, unsaved = false): Choi
   return [
     {
       label: "Inspect active interpretation",
-      description: [inactive && "Freeze rules not active", config?.diagnosticCount && `Check configuration: ${config.applicationState}`,
+      description: [inactive && "2.0 preview rules not active", config?.diagnosticCount && `Check configuration: ${config.applicationState}`,
         activeCoverage(review), unsaved && "unsaved files", review.active.label].filter(Boolean).join(" · "),
       detail: packageSummary(review.installed, review.active.packages), compareTo: null,
     },
@@ -69,7 +69,7 @@ export function frameworkChoices(review: FrameworkReview, unsaved = false): Choi
 const singleLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 const editCaution = "Not verified for rename. Check which template compiler the app uses.";
 const freezeGuidance = [
-  "The API freeze still advertises RC.2. Compare the JS files and verify what your development and production builds actually load.",
+  "The 2.0 preview still advertises RC.2. Compare the JS files and verify what your development and production builds actually load.",
   'Only for that verified build, use "version": 2 and "frameworkProfile": "freeze-5ca34bb1f0" in aurelia.project.json. Remove the profile for published packages.',
   "A comparison does not change settings or install packages.",
 ].join("\n\n");
@@ -106,7 +106,7 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
   const draft = unsaved ? "App has unsaved files" : undefined;
   const showFreeze = review.installed.freezeEntries || active.profile === freeze || proposed?.profile === freeze;
   const basis = review.installed.freezeEntries && active.profile !== freeze
-    ? "Freeze rules are not active. Some selected files match the unreleased freeze, not the advertised release. Compare first; check your build before switching."
+    ? "The 2.0 preview rules are not active. Some selected files match that unreleased build, not the advertised release. Compare first; check your build before switching."
     : undefined;
   const routerOnly = review.status === "assessment" && review.scope === "router-only";
   const isHere = (source: ReviewLocation | null) => !!source && sameDocumentUri(vscode, origin, source.uri);
@@ -132,9 +132,9 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       items.push({ label: "Back to navigation sites", show: "navigation" });
     } else if (review.proposed.profile === freeze) {
       items.push({
-        label: "Review Router Sites", description: "API freeze · read-only", show: "navigation",
+        label: "Review Router Sites", description: "2.0 preview · read-only", show: "navigation",
         detail: active.profile === freeze ? "Same rules on both sides. Inspect placements; no migration edits."
-          : "For supported edits, run Review Router Migration to API Freeze.",
+          : "For supported edits, run Review Router Migration to 2.0.",
       });
     }
     const { unknown, gap, changed, unchanged } = review.counts;

@@ -18,7 +18,7 @@ type Item = QuickPickItem & (
 export type RouterApp = Pick<RouterProject, "projectRootUri" | "projectKey">;
 
 const pins = [
-  [freeze, "API freeze · 5ca34bb1f0", "Unreleased framework · compare router sites without changing the app"],
+  [freeze, "2.0 preview · 5ca34bb1f0", "Unreleased framework · compare router sites without changing the app"],
   [corrected, "Updated #2595 · a46dfd2565", "Historical router only · compare sites and review individual changes"],
   ["redesign-2595", "Original #2595 · 1f1641b78b", "Historical comparison only · no edits"],
 ] as const;

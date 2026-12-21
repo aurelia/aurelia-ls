@@ -78,11 +78,11 @@ test("the first screen distinguishes a selected-file match from a unique build",
   expect(frameworkChoices(review)[0]?.detail).not.toContain("entries match");
 });
 
-test("a shared file cannot identify the API freeze or switch the profile, even beside a freeze-only match", () => {
+test("a shared file cannot identify the 2.0 preview or switch the profile, even beside a freeze-only match", () => {
   const freeze = "freeze-5ca34bb1f0";
   const active: FrameworkReview = {
     ...review, installed: { ...review.installed, sharedEntries: 1, freezeEntries: 1, conflicts: 1 },
-    targets: [...review.targets, { profile: "redesign-2595", routerOnly: true, label: "Original" }, { profile: freeze, label: "Freeze" }],
+    targets: [...review.targets, { profile: "redesign-2595", routerOnly: true, label: "Original" }, { profile: freeze, label: "Aurelia 2.0 preview (5ca34bb1f0, unreleased)" }],
     configuration: { applicationState: "partial", diagnosticCount: 1, source: null },
     active: { ...review.active, packages: [
       { ...edge, build: { state: "conflict", matches: [freeze], reason: "Not published RC.2" } },
@@ -90,15 +90,15 @@ test("a shared file cannot identify the API freeze or switch the profile, even b
     ] },
   };
   const choice = frameworkChoices(active)[0]!;
-  expect(frameworkChoices(active).slice(2, 4).map(row => row.label)).toEqual(["Choose App…", "Compare with Freeze"]);
+  expect(frameworkChoices(active).slice(2, 4).map(row => row.label)).toEqual(["Choose App…", "Compare with Aurelia 2.0 preview (5ca34bb1f0, unreleased)"]);
   expect(choice.description).toMatch(/Check configuration: partial.*Installed packages/u);
-  expect(choice.description).toContain("Freeze rules not active");
-  expect(choice.detail).toContain("1 JS file matches only freeze · 1 import differs from release");
+  expect(choice.description).toContain("2.0 preview rules not active");
+  expect(choice.detail).toContain("1 JS file matches only the 2.0 preview · 1 import differs from release");
   const { all, packages } = frameworkReviewItems(vscode, active, false, uri);
   expect(all[0]?.explanation).toContain('"frameworkProfile": "freeze-5ca34bb1f0"');
   const [exclusive, shared] = packages.filter(item => item.explanation);
-  expect(exclusive?.detail).toContain("Selected JS matches only the API freeze · not the published release");
-  expect(shared?.detail).toContain("shared by 2.0.0-rc.2, freeze-5ca34bb1f0");
+  expect(exclusive?.detail).toContain("Selected JS matches only the 2.0 preview · not the published release");
+  expect(shared?.detail).toContain("shared by 2.0.0-rc.2, 2.0 preview");
   expect(shared?.explanation).toContain("does not identify the entire installation");
 });
 
@@ -194,21 +194,21 @@ test("a restored RC.2 type can remove a published mismatch but now differ from t
   const leaf = "dist/types/compiler-result.d.ts";
   const active: FrameworkReview = {
     ...review, installed: { ...review.installed, differentFromFreeze: [edge.name] },
-    active: { ...review.active, profile: "freeze-5ca34bb1f0", label: "API freeze", packages: [
+    active: { ...review.active, profile: "freeze-5ca34bb1f0", label: "2.0 preview", packages: [
       { ...edge, name: "aurelia", kind: "type", declarationIssues: ["dist/types/index.d.ts"], runtimeFile: null },
       { ...edge, kind: "type", freezeDifferences: [leaf], runtimeFile: null },
     ] },
   };
   const choice = frameworkChoices(active);
-  expect(choice[1]?.description).toBe("Differs from freeze: " + edge.name);
+  expect(choice[1]?.description).toBe("Differs from 2.0 preview: " + edge.name);
   expect(choice[0]?.description).not.toContain("not active");
   const items = frameworkReviewItems(vscode, active, false, uri);
   const [unlikeFreeze, unlikeRc2] = items.packages.filter(item => item.explanation);
-  expect(unlikeFreeze?.detail).toContain("vs freeze: " + leaf);
-  expect(unlikeFreeze?.explanation).toContain("Missing or different from freeze-5ca34bb1f0");
+  expect(unlikeFreeze?.detail).toContain("vs 2.0 preview: " + leaf);
+  expect(unlikeFreeze?.explanation).toContain("Missing or different from the 2.0 preview");
   expect(unlikeFreeze?.explanation).not.toContain("Check types vs published release");
   expect(unlikeRc2?.explanation).toContain("Check types vs published release");
-  expect(unlikeRc2?.detail).not.toContain("vs freeze");
+  expect(unlikeRc2?.detail).not.toContain("vs 2.0 preview");
 });
 
 test("keeps app importers distinguishable in a short row and complete in details", () => {

@@ -14,14 +14,14 @@ The active interpretation normally follows the installed packages.
 An explicit development profile can override it. Choosing a comparison
 does not switch the active router or install anything.
 
-**Aurelia: Review Router Migration to API Freeze** checks the unreleased
+**Aurelia: Review Router Migration to 2.0** checks the unreleased
 framework at \`5ca34bb1f0\`. Its packages still advertise RC.2. A matching
 manifest is not proof of the build your app uses. No package is downloaded.
 **Review Framework Rules** includes changes outside the router.
 
 **Aurelia: Review Router Migration to #2595** starts with the historical
 proposal at \`a46dfd2565\`. The earlier \`1f1641b78b\` is for comparison only.
-Neither is the API freeze. Check the target in the title before editing.
+Neither is the 2.0 preview. Check the target in the title before editing.
 
 Each site is one authored operation. Identical links on different lines
 are separate sites. One site can have several placements. If it changes
@@ -38,7 +38,7 @@ The framework comparison hands off to a read-only review.`,
     heading: "## Check the destination in each placement",
     body: `Suppose one route has ID \`reports\` and path \`archive\`. Another has
 path \`reports\`. At the root, \`load="reports"\` can open Archive by ID
-on RC.2 but Report by path on the API freeze (\`5ca34bb1f0\`, default URL
+on RC.2 but Report by path on the 2.0 preview (\`5ca34bb1f0\`, default URL
 syntax). Both can render the same link.
 
 Inspect the starting context, component, parameters and viewport.
@@ -50,7 +50,7 @@ Generating a path or testing an active route is not a navigation.`,
     topic: "addresses",
     heading: "## Test the old link and the old address separately",
     body: `In the example above, a user could copy the rendered link \`/reports\`
-or click it and bookmark the written address \`/archive\`. On the API freeze
+or click it and bookmark the written address \`/archive\`. On the 2.0 preview
 with default URL syntax, the old link opens Report and the old address opens Archive.
 Editing today's link cannot rewrite either saved URL. Record both before
 applying a change: the new source may no longer contain the old link.
@@ -83,8 +83,8 @@ is a control for the assessed behavior, not a guarantee about the app.`,
     topic: "changes",
     heading: "## Changed can remain after an edit",
     body: `In the Archive example, \`load="route: reports"\` can preserve the click.
-The rendered link is still \`/reports\` on RC.2 and \`/archive\` on the API
-freeze with default URL syntax. Review the remaining difference instead of editing again just
+The rendered link is still \`/reports\` on RC.2 and \`/archive\` on the 2.0
+preview with default URL syntax. Review the remaining difference instead of editing again just
 to reach zero.
 
 For installed and active RC.2, **Review Change** can check one candidate

@@ -239,7 +239,7 @@
       },
       {
         "command": "aurelia.reviewFrozenRouterMigration",
-        "title": "Review Router Migration to API Freeze",
+        "title": "Review Router Migration to 2.0",
         "category": "Aurelia"
       },
       {
@@ -500,9 +500,10 @@
         "aurelia.routerComparison": {
           "type": "string",
           "enum": ["off", "freeze-5ca34bb1f0", "redesign-2595", "redesign-2595-a46dfd2565"],
+          "enumItemLabels": ["Off", "2.0 preview", "Original #2595", "Updated #2595"],
           "enumDescriptions": [
             "Show only the active router interpretation.",
-            "Compare with the API freeze at 5ca34bb1f0. Unreleased; this setting does not install anything.",
+            "Compare with the unreleased Aurelia 2.0 preview at 5ca34bb1f0. This does not install anything.",
             "Compare with the original router proposal #2595 at 1f1641b78b.",
             "Compare with the router proposal #2595 at a46dfd2565, including the useHref fix."
           ],

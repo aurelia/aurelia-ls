@@ -8,8 +8,15 @@ type Review = Pick<RouterMigrationSiteReview, "target" | "activeProfile">;
 export const freeze = "freeze-5ca34bb1f0" satisfies Target;
 export const corrected = "redesign-2595-a46dfd2565" satisfies Target;
 
+export const previewRevision = freeze.slice("freeze-".length);
+
+/** Keep the exact project setting and request IDs separate from visible target names. */
+export function routerProfile(value: string | null) {
+  return value === freeze ? "2.0 preview" : value ?? "unknown";
+}
+
 export function routerName(target: Target) {
-  return target === freeze ? "API freeze" : "#2595";
+  return target === freeze ? routerProfile(target) : "#2595";
 }
 
 export function previewTarget({ target, activeProfile }: Review): RouterMigrationEditParams["target"] | null {

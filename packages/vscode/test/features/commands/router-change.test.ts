@@ -144,9 +144,9 @@ test.each(["current", "changed before read", "other target", "other revision", "
     if (mode === "current") {
       expect(result).toBe("applied");
       expect(h.read.mock.calls.map(([p]) => p.target)).toEqual([frozen, frozen, frozen, frozen]);
-      expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("API freeze at 5ca34bb1f0");
+      expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("2.0 preview at 5ca34bb1f0");
       expect(h.confirm.mock.calls[0]?.[1]?.detail).not.toContain("#2595");
-      expect(h.picker.mock.calls[0]?.[0].some(item => item.label === "On API freeze")).toBe(true);
+      expect(h.picker.mock.calls[0]?.[0].some(item => item.label === "On 2.0 preview")).toBe(true);
       expect(h.apply).toHaveBeenCalledOnce();
     } else {
       expect(result).not.toBe("applied");

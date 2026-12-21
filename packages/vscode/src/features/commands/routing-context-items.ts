@@ -5,6 +5,7 @@ import type {
 import type { QuickPickItem } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import { projectLabel, type ReviewChoices } from "./review-picker.js";
+import { freeze, previewRevision, routerProfile } from "./router-target.js";
 import { comparableRelease } from "./inspected-site.js";
 import { location } from "./router-migration-items.js";
 import { brief, entryDestination, urlSample } from "./router-url-entries.js";
@@ -18,7 +19,7 @@ export type ContextChoice = QuickPickItem & (
 type Row = NavigationContextRow;
 const level = (at: NavigationLevel | null) => at?.component ?? at?.label ?? "unresolved";
 const chain = (row: Row) => row.chain.map(level).join(" › ") || row.placement || "Placement unresolved";
-const profile = (row: Row) => row.activeProfile ?? "Router rules unknown";
+const profile = (row: Row) => row.activeProfile ? routerProfile(row.activeProfile) : "Router rules unknown";
 const join = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 const table = (at: NavigationLevel) => join(level(at), at.label !== level(at) && at.label);
 const beside = (text?: string) => text && `(${text})`;
@@ -110,7 +111,7 @@ function targetReading(row: Row) {
 export function contextDetails(review: NavigationContextReview, row: Row | undefined): string {
   const value = row?.outcome;
   return [
-    join(review.projectKey, row && profile(row), row?.installedVersion && `manifest ${row.installedVersion}`),
+    join(review.projectKey, row && profile(row), row?.activeProfile === freeze && `${previewRevision}, unreleased`, row?.installedVersion && `manifest ${row.installedVersion}`),
     review.kind === "template" ? review.text : join(review.operation, review.text),
     row && `In: ${chain(row)}`,
     row && join(row.placement, row.owner && `owner ${row.owner}`),
@@ -209,9 +210,9 @@ export function contextChoices(
   if (release) {
     const firstJump = items.findIndex(item => item.action === "open");
     items.splice(firstJump < 0 ? items.length : firstJump, 0, {
-      action: "compare", label: "Review against API freeze", description: "5ca34bb1f0 · all placements",
-      detail: release === "2.0.0-rc.2" ? "Compare this site without installing anything. Review a change where supported."
-        : "Compare only · no install. Automatic changes require installed and active RC.2 rules.",
+      action: "compare", label: "Review for Aurelia 2.0", description: multiple ? "All placements" : undefined,
+      detail: release === "2.0.0-rc.2" ? `Unreleased preview · ${previewRevision} · no install. Review a change where supported.`
+        : `Unreleased preview · ${previewRevision} · no install. Compare only; edits require RC.2.`,
     });
   }
   if (review.configuration?.diagnosticCount && review.configuration.source) {
@@ -222,5 +223,5 @@ export function contextChoices(
   const placeholder = row?.reason ?? review.reason ?? (multiple && !row
     ? "Choose a placement · this is not the live route"
     : join(row?.status === "planned" && "Before guards", "Select a reading for details or open a source"));
-  return { title, placeholder: brief(placeholder, 155), items };
+  return { title, placeholder: brief(placeholder, 155), items, back: items.find(item => item.action === "back") };
 }
