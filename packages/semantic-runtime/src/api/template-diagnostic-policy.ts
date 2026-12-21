@@ -1,4 +1,5 @@
 import type { ExpressionAstNode } from '../expression/ast.js';
+import { bindingReadDiagnostic, bindingWriteDiagnostic } from './binding-diagnostic-text.js';
 import {
   TemplateCompletionSiteKind,
   type TemplateCompletionCursorContext,
@@ -212,7 +213,7 @@ export function bindingSourceAssignmentDiagnostic(
       ?? ownerType?.sourceAddressHandle
       ?? null,
   );
-  const valueTypeDisplay = dataFlow.targetValueType?.display ?? dataFlow.targetPropertyType?.display ?? null;
+  const valueTypeDisplay = dataFlow.targetToSourceValueType?.display ?? null;
   const suggestion = bindingSourceAssignmentSuggestion(
     dataFlow,
     source,
@@ -234,7 +235,7 @@ export function bindingSourceAssignmentDiagnostic(
       : 'semantic-runtime-product',
     frameworkErrorCode,
     severity: frameworkRuntimeError ? 'error' : 'warning',
-    summary: bindingSourceAssignmentSummary(dataFlow, runtimeNoop, frameworkManaged),
+    ...bindingWriteDiagnostic(store, dataFlow, reasonKinds),
     missingInput: `binding-source-assignment:${primaryReasonKind}`,
     missingInputs: reasonKinds.map((reasonKind) => `binding-source-assignment:${reasonKind}`),
     source,
@@ -340,7 +341,7 @@ export function bindingDataFlowOpenDiagnostic(
     diagnosticAuthority: 'framework-runtime-behavior',
     frameworkErrorCode: null,
     severity: 'warning',
-    summary: dataFlow.openReason,
+    summary: 'Cannot verify the selections for this multiple select. Check the option types and that the bound property starts as an array.',
     missingInput: 'binding-value-channel:select-multiple-source-open',
     missingInputs: ['binding-value-channel:select-multiple-source-open'],
     source,
@@ -423,9 +424,7 @@ function bindingTargetAssignmentDiagnostic(
     diagnosticAuthority: 'semantic-runtime-product',
     frameworkErrorCode: null,
     severity: 'warning',
-    summary: nullish
-      ? `Binding source type ${sourceTypeDisplay ?? 'unknown'} may be nullish, but target '${targetProperty}' requires ${targetTypeDisplay ?? 'a non-nullish value'}.`
-      : `Binding source type ${sourceTypeDisplay ?? 'unknown'} is not assignable to target '${targetProperty}' of type ${targetTypeDisplay ?? 'unknown'}.`,
+    summary: bindingReadDiagnostic(dataFlow, nullish, targetProperty),
     missingInput,
     missingInputs: [missingInput],
     source,
@@ -1714,7 +1713,7 @@ function bindingSourceAssignmentSuggestion(
     suggestionKind: 'inspect-owner-type',
     actionKind: 'inspect-owner-type',
     actionTarget: bindingSourceAssignmentActionTarget(dataFlow, source, ownerSource, false),
-    summary: 'Inspect the source and owner type before choosing whether app source, runtime policy, or semantic substrate should change.',
+    summary: 'Check the property declaration and whether the binding can write to it.',
     valueTypeSource: valueTypeDisplay == null ? null : 'assignment-target',
   };
 }
@@ -1722,24 +1721,28 @@ function bindingSourceAssignmentSuggestion(
 function bindingSourceAssignmentTypeMismatchSummary(
   dataFlow: RuntimeBindingDataFlow,
 ): string {
+  if (dataFlow.valueConverterWritebackStages.length > 0) {
+    return 'Check that the result of fromView matches the type of the property receiving it.';
+  }
   switch (dataFlow.valueChannel?.channelKind) {
     case RuntimeBindingValueChannelKind.SelectSingleOptionValue:
-      return 'Align the source member type with the single-select option domain; use model.bind for non-string domain values or type the source for the string/null value channel emitted by option value attributes.';
+      return 'Check which values the property accepts. An option supplies text through value; model.bind preserves the type of its expression.';
     case RuntimeBindingValueChannelKind.SelectMultipleOptionValues:
     case RuntimeBindingValueChannelKind.SelectDynamicOptionValue:
-      return 'Align the source member type with the select observer collection domain; make option model/value types explicit when the selected values are not ordinary DOM strings.';
+      return 'Check that the bound property can hold the selected option values, including an array for multiple selections.';
     case RuntimeBindingValueChannelKind.CheckedRadioValue:
-      return 'Align the source member type with the radio model/value domain; use model.bind for non-string radio values or type the source for the string value channel emitted by value attributes.';
+      return 'Check which values the property accepts. A radio button supplies text through value; model.bind preserves the type of its expression.';
     case RuntimeBindingValueChannelKind.CheckedCollectionMembership:
-      return 'Align the collection element type with the checked model/value domain so membership writeback is TypeScript-visible.';
+      return 'Check that the collection can hold the value added when the checkbox is checked.';
     case RuntimeBindingValueChannelKind.CheckedMapKeyedBoolean:
-      return 'Align the map key type with the checked model/value domain so keyed boolean writeback is TypeScript-visible.';
+      return 'Check that the checkbox value can be used as a key in the map.';
     case RuntimeBindingValueChannelKind.RawProperty:
+    case RuntimeBindingValueChannelKind.ValueAttributeObserverProperty:
       return bindingDataFlowTargetProperty(dataFlow) === 'value'
-        ? 'Align the source member type with the target value property; native value observers commonly write strings even when the control visually represents another domain.'
-        : 'Align the source member type with the value written by the target observer, or narrow the target value channel.';
+        ? 'Check the type of value the control returns. A numeric input can still return text.'
+        : 'Check that the property can accept the value written by the binding.';
     default:
-      return 'Align the source member type with the value written by the target observer, or narrow the target value channel.';
+      return 'Check that the property can accept the value written by the binding.';
   }
 }
 
@@ -1980,19 +1983,6 @@ function noMembersOwnerTypeIsWeak(ownerTypeShapeKind: CheckerTypeShapeKind): boo
     default:
       return false;
   }
-}
-
-function bindingSourceAssignmentSummary(
-  dataFlow: RuntimeBindingDataFlow,
-  runtimeNoop: boolean,
-  frameworkManaged: boolean,
-): string {
-  return dataFlow.sourceAssignmentReason
-    ?? (frameworkManaged
-      ? 'The binding source is framework-managed contextual state and is not an author-owned assignment target.'
-      : runtimeNoop
-      ? 'Aurelia runtime assignment does not update the binding source for this expression shape.'
-      : 'Binding assignment is accepted by Aurelia runtime semantics, but TypeScript cannot prove the source write.');
 }
 
 function bindingSourceAssignmentActionTarget(

@@ -25,7 +25,7 @@ const singleSelectMismatchFilters = [
   effectFilter('diagnosticKind', 'binding-source-assignment-strictness'),
   effectFilter('missingInput', 'binding-source-assignment:target-to-source-type-mismatch'),
   effectFilter('suggestion.suggestionKind', 'align-assignment-type'),
-  effectFilter('suggestion.summary', 'Align the source member type with the single-select option domain; use model.bind for non-string domain values or type the source for the string/null value channel emitted by option value attributes.'),
+  effectFilter('suggestion.summary', 'Check which values the property accepts. An option supplies text through value; model.bind preserves the type of its expression.'),
 ];
 const syntheticWritebackFixtureRoot = path.join(packageRoot, 'fixtures/pressure/synthetic-writeback-local');
 const templateOverlayTypeErrorFixtureRoot = path.join(packageRoot, 'fixtures/pressure/template-overlay-type-errors');
@@ -340,7 +340,7 @@ const contracts = [
           effectFilter('diagnosticKind', 'binding-source-assignment-strictness'),
           effectFilter('missingInput', 'binding-source-assignment:target-to-source-type-mismatch'),
           effectFilter('suggestion.suggestionKind', 'align-assignment-type'),
-          effectFilter('suggestion.summary', 'Align the source member type with the radio model/value domain; use model.bind for non-string radio values or type the source for the string value channel emitted by value attributes.'),
+          effectFilter('suggestion.summary', 'Check which values the property accepts. A radio button supplies text through value; model.bind preserves the type of its expression.'),
         ],
         'signature',
       ),
