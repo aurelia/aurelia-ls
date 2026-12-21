@@ -61,6 +61,27 @@ async function appFor(template: string, fields: string, unknown: boolean | 'alte
 
 const stop = { status: 'not-available', reason: 'unresolved-candidates', edits: [] };
 const body = '<let gate_code.bind="gate" stable-name.bind="gate"></let>';
+test('a disputed let token and its possible script owner share an edit blocker, not a declaration', async () => {
+  const { lookup, refs, rename, dispose } = await appFor(body + '<p>${gateCode} / ${stableName}</p>',
+    "gate = 'A4'; gateCode = 'H9';");
+  try {
+    const editBlocker = 'let-target-unverified';
+    for (const marker of ['gate_code.bind', 'gateCode}']) {
+      const info = lookup(marker);
+      expect(info).toMatchObject({ uncertainty: { category: editBlocker }, selectedMember: null });
+      expect.soft(refs(html, marker, 0)).toMatchObject({
+        coverage: 'open', displayText: info.displayText, editBlocker, targetSource: null, rows: [],
+      });
+      expect(rename(html, marker, 'spare')).toMatchObject({
+        ...stop, displayText: info.displayText, editBlocker, activeSource: info.activeSource,
+      });
+    }
+    expect.soft(refs(ts, 'gateCode =')).toMatchObject({ coverage: 'open', editBlocker });
+    expect(refs(html, 'stableName}')).not.toHaveProperty('editBlocker');
+    expect(rename(html, 'stableName}', 'badge')).toMatchObject({ status: 'available' });
+  } finally { dispose(); }
+}, 90_000);
+
 test('do not offer to declare a VM member where the other compiler sees a local', async () => {
   const { actions, dispose } = await appFor(body + '<p>${gateCode} / ${ordinaryMissing}</p>', "gate = 'A4';");
   try {

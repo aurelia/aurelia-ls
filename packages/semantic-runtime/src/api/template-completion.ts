@@ -4,8 +4,7 @@ import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { blockedFacadeRegistrationSpread } from '../configuration/aurelia-evaluation-runtime.js';
 import { isStaticInvocationOccurrence } from '../evaluation/invocation.js';
 import { compareRouterLink } from './router-comparison.js';
-import { uncertainLetAtCursor } from './let-authority.js';
-import { uncertainLetMessage } from '../template/let-target-authority.js';
+import { uncertainBindingAtCursor } from './template-binding-uncertainty.js';
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
 import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
 
@@ -477,10 +476,13 @@ export function readSemanticTemplateCursorInfo(
   detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined = SemanticDiagnosticProjectionPolicy.TypeProjection,
   routerComparison?: SemanticRouterMigrationTarget,
-): SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult> {
+): {
+  answer: SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
+  uncertain: ReturnType<typeof uncertainBindingAtCursor>;
+} {
   const readContext = readContextForCursor(store, workspaceRootDir, projectRootDir, emission, cursor, new InquiryPageRequest(1, null));
   if ('result' in readContext) {
-    return missingTemplateCursorInfo(readContext);
+    return { answer: missingTemplateCursorInfo(readContext), uncertain: null };
   }
   const includeHandles = detail === SemanticRuntimeDetail.Handles;
   const read = readTemplateCursorInfoValue(
@@ -493,20 +495,21 @@ export function readSemanticTemplateCursorInfo(
     diagnosticProjection,
     routerComparison,
   );
-  for (const selection of readContext.selections) {
-    const risk = uncertainLetAtCursor(store, selection.resource, readContext.locus.cursor);
-    if (!risk) continue;
-    const message = uncertainLetMessage(risk.target);
+  const uncertain = uncertainBindingAtCursor(store, readContext.selections.map(s => s.resource), readContext.locus.cursor);
+  if (uncertain) {
+    const { summary, source, editBlocker, coverage } = uncertain;
     // Keep the conditional reading, not a declaration destination. In a
     // bindable expression a null member alone would fall through to the
     // attribute or element definition, which doesn't own this token either.
-    return publicAnswer<SemanticTemplateCursorInfoResult>(SemanticRuntimeAnswerResult.Answered, message, {
-      ...read.value, displayText: message, activeSource: risk.source,
+    const answer = publicAnswer<SemanticTemplateCursorInfoResult>(SemanticRuntimeAnswerResult.Answered, summary, {
+      ...read.value, displayText: summary, activeSource: source,
       selectedMember: null, selectedMemberName: null, selectedCall: null, selectedExpression: null,
       selectedDefinition: null, selectedBindable: null, selectedRouteTarget: null, memberOwnerType: null,
-      uncertainty: { category: 'let-target-unverified', affectedDomain: 'member', affectedLocus: 'selected-member' },
-      missingInputs: [...read.missingInputs, 'let-target:unverified'],
-    }, { selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open });
+      uncertainty: { category: editBlocker, affectedDomain: 'member', affectedLocus: 'selected-member' },
+      missingInputs: [...read.missingInputs,
+        editBlocker === 'let-target-unverified' ? 'let-target:unverified' : 'listener-target:unverified'],
+    }, { selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage });
+    return { answer, uncertain };
   }
   const sharedOwnerContexts = readContext.selections.length === 1 ? undefined : readContext.selections.map(selection =>
     selection === readContext.selection
@@ -520,7 +523,7 @@ export function readSemanticTemplateCursorInfo(
     ...read.value, sharedOwnerContexts,
     ...(ambiguous ? { selectedRouteTarget: null } : {}),
   };
-  return publicAnswer(
+  const answer = publicAnswer(
     SemanticRuntimeAnswerResult.Answered,
     `Resolved template cursor as ${read.value.siteKind}.`,
     ambiguous ? { ...value, displayText: semanticTemplateCursorInfoDisplayText(value) } : value,
@@ -533,6 +536,7 @@ export function readSemanticTemplateCursorInfo(
         : SemanticRuntimeAnswerCoverage.Open,
     },
   );
+  return { answer, uncertain: null };
 }
 
 function queryForOwnerCursor(

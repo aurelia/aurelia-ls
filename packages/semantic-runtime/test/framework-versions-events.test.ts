@@ -216,6 +216,55 @@ test.each(['installed', FREEZE_PROFILE])('a possible listener prevents a partial
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 
+test('one disputed listener has an exact spelling, not a proven binding or an editable family', async () => {
+  const html = '<!-- 📦 -->\r\n<button click.trigger:left.stop.prevent="hold()"></button>'
+    + '<button click.trigger:left+stop+prevent="hold()"></button>'
+    + '<button click.trigger="archive()"></button>';
+  const runtime = await open(html, '', 'installed', '', undefined, script);
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
+    const cursor = (offset: number) => ({ filePath: file, offset, line: 1, character: offset - html.indexOf('<button') });
+    const start = html.indexOf('hold');
+    const site = { start, end: start + 'hold'.length };
+    const disputed = cursor(start + 1);
+    const editBlocker = 'listener-target-unverified';
+    const references = app.ask({ kind: 'template-references', cursor: disputed, page: { size: 0 } });
+    expect.soft(references).toMatchObject({
+      selection: 'ambiguous', coverage: 'open',
+      value: { editBlocker, selectedMemberName: 'hold', targetSource: null, rows: [], candidateRows: [] },
+    });
+    const info = app.ask({ kind: 'template-cursor-info', cursor: disputed });
+    expect.soft(info).toMatchObject({
+      selection: 'ambiguous', coverage: 'open', summary: references.summary,
+      value: { activeSource: site, selectedDefinition: null, selectedMember: null, selectedCall: null,
+        uncertainty: { category: editBlocker, affectedDomain: 'member', affectedLocus: 'selected-member' } },
+    });
+    const blocked = app.ask({ kind: 'template-rename', cursor: disputed, newName: 'send' });
+    expect(blocked).toMatchObject({
+      summary: references.summary, coverage: 'open',
+      value: { editBlocker, activeSource: site, status: 'not-available', edits: [] },
+    });
+
+    // The second call is unambiguous. Its member and declaration stay
+    // navigable even though the same method may have a second consumer.
+    const exact = cursor(html.lastIndexOf('hold') + 1);
+    expect(app.ask({ kind: 'template-cursor-info', cursor: exact })).toMatchObject({
+      selection: 'exact', value: { selectedMember: { name: 'hold' } },
+    });
+    for (const [filePath, offset] of [[file, exact.offset], [component, script.lastIndexOf('hold()') + 1]] as const) {
+      const read = app.ask({ kind: 'template-references', cursor: { ...exact, filePath, offset }, includeDeclaration: true });
+      expect.soft(read).toMatchObject({
+        selection: 'exact', coverage: 'open',
+        value: { editBlocker, targetSource: { start: script.lastIndexOf('hold()') }, candidateRows: [{ source: site }] },
+      });
+    }
+    const safe = cursor(html.indexOf('archive') + 1);
+    expect(app.ask({ kind: 'template-references', cursor: safe }).value).not.toHaveProperty('editBlocker');
+    expect(app.ask({ kind: 'template-rename', cursor: safe, newName: 'save' }).value)
+      .toMatchObject({ status: 'available', edits: [{}, {}] });
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
 test('possible listener reads use the receiver, not every same-spelled identifier', async () => {
   const html = '<button click.trigger:left.stop.prevent="card.hold()"></button>'
     + '<button click.trigger:left.stop.prevent="cards.map(hold => hold)"></button>'

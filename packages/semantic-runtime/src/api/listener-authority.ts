@@ -19,17 +19,12 @@ import {
   sourceReferenceForParserSpan, type SemanticSourceReference,
 } from './source-reference.js';
 
-interface PossibleListenerRead {
+export interface PossibleListenerRead {
   readonly name: string;
   readonly source: SemanticSourceReference | null;
   readonly attribute: string;
   readonly definitionName: string;
   readonly mayOwn: (owns: (source: SemanticSourceReference | null) => boolean) => boolean;
-}
-
-export function listenerRiskMessage(read: PossibleListenerRead): string {
-  return 'Cannot verify whether “' + read.attribute + '” binds “' + read.name
-    + '”. Check the loaded template compiler, dev and build entries, and registered commands before renaming.';
 }
 
 /** A plain attribute has no binding or access use. When another compiler
@@ -38,6 +33,7 @@ export function listenerRiskMessage(read: PossibleListenerRead): string {
 function* possibleReads(
   store: KernelStore, resource: TemplateResourceRuntimeAnalysisEmission,
   filter?: { oldName: string; spelling?: string; retain?: true },
+  cursor?: SemanticRuntimeSourceCursorInput,
 ): Iterable<PossibleListenerRead> {
   const world = resource.compilation.compilerWorld;
   const rule = world.frameworkRules?.find(row => row.id === 'event-modifier-fallback');
@@ -50,10 +46,11 @@ function* possibleReads(
     // A computed key can close to the spelling without containing it.
     if (filter?.spelling && !syntax.rawValue.includes(filter.spelling) && !syntax.rawValue.includes('\\')
       && !syntax.rawValue.includes('[')) continue;
+    const carrier = semanticExactSourceReference(describeAddress(store, attribute.valueAddressHandle));
+    if (cursor && !semanticSourceReferenceContainsFileOffset(carrier, cursor.filePath, cursor.offset)) continue;
     const parser = new ExpressionParser(world.frameworkRules);
     const parsed = parser.parse(syntax.rawValue, 'IsFunction');
     const address = sourceSpanAddressForAddress(store, attribute.valueAddressHandle);
-    const carrier = semanticExactSourceReference(describeAddress(store, attribute.valueAddressHandle));
     for (const { name, span, access } of accessTokens(parsed)) {
       if (filter?.spelling && filter.spelling !== name) continue;
       const site = address && decodedSubspanSite(address, span.start, span.end);
@@ -148,10 +145,10 @@ export function conditionalListenerReceiver(
 }
 
 export function uncertainListenerAtCursor(
-  store: KernelStore, emission: AureliaAppWorldProjectEmission, cursor: SemanticRuntimeSourceCursorInput,
+  store: KernelStore, resources: readonly TemplateResourceRuntimeAnalysisEmission[], cursor: SemanticRuntimeSourceCursorInput,
 ): PossibleListenerRead | null {
-  for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
-    for (const read of possibleReads(store, resource)) {
+  for (const resource of resources) {
+    for (const read of possibleReads(store, resource, undefined, cursor)) {
       if (semanticSourceReferenceContainsFileOffset(read.source, cursor.filePath, cursor.offset)) return read;
     }
   }

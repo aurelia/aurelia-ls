@@ -5378,8 +5378,14 @@ export interface SemanticTemplateReferenceRow {
   };
 }
 
+/** A disputed compiler decision can affect the selected token or a different
+ * occurrence in the same family. Only the former makes the selection ambiguous. */
+export type SemanticTemplateBindingUncertainty = 'let-target-unverified' | 'listener-target-unverified';
+
 export interface SemanticTemplateReferencesResult {
   readonly displayText: string;
+  /** Why the compiler cannot establish the complete family. Not edit permission or a reason to hide proven rows. */
+  readonly editBlocker?: SemanticTemplateBindingUncertainty;
   /** Authority selected at the initiating cursor, independent of file extension and returned page. */
   readonly origin: 'typescript-member' | 'typescript-resource' | 'template' | null;
   readonly selectedMemberName: string | null;
@@ -5450,7 +5456,7 @@ export interface SemanticTemplateRenameResult {
   readonly status: SemanticTemplateRenameStatus | `${SemanticTemplateRenameStatus}`;
   readonly reason: SemanticTemplateRenameUnavailableReason | `${SemanticTemplateRenameUnavailableReason}` | null;
   /** Specific, owner-reported qualification for a refusal; never infer one from the error text. */
-  readonly editBlocker?: 'resource-declaration-not-editable' | 'let-target-unverified' | 'listener-target-unverified';
+  readonly editBlocker?: 'resource-declaration-not-editable' | SemanticTemplateBindingUncertainty;
   readonly selectedMemberName: string | null;
   readonly placeholder: string | null;
   readonly targetSource: SemanticSourceReference | null;
@@ -5618,7 +5624,7 @@ export type SemanticTemplateCursorDiagnosticPresentation =
   };
 
 export type SemanticTemplateCursorUncertaintyCategory =
-  | 'let-target-unverified'
+  | SemanticTemplateBindingUncertainty
   | 'type-information-incomplete'
   | 'resource-availability-incomplete'
   | 'dynamic-route-target'

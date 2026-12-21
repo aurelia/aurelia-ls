@@ -7,9 +7,10 @@ import { templateStructuralKeys } from './template-structural-keys.js';
 import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
-import { letAccessMayParticipate, letDeclarationRename, uncertainLetAtCursor, uncertainLetDestination } from './let-authority.js';
-import { conditionalListenerReceiver, listenerRiskMessage, uncertainListenerAtCursor, uncertainListenerMember } from './listener-authority.js';
-import { uncertainLetAccess, uncertainLetMessage, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
+import { letAccessMayParticipate, letDeclarationRename, uncertainLetDestination } from './let-authority.js';
+import { conditionalListenerReceiver, uncertainListenerMember } from './listener-authority.js';
+import { bindingUncertainty, uncertainBindingAtCursor } from './template-binding-uncertainty.js';
+import { uncertainLetAccess, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
 import { CheckerTypeShapeAccess, exclusivelyNumericKey } from '../type-system/checker-type-shape-access.js';
 import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
@@ -291,7 +292,7 @@ export class SemanticAppTemplateQueries {
       query.detail ?? SemanticRuntimeDetail.Compact,
       query.diagnosticProjection,
       query.routerComparison,
-    );
+    ).answer;
   }
 
   templateReferences(
@@ -299,29 +300,21 @@ export class SemanticAppTemplateQueries {
   ): SemanticRuntimeAnswer<SemanticTemplateReferencesResult> {
     this.requireCurrentGeneration();
     const query = this.queryWithResolvedCursor(input);
-    const listener = query.cursor && uncertainListenerAtCursor(this.store, this.emission, query.cursor);
-    if (listener) {
-      const message = listenerRiskMessage(listener);
-      return answer(SemanticRuntimeAnswerResult.Answered, message, {
-        displayText: message, origin: 'template', selectedMemberName: listener.name, targetSource: null, rows: [], candidateRows: [],
+    const read = query.cursor == null ? null : this.templateReferenceContexts(
+      query, includeHandles(query.detail ?? SemanticRuntimeDetail.Compact),
+    );
+    if (read?.uncertain) {
+      const { name, summary, coverage, editBlocker } = read.uncertain;
+      return answer(SemanticRuntimeAnswerResult.Answered, summary, {
+        displayText: summary, origin: 'template', selectedMemberName: name, targetSource: null,
+        rows: [], candidateRows: [], editBlocker,
       }, {
-        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open,
+        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage,
         page: pageRows([], query.page).page,
       });
     }
-    const uncertain = this.uncertainLetCursor(query);
-    if (uncertain) {
-      const message = uncertainLetMessage(uncertain.target);
-      return answer(SemanticRuntimeAnswerResult.Answered, message, {
-        displayText: message, origin: 'template', selectedMemberName: uncertain.name, targetSource: null, rows: [], candidateRows: [],
-      }, {
-        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open,
-        page: pageRows([], query.page).page,
-      });
-    }
-    const detail = query.detail ?? SemanticRuntimeDetail.Compact;
-    const handles = includeHandles(detail);
-    const context = query.cursor == null ? null : this.templateReferenceContextForCursor(query, handles);
+    const context = read == null ? null : activeTemplateReferenceContext(read.contexts, query.cursor)
+      ?? this.templateOpenMemberReferenceContext(query, read.selection, read.handles, read.accessSites);
     const limitation = this.referenceCoverageLimit();
     if (context == null) {
       // Check the continuation even when an edit has removed the selected symbol.
@@ -381,6 +374,7 @@ export class SemanticAppTemplateQueries {
             ? ' ' + relatedMemberRead.family.rename.reason : '')
           + (context.referenceBlocker?.coverage === SemanticRuntimeAnswerCoverage.Open ? ' ' + context.referenceBlocker.summary : ''),
         origin: context.origin ?? 'template',
+        ...(context.referenceBlocker?.editBlocker ? { editBlocker: context.referenceBlocker.editBlocker } : {}),
         selectedMemberName: context.selectedMemberName,
         targetSource: context.targetSource,
         rows: paged.rows,
@@ -400,37 +394,21 @@ export class SemanticAppTemplateQueries {
     );
   }
 
-  private uncertainLetCursor(query: SemanticAppQuery) {
-    if (!query.cursor) return null;
-    for (const resource of [...this.emission.templates.resources, ...this.emission.templates.authoringResources]) {
-      const risk = uncertainLetAtCursor(this.store, resource, query.cursor);
-      if (risk) return risk;
-    }
-    return null;
-  }
-
   templateRename(
     input: SemanticAppQuery,
   ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> {
     this.requireCurrentGeneration();
     const query = this.queryWithResolvedCursor(input);
     if (query.cursor == null) return invalidRenameCursor();
-    const listener = uncertainListenerAtCursor(this.store, this.emission, query.cursor);
-    if (listener) return templateRenameUnavailable(
-      SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, listenerRiskMessage(listener),
-      listener.name, null, listener.source, SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
-      { editBlocker: 'listener-target-unverified' },
-    );
-    const uncertain = this.uncertainLetCursor(query);
-    if (uncertain) return templateRenameUnavailable(
-      SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, uncertainLetMessage(uncertain.target),
-      uncertain.name, null, uncertain.source, SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
-      { editBlocker: 'let-target-unverified' },
-    );
     const detail = query.detail ?? SemanticRuntimeDetail.Compact;
     const handles = includeHandles(detail);
-    const { contexts } = this.templateReferenceContexts({ ...query, includeDeclaration: true }, handles);
-    return this.planTemplateRename(query, contexts);
+    const read = this.templateReferenceContexts({ ...query, includeDeclaration: true }, handles);
+    if (read.uncertain) {
+      const { name, reason, summary, source, coverage, editBlocker } = read.uncertain;
+      return templateRenameUnavailable(reason, summary, name, null, source,
+        SemanticTemplateRenameStatus.NotAvailable, coverage, { editBlocker });
+    }
+    return this.planTemplateRename(query, read.contexts);
   }
 
   private planTemplateRename(
@@ -799,18 +777,14 @@ export class SemanticAppTemplateQueries {
         this.store, this.emission, context.selectedMemberName, newName,
         owns, () => false,
       );
-      if (destination) return templateRenameUnavailable(
-        SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, listenerRiskMessage(destination),
-        context.selectedMemberName, context.targetSource, activeSource,
-        SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open, { editBlocker: 'listener-target-unverified' },
-      );
-      const risk = uncertainLetDestination(this.store, this.emission, context.selectedMemberName, newName,
+      const risk = destination || uncertainLetDestination(this.store, this.emission, context.selectedMemberName, newName,
         owns,
         source => context.templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)));
-      return risk && templateRenameUnavailable(
-        SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, uncertainLetMessage(risk), context.selectedMemberName,
-        context.targetSource, activeSource, SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
-        { editBlocker: 'let-target-unverified' },
+      if (!risk) return null;
+      const { reason, summary, coverage, editBlocker } = bindingUncertainty(risk);
+      return templateRenameUnavailable(
+        reason, summary, context.selectedMemberName, context.targetSource, activeSource,
+        SemanticTemplateRenameStatus.NotAvailable, coverage, { editBlocker },
       );
     }
     // In particular, a missing consumer is not authority for a TypeScript-only fallback.
@@ -1148,11 +1122,11 @@ export class SemanticAppTemplateQueries {
       query.diagnosticProjection,
     );
     const atCursor = diagnostics.filter(diagnostic => diagnosticContainsCursor(diagnostic, cursor));
-    const uncertain = atCursor.some(diagnosticHasViewModelMemberDeclarationPlan) && this.uncertainLetCursor(query);
+    const uncertain = atCursor.some(diagnosticHasViewModelMemberDeclarationPlan)
+      && uncertainBindingAtCursor(this.store, [...this.emission.templates.resources, ...this.emission.templates.authoringResources], cursor);
     if (uncertain) {
-      const message = uncertainLetMessage(uncertain.target);
-      return answer(SemanticRuntimeAnswerResult.Answered, message, { displayText: message, rows: [] }, {
-        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: SemanticRuntimeAnswerCoverage.Open,
+      return answer(SemanticRuntimeAnswerResult.Answered, uncertain.summary, { displayText: uncertain.summary, rows: [] }, {
+        selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage: uncertain.coverage,
       });
     }
     const actions = uniqueTemplateCodeActionRows(
@@ -1346,15 +1320,17 @@ export class SemanticAppTemplateQueries {
     query: SemanticAppQuery,
     handles: boolean,
   ) {
+    // All candidate families compete for the same authored token. Resolve it
+    // once inside this query, with identity handles even for compact output.
+    const { answer, uncertain } = readSemanticTemplateCursorInfo(
+      this.store, this.workspaceRootDir, this.projectRootDir, this.emission,
+      query.cursor, SemanticRuntimeDetail.Handles, query.diagnosticProjection,
+    );
+    if (uncertain) return { uncertain };
+    const selection = answer.value;
     // Each interpretation must see the same binding/observation join. Keep it only for this inquiry.
     const accessSites = this.templateRuntimeExpressionAccessSites(query.newName);
     const lexical = this.templateLexicalReferenceContext(query, handles, accessSites);
-    // All candidate families compete for the same authored token. Resolve it
-    // once inside this query, with identity handles even for compact output.
-    const selection = readSemanticTemplateCursorInfo(
-      this.store, this.workspaceRootDir, this.projectRootDir, this.emission,
-      query.cursor, SemanticRuntimeDetail.Handles, query.diagnosticProjection,
-    ).value;
     const symbol = this.typeScriptSymbolCursor(query);
     const contexts = [
       lexical,
@@ -1369,7 +1345,7 @@ export class SemanticAppTemplateQueries {
       this.templateResourceReferenceContextFromTypeScript(query, symbol, handles),
       this.templateReferenceContextFromTypeScript(symbol, handles, accessSites),
     ].filter((context): context is TemplateReferenceContext => context != null);
-    return { selection, contexts, accessSites };
+    return { uncertain: null, selection, contexts, accessSites, handles };
   }
 
   private templateLexicalReferenceContext(
@@ -1427,15 +1403,6 @@ export class SemanticAppTemplateQueries {
       }, handles, accessSites);
     }
     return null;
-  }
-
-  private templateReferenceContextForCursor(
-    query: SemanticAppQuery,
-    handles: boolean,
-  ): TemplateReferenceContext | null {
-    const { selection, contexts, accessSites } = this.templateReferenceContexts(query, handles);
-    return activeTemplateReferenceContext(contexts, query.cursor)
-      ?? this.templateOpenMemberReferenceContext(query, selection, handles, accessSites);
   }
 
   private templateOpenMemberReferenceContext(
@@ -1973,8 +1940,7 @@ export class SemanticAppTemplateQueries {
         candidateRows.push(templateReferenceRowForRuntimeExpressionAccess(
           this.store, site, selectedMemberName, targetSource, null, handles, SemanticTemplateReferenceCandidateReason.TargetOpen,
         ));
-        referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates, editBlocker: 'let-target-unverified',
-          coverage: SemanticRuntimeAnswerCoverage.Open, summary: uncertainLetMessage(risk) };
+        referenceBlocker = bindingUncertainty(risk);
         continue;
       }
       if (targetLink != null) {
@@ -2056,9 +2022,7 @@ export class SemanticAppTemplateQueries {
       source => templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)),
     );
     if (listener) {
-      referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
-        editBlocker: 'listener-target-unverified', coverage: SemanticRuntimeAnswerCoverage.Open,
-        summary: listenerRiskMessage(listener) };
+      referenceBlocker = bindingUncertainty(listener);
       candidateRows.push({
         referenceKind: SemanticTemplateReferenceKind.TemplateUsage, name: selectedMemberName,
         definitionName: listener.definitionName, bindingKind: null, dependencyKinds: [],
@@ -3352,7 +3316,7 @@ const TYPESCRIPT_RESERVED_IDENTIFIER_WORDS = new Set([
 ]);
 
 interface RenameBlocker {
-  readonly editBlocker?: SemanticTemplateRenameResult['editBlocker'];
+  readonly editBlocker?: SemanticTemplateReferencesResult['editBlocker'];
   readonly reason: SemanticTemplateRenameUnavailableReason;
   readonly summary: string;
   readonly coverage: SemanticRuntimeAnswerCoverage;
