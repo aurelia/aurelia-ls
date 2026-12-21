@@ -23,9 +23,10 @@ export function referenceLine(row: SemanticTemplateReferenceRow): string {
 // A row count alone cannot describe references withheld by the issuer.
 // The message explains a typed fact; its wording never determines that fact.
 export function editNotice(
-  coverage: unknown, summary: unknown, value: { readonly reason?: unknown; readonly displayText?: unknown },
+  coverage: unknown, summary: unknown, value: { readonly reason?: unknown; readonly editBlocker?: unknown; readonly displayText?: unknown },
 ) {
-  if (value.reason == null && coverage !== 'open' && coverage !== 'truncated') return null;
+  // Complete references can still identify a key supplied at runtime.
+  if (value.reason == null && value.editBlocker == null && coverage !== 'open' && coverage !== 'truncated') return null;
   const message = value.displayText ?? summary;
   return typeof message === 'string' ? message : null;
 }

@@ -266,14 +266,15 @@ function editPreview(answer: Record<string, unknown>) {
 }
 
 function editFollowUp(answer: Record<string, unknown>, review: boolean): string[] {
-  // A compiler-dependent edit can still have proven references to page.
-  // Don't offer a fresh rename as a way around the issuer's refusal.
+  // A protected key or a compiler-dependent edit can still have proven
+  // references to page. Don't offer a rename over an issuer's blocker.
+  const referencesOnly = review || (isRecord(answer.value) && answer.value.editBlocker != null);
   const lines = review ? [
     'Check the compiler and its imports with aurelia_project_configurations, view=packages and the same workspace scope and projectKey.',
   ] : [];
   if (!Array.isArray(answer.continuations)) return lines;
   const next: unknown = answer.continuations.find(item => isRecord(item) && isRecord(item.targetQuery)
-    && (!review || item.targetQuery.kind === 'template-references')
+    && (!referencesOnly || item.targetQuery.kind === 'template-references')
     && ['template-rename-from-typescript', 'template-rename', 'template-references'].includes(String(item.targetQuery.kind))
     && item.targetQuery.cursor != null && (!Array.isArray(item.blockers) || item.blockers.length === 0));
   if (!isRecord(next) || !isRecord(next.targetQuery)) return lines;

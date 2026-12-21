@@ -90,7 +90,8 @@ function recovery(input: PointTask, projectKey: string, blocker: unknown, offerR
         'Verify the app’s template compiler import, build aliases and registered commands. If package review is unavailable, report the disputed use and the unverified importer.',
       ] : []),
       ...(referencesCall ? [
-        'Inspect known uses, not replacement spans. After resolving the blocker, save and request a fresh preview.',
+        'Inspect known uses, not replacement spans. ' + (blocker === 'route-parameter-key'
+          ? 'Check the parameter read, not just its annotation.' : 'After resolving the blocker, save and request a fresh preview.'),
         'References only: ' + JSON.stringify(referencesCall),
       ] : []),
       ...(packagesCall ? ['Check the compiler and its imports: ' + JSON.stringify(packagesCall)] : []),
@@ -173,7 +174,8 @@ export async function renameTask(
     const review = recovery(input, projectKey, refs.value.editBlocker, newName != null && ambiguous);
     const value = { ...refs.value, ...candidates.fields, ...review.fields };
     const notice = editNotice(refs.coverage, refs.summary, value);
-    const explainCall = ambiguous && value.origin === 'template' ? pointCall(input, projectKey, 'aurelia_explain') : null;
+    const explainCall = value.origin === 'template' && (ambiguous || value.editBlocker === 'route-parameter-key')
+      ? pointCall(input, projectKey, 'aurelia_explain') : null;
     const lines = [
       ...(notice && notice !== refs.summary ? [notice] : []),
       newName == null ? 'References only; no edits. Locations are half-open UTF-16 offsets.'
@@ -181,7 +183,7 @@ export async function renameTask(
       ...referenceLines(value),
       ...candidates.lines, ...review.lines,
       ...(explainCall ? ['Inspect this token: ' + JSON.stringify(explainCall)] : []),
-      ...(newName == null && refs.selection === Selection.Exact && refs.coverage === Coverage.Complete
+      ...(newName == null && value.editBlocker == null && refs.selection === Selection.Exact && refs.coverage === Coverage.Complete
         ? ['Add newName to request a plan.'] : []),
     ];
     // A reference page cannot be used as an edit-plan cursor.
@@ -229,7 +231,10 @@ export async function renameTask(
   const partial = edits.length > window.rows.length;
   const editKinds = [...new Set(edits.map(edit => edit.editKind))];
   const review = recovery(input, projectKey, plan.value.editBlocker, plan.value.status !== 'available');
+  const explainCall = refs.value.origin === 'template' && plan.value.editBlocker === 'route-parameter-key'
+    ? pointCall(input, projectKey, 'aurelia_explain') : null;
   const value = {
+    ...(explainCall ? { explainCall } : {}),
     ...plan.value, origin: refs.value.origin, edits: window.rows, editCount: edits.length,
     ...review.fields,
     selectedText, newName, editKinds, partial, recheckCall,
@@ -242,6 +247,7 @@ export async function renameTask(
   const notice = editNotice(plan.coverage, plan.summary, plan.value);
   if (notice && notice !== plan.summary) lines.push(notice);
   lines.push(...review.lines);
+  if (explainCall) lines.push('Inspect this token: ' + JSON.stringify(explainCall));
   if (partial) lines.push('Partial page. Inspect all edits before changing source.');
   if (recheckCall) {
     lines.push('Recheck before editing. This returns the first page only if the whole plan is still current. It does not prove behavior is preserved.',

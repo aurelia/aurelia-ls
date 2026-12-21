@@ -377,6 +377,21 @@ feeds the button, then observe a fresh visit and a change on the
 existing page. Verify the record that was actually saved. See
 [the lifecycle contrast](../../../docs/routing-context.md#what-if-the-page-uses-loadingparams).
 
+### Rename the field or change the route?
+
+In `${routeParams.requestId}`, `routeParams` names a local field.
+`requestId` is a key the router supplies. A TypeScript annotation such
+as `getRouteParameters<{ requestId: string }>()` describes that key;
+changing the annotation and template together won’t change the router.
+
+If you want a clearer local name, select **`routeParams`** for its own
+preview. To change the key itself, review the path, query, callers and
+hook inputs together. A `route-parameter-key` refusal still allows
+reference inspection. Those references are not an edit list. On the
+template key, follow `explainCall` when offered to see where the value
+could come from. Earlier builds can propose incomplete edits; a
+successful recheck only verifies freshness.
+
 ## Explain and rename a token
 
 A binding target and its expression can have different diagnostics. In
