@@ -227,6 +227,16 @@ function createContext(options: {
   };
 }
 
+function chooseDetails(h: ReturnType<typeof createContext>) {
+  const info = vi.fn();
+  Object.assign(h.ctx.vscode.window, { showInformationMessage: info });
+  vi.mocked(h.ctx.vscode.window.showWarningMessage).mockImplementationOnce(async message => {
+    h.warnings.push(message);
+    return "Details" as never;
+  });
+  return info;
+}
+
 function createDocument(
   languageId = "typescript",
   uri = "file:///app.ts",
@@ -840,9 +850,18 @@ describe("RenameFeature", () => {
     expect(await provider.prepareRename(document, position)).toBeDefined();
     expect(h.warnings[0]).toContain("Cannot rename “requestId” · app.ts:1:18");
     expect(h.warnings[0]).toContain("The router supplies this key.");
+    expect(h.warnings[0]).toContain("Esc");
+    expect(h.warnings[0]).not.toContain("No edits");
+    const info = chooseDetails(h);
     expect(await provider.provideRenameEdits(document, position, "receiptCode")).toEqual(new StubWorkspaceEdit());
     expect(h.warnings.at(-1)).toContain("No rename to “receiptCode” (first check)");
+    expect(h.warnings.at(-1)).toContain("No edits");
+    expect(h.warnings.at(-1)).not.toContain("Esc");
     expect(h.warnings.at(-1)).toContain("review the route and its callers");
+    expect(info).toHaveBeenCalledWith(h.warnings.at(-1), {
+      modal: true, detail: expect.stringMatching(/Made no edits.*Undo.*earlier/iu),
+    });
+    expect(h.applyEdit).not.toHaveBeenCalled();
     expect(h.ctx.lsp.renameTemplate).not.toHaveBeenCalled();
     expect(h.ctx.lsp.renameFromTs).toHaveBeenCalledTimes(script ? 1 : 0);
   });
@@ -940,9 +959,16 @@ describe("RenameFeature", () => {
     });
     expect(await provider.prepareRename(document, position)).toBeDefined();
     expect(h.warnings).toHaveLength(0);
+    const info = chooseDetails(h);
     expect(await provider.provideRenameEdits(document, position, "item")).toEqual(new StubWorkspaceEdit());
     expect(h.warnings.at(-1)).toMatch(/^Cannot rename “title” to “item”: name conflict\./u);
+    expect(h.warnings.at(-1)).toContain("No edits");
+    expect(vi.mocked(h.ctx.vscode.window.showWarningMessage)).toHaveBeenCalledWith(h.warnings.at(-1), "Details");
     expect(h.warnings.at(-1)).toContain("app.ts: Local already exists.");
+    expect(info).toHaveBeenCalledWith("Rename blocked", {
+      modal: true, detail: expect.stringMatching(/Made no edits.*Undo.*earlier[\s\S]+“item”[\s\S]+Local already exists/u),
+    });
+    expect(h.applyEdit).not.toHaveBeenCalled();
     expect(h.convertWorkspaceEdit).not.toHaveBeenCalled();
   });
 

@@ -98,7 +98,7 @@ describe("rename transaction middleware", () => {
       "heading",
       harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
-    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*content changed/iu));
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/No edits.*target documents changed.*content changed/iu), "Details");
 
     expect(harness.originDocument.getText()).toBe("<p>title</p>\n");
     expect(readFileSync(harness.targetPath, "utf8")).toBe("export const changed = true;\n");
@@ -116,7 +116,7 @@ describe("rename transaction middleware", () => {
       "heading",
       harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
-    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*content changed/iu));
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/No edits.*target documents changed.*content changed/iu), "Details");
   });
 
   test("still observes a watcher-only dependency change during the final disk reads", async () => {
@@ -133,7 +133,7 @@ describe("rename transaction middleware", () => {
     expect(disk).toHaveBeenCalledOnce();
     expect(h.rawClient.sendRequest).toHaveBeenCalledTimes(2);
     expect(result).toEqual(h.veto);
-    expect(h.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("changed"));
+    expect(h.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining("changed"), "Details");
     expect(h.inputs.listening).toBe(0);
   });
 
@@ -172,7 +172,7 @@ describe("rename transaction middleware", () => {
         expect(result).toEqual(h.veto);
         expect(h.showWarningMessage).toHaveBeenCalledWith(expect.stringContaining(
           mode === "physical alias" ? "aliases an open document" : "changed",
-        ));
+        ), "Details");
       }
       expect(h.inputs.listening).toBe(0);
     },
@@ -191,7 +191,7 @@ describe("rename transaction middleware", () => {
       "heading",
       harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
-    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*expected version 1.*editor has 2/iu));
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/No edits.*target documents changed.*expected version 1.*editor has 2/iu), "Details");
   });
 
   test("refuses the whole rename when its originating client retires during conversion", async () => {
@@ -203,7 +203,7 @@ describe("rename transaction middleware", () => {
       "heading",
       harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
-    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/workspace session changed/iu));
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/No edits.*workspace session changed/iu), "Details");
 
     expect(harness.originDocument.getText()).toBe("<p>title</p>\n");
     expect(readFileSync(harness.targetPath, "utf8")).toBe(harness.targetText);
@@ -269,7 +269,7 @@ describe("rename transaction middleware", () => {
       "heading",
       harness.inputs.token as never,
     )).resolves.toEqual(harness.veto);
-    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/target documents changed.*physical identity changed/iu));
+    expect(harness.showWarningMessage).toHaveBeenCalledWith(expect.stringMatching(/No edits.*target documents changed.*physical identity changed/iu), "Details");
   });
 });
 

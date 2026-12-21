@@ -16,7 +16,7 @@ export function scriptRenameFailure(response: Extract<RenameFromTsResponse, { st
   return Object.assign(new Error(message), { data: response });
 }
 
-function fallbackWarning(refusal: Refusal, file: string, newName?: string, remembered = false): string {
+function fallbackWarning(refusal: Refusal, file: string, note: string, newName?: string, remembered = false): string {
   const { subject, cause, detail } = refusal;
   const to = newName == null ? "" : ` to “${newName}”`;
   if (refusal.uncertainBinding) {
@@ -26,16 +26,16 @@ function fallbackWarning(refusal: Refusal, file: string, newName?: string, remem
     const headline = newName == null
       ? `First check: uncertain ${refusal.uncertainBinding}. Rename blocked for ${source}.`
       : `No rename${to}: uncertain ${refusal.uncertainBinding}${remembered ? " (first check)" : ""}. Source: ${source}.`;
-    return `${headline} Run Aurelia: Review Framework Version. ${detail}`;
+    return `${headline}${note} Run Aurelia: Review Framework Version. ${detail}`;
   }
   if (!subject) {
-    return `Aurelia rename blocked${to} in ${file}: ${remembered ? "Earlier check: " : ""}${detail}`;
+    return `Aurelia rename blocked${to} in ${file}.${note} ${remembered ? "Earlier check: " : ""}${detail}`;
   }
   // A submitted veto is about this attempt. We did not reanalyze the declaration.
   const headline = remembered
     ? `No rename${to}: “${subject}” blocked at first check.`
     : `Cannot rename “${subject}”${to}${cause ? `: ${cause}` : ""}.`;
-  return `${headline} Aurelia · ${file}: ${detail}`;
+  return `${headline}${note} Aurelia · ${file}: ${detail}`;
 }
 
 export interface Refusal {
@@ -81,12 +81,13 @@ export function refusalFor(error: unknown): Refusal {
   return base;
 }
 
-function guidance({ uncertainBinding, observation, cause }: Refusal) {
+function guidance({ uncertainBinding, observation, cause }: Refusal, preparing = false) {
   if (uncertainBinding) {
     return `Uncertain ${uncertainBinding}. Run Aurelia: Review Framework Version → Inspect packages by importer.`;
   }
   if (observation) return "Check what this key observes. Changing the field alone can stop updates.";
   if (cause === "route parameter key") {
+    if (preparing) return "The router supplies this key.";
     return "The router supplies this key. Changing its type won’t rename it. Rename the local field instead, or review the route and its callers.";
   }
   if (cause === "name conflict") return "This name could change what the code reads. Try a different name.";
@@ -103,16 +104,35 @@ function brief(value: string) {
 const show = "Show Location";
 const details = "Details";
 
+type RenameAttempt =
+  | { kind: "native"; newName?: string; remembered: boolean }
+  | { kind: "preview"; newName?: string; token: CancellationToken };
+
 export async function showRenameRefusal(
   vscode: VscodeApi, ctx: ClientContext | undefined, document: TextDocument, refusal: Refusal,
-  newName?: string, remembered = false, token?: CancellationToken,
+  attempt: RenameAttempt,
 ): Promise<void> {
+  const { newName } = attempt;
+  const remembered = attempt.kind === "native" && attempt.remembered;
+  // F2 may still show an input for the refusal anchor, or announce success
+  // for the empty edit that prevents a partial rename by another provider.
+  // Preview Rename owns its own UI and never takes that path.
+  const preparing = attempt.kind === "native" && newName == null;
+  const note = attempt.kind === "preview" ? "" : preparing ? " Esc closes the rename box." : " No edits.";
+  const outcome = attempt.kind === "native" && newName != null
+    ? "If VS Code announces success with “Made no edits”, nothing was renamed. Undo could revert an earlier change."
+    : undefined;
   const { review, subject, candidates = [] } = refusal;
   const file = document.uri.path.split("/").at(-1) || document.uri.toString();
   const at = review?.source?.range?.start;
   if (!ctx || !review || !at || typeof review.source.uri !== "string") {
-    const message = fallbackWarning(refusal, file, newName, remembered);
-    await vscode.window.showWarningMessage(refusal.observation ? `${message} ${guidance(refusal)}` : message);
+    const warning = fallbackWarning(refusal, file, note, newName, remembered);
+    const message = refusal.observation ? `${warning} ${guidance(refusal)}` : warning;
+    if (!outcome) {
+      await vscode.window.showWarningMessage(message);
+    } else if (await vscode.window.showWarningMessage(message, details) === details) {
+      await vscode.window.showInformationMessage("Rename blocked", { modal: true, detail: `${outcome}\n\n${message}` });
+    }
     return;
   }
   const uri = vscode.Uri.parse(review.source.uri, true);
@@ -122,12 +142,13 @@ export async function showRenameRefusal(
     ? `Cannot rename${subject ? ` “${brief(subject)}”` : ""}`
     : `No rename to “${brief(newName)}”${remembered ? " (first check)" : ""}`;
   const more = candidates.length > 1 ? ` (${candidates.length} candidates)` : "";
-  const message = `${first} · ${where}${more}. ${guidance(refusal)}`;
+  const advice = guidance(refusal, preparing);
+  const message = `${first} · ${where}${more}.` + (preparing ? ` ${advice}${note}` : `${note} ${advice}`);
   const owner = ctx.languageClient.sessionForUri(document.uri);
   const client = owner && new WeakRef(owner.client);
   const incarnation = owner?.incarnation;
   const choice = await vscode.window.showWarningMessage(message, show, details);
-  if (token?.isCancellationRequested) return;
+  if (attempt.kind === "preview" && attempt.token.isCancellationRequested) return;
   if (choice === details) {
     const locations = new Set([`${vscode.workspace.asRelativePath(uri, true)}:${at.line + 1}:${at.character + 1}`]);
     for (const candidate of candidates) {
@@ -138,7 +159,7 @@ export async function showRenameRefusal(
     await vscode.window.showInformationMessage(message, {
       modal: true,
       detail: [
-        subject && `Selected: ${subject} in ${file}`, newName && `Requested: ${newName}`, refusal.detail,
+        outcome, subject && `Selected: ${subject} in ${file}`, newName && `Requested: ${newName}`, refusal.detail,
         [...locations].join("\n"),
       ].filter(Boolean).join("\n\n"),
     });

@@ -193,7 +193,7 @@ describe("F2 while the extension is activating", () => {
     expect(h.dispose).not.toHaveBeenCalled();
     expect(await h.edit()).toBeInstanceOf(h.Edit);
     expect(h.provideRenameEdits).not.toHaveBeenCalled();
-    expect(h.warn).toHaveBeenCalledWith(expect.stringContaining("language changed"));
+    expect(h.warn).toHaveBeenCalledWith(expect.stringMatching(/No edits.*language changed/u), "Details");
   });
 
   test("an unpublished transitioning script session differs from an unowned project", async () => {

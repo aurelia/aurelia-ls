@@ -197,7 +197,9 @@ test("keeps a contested destination visible for a long proposed name and preserv
   await h.run();
   expect(h.warn.mock.calls[0]?.[0]).toMatch(/^No rename to “planned.*….*Capacity” · card\.html:1:6/u);
   expect(h.warn.mock.calls[0]?.[0]).not.toContain(next);
+  expect(h.warn.mock.calls[0]?.[0]).not.toMatch(/Esc|Made no edits/u);
   expect(h.recorded.infoMessageRequests[0]?.items).toMatchObject([{ detail: expect.stringContaining(next) }]);
+  expect(h.recorded.infoMessageRequests[0]?.items[0]).not.toMatchObject({ detail: expect.stringContaining("Made no edits") });
   expect(h.apply).not.toHaveBeenCalled();
   h.dispose();
 });
@@ -218,6 +220,37 @@ test.each([script, template])("previews the complete rename at %s and submits ex
   });
   expect(h.warn.mock.calls[0]?.[2]?.title).toBe("Apply Rename");
   expect(h.warn.mock.calls[0]?.[1]?.detail).toContain("display-label");
+  expect(h.warn.mock.calls[0]?.[1]?.detail).toContain("2 affected files have unsaved changes");
+  expect(h.warn.mock.calls[0]?.[1]?.detail).toContain("Undo or Redo");
+  expect(h.warn.mock.calls[0]?.[1]?.detail).not.toContain("one undo step");
+});
+
+test.each([true, false])("confirmation counts only affected drafts still unsaved at consent: %s", async dirty => {
+  const h = harness();
+  const neighbor = { ...h.ts, uri: h.vscode.Uri.parse("file:///repo/notes.ts") };
+  (h.vscode.workspace.textDocuments as unknown as object[]).push(neighbor);
+  h.pick.mockImplementationOnce(items => {
+    // Saving prior edits need not change the document version or content.
+    h.html.isDirty = false;
+    h.ts.isDirty = dirty;
+    return items.find(item => item.action === "apply");
+  });
+  h.warn.mockReturnValueOnce(undefined);
+  await h.run();
+  const detail = h.warn.mock.calls[0]?.[1]?.detail;
+  expect(detail).toContain("3 replacements in 2 files");
+  expect(detail).toContain("apply the edits together");
+  expect(detail).toContain("open before saving");
+  if (dirty) {
+    expect(detail).toContain("1 affected file has unsaved changes");
+    expect(detail).toContain("card.ts");
+  } else {
+    expect(detail).not.toContain("unsaved changes");
+  }
+  expect(detail).not.toMatch(/notes\.ts|card\.html|file:\/\//u);
+  expect(h.apply).not.toHaveBeenCalled();
+  expect(h.readPlan).toHaveBeenCalledOnce();
+  expect(neighbor.isDirty).toBe(true);
 });
 
 test.each([script, template])("rejects a stable hidden draft before presenting or applying a partial preview from %s", async origin => {

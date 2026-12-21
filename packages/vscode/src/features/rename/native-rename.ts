@@ -42,7 +42,7 @@ export function nativeRenameBoundary(vscode: VscodeApi, ctx?: ClientContext) {
   const claims = new WeakMap<TextDocument, Map<string, Claim>>();
   const warn = (document: TextDocument, refusal: Refusal, newName?: string, remembered = false) => {
     // A failed notification must never release the native provider veto.
-    void showRenameRefusal(vscode, ctx, document, refusal, newName, remembered)
+    void showRenameRefusal(vscode, ctx, document, refusal, { kind: "native", newName, remembered })
       .catch(() => ctx?.logger.warn("Could not display the Aurelia rename refusal."));
   };
 

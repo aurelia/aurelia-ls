@@ -60,7 +60,9 @@ export function createRenamePreview(ctx: ClientContext, own: OwnContribution) {
       if (!cancellation.token.isCancellationRequested) {
         const refusal = refusalFor(error);
         if (document && (refusal.review || refusal.uncertainBinding || refusal.observation)) {
-          await showRenameRefusal(vscode, ctx, document, refusal, attempt.newName, false, cancellation.token);
+          await showRenameRefusal(vscode, ctx, document, refusal, {
+            kind: "preview", newName: attempt.newName, token: cancellation.token,
+          });
         } else {
           await vscode.window.showWarningMessage(`Aurelia rename: ${refusal.detail}`);
         }
@@ -160,9 +162,21 @@ async function previewRename(
     }
     if (item.action !== "apply") continue;
     const confirm = { title: "Apply Rename" };
+    // Saving a target while reviewing a diff needn't change its version.
+    // Count the actual drafts at confirmation, not other dirty editors.
+    const drafts = opened.filter(({ doc }) => doc.isDirty);
+    const unsaved = drafts.length === 1
+      ? `1 affected file has unsaved changes: ${vscode.workspace.asRelativePath(drafts[0]!.doc.uri, true)}.`
+      : drafts.length > 1 ? `${drafts.length} affected files have unsaved changes.` : null;
+    const detail = [
+      summary, preserved,
+      unsaved && `${unsaved} Saving will include those changes too.`,
+      "Aurelia will recheck this plan and apply the edits together.",
+      sources.size > 1 && "Wait for the changed files to open before saving, including after Undo or Redo.",
+    ].filter(Boolean).join("\n\n");
     const choice = await vscode.window.showWarningMessage(
       `Apply rename ${initial.placeholder} → ${newName}?`,
-      { modal: true, detail: [summary, preserved, "Aurelia will recheck this plan and apply all changes in one undo step."].filter(Boolean).join("\n\n") },
+      { modal: true, detail },
       confirm,
     );
     if (!choice) return false;
