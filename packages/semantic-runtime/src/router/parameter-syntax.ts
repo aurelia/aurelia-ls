@@ -32,10 +32,12 @@ export function parameterCandidates(
   file: ts.SourceFile,
   accept: (node: ts.CallExpression | ParameterAccess | ts.BindingElement, key: ts.Expression, receiver?: ts.Expression) => void,
   onCall?: (node: ts.CallExpression) => void,
+  onStorage?: (field: ts.PropertyDeclaration) => void,
 ) {
   const names = new Set<string>();
   const aliases = new Map<string, string[]>();
   const sites: Consumption[] = [];
+  const fields: ts.PropertyDeclaration[] = [];
   function visit(node: ts.Node): void {
     if (ts.isCallExpression(node)) {
       onCall?.(node);
@@ -45,6 +47,7 @@ export function parameterCandidates(
     if ((ts.isPropertyDeclaration(node) || ts.isVariableDeclaration(node)) && node.initializer
       && !ts.isObjectBindingPattern(node.name) && !ts.isArrayBindingPattern(node.name)) {
       const name = ts.isPrivateIdentifier(node.name) ? node.name.text : readPropertyName(node.name);
+      if (onStorage && ts.isPropertyDeclaration(node)) fields.push(node);
       const value = unwrapExpression(node.initializer);
       if (name && ts.isCallExpression(value) && parameterMethod(value)) names.add(name);
       else if (name) {
@@ -72,6 +75,9 @@ export function parameterCandidates(
   visit(file);
   // Set iteration includes newly discovered aliases and terminates on repeated names.
   for (const name of names) for (const alias of aliases.get(name) ?? []) names.add(alias);
+  for (const field of fields) {
+    if (names.has(readPropertyName(field.name) ?? '')) onStorage?.(field);
+  }
   for (const site of sites) {
     const receiver = unwrapExpression(site.receiver);
     const key = site.key;

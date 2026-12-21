@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { expect, onTestFinished, test } from 'vitest';
 
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { maybeImperativeNavigationTarget } from '../src/router/imperative-selection.js';
-import { parameterReadKeys, parameterReadProblem, parameterReadReceiver, parameterTargetAt } from '../src/router/parameter-target.js';
+import {
+  parameterReadKeys, parameterReadProblem, parameterReadReceiver, parameterStorageReads, parameterTargetAt,
+} from '../src/router/parameter-target.js';
 import { linkedRouterReviewApp } from './support/router-review-app.js';
 
 function offset(text: string, marker: string): number {
@@ -96,6 +99,13 @@ async function fixture(fields: string, ext = 'ts') {
   }
   return {
     at, original,
+    storage(name: string) {
+      const file = emission.typeSystem.readProgramSourceFileByHostPath(filePath)!;
+      const owner = file.statements.find(ts.isClassDeclaration)!;
+      const field = owner.members.filter(ts.isPropertyDeclaration).find(row => row.name.getText() === name)!;
+      const read = emission.routeContextParameterReads.readRouteContextParameterReads()[0]!;
+      return parameterStorageReads(emission, field, (read.component?.resolvedIdentityHandle ?? read.component?.identityHandle)!);
+    },
     values: () => emission.routeContextParameterReads.readRouteContextParameterReads(),
     problem: (marker: string) => parameterReadProblem(emission, at(marker)!.read),
     async change(source: string) { app.save(leaf, source); text = source; emission = await open(); },
@@ -150,6 +160,25 @@ test.each(['ts', 'js'])('a .%s property use needs a real reader and a stable bin
   expect(f.at('this.params?.|id')).toBeNull();
   await f.change(f.original);
   expect(f.at('[copy.|id')?.key).toBe('id');
+}, 90_000);
+
+test.each(['ts', 'js'])('template-only storage in .%s follows declarations, not the shape or the spelling of a key', async ext => {
+  const f = await fixture(`child = get(Context).getRouteParameters();
+  parent = get(Context).getRouteParameters({mergeStrategy:'parent-first'});
+  alias = this.parent;
+  unrelated = { id: 'local' };
+  change() { /* replace */ }`, ext);
+  expect(f.storage('child')?.reads[0]?.mergeStrategy).toBe('child-first');
+  expect(f.storage('parent')?.reads[0]?.mergeStrategy).toBe('parent-first');
+  expect(f.storage('alias')?.reads[0]).toBe(f.storage('parent')?.reads[0]);
+  expect(f.storage('alias')?.storageMembers).toEqual(['alias', 'parent']);
+  expect(f.storage('unrelated')).toBeNull();
+  await f.change(f.original.replace('/* replace */', "Object.assign(this, { parent: {id:'local'} });"));
+  expect(f.storage('parent')).toBeNull();
+  expect(f.storage('alias')).toBeNull();
+  expect(f.storage('child')?.reads[0]?.mergeStrategy).toBe('child-first');
+  await f.change(f.original);
+  expect(f.storage('alias')?.reads[0]?.mergeStrategy).toBe('parent-first');
 }, 90_000);
 
 test('runtime options, not type arguments, decide merge and query authority', async () => {

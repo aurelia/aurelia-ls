@@ -3,6 +3,7 @@ import ts from 'typescript';
 import type { SemanticRouterMigrationSource as Source } from '../api/router-migration.js';
 import type { AureliaAppWorldProjectEmission as App } from '../configuration/app-world-project-pass.js';
 import { TypeScriptAccessMode, typescriptAccessModeForExpression, unwrapExpression } from '../evaluation/ts-syntax.js';
+import type { IdentityHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { hasLexicalComponentThis } from './imperative-context.js';
@@ -33,7 +34,14 @@ interface ReaderEvidence {
   readonly problem: string | null;
 }
 
+interface ParameterStorage {
+  readonly reads: readonly Read[];
+  readonly storageMembers: readonly string[];
+  readonly partial?: string;
+}
+
 interface ReaderIndex {
+  readonly storage: Map<ts.PropertyDeclaration, ParameterStorage>;
   readonly evidence: Map<Read, ReaderEvidence>;
   readonly targets: Map<string, ParameterTarget[]>;
   readonly keys: Map<Read, Set<string>>;
@@ -59,7 +67,8 @@ function readerIndex(app: App): ReaderIndex {
   const evidence = new Map<Read, ReaderEvidence>();
   const targets = new Map<string, ParameterTarget[]>();
   const keys = new Map<Read, Set<string>>();
-  const index = { evidence, targets, keys };
+  const storage = new Map<ts.PropertyDeclaration, ParameterStorage>();
+  const index = { evidence, targets, keys, storage };
   const declared = app.routeContextParameterReads.readRouteContextParameterReads();
   if (!declared.length) return index;
   const program = navigationProgram(app);
@@ -97,6 +106,58 @@ function readerIndex(app: App): ReaderIndex {
     targets.set(filePath, sites);
     const calls = new Map<ts.CallExpression, ParameterTarget>();
 
+    // A script access and an HTML backing field consult the very same chain. Record unconsumed
+    // fields as well: a template can be their only reader. A shared spelling isn't identity.
+    function origin(node: ts.Node, receiver: ts.Expression, storage?: ts.PropertyDeclaration) {
+      let value = unwrapExpression(receiver);
+      const seen = new Set<ts.Node>();
+      const storageMembers: string[] = [];
+      const fields: ts.PropertyDeclaration[] = storage ? [storage] : [];
+      if (storage) {
+        if (!ts.isIdentifier(storage.name) && !ts.isStringLiteralLike(storage.name)) return;
+        storageMembers.push(storage.name.text);
+      }
+      while (!ts.isCallExpression(value)) {
+        if (seen.has(value)) return;
+        seen.add(value);
+        if (!ts.isIdentifier(value)) {
+          if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return;
+          if (value.expression.kind !== ts.SyntaxKind.ThisKeyword || !hasLexicalComponentThis(value)) return;
+        }
+        const declaration = receiverSymbol(app, types, value)?.valueDeclaration;
+        if (!declaration || declaration.getSourceFile() !== file) return;
+        if (ts.isVariableDeclaration(declaration)) {
+          if (!(declaration.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(declaration.name) || writes.has(declaration)) return;
+        } else if (ts.isPropertyDeclaration(declaration)) {
+          if (prematureFieldRead(value, declaration)) return;
+          fields.push(declaration);
+          if (ts.isIdentifier(declaration.name) || ts.isStringLiteralLike(declaration.name)) storageMembers.push(declaration.name.text);
+        } else return;
+        if (!declaration.initializer) return;
+        value = unwrapExpression(declaration.initializer);
+      }
+      const target = calls.get(value);
+      if (!target) return;
+      const consumers = storage ? null : owners(node);
+      const reads = target.reads.filter(row => {
+        if (consumers && identity(row) && !consumers.some(owner => owner.ownerIdentity === identity(row))) return false;
+        return fields.every(field => {
+          const write = writes.get(field);
+          const chain = chainFor(row);
+          if (write && (write.repeated || !write.constructorOwner || !chain.length || chain.includes(write.constructorOwner))) return false;
+          if (!chain.length || ts.isPrivateIdentifier(field.name)) return true;
+          const instance = chain[0]!;
+          const owner = app.typeSystem.forSourceFile(instance.getSourceFile().fileName);
+          const type = owner.readProgramTypeAtLocation(instance);
+          const name = field.name;
+          if (!type || !ts.isIdentifier(name) && !ts.isStringLiteralLike(name)) return false;
+          const actual = checkerPropertySymbol(owner.checker, type, name.text)?.valueDeclaration;
+          return !!actual && types.readProgramDeclaration(actual) === field;
+        });
+      });
+      if (reads.length) return { reads, storageMembers, target };
+    }
+
     // Only the call matched by the materializer, never a structurally compatible local method.
     parameterCandidates(file, (node, token, receiver) => {
       if (ts.isCallExpression(node)) {
@@ -124,50 +185,10 @@ function readerIndex(app: App): ReaderIndex {
         return;
       }
       if (!receiver || !ts.isBindingElement(node) && typescriptAccessModeForExpression(node) !== TypeScriptAccessMode.Read) return;
-      let value = receiver;
-      const seen = new Set<ts.Node>();
-      const storageMembers: string[] = [];
-      const fields: ts.PropertyDeclaration[] = [];
-      while (!ts.isCallExpression(value)) {
-        if (seen.has(value)) return;
-        seen.add(value);
-        if (!ts.isIdentifier(value)) {
-          if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return;
-          if (value.expression.kind !== ts.SyntaxKind.ThisKeyword || !hasLexicalComponentThis(value)) return;
-        }
-        const declaration = receiverSymbol(app, types, value)?.valueDeclaration;
-        if (!declaration || declaration.getSourceFile() !== file) return;
-        if (ts.isVariableDeclaration(declaration)) {
-          if (!(declaration.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(declaration.name) || writes.has(declaration)) return;
-        } else if (ts.isPropertyDeclaration(declaration)) {
-          if (prematureFieldRead(value, declaration)) return;
-          fields.push(declaration);
-          if (ts.isIdentifier(declaration.name) || ts.isStringLiteralLike(declaration.name)) storageMembers.push(declaration.name.text);
-        } else return;
-        if (!declaration.initializer) return;
-        value = unwrapExpression(declaration.initializer);
-      }
-      const target = calls.get(value);
-      if (!target) return;
-      const consumers = owners(node);
-      const reads = target.reads.filter(row => {
-        if (identity(row) && !consumers.some(owner => owner.ownerIdentity === identity(row))) return false;
-        return fields.every(field => {
-          const write = writes.get(field);
-          const chain = chainFor(row);
-          if (write && (write.repeated || !write.constructorOwner || !chain.length || chain.includes(write.constructorOwner))) return false;
-          if (!chain.length || ts.isPrivateIdentifier(field.name)) return true;
-          const instance = chain[0]!;
-          const owner = app.typeSystem.forSourceFile(instance.getSourceFile().fileName);
-          const type = owner.readProgramTypeAtLocation(instance);
-          const name = field.name;
-          if (!type || !ts.isIdentifier(name) && !ts.isStringLiteralLike(name)) return false;
-          const actual = checkerPropertySymbol(owner.checker, type, name.text)?.valueDeclaration;
-          return !!actual && types.readProgramDeclaration(actual) === field;
-        });
-      });
-      const read = reads[0];
-      if (!read) return;
+      const result = origin(node, receiver);
+      if (!result) return;
+      const { reads, storageMembers, target } = result;
+      const read = reads[0]!;
       const key = ts.isPropertyAccessExpression(node) ? node.name.text
         : ts.isBindingElement(node) && (ts.isIdentifier(token) || ts.isStringLiteralLike(token)) ? token.text
         : readString(app, token);
@@ -182,10 +203,25 @@ function readerIndex(app: App): ReaderIndex {
         if (known) known.add(key);
         else keys.set(row, new Set([key]));
       }
+    }, undefined, field => {
+      if (!field.initializer) return;
+      const result = origin(field, field.initializer, field);
+      if (result) storage.set(field, { reads: result.reads, storageMembers: result.storageMembers });
     });
   }
   byEmission.set(app, index);
   return index;
+}
+
+/** Resolve one checker-proved template backing declaration, even when no script reads it. */
+export function parameterStorageReads(app: App, field: ts.PropertyDeclaration, owner: IdentityHandle): ParameterStorage | null {
+  const types = app.typeSystem.forSourceFile(field.getSourceFile().fileName);
+  const declaration = types.readProgramDeclaration(field);
+  if (!declaration || declaration.getSourceFile().text !== field.getSourceFile().text) return null;
+  const entry = readerIndex(app).storage.get(declaration);
+  if (!entry) return null;
+  const reads = entry.reads.filter(row => (row.component?.resolvedIdentityHandle ?? row.component?.identityHandle) === owner);
+  return reads.length ? { ...entry, reads } : null;
 }
 
 export function parameterReadReceiver(app: App, read: Read): ImperativeReceiver | null {
