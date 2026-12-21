@@ -9,10 +9,13 @@ import { freeze, previewRevision, routerProfile } from "./router-target.js";
 import { comparableRelease } from "./inspected-site.js";
 import { location } from "./router-migration-items.js";
 import { brief, entryDestination, urlSample } from "./router-url-entries.js";
+import { inspectParameters, type ParameterView } from "./routing-parameters.js";
 
 export type ContextChoice = QuickPickItem & (
   | { action: "recheck" | "back" | "details" | "compare" | "packages" }
   | { action: "placement"; row: NavigationContextRow }
+  | { action: "parameters"; view?: ParameterView }
+  | { action: "explain"; explanation: string }
   | { action: "open"; source: ReviewLocation }
 );
 
@@ -141,6 +144,8 @@ function placementChoices(ctx: ClientContext, review: NavigationContextReview, r
   } else if (row.reason || value?.summary) {
     items.push({ action: "details", label: brief(row.reason ?? value!.summary, 140), detail: context(row) });
   }
+  const parameters = inspectParameters(row);
+  if (parameters) items.push(parameters);
   if (value?.href != null) {
     items.push({ action: "details", label: `Href  ${urlSample(value.href)}`,
       detail: `Copied link → ${reading(row, value.copied)}` });

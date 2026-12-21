@@ -4,6 +4,7 @@ import {
   aureliaWorkspaceEditContentRevision as revision,
   type FrameworkReportParams, type FrameworkReportResponse, type FrameworkReview,
   type NavigationContextParams, type NavigationContextResponse, type NavigationContextReview,
+  type NavigationParameters, type NavigationParameterProjection, type NavigationParameterIncoming,
   type NavigationContextRow, type ReviewLocation, type RouterMigrationDestination,
 } from "@aurelia-ls/language-server/protocol";
 import { UserCommandsFeature } from "../../../out/features/commands/user-commands.js";
@@ -387,5 +388,177 @@ test.each([
     expect(items[0]?.description).not.toContain("differ");
   }
   pick.hide();
+  await pending;
+});
+
+// The method and incoming operand are *inside* the full operation ranges.
+// A cursor on the exclusive end must not jump to a neighboring token.
+const method = { ...route, range: { ...range, start: { line: 0, character: 12 } } };
+const accountId = { depth: 1, origin: "path", routeId: "account", value: "A-17" } as const;
+const detailId = { depth: 2, origin: "path", routeId: "detail", value: "D-52" } as const;
+const child: NavigationParameterProjection = {
+  source: route, method, owner: "Detail", label: "current", depth: 2, mergeStrategy: "child-first",
+  ownership: "direct", includeQueryParams: null, includesQuery: false, declaredKeys: ["id"], reason: null,
+  results: [{ key: "id", values: [detailId], reason: null }],
+};
+const parent: NavigationParameterProjection = {
+  ...child, label: "billing", mergeStrategy: "parent-first", results: [{ key: "id", values: [accountId], reason: null }],
+};
+const first: NavigationParameters = {
+  chain: [
+    { depth: 1, component: "AccountRoute", routeId: "account", pattern: "accounts/:id", source: route,
+      path: [{ key: "id", value: "A-17" }] },
+    { depth: 2, component: "DetailRoute", routeId: "detail", pattern: "details/:id", source: source,
+      path: [{ key: "id", value: "D-52" }] },
+  ],
+  query: [{ key: "tag", value: "a" }, { key: "tag", value: "b" }], reads: [child, parent], reason: null,
+};
+const trace = (data = first) => harness({ ...review, rows: [{ ...row, parameters: data }] });
+
+async function readParameters(h: ReturnType<typeof harness>) {
+  const overview = await h.picker();
+  const index = overview.items.findIndex(item => item.label === "Inspect route parameters");
+  expect(index).toBe(2);
+  overview.pick.accept(index);
+  return h.picker(1);
+}
+
+test("a link has one answer per read, and a jump lands on the method, not after its arguments", async () => {
+  const h = trace();
+  const pending = h.run();
+  const list = await readParameters(h);
+  expect(list.pick.title).toContain("Fresh reads");
+  expect(list.items[0]).toMatchObject({ label: 'current.id → "D-52"', description: "child-first",
+    detail: expect.stringContaining("From details/:id") });
+  expect(list.items[1]).toMatchObject({ label: 'billing.id → "A-17"', description: "parent-first",
+    detail: expect.stringContaining("From accounts/:id") });
+  list.pick.accept(1);
+  const detail = await h.picker(2);
+  expect(detail.pick.title).toContain("billing");
+  expect(detail.pick.placeholder).toContain("stored value");
+  expect(detail.items[0]).toMatchObject({ label: 'id → "A-17"', detail: "From accounts/:id" });
+  detail.pick.back();
+  const back = await h.picker(3);
+  back.pick.accept(0);
+  const current = await h.picker(4);
+  current.pick.accept(current.items.findIndex(i => i.label === "Open parameter read"));
+  await pending;
+  expect(h.show).toHaveBeenCalledWith(h.peer, { preview: true,
+    selection: { start: method.range.start, end: method.range.start } });
+  expect(h.write).not.toHaveBeenCalled();
+});
+
+test("absence, unknown, retained origin, empty text, repeated query and by-route buckets remain distinct", async () => {
+  const tags = { ...detailId, origin: "query", value: ["a", "b"] } as const;
+  const h = trace({ ...first, reason: "Some owners are unknown.", reads: [
+    { ...child, results: [{ key: "id", values: [], reason: null }] },
+    { ...child, results: [{ key: "id", values: null, reason: "unproven" }] },
+    { ...child, results: [{ key: "id", values: [{ ...detailId, value: null }], reason: "Parent retained" }] },
+    { ...child, results: [{ key: "id", values: [{ ...detailId, value: "" }], reason: null }] },
+    { ...child, includesQuery: true, mergeStrategy: "append",
+      results: [{ key: "tag", values: [tags, tags], reason: null }] },
+    { ...child, mergeStrategy: "by-route", results: [{ key: "id", values: [accountId, detailId], reason: null }] },
+    { ...child, results: [{ key: "token", values: [{ ...detailId, value: "sensitive" }], reason: null }] },
+    { ...child, results: [{ key: "id", values: [{ ...detailId, value: "$(warning)\u202ehidden" }], reason: null }] },
+  ] });
+  const pending = h.run();
+  const list = await readParameters(h);
+  const visible = list.items.map(i => [i.label, i.description, i.detail].join(" ")).join("\n");
+  expect(list.items.slice(0, 7).map(i => i.label)).toEqual([
+    "current.id → absent", "current.id → unresolved", "current.id → value unknown", 'current.id → ""',
+    'current.tag → [["a","b"], ["a","b"]]', 'current.id → { account: "A-17", detail: "D-52" }',
+    "current.token → value withheld",
+  ]);
+  expect(visible).not.toMatch(/sensitive|\$\(|\u202e/u);
+  expect(visible).toContain("Some owners are unknown.");
+  list.pick.back();
+  (await h.picker(2)).pick.hide();
+  await pending;
+});
+
+function input(account: string, line: number): NavigationParameterIncoming {
+  const local = { ...first.chain[0]!, path: [{ key: "id", value: account }] };
+  const full = { ...route, range: { start: { line, character: 0 }, end: { line, character: 24 } } };
+  const selection = { ...full, range: { start: { line, character: 6 }, end: { line, character: 21 } } };
+  return {
+    source: full, selection, text: "load", kind: "template", operation: "load",
+    row: { ...row, parameters: { ...first, chain: [local, first.chain[1]!] } },
+    read: { ...parent, results: [{ key: "id", values: [{ ...accountId, value: account }], reason: null }] },
+  };
+}
+
+function readSite(incoming: readonly NavigationParameterIncoming[] | null): NavigationContextReview {
+  return { ...review, rows: [], kind: null, operation: "getRouteParameters",
+    reader: { read: parent, key: "id", owners: [], incoming, reason: null } };
+}
+
+test.each(["open", "changed", "version", "switched", "peer"])(
+  "a selected read keeps each incoming placement independent and re-proves its operand on %s", async mode => {
+    const initial = readSite([input("A-17", 1), input("A-24", 2)]);
+    const h = harness(initial);
+    const pending = h.run();
+    const list = await h.picker();
+    expect(list.pick.title).toContain("billing.id");
+    expect(list.items[0]?.detail).toContain("A-17");
+    expect(list.items[1]?.detail).toContain("A-24");
+    expect(list.items.slice(0, 2).every(i => i.detail?.includes("D-52"))).toBe(true);
+    expect(list.items.some(i => i.label.includes("Review for Aurelia"))).toBe(false);
+    list.pick.accept(1);
+    const detail = await h.picker(1);
+    expect(detail.items[0]).toMatchObject({ label: 'id → "A-24"', detail: "From accounts/:id" });
+    if (mode === "changed") h.request.mockResolvedValueOnce(readSite([input("A-17", 1), input("A-17", 2)]));
+    if (mode === "version") h.request.mockResolvedValueOnce({ ...initial, documentVersion: 4 });
+    if (mode === "switched") h.recorded.fireActiveTextEditorChanged({ document: h.peer });
+    else if (mode === "peer") {
+      h.watcher.fireDelete(h.peer.uri);
+      expect(detail.pick.items).toMatchObject([{ label: "Recheck at cursor" }]);
+      detail.pick.hide();
+    } else detail.pick.accept(detail.items.findIndex(i => i.label === "Open incoming link"));
+    if (mode === "changed" || mode === "version") (await h.picker(2)).pick.hide();
+    await pending;
+    if (mode === "open") expect(h.show).toHaveBeenCalledWith(h.peer, { preview: true,
+      selection: { start: { line: 2, character: 6 }, end: { line: 2, character: 6 } } });
+    else expect(h.open).not.toHaveBeenCalled();
+    expect(h.write).not.toHaveBeenCalled();
+  },
+);
+
+test.each([{ examples: null }, { examples: [] }] as const)("no incoming examples does not prove a missing runtime key (%j)", async ({ examples }) => {
+  const h = harness(readSite(examples));
+  const pending = h.run();
+  const { pick, items } = await h.picker();
+  expect(items[0]).toMatchObject({ label: "Coverage", detail: examples == null
+    ? "Incoming examples unavailable." : "No incoming example was established." });
+  expect(items.some(i => i.label.includes("absent"))).toBe(false);
+  pick.hide();
+  await pending;
+});
+
+test("an unresolved parameter read does not withdraw established navigation or its migration review", async () => {
+  const unknown = { ...child, mergeStrategy: "unknown" as const, reason: "Dynamic merge strategy.", results: [] };
+  const reviewed: NavigationContextRow = { ...row, activeProfile: release,
+    parameters: { ...first, reason: "Unresolved read.", reads: [unknown] } };
+  const h = harness({ ...review, coverage: "open", lookupCoverage: "complete", rows: [reviewed] });
+  const pending = h.run();
+  const active = await h.picker();
+  expect(active.pick.title).toContain("Limited");
+  expect(active.items[0]?.label).toContain("Admins");
+  expect(active.items[2]?.description).toContain("Limited");
+  expect(active.items.some(item => item.label === "Review for Aurelia 2.0")).toBe(true);
+  active.pick.accept(2);
+  const list = await h.picker(1);
+  expect(list.items[0]?.label).toContain("unresolved");
+  expect(list.items[0]?.detail).toContain("Dynamic merge strategy");
+  list.pick.hide();
+  await pending;
+});
+
+test.each(["open", undefined] as const)("an unproved lookup cannot borrow a complete read to enable migration (%s)", async lookupCoverage => {
+  const h = harness({ ...review, coverage: "open", lookupCoverage, rows: [{ ...row, activeProfile: release, parameters: first }] });
+  const pending = h.run();
+  const active = await h.picker();
+  expect(active.items.some(item => item.label === "Inspect route parameters")).toBe(true);
+  expect(active.items.some(item => item.label === "Review for Aurelia 2.0")).toBe(false);
+  active.pick.hide();
   await pending;
 });

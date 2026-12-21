@@ -1,0 +1,218 @@
+import type {
+  NavigationContextReview, NavigationContextRow, NavigationParameterIncoming, NavigationParameterLevel,
+  NavigationParameterProjection, NavigationParameterRead, NavigationParameters, NavigationReader, ReviewLocation,
+} from "@aurelia-ls/language-server/protocol";
+import type { ClientContext } from "../../core/context.js";
+import type { ContextChoice } from "./routing-context-items.js";
+import { projectLabel, type ReviewChoices } from "./review-picker.js";
+import { location } from "./router-migration-items.js";
+import { brief } from "./router-url-entries.js";
+import { routerProfile } from "./router-target.js";
+
+type Result = NavigationParameterProjection["results"][number];
+type Value = NonNullable<Result["values"]>[number];
+type Supply = { kind: "supply"; row: NavigationContextRow; data: NavigationParameters };
+type Incoming = { kind: "incoming"; reader: NavigationReader };
+export type ParameterView = Supply | Incoming
+  | { kind: "read"; from: Supply; read: NavigationParameterProjection }
+  | { kind: "example"; from: Incoming; example: NavigationParameterIncoming };
+
+const join = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+// Don't let values look like VS Code actions or reorder a neighboring label.
+const plain = (value: string) => value.replaceAll("$(", "$ (").replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ");
+const short = (value: string) => brief(plain(value), 116);
+const name = (level: NavigationParameterLevel) => level.pattern || level.component || level.routeId || `level ${level.depth}`;
+const reader = (read: NavigationParameterRead) => read.label ?? read.owner ?? "getRouteParameters";
+
+// Only these proved method/operand tokens are a follow-up cursor. Ordinary
+// selected source spans end *after* the token, which isn't an inspection point.
+function cursor(token: ReviewLocation | null | undefined, source: ReviewLocation | null) {
+  const start = token?.range?.start;
+  return token && start ? { ...token, range: { start, end: start } } : source;
+}
+
+function literal(key: string, value: Value["value"]) {
+  if (value === null) return "value unknown";
+  if (/(?:password|passwd|secret|token|credential|api[-_]?key|authorization|signature|session[-_]?id)/iu.test(key)) {
+    return "value withheld";
+  }
+  return plain(JSON.stringify(value));
+}
+
+/** The server selects each read's results. Never infer a winner from a type,
+ * path spelling, route ID, equal component name, or the order of the mounts. */
+function resultText(read: NavigationParameterProjection, result: Result) {
+  const { key, values } = result;
+  if (values == null) return "unresolved";
+  if (!values.length) return "absent";
+  if (read.mergeStrategy === "by-route") {
+    return "{ " + values.map(item => `${item.routeId ?? "unknown route"}: ${literal(key, item.value)}`).join(", ") + " }";
+  }
+  const text = values.map(item => literal(key, item.value)).join(", ");
+  return read.mergeStrategy === "append" ? `[${text}]` : text;
+}
+
+function supplier(value: Value, levels: readonly NavigationParameterLevel[]) {
+  if (value.origin === "query") return "query";
+  const level = levels.find(item => item.depth === value.depth);
+  return level ? name(level) : value.routeId ?? `level ${value.depth}`;
+}
+
+function paths(levels: readonly NavigationParameterLevel[]) {
+  return levels.flatMap(level => level.path.map(field => `${name(level)} · ${field.key}=${literal(field.key, field.value)}`)).join(" · ");
+}
+
+function sourceName(ctx: ClientContext, source: ReviewLocation | null) {
+  return plain(location(ctx.vscode, source));
+}
+
+function origin(result: Result, chain: readonly NavigationParameterLevel[]) {
+  const sources = result.values?.map(value => supplier(value, chain)).join(", ");
+  return join(sources && `From ${sources}`, result.reason);
+}
+
+function queryInputs(data: NavigationParameters | undefined) {
+  return data?.query?.map(field => `${field.key}=${literal(field.key, field.value)}`) ?? [];
+}
+
+export function inspectParameters(row: NavigationContextRow): ContextChoice | undefined {
+  const data = row.parameters;
+  if (!data || (!data.reads.length && !data.chain.some(level => level.path.length) && !data.query?.length && !data.reason)) return;
+  const keys = new Set(data.chain.flatMap(level => level.path.map(field => field.key)));
+  const count = data.reads.length;
+  const supplied = [...keys].map(key => {
+    const levels = data.chain.filter(level => level.path.some(field => field.key === key)).length;
+    return levels > 1 ? `${key} on ${levels} routes` : key;
+  });
+  return { action: "parameters", view: { kind: "supply", row, data }, label: "Inspect route parameters",
+    description: short(join(count ? `${count} read${count === 1 ? "" : "s"}` : null, supplied.join(", "), data.reason && "Limited")) };
+}
+
+/** The incoming list is a set of examples tied to exact source locations,
+ * not a prediction that any one of them ran. */
+export function parameterChoices(
+  ctx: ClientContext, review: NavigationContextReview, view: ParameterView, unsaved: boolean,
+): ReviewChoices<ContextChoice> {
+  const project = projectLabel(ctx, { rootUri: review.projectRootUri, projectKey: review.projectKey });
+  const items: ContextChoice[] = [];
+  let back: ContextChoice | undefined;
+  let subject: string;
+  let placeholder: string;
+  const explain = (label: string, detail: string, explanation: string, description?: string) => {
+    items.push({ action: "explain", label: short(label), detail: short(detail), description: description && short(description),
+      explanation: plainLines(explanation) });
+  };
+  const open = (source: ReviewLocation | null, label: string) => {
+    if (source) items.push({ action: "open", source, label: short(label), description: sourceName(ctx, source) });
+  };
+  const levels = (chain: readonly NavigationParameterLevel[]) => {
+    for (const level of chain) {
+      if (!level.path.length || !level.source) continue;
+      open(level.source, `Open route · ${name(level)}`);
+    }
+  };
+
+  if (view.kind === "incoming") {
+    const { read, incoming, owners, reason, key } = view.reader;
+    subject = join([reader(read), key].filter(Boolean).join("."), read.mergeStrategy, "Incoming examples");
+    placeholder = "Choose a navigation · a fresh call can differ from a stored value";
+    for (const example of incoming ?? []) {
+      const { row } = example;
+      const data = row.parameters;
+      const supplied = paths(data?.chain ?? []);
+      const query = queryInputs(data).join(", ");
+      items.push({
+        action: "parameters", view: { kind: "example", from: view, example },
+        label: sourceName(ctx, example.source), description: short(join(example.operation, row.placement, routerProfile(row.activeProfile))),
+        detail: short(join(supplied, query) || example.read.reason || "No proven path values"),
+      });
+    }
+    const message = reason ?? read.reason ?? review.reason;
+    if (!incoming?.length || message) {
+      const why = message ?? (incoming == null ? "Incoming examples unavailable." : "No incoming example was established.");
+      explain("Coverage", why, why);
+    }
+    open(cursor(read.method, read.source), "Open parameter read");
+    for (const owner of owners) {
+      const chain = owner.chain.map(name).join(" › ");
+      const source = owner.chain.at(-1)?.source;
+      const label = `Reader placement · ${chain}`;
+      if (source) open(source, label);
+      else explain(label, owner.reason ?? "No declaration to open", join(chain, owner.reason));
+    }
+  } else if (view.kind === "supply") {
+    const { row, data } = view;
+    subject = join("Fresh reads", sourceName(ctx, review.source), routerProfile(row.activeProfile));
+    placeholder = join(row.placement, "A stored value can differ · choose a read");
+    back = { action: "parameters", label: "Back to Routing Context" };
+    for (const read of data.reads) {
+      // Separate the first key's source from other keys (such as a query
+      // field). All projections stay available in the selected read.
+      const result = read.results.find(item => read.declaredKeys.includes(item.key)) ?? read.results[0];
+      const count = read.results.length - 1;
+      const label = result ? `${reader(read)}.${result.key} → ${resultText(read, result)}` : join(reader(read), "unresolved");
+      items.push({ action: "parameters", view: { kind: "read", from: view, read },
+        label: short(label), description: read.mergeStrategy,
+        detail: short(join(result ? origin(result, data.chain) : read.reason,
+          sourceName(ctx, read.method ?? read.source), count > 0 && `+${count} more`)) });
+    }
+    if (data.reason || !data.reads.length) {
+      const why = data.reason ?? "No parameter read was established for this navigation.";
+      explain("Coverage", why, why);
+    }
+    if (data.chain.some(level => level.path.length)) {
+      const supply = paths(data.chain);
+      explain("Path values", supply, supply);
+    }
+    if (data.query?.length) {
+      const fields = queryInputs(data);
+      explain("Query inputs", fields.join(" · "), fields.join("\n") + "\nA read can exclude query parameters.");
+    }
+    levels(data.chain);
+  } else {
+    const example = view.kind === "example" ? view.example : null;
+    const source = example?.source ?? review.source;
+    const row = view.kind === "example" ? view.example.row : view.from.row;
+    const read = view.kind === "example" ? view.example.read : view.read;
+    const key = view.kind === "example" ? view.from.reader.key : null;
+    const data = row.parameters;
+    const chain = data?.chain.filter(level => level.depth <= read.depth) ?? [];
+    subject = join("Fresh read", reader(read), read.mergeStrategy, routerProfile(row.activeProfile));
+    placeholder = join(row.placement, "A stored value can differ");
+    back = { action: "parameters", view: view.from, label: example ? "Back to incoming examples" : "Back to parameter reads" };
+    const displayed = read.results.filter(result => key == null || result.key === key);
+    for (const result of displayed) {
+      const value = `${result.key} → ${resultText(read, result)}`;
+      const detail = origin(result, chain) || (result.values == null ? read.reason ?? "Insufficient evidence for this read"
+        : read.includesQuery === false && data?.query?.some(item => item.key === result.key)
+          ? "Present in the query, which this read excludes" : "No supplied value for this read");
+      const lines = [
+        join(read.owner, reader(read), read.mergeStrategy), value, detail,
+        read.includesQuery == null ? "Query handling unresolved" : read.includesQuery ? "Includes query" : "Excludes query",
+        ...chain.flatMap(level => level.path.filter(field => field.key === result.key)
+          .map(field => `${name(level)} · ${field.key}: ${literal(field.key, field.value)}`)),
+        row.placement, sourceName(ctx, source), "For a fresh call on this navigation. A stored value can differ.",
+      ];
+      explain(value, detail, lines.filter(Boolean).join("\n"), sourceName(ctx, source));
+    }
+    if (!displayed.length) {
+      const why = read.reason ?? data?.reason ?? "No value established for this key.";
+      explain("Reading unresolved", why, why);
+    }
+    open(cursor(read.method, read.source), "Open parameter read");
+    const kind = example?.kind ?? review.kind;
+    open(cursor(example ? example.selection : review.selection, source),
+      kind === "imperative" ? "Open incoming call" : kind === "guard" ? "Open guard return" : "Open incoming link");
+    levels(chain);
+  }
+  if (back) {
+    const primary = items.findIndex(item => item.action === "open" || (view.kind === "supply" && item.action === "explain"));
+    items.splice(primary < 0 ? items.length : primary, 0, back);
+  }
+  items.push({ action: "recheck", label: "Recheck at cursor" });
+  return { title: short(join(project, subject, unsaved && "Unsaved")), placeholder: short(placeholder), items, back };
+}
+
+function plainLines(text: string) {
+  return text.split("\n").map(plain).join("\n");
+}

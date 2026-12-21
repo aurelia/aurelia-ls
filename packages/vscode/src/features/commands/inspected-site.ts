@@ -8,7 +8,10 @@ import { freeze, previewRevision } from "./router-target.js";
  * manifest alone is not enough; preview rules can share a manifest with RC.2. */
 export function comparableRelease(review: NavigationContextReview) {
   const active = review.rows[0]?.activeProfile;
-  if (!review.source.range || review.source.workspaceDependency || review.coverage !== "complete"
+  // An uncertain parameter read does not by itself make a proved route
+  // lookup uncertain. A reader selection is never the incoming operation.
+  if (review.reader || !review.source.range || review.source.workspaceDependency
+    || (review.lookupCoverage ?? review.coverage) !== "complete"
     || !(active === "2.0.0-rc.2" || active === "2.0.0-rc.1" || active === "2.0.0-rc.0")) return null;
   return review.rows.every(row => row.activeProfile === active && row.installedVersion === active
     && row.status !== "unknown" && row.status !== "native") ? active : null;

@@ -13,11 +13,12 @@ import { inspectRouterPackages } from "./review-framework.js";
 import { explainInactiveReview, pickReview, type ReviewChoices } from "./review-picker.js";
 import { showRouterDetails } from "./router-details.js";
 import { contextChoices, contextDetails, recheckRouting, type ContextChoice } from "./routing-context-items.js";
+import { parameterChoices, type ParameterView } from "./routing-parameters.js";
 import type { createRouterMigrationReview } from "./review-router-migration.js";
 
 type CompareSite = ReturnType<typeof createRouterMigrationReview>["fromCursor"];
 
-const target = "Place one cursor on a load target or a router call argument.";
+const target = "Place one cursor on a load target, router call argument or getRouteParameters read.";
 const unavailable = "Aurelia couldn't inspect this routing context. Check Aurelia LS (Client) in Output.";
 const withdrawn: ReviewChoices<ContextChoice> = {
   title: "Routing context · inputs changed", placeholder: "Recheck the current cursor before using this result.",
@@ -111,14 +112,17 @@ async function inspect(
       return ready() && guard.ready() && isDeepStrictEqual(next, review);
     };
     let row = review.rows.length === 1 ? review.rows[0] : undefined;
+    let parameters: ParameterView | undefined = review.reader && { kind: "incoming", reader: review.reader };
     while (here()) {
       if (!ready() || !guard.ready()) return await stale();
-      const model = contextChoices(ctx, review, row, guard.unsaved);
+      const model: ReviewChoices<ContextChoice> = parameters ? parameterChoices(ctx, review, parameters, guard.unsaved)
+        : contextChoices(ctx, review, row, guard.unsaved);
       const choice = await pickReview(ctx, document, token, watch, model, withdrawn);
       if (!choice || !here()) return false;
       if (choice.action === "recheck") return "recheck";
       if (!await fresh()) return await stale();
       switch (choice.action) {
+        case "parameters": parameters = choice.view; break;
         case "placement": row = choice.row; break;
         case "back": row = undefined; break;
         case "packages": {
@@ -148,8 +152,10 @@ async function inspect(
           }
           break;
         }
+        case "explain":
         case "details": {
-          const selected = await showRouterDetails(vscode, model.title, contextDetails(review, row), [{ title: "Back" }],
+          const text = choice.action === "explain" ? choice.explanation : contextDetails(review, row);
+          const selected = await showRouterDetails(vscode, model.title, text, [{ title: "Back" }],
             async () => await fresh() || "recheck");
           if (!selected) return false;
           if (selected === "recheck" || !await fresh()) return await stale();
