@@ -639,11 +639,36 @@ export interface NavigationContextParams {
 }
 
 type NavigationRow = SemanticNavigationContext["rows"][number];
-export type NavigationLevel = Omit<NavigationRow["chain"][number], "source"> & {
+type ParameterData = NonNullable<NavigationRow["parameters"]>;
+type ReaderData = NonNullable<SemanticNavigationContext["reader"]>;
+type LocatedNavigation<T extends { readonly source: unknown }> = Omit<T, "source"> & {
   readonly source: ReviewLocation | null;
 };
+export type NavigationLevel = LocatedNavigation<NavigationRow["chain"][number]>;
+export type NavigationParameterLevel = LocatedNavigation<ParameterData["chain"][number]>;
+export type NavigationParameterRead = LocatedNavigation<ReaderData["read"]>;
+export type NavigationParameterProjection = LocatedNavigation<ParameterData["reads"][number]>;
+export interface NavigationParameters extends Pick<ParameterData, "query" | "reason"> {
+  readonly chain: readonly NavigationParameterLevel[];
+  readonly reads: readonly NavigationParameterProjection[];
+}
+export interface NavigationParameterOwner extends Pick<ReaderData["owners"][number], "activeProfile" | "includesQuery" | "reason"> {
+  readonly registration: ReviewLocation | null;
+  readonly chain: readonly NavigationParameterLevel[];
+}
+export interface NavigationParameterIncoming extends Pick<NonNullable<ReaderData["incoming"]>[number], "text" | "kind" | "operation"> {
+  readonly source: ReviewLocation;
+  readonly row: NavigationContextRow;
+  readonly read: NavigationParameterProjection;
+}
+export interface NavigationReader extends Pick<ReaderData, "key" | "reason"> {
+  readonly read: NavigationParameterRead;
+  readonly owners: readonly NavigationParameterOwner[];
+  /** A bounded set of authored examples, never the active page. */
+  readonly incoming: readonly NavigationParameterIncoming[] | null;
+}
 export type NavigationContextRow = Omit<NavigationRow,
-  "ownerSource" | "placementSource" | "registration" | "chain" | "origin" | "start" | "matched" | "outcome"> & {
+  "ownerSource" | "placementSource" | "registration" | "chain" | "origin" | "start" | "matched" | "outcome" | "parameters"> & {
   readonly ownerSource: ReviewLocation | null;
   readonly placementSource: ReviewLocation | null;
   readonly registration: ReviewLocation | null;
@@ -652,6 +677,7 @@ export type NavigationContextRow = Omit<NavigationRow,
   readonly start: NavigationLevel | null;
   readonly matched: NavigationLevel | null;
   readonly outcome: RouterMigrationOutcome | null;
+  readonly parameters?: NavigationParameters;
 };
 export interface NavigationContextReview extends NavigationContextParams,
   Pick<SemanticNavigationContext, "kind" | "operation" | "reason"> {
@@ -663,6 +689,7 @@ export interface NavigationContextReview extends NavigationContextParams,
   readonly selection: ReviewLocation;
   readonly text: string;
   readonly rows: readonly NavigationContextRow[];
+  readonly reader?: NavigationReader;
   readonly coverage: `${SemanticRuntimeAnswer<unknown>["coverage"]}`;
   /** Includes the selected cursor, interpretation, located sources and semantic read revision. */
   readonly evidenceKey: string;
