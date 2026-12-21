@@ -22,6 +22,8 @@ import { createVscodeApi, stubExtensionContext, type StubQuickPick } from "../..
 const target = "redesign-2595-a46dfd2565";
 const freeze = "freeze-5ca34bb1f0";
 const frozenRevision = "5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d";
+const candidate = "candidate-5e3888dfe6";
+const candidateRevision = "5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48";
 const origin = "file:///repo/app/main.ts";
 const text = "this.router.load('reports')";
 const range = { start: { line: 0, character: 17 }, end: { line: 0, character: 26 } };
@@ -211,7 +213,7 @@ function harness() {
 function inspectSite(version: "2.0.0-rc.2" | "2.0.0-rc.1" | "2.0.0-rc.0" = "2.0.0-rc.2") {
   const h = harness();
   const operation = source("app/main.ts", 1);
-  const identity = { target: freeze, targetRevision: frozenRevision, reviewKey: "active-comparison" } as const;
+  const identity = { target: candidate, targetRevision: candidateRevision, reviewKey: "active-comparison" } as const;
   const entries = review.rows.map(row => ({ ...row, source: operation, activeProfile: version, installedVersion: version }));
   const active: NavigationContextReview = {
     uri: origin, documentVersion: 1, position: { line: 0, character: 19 },
@@ -244,8 +246,9 @@ test.each(["2.0.0-rc.0", "2.0.0-rc.1", "2.0.0-rc.2"] as const)(
       .mockImplementationOnce(h.compare)
       .mockImplementationOnce(items => items.find(item => item.label === "Back to Routing Context"));
     await h.inspect();
-    expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: freeze, currentFile: true });
-    expect(h.getRouterMigration.mock.calls[0]?.[0]).toEqual({ ...placementRequest, target: freeze, reviewKey: "active-comparison" });
+    expect(h.compare(h.pick.mock.calls[1]![0])?.detail).toContain("Unreleased candidate · 5e3888dfe6");
+    expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: candidate, currentFile: true });
+    expect(h.getRouterMigration.mock.calls[0]?.[0]).toEqual({ ...placementRequest, target: candidate, reviewKey: "active-comparison" });
     const items = h.pick.mock.calls[2]![0];
     expect(items.filter(item => item.action === "placement").map(item => item.entry?.placement)).toEqual(["North", "South"]);
     expect(items[version === "2.0.0-rc.2" ? 0 : 1]?.action).toBe("placement");
@@ -257,21 +260,22 @@ test.each(["2.0.0-rc.0", "2.0.0-rc.1", "2.0.0-rc.2"] as const)(
   },
 );
 
-test.each(["another app", "other file", "token only", "duplicate", "stale cursor", "lost South", "wrong revision"])(
+test.each(["another app", "other file", "token only", "duplicate", "stale cursor", "lost South", "wrong revision", "other preview"])(
   "does not substitute another site while moving from Inspect to migration: %s", async mode => {
     const h = inspectSite();
     if (mode === "stale cursor") {
       h.getNavigationContext.mockResolvedValueOnce(h.activeReview).mockResolvedValueOnce(h.activeReview)
         .mockResolvedValue({ ...h.activeReview, evidenceKey: "changed" });
     } else if (mode === "lost South") {
-      h.getRouterMigration.mockResolvedValue({ ...review, target: freeze, targetRevision: frozenRevision,
+      h.getRouterMigration.mockResolvedValue({ ...review, target: candidate, targetRevision: candidateRevision,
         reviewKey: "active-comparison", rows: [h.entries[0]!, { ...h.entries[1]!, placementSource: placement }] });
     } else {
       const source = mode === "other file" ? call : mode === "token only" ? h.activeReview.selection : h.selected.source;
       const sites = mode === "duplicate" ? [h.selected, { ...h.selected, siteId: "duplicate" }] : [{ ...h.selected, source }];
       h.getRouterMigrationSites.mockResolvedValue({ ...h.sites,
         ...(mode === "another app" && { projectRootUri: "file:///repo/other" }),
-        ...(mode === "wrong revision" && { targetRevision: review.targetRevision }),
+        ...(mode === "wrong revision" && { targetRevision: frozenRevision }),
+        ...(mode === "other preview" && { target: freeze, targetRevision: frozenRevision }),
         rows: sites, page: page(sites.length) });
     }
     h.pick.mockImplementationOnce(h.compare);
@@ -280,8 +284,9 @@ test.each(["another app", "other file", "token only", "duplicate", "stale cursor
     expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
     expect(h.getRouterProjects).not.toHaveBeenCalled();
     expect(h.pick.mock.calls.flatMap(([items]) => items).some(item => item.action === "change")).toBe(false);
-    if (mode === "lost South" || mode === "stale cursor") expect(h.pick.mock.calls[1]?.[0][0]?.label).toBe("Recheck at cursor");
-    else expect(h.message.mock.calls.at(-1)?.[0]).toContain("No exact migration site");
+    if (mode === "lost South" || mode === "stale cursor" || mode === "other preview") {
+      expect(h.pick.mock.calls[1]?.[0][0]?.label).toBe("Recheck at cursor");
+    } else expect(h.message.mock.calls.at(-1)?.[0]).toContain("No exact migration site");
   },
 );
 
@@ -319,37 +324,41 @@ test.each([
   expect(h.pick).toHaveBeenCalledOnce();
 });
 
-function frozenReview(h: ReturnType<typeof harness>, self = false) {
-  const activeProfile = self ? freeze : "installed";
-  const label = "Aurelia 2.0 preview (5ca34bb1f0, unreleased)";
+function fullReview(h: ReturnType<typeof harness>, pin: typeof freeze | typeof candidate, self = false) {
+  const activeProfile = self ? pin : "installed";
+  const revision = pin === freeze ? frozenRevision : candidateRevision;
+  const previous = "Aurelia 2.0 preview (5ca34bb1f0, unreleased)";
+  const current = "Aurelia 2.0 candidate (5e3888dfe6, unreleased)";
+  const label = pin === freeze ? previous : current;
   const initial: FrameworkReview = {
     status: "review", projectKey: review.projectKey, projectRootUri: review.projectRootUri,
     documentVersion: 1, configuration: review.configuration, activeKey: "active", evidenceKey: "one",
     summary: "Active", changes: [], unchanged: [], proposed: null, coverage: "complete",
     installed: { versions: ["2.0.0-rc.2"], linked: false, unresolved: 0, unverified: 0, conflicts: 0,
       preview: false, multipleCopies: [], summary: "Advertised RC.2" },
-    active: { profile: activeProfile, label: self ? label : "Installed packages", revision: self ? frozenRevision : null,
+    active: { profile: activeProfile, label: self ? label : "Installed packages", revision: self ? revision : null,
       packages: [], rules: [], observations: [], summary: "" },
-    targets: [{ profile: "installed", label: "Installed packages" }, { profile: freeze, label }],
+    targets: [{ profile: "installed", label: "Installed packages" }, { profile: freeze, label: previous }, { profile: candidate, label: current }],
   };
   const full: FrameworkMigrationReview = {
     ...initial, status: "assessment", scope: "framework", coverage: "complete", evidenceKey: "paired", areas: [], limitations: [],
     counts: { changed: 0, unchanged: 0, gap: 1, unknown: 0 },
     rows: [{ id: "gap", status: "gap", area: "templates", rule: "native-text", title: "Native text", source: null,
       excerpt: null, before: null, after: null, why: "No usage", review: "Check bindings" }],
-    proposed: { profile: freeze, label, revision: frozenRevision, rules: [], summary: "" },
+    proposed: { profile: pin, label, revision, rules: [], summary: "" },
   };
-  const identity = { activeProfile, target: freeze, targetRevision: frozenRevision, reviewKey: "frozen-review" } as const;
+  const identity = { activeProfile, target: pin, targetRevision: revision, reviewKey: "full-review" } as const;
   h.getFrameworkReport.mockImplementation(async request => request.compareTo == null ? initial : full);
   h.getRouterMigrationSites.mockResolvedValue({ ...index, ...identity });
   h.getRouterMigration.mockResolvedValue({ ...review, ...identity });
   return { initial, full, identity };
 }
 
-test.each(["current", "self", "changed during handoff", "different revision"])(
-  "full freeze comparison stays read-only and carries exact app evidence into placement review: %s", async mode => {
+test.each(([candidate, freeze] as const).flatMap(pin =>
+  ["current", "self", "changed during handoff", "different revision"].map(mode => ({ pin, mode }))))(
+  "full $pin comparison stays read-only and carries exact app evidence into placement review: $mode", async ({ pin, mode }) => {
     const h = harness();
-    const { initial, full, identity } = frozenReview(h, mode === "self");
+    const { initial, full, identity } = fullReview(h, pin, mode === "self");
     h.getRouterMigrationSites.mockImplementationOnce(async () => {
       if (mode === "changed during handoff") h.getFrameworkReport.mockResolvedValue({ ...full, evidenceKey: "different" });
       return { ...index, ...identity, ...(mode === "different revision" && { targetRevision: review.targetRevision }) };
@@ -361,15 +370,15 @@ test.each(["current", "self", "changed during handoff", "different revision"])(
     expect(h.pick.mock.calls[1]?.[0].some(item => item.label === "Native text")).toBe(true);
     const drill = h.pick.mock.calls[1]?.[0].find(item => item.label === "Review Router Sites");
     expect(drill?.detail).toContain(mode === "self" ? "no migration edits" : "For supported edits");
-    expect(h.getFrameworkReport.mock.calls[1]![0]).toMatchObject({ compareTo: freeze, presentation: "migration" });
-    expect(h.getRouterMigrationSites.mock.calls[0]![0]).toEqual({ ...siteRequest, target: freeze });
+    expect(h.getFrameworkReport.mock.calls[1]![0]).toMatchObject({ compareTo: pin, presentation: "migration" });
+    expect(h.getRouterMigrationSites.mock.calls[0]![0]).toEqual({ ...siteRequest, target: pin });
     if (mode === "current" || mode === "self") {
       const [items, picker] = h.pick.mock.calls[3]!;
-      expect(picker?.title).toContain("2.0 preview 5ca34bb1f0 · read-only");
+      expect(picker?.title).toContain(pin === freeze ? "2.0 preview 5ca34bb1f0 · read-only" : "2.0 candidate 5e3888dfe6 · read-only");
       expect(items.some(i => i.action === "change")).toBe(false);
       expect(items.filter(i => i.action === "placement")).toHaveLength(2);
-      expect(h.getRouterMigration.mock.calls[0]?.[0]).toMatchObject({ target: freeze, reviewKey: identity.reviewKey });
-      if (mode === "self") expect(initial.active.profile).toBe(freeze);
+      expect(h.getRouterMigration.mock.calls[0]?.[0]).toMatchObject({ target: pin, reviewKey: identity.reviewKey });
+      if (mode === "self") expect(initial.active.profile).toBe(pin);
     } else {
       expect(h.getRouterMigration).not.toHaveBeenCalled();
       expect(h.pick).toHaveBeenCalledTimes(2);
@@ -380,21 +389,21 @@ test.each(["current", "self", "changed during handoff", "different revision"])(
   },
 );
 
-test.each(["edit", "self", "rules"])("dedicated freeze command ignores target arguments: %s", async mode => {
+test.each(["edit", "self", "rules"])("dedicated 2.0 command reviews the candidate and ignores target arguments: %s", async mode => {
   const h = harness();
-  const { identity } = frozenReview(h, mode === "self");
+  const { identity } = fullReview(h, candidate, mode === "self");
   if (mode === "rules") {
     h.pick.mockImplementationOnce(pickAction("rules")).mockImplementationOnce(items => items.find(i => i.label === "Back to navigation sites"));
   } else {
     h.pick.mockImplementationOnce(pickAction("site")).mockImplementationOnce(pickAction("change"));
   }
-  await h.recorded.commandHandlers.get(AureliaCommand.ReviewFrozenRouterMigration)!({ target, uri: "file:///other" });
-  expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: freeze });
-  expect(h.pick.mock.calls[0]?.[1]?.title).toContain("2.0 preview 5ca34bb1f0");
+  await h.recorded.commandHandlers.get(AureliaCommand.ReviewFrozenRouterMigration)!({ target: freeze, uri: "file:///other" });
+  expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: candidate });
+  expect(h.pick.mock.calls[0]?.[1]?.title).toContain("2.0 candidate 5e3888dfe6");
   const [summary, rules] = h.pick.mock.calls[0]![0];
   if (mode === "self") {
     expect(summary?.label).toMatch(/^No version change · \d+ sites? · \d+ placements?$/u);
-    expect(summary?.detail).toContain("2.0 preview already active");
+    expect(summary?.detail).toContain("2.0 candidate already active");
     expect(rules?.detail).toContain("Aurelia: Review Framework Version");
   } else {
     expect(summary?.label).toContain("changed");
@@ -405,11 +414,11 @@ test.each(["edit", "self", "rules"])("dedicated freeze command ignores target ar
     expect(items.some(i => i.label === "Native text")).toBe(true);
     expect(items.some(i => i.label === "Back to navigation sites")).toBe(true);
     expect(items.some(i => i.label === "Choose comparison")).toBe(false);
-    expect(h.getFrameworkReport.mock.calls[0]?.[0]).toMatchObject({ compareTo: freeze, presentation: "migration" });
+    expect(h.getFrameworkReport.mock.calls[0]?.[0]).toMatchObject({ compareTo: candidate, presentation: "migration" });
     expect(h.pick.mock.calls[2]?.[0][1]?.label).toBe("Review Framework Rules");
   } else if (mode === "edit") {
-    expect(h.getRouterMigrationEdit.mock.calls[0]?.[0]).toMatchObject({ target: freeze, siteId: site.siteId, reviewKey: identity.reviewKey });
-    expect(h.pick.mock.calls[1]?.[0].find(i => i.action === "placement")?.outcomes).toContain("2.0 preview at 5ca34bb1f0");
+    expect(h.getRouterMigrationEdit.mock.calls[0]?.[0]).toMatchObject({ target: candidate, siteId: site.siteId, reviewKey: identity.reviewKey });
+    expect(h.pick.mock.calls[1]?.[0].find(i => i.action === "placement")?.outcomes).toContain("2.0 candidate at 5e3888dfe6");
   } else {
     expect(h.pick.mock.calls[1]?.[1]?.title).toContain("read-only");
     expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
@@ -1112,6 +1121,27 @@ test("an active proposal and a rejected configuration are visible before selecti
   await h.run();
   expect(h.pick.mock.calls[1]?.[0][0]?.detail).toContain("check configuration");
   expect(h.open).not.toHaveBeenCalled();
+});
+
+test("switching from the candidate to the prior preview preserves the explicit target through recheck and edit", async () => {
+  const h = harness();
+  const previous = { target: freeze, targetRevision: frozenRevision, reviewKey: "earlier" } as const;
+  const latest = { target: candidate, targetRevision: candidateRevision, reviewKey: "latest" } as const;
+  h.getRouterMigrationSites.mockImplementation(async params => ({ ...index, ...(params.target === candidate ? latest : previous) }));
+  h.getRouterMigration.mockResolvedValue({ ...review, ...previous });
+  h.pick.mockImplementationOnce(pickAction("choose"))
+    .mockImplementationOnce(items => items.find(item => item.label.includes("5ca34bb1f0")))
+    .mockImplementationOnce(pickAction("recheck"))
+    .mockImplementationOnce(pickAction("site"))
+    .mockImplementationOnce(pickAction("change"));
+  await h.recorded.commandHandlers.get(AureliaCommand.ReviewFrozenRouterMigration)!();
+  expect(h.pick.mock.calls[1]?.[0].filter(item => item.description === "Current comparison").map(item => item.label))
+    .toEqual(["2.0 candidate · 5e3888dfe6"]);
+  expect(h.pick.mock.calls[3]?.[1]?.title).toContain("2.0 preview 5ca34bb1f0");
+  expect(h.getRouterMigrationSites.mock.calls.slice(0, 3).map(([request]) => request.target)).toEqual([candidate, freeze, freeze]);
+  expect(h.getRouterMigration.mock.calls[0]?.[0]).toEqual({ ...placementRequest, target: freeze, reviewKey: "earlier" });
+  expect(h.getRouterMigrationEdit.mock.calls[0]?.[0]).toMatchObject({ target: freeze, siteId: site.siteId, reviewKey: "earlier" });
+  h.dispose();
 });
 
 test("the original comparison requires explicit selection and never offers Review Change", async () => {

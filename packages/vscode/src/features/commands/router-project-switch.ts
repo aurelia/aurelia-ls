@@ -5,7 +5,7 @@ import type { LspFacade } from "../../core/lsp-facade.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
 import { workspaceFolderContainsUri } from "../../workspace-activation.js";
 import { openedReviewSourceMatches, type projectReviewSession } from "./project-review.js";
-import { corrected, freeze } from "./router-target.js";
+import { candidate, corrected, freeze } from "./router-target.js";
 
 type Session = Pick<NonNullable<ReturnType<typeof projectReviewSession>>, "current" | "sameOrigin" | "read">;
 type Group = Awaited<ReturnType<LspFacade["getRouterProjects"]>>[number];
@@ -18,7 +18,8 @@ type Item = QuickPickItem & (
 export type RouterApp = Pick<RouterProject, "projectRootUri" | "projectKey">;
 
 const pins = [
-  [freeze, "2.0 preview · 5ca34bb1f0", "Unreleased framework · compare router sites without changing the app"],
+  [candidate, "2.0 candidate · 5e3888dfe6", "Unreleased framework · compare router sites without changing the app"],
+  [freeze, "2.0 preview · 5ca34bb1f0", "Earlier unreleased framework · compare router sites without changing the app"],
   [corrected, "Updated #2595 · a46dfd2565", "Historical router only · compare sites and review individual changes"],
   ["redesign-2595", "Original #2595 · 1f1641b78b", "Historical comparison only · no edits"],
 ] as const;

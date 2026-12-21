@@ -3,7 +3,7 @@ import type { VscodeApi } from "../../vscode-api.js";
 import {
   countText, location, placementItem, scopeText, totalsText, type MigrationFilter, type MigrationItem,
 } from "./router-migration-items.js";
-import { freeze, previewTarget, routerName, routerProfile } from "./router-target.js";
+import { isFullPreview, previewTarget, routerName, routerProfile } from "./router-target.js";
 import type { RouterGuideTopic } from "./router-guide.js";
 
 export interface SiteIndex {
@@ -126,10 +126,10 @@ export function projectItems(
   };
   const separator = (label: string): MigrationItem => ({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label });
   const items: MigrationItem[] = [summary, {
-    action: "rules", label: review.target === freeze ? "Review Framework Rules" : "Review Router Rules",
+    action: "rules", label: isFullPreview(review.target) ? "Review Framework Rules" : "Review Router Rules",
     description: "Whole app · read-only",
     detail: sameRules ? "Same rules on both sides. To compare with an RC, run Aurelia: Review Framework Version."
-      : review.target === freeze ? "Inspect the full 2.0 preview comparison, including changes outside the router."
+      : isFullPreview(review.target) ? `Inspect the full ${routerName(review.target)} comparison, including changes outside the router.`
       : "Check route configuration and rule changes separately, even with no navigation sites.",
   }];
   if (filtered) {

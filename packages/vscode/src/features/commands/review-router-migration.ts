@@ -15,7 +15,7 @@ import { showGuideAndReturn } from "./router-guide-return.js";
 import { migrationFilters, type MigrationFilter } from "./router-migration-items.js";
 import { routerPick } from "./router-pick.js";
 import { chooseRouterProject, discoveryOrigin, type RouterApp } from "./router-project-switch.js";
-import { corrected, freeze } from "./router-target.js";
+import { candidate, corrected } from "./router-target.js";
 import { RouterReviewMemory } from "./router-review-memory.js";
 import { readRouterSites, sameRouterInventory, sameRouterSelection } from "./router-review-pages.js";
 import { projectItems } from "./router-site-items.js";
@@ -59,8 +59,8 @@ export function createRouterMigrationReview(ctx: ClientContext, own: OwnContribu
     return scope.applied;
   };
   return {
-    frozen: projectReviewCommand(ctx, own, failed, cancellation =>
-      review(cancellation, tools, { target: freeze, filter: {}, applied: false })),
+    to20: projectReviewCommand(ctx, own, failed, cancellation =>
+      review(cancellation, tools, { target: candidate, filter: {}, applied: false })),
     command: projectReviewCommand(ctx, own, failed, cancellation =>
       review(cancellation, tools, { target: corrected, filter: {}, applied: false })),
     // This is an explicit site migration request, not the read-only framework
@@ -76,7 +76,7 @@ export function createRouterMigrationReview(ctx: ClientContext, own: OwnContribu
       const current = () => session.current() && !inputs.revision && !unsynchronizedReviewInput(ctx, session.params.uri);
       try {
         const index = await session.read(() => readRouterSites(ctx.lsp, {
-          ...session.params, target: freeze, currentFile: true,
+          ...session.params, target: candidate, currentFile: true,
         }, cancellation.token));
         if (!current() || index.status === "stale") throw new ReviewChanged();
         if (index.status !== "review") return "unavailable" as const;

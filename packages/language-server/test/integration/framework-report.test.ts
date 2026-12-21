@@ -18,6 +18,8 @@ const rc2 = "2.0.0-rc.2";
 const preview = "master-af62886741";
 const freeze = "freeze-5ca34bb1f0";
 const frozenSource = "5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d";
+const candidate = "candidate-5e3888dfe6";
+const candidateSource = "5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48";
 const config = '{"version":2}';
 const development = JSON.stringify({ version: 2, frameworkProfile: preview });
 const html = [
@@ -380,7 +382,7 @@ test("hover explains only the disputed listener; a proven use can still navigate
   }
 }, 90_000);
 
-test("full API freeze comparison, active draft and rollback keep independent ownership and edit authority", async () => {
+test("full preview comparisons, active drafts and rollback keep independent ownership and edit authority", async () => {
   const model = main.replace("first = false;", "orderId = 'reserve'; spare = 2; first = false;");
   const markup = '<let order_id.bind="message" stable-name.bind="message"></let><b>${orderId} ${spare}</b>';
   const root = createFixture({
@@ -415,6 +417,14 @@ test("full API freeze comparison, active draft and rollback keep independent own
     expect(forward.proposed).toMatchObject({ profile: freeze, revision: frozenSource });
     const binding = forward.rows.find(row => row.excerpt === "order_id");
     expect(binding).toMatchObject({ status: "changed", before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id") });
+    const updated = await read(template, candidate);
+    expect(updated.scope).toBe("framework");
+    expect(updated.activeKey).toBe(forward.activeKey);
+    expect(updated.evidenceKey).not.toBe(forward.evidenceKey);
+    expect(updated.proposed).toMatchObject({ profile: candidate, revision: candidateSource });
+    expect(updated.rows.find(row => row.excerpt === "order_id")).toMatchObject({
+      status: "changed", before: expect.stringContaining("orderId"), after: expect.stringContaining("order_id"),
+    });
     expect((await read(script, "redesign-2595-a46dfd2565")).scope).toBe("router-only");
     expect(await pullDiagnostics(template, 30_000)).toEqual(before);
     openDocument(connection, settings, "jsonc", config);
@@ -423,6 +433,9 @@ test("full API freeze comparison, active draft and rollback keep independent own
     expect(self.active).toMatchObject({ profile: freeze, revision: frozenSource });
     expect(self.configuration).toMatchObject({ applicationState: "applied", source: { documentVersion: 2 } });
     expect(self.rows.find(row => row.excerpt === "order_id")).toMatchObject({ status: "unchanged" });
+    const successive = await read(settings, candidate, 2);
+    expect(successive.active).toMatchObject({ profile: freeze, revision: frozenSource });
+    expect(successive.proposed).toMatchObject({ profile: candidate, revision: candidateSource });
     expect((await read(sibling, freeze)).active.profile).toBe("installed");
     const reverse = await read(script, rc1);
     expect(reverse.active.profile).toBe(freeze);
@@ -440,11 +453,18 @@ test("full API freeze comparison, active draft and rollback keep independent own
     });
     expect.soft(await rename("spare", "order_id")).toMatchObject({ status: "refused", editBlocker: "let-target-unverified" });
     expect(await rename("spare", "count")).toMatchObject({ status: "success" });
-    changeDocument(connection, settings, '{"version":2,"frameworkProfile":"freeze"}', 3);
+    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: candidate }), 3);
+    const back = await read(settings, freeze, 3);
+    expect(back.active).toMatchObject({ profile: candidate, revision: candidateSource });
+    expect(back.proposed).toMatchObject({ profile: freeze, revision: frozenSource });
+    expect((await read(sibling, candidate)).active.profile).toBe("installed");
+    expect(await rename("orderId", "backup")).toMatchObject({ status: "refused", editBlocker: "let-target-unverified" });
+    expect(await rename("spare", "count")).toMatchObject({ status: "success" });
+    changeDocument(connection, settings, '{"version":2,"frameworkProfile":"freeze"}', 4);
     const invalid = await read(script, freeze);
     expect(invalid.active.profile).toBe("installed");
     expect(invalid.configuration?.diagnosticCount).toBeGreaterThan(0);
-    changeDocument(connection, settings, draft, 4);
+    changeDocument(connection, settings, draft, 5);
     expect((await read(template, rc1)).active.profile).toBe(freeze);
     await connection.sendNotification("textDocument/didClose", { textDocument: { uri: settings } });
     expect((await read(template, freeze)).active.profile).toBe("installed");

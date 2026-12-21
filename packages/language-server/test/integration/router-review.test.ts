@@ -31,6 +31,7 @@ import {
 
 const corrected = "redesign-2595-a46dfd2565";
 const freeze = "freeze-5ca34bb1f0";
+const candidate = "candidate-5e3888dfe6";
 
 test("Worker polls shared cancellation for migration and preserves independent router hover settings", async () => {
   const app = routerReviewApp();
@@ -242,6 +243,15 @@ test("the corrected proposal is hover-only until an active project profile chang
     await inspect(1, "id", "Archive");
     expect(await problems()).toEqual([]);
 
+    configuration["aurelia.routerComparison"] = candidate;
+    const latest = await hover();
+    expect(latest).toContain("**Compare** · 2.0 candidate");
+    expect(latest).not.toMatch(/5e3888dfe6|2\.0 preview/u);
+    expect(latest).toContain("Archive");
+    expect(latest).toContain("Report");
+    expect(await inspect(0, "id", "Archive")).toEqual(original);
+    expect(await problems()).toEqual([]);
+
     configuration["aurelia.routerComparison"] = freeze;
     const frozen = await hover();
     expect(frozen).toContain("**Compare** · 2.0 preview");
@@ -256,9 +266,13 @@ test("the corrected proposal is hover-only until an active project profile chang
     changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: freeze }), 2);
     expect(await inspect(0, "path", "Report")).not.toContain("report-list");
     expect(await inspect(1, "id", "Archive")).not.toContain("archive");
-    changeDocument(connection, settings, config, 3);
+    expect(await hover()).toContain("Active: 2.0 preview");
+    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: candidate }), 3);
+    expect(await inspect(0, "path", "Report")).not.toContain("report-list");
+    expect(await hover()).toContain("Active: 2.0 candidate");
+    changeDocument(connection, settings, config, 4);
     expect(await inspect(0, "id", "Archive")).toEqual(original);
-    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: corrected }), 4);
+    changeDocument(connection, settings, JSON.stringify({ version: 2, frameworkProfile: corrected }), 5);
     expect(await inspect(0, "path", "Report")).not.toContain("report-list");
     expect(await inspect(1, "id", "Archive")).not.toContain("archive");
     expect(readFileSync(path.join(app.root, "aurelia.project.json"), "utf8")).toBe(config);

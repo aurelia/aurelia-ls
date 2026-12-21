@@ -10,13 +10,14 @@ import { canonicalWorkspaceHostPath as canonical } from "../../core/uri-identity
 /** Watch only the paths the semantic owner actually compared. An alternate
  * file belongs to this package, not the workspace or current editor. */
 export function* frameworkEntryFiles(packages: FrameworkReview["active"]["packages"]) {
-  for (const { manifest, runtimeFile, resolvedFile, build, declarationIssues, freezeDifferences } of packages) {
+  for (const { manifest, runtimeFile, resolvedFile, build, declarationIssues, freezeDifferences, candidateDifferences } of packages) {
     if (runtimeFile) yield runtimeFile;
     if (resolvedFile && resolvedFile !== runtimeFile) yield resolvedFile;
     if (!manifest || !path.isAbsolute(manifest)) continue;
     yield manifest;
     const root = path.dirname(manifest);
-    for (const file of [...(build?.variantFiles ?? []), ...(declarationIssues ?? []), ...(freezeDifferences ?? [])]) {
+    for (const file of [...(build?.variantFiles ?? []), ...(declarationIssues ?? []),
+      ...(freezeDifferences ?? []), ...(candidateDifferences ?? [])]) {
       if (!file || path.isAbsolute(file) || file.split(/[\\/]/u).includes("..")) continue;
       yield path.join(root, file);
     }

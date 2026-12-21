@@ -21,11 +21,13 @@ test("withdraw on compared conditional entries, even if they were clean, but nev
   expect([...frameworkEntryFiles([{
     importer: path.join(root, "main.ts"), specifier: "aurelia", kind: "value", role: "other", mode: "import",
     status: "resolved", version: "2.0.0-rc.2", name: "aurelia", linked: false, requested: null,
+    candidateDifferences: ["dist/types/candidate.d.ts", "../another.js", path.join(other, "unrelated.js")],
     manifest, runtimeFile: entry, resolvedFile: null, build: {
       state: "matched", matches: ["2.0.0-rc.2"], reason: "Selected reference",
       variantFiles: ["dist/index.dev.mjs", "dist/cjs/index.cjs", "../sibling.js", path.join(other, "external.js")],
     },
-  }])]).toEqual([entry, manifest, path.join(dist, "index.dev.mjs"), path.join(dist, "cjs/index.cjs")]);
+  }])]).toEqual([entry, manifest, path.join(dist, "index.dev.mjs"), path.join(dist, "cjs/index.cjs"),
+    path.join(dist, "types/candidate.d.ts")]);
 });
 afterEach(() => {
   watch.mockReset();

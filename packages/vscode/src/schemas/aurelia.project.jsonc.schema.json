@@ -21,14 +21,15 @@
   "then": {
     "properties": {
       "frameworkProfile": {
-        "description": "If older tools read this project, omit this field and use version 1. Version 2 only. Changes the active editor interpretation, not the build or installed packages. Use installed (default) for published versions. For the unreleased Aurelia 2.0 preview at 5ca34bb1f0 use freeze-5ca34bb1f0, not its RC.2 manifest label. master-af62886741 is an earlier snapshot. The two redesign-2595 profiles are historical router-only proposals: 1f1641b78b or a46dfd2565 with the useHref fix.",
+        "description": "If older tools read this project, omit this field and use version 1. Version 2 only. Changes editor interpretation, not installed packages or the build. Use installed (default) for published versions. The unreleased full profiles candidate-5e3888dfe6 and freeze-5ca34bb1f0 are different revisions despite RC.2 manifest labels. Select only your verified revision. master-af62886741 is earlier. Both redesign-2595 profiles are historical router-only proposals: 1f1641b78b or a46dfd2565 with the useHref fix.",
         "default": "installed",
         "examples": [
           "installed",
           "master-af62886741",
           "redesign-2595",
           "redesign-2595-a46dfd2565",
-          "freeze-5ca34bb1f0"
+          "freeze-5ca34bb1f0",
+          "candidate-5e3888dfe6"
         ]
       }
     }

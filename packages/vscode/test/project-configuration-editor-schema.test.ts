@@ -112,6 +112,7 @@ describe("Aurelia project editor schema", () => {
     const profiles = await completions('{"version":2,"frameworkProfile": |}');
     expect(profiles.map(item => item.textEdit?.newText)).toEqual(expect.arrayContaining([
       '"installed"', '"master-af62886741"', '"redesign-2595"', '"redesign-2595-a46dfd2565"',
+      '"freeze-5ca34bb1f0"', '"candidate-5e3888dfe6"',
     ]));
     await expect(completionLabels('{"authoredSources": {|}}'))
       .resolves.toContain("excludedRoots");
@@ -132,6 +133,8 @@ describe("Aurelia project editor schema", () => {
     ["non-object root", "42"],
     ["unsupported version", '{"version":3}'],
     ["unknown framework profile", '{"version":2,"frameworkProfile":"master"}'],
+    ["unqualified candidate", '{"version":2,"frameworkProfile":"candidate"}'],
+    ["candidate on V1", '{"version":1,"frameworkProfile":"candidate-5e3888dfe6"}'],
     ["framework profile in V1", '{"version":1,"frameworkProfile":"installed"}'],
     ["wrong version shape", '{"version":"1"}'],
     ["unknown root field", '{"version":1,"unknown":true}'],

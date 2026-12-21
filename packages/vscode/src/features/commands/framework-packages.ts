@@ -1,6 +1,6 @@
 import type { FrameworkReview } from "@aurelia-ls/language-server/protocol";
 import type { ReviewItem } from "./framework-review-items.js";
-import { freeze, routerProfile } from "./router-target.js";
+import { candidate, isFullPreview, previews, previewRevision, routerProfile, type Preview } from "./router-target.js";
 
 type Installation = FrameworkReview["installed"];
 type Edge = FrameworkReview["active"]["packages"][number];
@@ -14,18 +14,27 @@ export function advertised({ versions }: Installation): string {
   return (versions.length === 1 ? "Advertised: " : "Mixed manifests: ") + versions.join(", ");
 }
 
+export function uniqueEntries(info: Installation, pin: Preview): number {
+  return (pin === candidate ? info.candidateEntries : info.freezeEntries) ?? 0;
+}
+
 export function importWarnings(info: Installation, packages: readonly Edge[]): string {
-  const [first, ...rest] = info.differentFromFreeze ?? [];
   return [
-    first && `Differs from 2.0 preview: ${first}${rest.length ? ` +${rest.length}` : ""}`,
-    info.freezeEntries && `${info.freezeEntries} JS file${info.freezeEntries === 1 ? "" : "s"} match${info.freezeEntries === 1 ? "es" : ""} only the 2.0 preview`,
+    ...previews.flatMap(pin => {
+      const [first, ...rest] = (pin === candidate ? info.differentFromCandidate : info.differentFromFreeze) ?? [];
+      const files = uniqueEntries(info, pin);
+      return [
+        first && `Differs from ${routerProfile(pin)}: ${first}${rest.length ? ` +${rest.length}` : ""}`,
+        files && `${files} JS file${files === 1 ? "" : "s"} match${files === 1 ? "es" : ""} only the ${routerProfile(pin)}`,
+      ];
+    }),
     info.declarationIssues && `Check ${info.declarationIssues} type file${info.declarationIssues === 1 ? "" : "s"} vs release`,
     info.remapped?.length && "Vite may redirect imports",
     packages.some(tsRedirect) && "Check TypeScript redirects",
     packages.some(edge => edge.viteAliasRisk) && "Check possible Vite alias",
     "unresolvedTypes" in info && typeof info.unresolvedTypes === "number" && info.unresolvedTypes > 0
       && `${info.unresolvedTypes} unresolved type-only reference${info.unresolvedTypes === 1 ? "" : "s"}`,
-    info.conflicts && (info.freezeEntries
+    info.conflicts && (info.candidateEntries || info.freezeEntries
       ? `${info.conflicts} import${info.conflicts === 1 ? "" : "s"} differ${info.conflicts === 1 ? "s" : ""} from release`
       : `${info.conflicts} JS conflict${info.conflicts === 1 ? "" : "s"}`),
     info.preview && "PR build requested",
@@ -50,8 +59,8 @@ function implementation({ kind, build }: Edge): string {
   switch (build?.state) {
     case "matched":
       return build.matches.length > 1 ? `Selected JS shared by ${build.matches.map(routerProfile).join(", ")}` : "Selected JS matches";
-    case "conflict": return build.matches.length === 1 && build.matches[0] === freeze
-      ? "Selected JS matches only the 2.0 preview · not the published release"
+    case "conflict": return build.matches.length === 1 && isFullPreview(build.matches[0])
+      ? `Selected JS matches only the ${routerProfile(build.matches[0])} · not the published release`
       : `JS conflicts with manifest · matches ${build.matches.map(routerProfile).join(", ")}`;
     case "unrecognized": return "JS not recognized";
     default: return "JS not verified";
@@ -65,9 +74,12 @@ export function packageItem(edge: Edge, active: string, leadWithImporter = false
   const declared = edge.version ?? "version unavailable";
   const label = edge.name ?? edge.specifier;
   const basis = implementation(edge);
-  const includesFreeze = edge.build?.matches.includes(freeze);
+  const matches = edge.build?.matches.filter(isFullPreview) ?? [];
   const variants = edge.build?.variantIssues;
-  const different = edge.freezeDifferences;
+  const different = previews.flatMap(pin => {
+    const files = pin === candidate ? edge.candidateDifferences : edge.freezeDifferences;
+    return files?.length ? [{ label: routerProfile(pin), files: files.join(", ") }] : [];
+  });
   const declarations = edge.declarationIssues;
   const checkTypes = declarations?.length ? `Check types vs published release: ${declarations.join(", ")}` : undefined;
   const parts = edge.importer.split(/[\\/]/u);
@@ -79,7 +91,7 @@ export function packageItem(edge: Edge, active: string, leadWithImporter = false
   const ts = tsRedirect(edge);
   const possible = edge.viteAliasRisk && `Possible Vite alias (${command(edge.viteAliasRisk)})`;
   const qualifiers = [
-    different?.length && "Differs from 2.0 preview",
+    ...different.map(({ label }) => `Differs from ${label}`),
     redirect, possible, ts && "TypeScript redirect",
     checkTypes && "Declaration mismatch",
     edge.previewRequest && "PR request", variants?.length && "Check other entries", edge.status !== "resolved" && edge.status,
@@ -87,7 +99,7 @@ export function packageItem(edge: Edge, active: string, leadWithImporter = false
   ].filter(Boolean).join(" · ");
   const lines = [
     leadWithImporter && `From ${from} · Active: ${active}`,
-    different?.length && `Missing or different from the 2.0 preview: ${different.join(", ")}. Verify the files used by this app.`,
+    ...different.map(({ label, files }) => `Missing or different from the ${label}: ${files}. Verify the files used by this app.`),
     redirect && `${redirect}: check aliases, deduplication and preserveSymlinks against the file Vite actually loads.`,
     ts && "TypeScript and bare JavaScript resolution disagree. Check your path mappings against the module your app loads.",
     possible && `${possible}: the analyzer cannot tell whether the pattern matches this import. Check which file Vite actually loads.`,
@@ -96,7 +108,7 @@ export function packageItem(edge: Edge, active: string, leadWithImporter = false
     checkTypes,
     checkTypes && "These declarations are missing or differ from the advertised release. This can be expected for an unreleased build. Check the types your project resolves separately from the JavaScript it runs.",
     basis,
-    includesFreeze && `The 2.0 preview at 5ca34bb1f0 is unreleased. This file does not identify the entire installation.`,
+    matches.length && `Unreleased: ${matches.map(pin => `${routerProfile(pin)} at ${previewRevision(pin)}`).join(", ")}. This file does not identify the entire installation.`,
     edge.build?.reason,
     edge.previewRequest && "Check which build is installed. A PR can advertise the version of a different release.",
     `${edge.specifier} (${qualifiers}) from ${edge.importer}`,
@@ -108,7 +120,7 @@ export function packageItem(edge: Edge, active: string, leadWithImporter = false
   ];
   return {
     label: `${label} · ${declared}`, description: leadWithImporter ? `from ${from} · ${qualifiers}` : qualifiers,
-    detail: [different?.length && `vs 2.0 preview: ${different.join(", ")}`,
+    detail: [...different.map(({ label, files }) => `vs ${label}: ${files}`),
       (redirect || possible) && "Check Vite resolution", ts && "Check TypeScript paths",
       basis, variants?.length && `Check ${variants.join(", ")}`,
       checkTypes, !leadWithImporter && `from ${from}`]
@@ -117,8 +129,12 @@ export function packageItem(edge: Edge, active: string, leadWithImporter = false
   };
 }
 
+export function differsFromPreview(edge: Edge): boolean {
+  return !!(edge.candidateDifferences?.length || edge.freezeDifferences?.length);
+}
+
 export function needsReview(edge: Edge): boolean {
-  if (edge.freezeDifferences?.length || edge.declarationIssues?.length || edge.status !== "resolved" || tsRedirect(edge)) return true;
+  if (differsFromPreview(edge) || edge.declarationIssues?.length || edge.status !== "resolved" || tsRedirect(edge)) return true;
   return edge.kind !== "type" && (!!edge.previewRequest || !!edge.viteRemap || !!edge.viteAliasRisk || edge.linked || !!edge.build?.variantIssues?.length
     || edge.build?.state !== "matched");
 }

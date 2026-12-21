@@ -8,8 +8,8 @@ import type {
 import type { QuickPickItem } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
-import { advertised, importWarnings, needsReview, packageItem, packageSummary } from "./framework-packages.js";
-import { freeze } from "./router-target.js";
+import { advertised, differsFromPreview, importWarnings, needsReview, packageItem, packageSummary, uniqueEntries } from "./framework-packages.js";
+import { candidate, isFullPreview, previews, previewRevision, routerProfile } from "./router-target.js";
 
 interface Choice extends QuickPickItem {
   readonly compareTo: Exclude<FrameworkReportParams["compareTo"], undefined>;
@@ -41,16 +41,21 @@ function activeCoverage(review: FrameworkReview) {
   return review.coverage === "truncated" ? "Discovery truncated" : review.coverage === "open" ? "Open coverage" : "";
 }
 
+function inactivePreviews(review: Review) {
+  return previews.filter(pin => uniqueEntries(review.installed, pin) && review.active.profile !== pin);
+}
+
 export function frameworkChoices(review: FrameworkReview, unsaved = false): Choice[] {
   const config = review.configuration;
-  const inactive = !!review.installed.freezeEntries && review.active.profile !== freeze;
-  const targets = review.targets.filter(target => target.profile === freeze || target.profile !== review.active.profile);
-  // Keep the full freeze visible ahead of the historical development pins.
-  targets.sort((a, b) => Number(b.profile === freeze) - Number(a.profile === freeze));
+  const inactive = inactivePreviews(review);
+  const targets = review.targets.filter(target => isFullPreview(target.profile) || target.profile !== review.active.profile);
+  // Keep both full comparisons (including self) ahead of the router-only pins.
+  const rank = ({ profile }: typeof targets[number]) => isFullPreview(profile) ? previews.indexOf(profile) : previews.length;
+  targets.sort((a, b) => rank(a) - rank(b));
   return [
     {
       label: "Inspect active interpretation",
-      description: [inactive && "2.0 preview rules not active", config?.diagnosticCount && `Check configuration: ${config.applicationState}`,
+      description: [...inactive.map(pin => `${routerProfile(pin)} rules not active`), config?.diagnosticCount && `Check configuration: ${config.applicationState}`,
         activeCoverage(review), unsaved && "unsaved files", review.active.label].filter(Boolean).join(" · "),
       detail: packageSummary(review.installed, review.active.packages), compareTo: null,
     },
@@ -58,7 +63,7 @@ export function frameworkChoices(review: FrameworkReview, unsaved = false): Choi
     { label: "Choose App…", description: "Switch to another app in this workspace", compareTo: null, chooseApp: true },
     ...targets.map(target => ({
       label: `Compare with ${target.label}`, compareTo: target.profile,
-      ...(target.profile === freeze ? { detail: review.active.profile === freeze
+      ...(isFullPreview(target.profile) ? { detail: review.active.profile === target.profile
         ? "Same interpretation · compare current source, not installed build identity"
         : "Unreleased · full framework and router sites · no install or profile change" } : {}),
       ...(target.routerOnly ? { routerTarget: target.profile, detail: "Router sites, placements and rules · read-only" } : {}),
@@ -68,11 +73,20 @@ export function frameworkChoices(review: FrameworkReview, unsaved = false): Choi
 
 const singleLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 const editCaution = "Not verified for rename. Check which template compiler the app uses.";
-const freezeGuidance = [
-  "The 2.0 preview still advertises RC.2. Compare the JS files and verify what your development and production builds actually load.",
-  'Only for that verified build, use "version": 2 and "frameworkProfile": "freeze-5ca34bb1f0" in aurelia.project.json. Remove the profile for published packages.',
-  "A comparison does not change settings or install packages.",
-].join("\n\n");
+
+function previewGuidance(review: Review): string[] {
+  const relevant = previews.filter(pin => uniqueEntries(review.installed, pin)
+    || review.active.profile === pin || review.proposed?.profile === pin);
+  if (!relevant.length) return [];
+  const [pin] = relevant;
+  return [
+    "Both unreleased builds advertise RC.2. Compare the JS files and verify what your development and production builds actually load.",
+    pin && relevant.length === 1
+      ? `Only for the verified ${routerProfile(pin)} at ${previewRevision(pin)}, use "version": 2 and "frameworkProfile": "${pin}" in aurelia.project.json.`
+      : "These builds have different rules. Do not select a profile from a shared file or a mix of builds.",
+    "Remove the profile for published packages. A comparison does not change settings or install packages.",
+  ];
+}
 
 // Some router observations already name the exact proposal. Keep that
 // qualifier once; an installed package's more specific version still matters.
@@ -106,10 +120,9 @@ export function frameworkReviewItems(
   const identity = (selection: FrameworkMigrationReview["proposed"]) =>
     [selection.label, selection.revision, selection.summary].filter(Boolean).join("\n");
   const draft = unsaved ? "App has unsaved files" : undefined;
-  const showFreeze = review.installed.freezeEntries || active.profile === freeze || proposed?.profile === freeze;
-  const basis = review.installed.freezeEntries && active.profile !== freeze
-    ? "The 2.0 preview rules are not active. Some selected files match that unreleased build, not the advertised release. Compare first; check your build before switching."
-    : undefined;
+  const guidance = previewGuidance(review);
+  const basis = inactivePreviews(review).map(pin =>
+    `The ${routerProfile(pin)} rules are not active. Some selected files match that unreleased build, not the advertised release. Check your build before switching.`);
   const routerOnly = review.status === "assessment" && review.scope === "router-only";
   const isHere = (source: ReviewLocation | null) => !!source && sameDocumentUri(vscode, origin, source.uri);
   const fileLink: ReviewItem = {
@@ -124,19 +137,20 @@ export function frameworkReviewItems(
       detail: routerOnly ? "Router rules only · may overlap navigation sites · do not add these counts"
         : `${packageSummary(review.installed, active.packages)} · Counted per rule and site`,
       explanation: [
-        ...(basis ? [basis] : []),
-        review.summary, ...(routerOnly ? [] : [review.installed.summary, ...(showFreeze ? [freezeGuidance] : [])]), ...review.limitations,
+        ...basis,
+        review.summary, ...(routerOnly ? [] : [review.installed.summary, ...guidance]), ...review.limitations,
         ...review.areas.map(row => `${row.area}: ${counts(row.counts)}`),
         ...(routerOnly ? [] : [`Active: ${identity(active)}`, `Comparison only: ${identity(review.proposed)}`]),
       ].join("\n\n"),
     });
     if (routerOnly || fromNavigation) {
       items.push({ label: "Back to navigation sites", show: "navigation" });
-    } else if (review.proposed.profile === freeze) {
+    } else if (isFullPreview(review.proposed.profile)) {
       items.push({
-        label: "Review Router Sites", description: "2.0 preview · read-only", show: "navigation",
-        detail: active.profile === freeze ? "Same rules on both sides. Inspect placements; no migration edits."
-          : "For supported edits, run Review Router Migration to 2.0.",
+        label: "Review Router Sites", description: `${routerProfile(review.proposed.profile)} · read-only`, show: "navigation",
+        detail: active.profile === review.proposed.profile ? "Same rules on both sides. Inspect placements; no migration edits."
+          : review.proposed.profile === candidate ? "For supported edits, run Review Router Migration to 2.0."
+          : "For supported edits, run Review Router Migration to 2.0 and choose the earlier 2.0 preview under Choose App or Target…",
       });
     }
     const { unknown, gap, changed, unchanged } = review.counts;
@@ -151,8 +165,7 @@ export function frameworkReviewItems(
       label: "Active interpretation", description: [activeCoverage(review), draft].filter(Boolean).join(" · "),
       detail: packageSummary(review.installed, active.packages),
       explanation: [
-        ...(basis ? [basis] : []), `Active: ${identity(active)}`, review.installed.summary,
-        ...(showFreeze ? [freezeGuidance] : []),
+        ...basis, `Active: ${identity(active)}`, review.installed.summary, ...guidance,
         ...(review.coverage === "truncated" ? ["Source discovery was truncated. Some files may be missing."] : []),
         "Only the listed behaviors were reviewed. Missing or unknown evidence is not a compatibility check.",
       ].join("\n\n"),
@@ -270,8 +283,8 @@ export function frameworkReviewItems(
   });
   const edges = active.packages.map(edge => ({ edge, item: packageItem(edge, active.label, fromContext) }));
   // A published RC.2 declaration can agree with the manifest yet differ
-  // from the chosen freeze. Put that independent comparison first.
-  edges.sort((a, b) => Number(!!b.edge.freezeDifferences?.length) - Number(!!a.edge.freezeDifferences?.length));
+  // from the chosen preview. Put that independent comparison first.
+  edges.sort((a, b) => Number(differsFromPreview(b.edge)) - Number(differsFromPreview(a.edge)));
   const router = ({ edge }: typeof edges[number]) => edge.name === "@aurelia/router" && edge.kind !== "type";
   const other = fromContext ? edges.filter(row => !router(row)) : edges;
   for (const [label, rows] of [

@@ -1,5 +1,5 @@
 import {
-  FREEZE_PROFILE, semanticFrameworkProfileLabel,
+  CANDIDATE_PROFILE, FREEZE_PROFILE, semanticFrameworkProfileLabel,
   type SemanticNavigationContext, type SemanticNavigationContextRow,
   type SemanticNavigationLevel, type SemanticNavigationParameterReader, type SemanticRouterComparison, type SemanticRouterMigrationDestination,
 } from "@aurelia-ls/semantic-runtime";
@@ -17,13 +17,18 @@ type Row = SemanticNavigationContextRow;
 const inspect = "**F1** · Aurelia: Inspect Routing Context";
 const breaks = "  \n";
 
+function compactProfile(value: NonNullable<Row["activeProfile"]>) {
+  if (value === CANDIDATE_PROFILE) return "2.0 candidate";
+  if (value === FREEZE_PROFILE) return "2.0 preview";
+  return hoverProse(semanticFrameworkProfileLabel(value));
+}
+
 function profile(rows: readonly Pick<Row, "activeProfile">[]): string | null {
   const active = rows[0]?.activeProfile;
   if (!rows.every(row => row.activeProfile === active)) return "mixed rules";
   if (!active) return null;
   if (active.startsWith("2.0.0-rc.")) return "RC." + active.slice("2.0.0-rc.".length);
-  if (active === FREEZE_PROFILE) return "2.0 preview";
-  return hoverProse(semanticFrameworkProfileLabel(active));
+  return compactProfile(active);
 }
 
 function level(node: SemanticNavigationLevel): string {
@@ -124,7 +129,7 @@ function addresses(row: Row, link: boolean): string | null {
 function contrast(review: SemanticRouterComparison | undefined, rows: readonly Row[]): string | null {
   if (!review || review.target === review.activeProfile
     || (rows.length && rows.every(row => row.activeProfile === review.target))) return null;
-  const label = review.target === FREEZE_PROFILE ? "2.0 preview" : hoverProse(semanticFrameworkProfileLabel(review.target));
+  const label = compactProfile(review.target);
   const prefix = `**Compare** · ${label} → `;
   const after = review.assessment?.after;
   if (after) {

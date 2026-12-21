@@ -15,7 +15,7 @@ import { projectReviewCommand, projectReviewSession } from "./project-review.js"
 import type { createRouterMigrationReview } from "./review-router-migration.js";
 import { showRouterDetails } from "./router-details.js";
 import { chooseFrameworkProject, discoveryOrigin } from "./router-project-switch.js";
-import { freeze } from "./router-target.js";
+import { isFullPreview } from "./router-target.js";
 
 const changed = "The source, project or framework evidence changed. Run Review Framework Version again.";
 const unavailable = "Open a template, script or aurelia.project.json in an active Aurelia project.";
@@ -150,11 +150,11 @@ async function reviewFramework(
     });
   }
   const result = await showReview(ctx, cancellation, session, inputs, request, review, intent);
-  if (result === "navigation" && review.status === "assessment" && review.proposed.profile === freeze) {
+  if (result === "navigation" && review.status === "assessment" && isFullPreview(review.proposed.profile)) {
     const revision = review.proposed.revision;
     if (!revision) return retry();
     const observed = inputs.revision;
-    return inspectRouter(cancellation, freeze, {
+    return inspectRouter(cancellation, review.proposed.profile, {
       projectKey: review.projectKey, projectRootUri: review.projectRootUri, activeProfile: review.active.profile,
     }, {
       revision,
@@ -181,7 +181,7 @@ export async function reviewRouterRules(
   const request = { ...session.params, compareTo: inventory.target, presentation: "migration" } as const;
   const review = await readReport(ctx, session, inputs, request, cancellation);
   if (!review || review.status === "unavailable") return "unavailable";
-  const full = inventory.target === freeze;
+  const full = isFullPreview(inventory.target);
   if (review.status !== "assessment" || review.scope !== (full ? "framework" : "router-only") || review.projectKey !== inventory.projectKey
     || review.projectRootUri !== inventory.projectRootUri || review.active.profile !== inventory.activeProfile
     || review.proposed.profile !== inventory.target || review.proposed.revision !== inventory.targetRevision) return "changed";

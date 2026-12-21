@@ -17,6 +17,7 @@ const rc = "2.0.0-rc.2";
 const target = "redesign-2595";
 const newer = "redesign-2595-a46dfd2565";
 const freeze = "freeze-5ca34bb1f0";
+const candidate = "candidate-5e3888dfe6";
 const html = '<!-- 🌿 --><a load="reports">duplicate</a>\r\n' + links;
 const script = declarations
   .replace("@route({routes:[", `@customElement({name:'gate-page',template:'Gate'}) export class Gate { canLoad() { return 'reports'; } }
@@ -248,12 +249,12 @@ test("discovers trusted sibling anchors and binds a multi-page site index to the
   }
 }, 180_000);
 
-test("replaying a freeze edit requires both the full target and all current package inputs", async () => {
+test("replaying a preview edit requires the exact target and all current package inputs", async () => {
   const root = createFixture(Object.fromEntries(fixture("one", script)));
   const { connection, child, dispose, getStderr } = startServer(root);
   const uri = fileUri(root, "one/src/app.html");
   const settings = fileUri(root, "one/aurelia.project.json");
-  async function capture(pin: typeof freeze | typeof newer) {
+  async function capture(pin: typeof freeze | typeof candidate | typeof newer) {
     const inventory = await connection.sendRequest<RouterMigrationResponse>(AureliaProtocolRequest.RouterMigration, {
       uri, documentVersion: 1, target: pin, page: { size: 50 },
     });
@@ -292,17 +293,36 @@ test("replaying a freeze edit requires both the full target and all current pack
     expect(await change({ ...request, planKey: prior.planKey })).toEqual({ status: "stale" });
     const replay = { ...request, planKey: proposal.planKey };
     expect(await change(replay)).toEqual(proposal);
+    const next = await capture(candidate);
+    expect(next.reviewKey).not.toBe(request.reviewKey);
+    expect(await change({ ...replay, target: candidate })).toEqual({ status: "stale" });
+    expect(await change({ ...next, planKey: proposal.planKey })).toEqual({ status: "stale" });
+    const updated = await change(next);
+    if (updated.status !== "proposed") throw new Error(JSON.stringify(updated));
+    expect(updated).toMatchObject({
+      target: candidate, targetRevision: "5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48", newText: 'load="route: reports"',
+      placements: [{ after: { destination: { component: "Report" } }, editedAfter: { destination: { component: "Archive" } } }],
+    });
+    expect(updated.proposalId).not.toBe(proposal.proposalId);
+    expect(updated.packageInputs?.map(file => path.normalize(file))).toContain(sibling);
+    expect(await change({ ...request, planKey: updated.planKey })).toEqual({ status: "stale" });
+    const updatedReplay = { ...next, planKey: updated.planKey };
+    expect(await change(updatedReplay)).toEqual(updated);
     const contents = readFileSync(sibling);
     writeFileSync(sibling, Buffer.concat([contents, Buffer.from("\n/* replaced */")]));
     expect(await change(replay)).toEqual({ status: "stale" });
+    expect(await change(updatedReplay)).toEqual({ status: "stale" });
+    expect((await change(await capture(candidate))).status).toBe("refused");
     expect((await change(await capture(freeze))).status).toBe("refused");
     writeFileSync(sibling, contents);
     expect((await change(await capture(freeze))).status).toBe("proposed");
     openDocument(connection, settings, "jsonc", JSON.stringify({ version: 2, frameworkProfile: freeze }));
     expect(await change(replay)).toEqual({ status: "stale" });
+    expect((await change(await capture(candidate))).status).toBe("refused");
     expect((await change(await capture(freeze))).status).toBe("refused");
     await connection.sendNotification("textDocument/didClose", { textDocument: { uri: settings } });
     expect((await change(await capture(freeze))).status).toBe("proposed");
+    expect((await change(await capture(candidate))).status).toBe("proposed");
   } finally {
     dispose();
     child.kill("SIGKILL");

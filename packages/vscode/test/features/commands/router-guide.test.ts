@@ -30,7 +30,7 @@ test.each([
   expect(line).toBeGreaterThanOrEqual(0);
   expect(opts).toMatchObject({ preview: false, selection: { start: { line, character: 0 } } });
   for (const phrase of ["a46dfd2565", "1f1641b78b", "Aurelia: Review Router Migration to #2595",
-    "Aurelia: Review Router Migration to 2.0", "5ca34bb1f0", "read-only review",
+    "Aurelia: Review Router Migration to 2.0", "2.0 candidate at `5e3888dfe6`", "earlier 2.0 preview at", "5ca34bb1f0", "read-only review",
     "old link opens Report", "old address opens Archive", "Undo once", "Recheck Project"]) {
     expect(doc.getText()).toContain(phrase);
   }

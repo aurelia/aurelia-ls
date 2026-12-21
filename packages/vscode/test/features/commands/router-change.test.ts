@@ -123,7 +123,7 @@ function harness() {
   const guard = session.guard(review, [source])!;
   const run = (requested: RouterMigrationEditParams["target"] = target, selected: RouterMigrationEditParams["target"] = requested) =>
     reviewRouterChange(ctx, session, tokenSource, compare, {
-      ...review, target: selected, targetRevision: selected === target ? review.targetRevision : frozenRevision,
+      ...review, target: selected, targetRevision: selected === target ? review.targetRevision : selected === frozen ? frozenRevision : candidateRevision,
     } as unknown as RouterMigrationReview, entry, requested, guard.ready);
   return { ctx, active, sibling, owner, watch, progress, cancellation, read, apply, compare, confirm, convert, converted,
     message, picker, open, show, run, vscode };
@@ -131,22 +131,28 @@ function harness() {
 
 const frozen = "freeze-5ca34bb1f0";
 const frozenRevision = "5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d";
+const candidate = "candidate-5e3888dfe6";
+const candidateRevision = "5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48";
 
-test.each(["current", "changed before read", "other target", "other revision", "other replay"])(
-  "freeze change keeps the selected pin through the diff and every replay: %s", async mode => {
+test.each(([frozen, candidate] as const).flatMap(pin =>
+  ["current", "changed before read", "other target", "other revision", "other replay"].map(mode => ({ pin, mode }))))(
+  "$pin change keeps the selected pin through the diff and every replay: $mode", async ({ pin, mode }) => {
     const h = harness();
+    const revision = pin === frozen ? frozenRevision : candidateRevision;
+    const other = pin === frozen ? target : frozen;
+    const label = pin === frozen ? "2.0 preview" : "2.0 candidate";
     h.read.mockImplementation(async request => ({
       ...proposal(),
-      target: mode === "other target" || (request.planKey && mode === "other replay") ? target : frozen,
-      targetRevision: mode === "other revision" ? review.targetRevision : frozenRevision,
+      target: mode === "other target" || (request.planKey && mode === "other replay") ? other : pin,
+      targetRevision: mode === "other revision" ? (pin === frozen ? review.targetRevision : frozenRevision) : revision,
     }));
-    const result = await h.run(frozen, mode === "changed before read" ? target : frozen);
+    const result = await h.run(pin, mode === "changed before read" ? other : pin);
     if (mode === "current") {
       expect(result).toBe("applied");
-      expect(h.read.mock.calls.map(([p]) => p.target)).toEqual([frozen, frozen, frozen, frozen]);
-      expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("2.0 preview at 5ca34bb1f0");
+      expect(h.read.mock.calls.map(([p]) => p.target)).toEqual([pin, pin, pin, pin]);
+      expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain(`${label} at ${revision.slice(0, 10)}`);
       expect(h.confirm.mock.calls[0]?.[1]?.detail).not.toContain("#2595");
-      expect(h.picker.mock.calls[0]?.[0].some(item => item.label === "On 2.0 preview")).toBe(true);
+      expect(h.picker.mock.calls[0]?.[0].some(item => item.label === "On " + label)).toBe(true);
       expect(h.apply).toHaveBeenCalledOnce();
     } else {
       expect(result).not.toBe("applied");

@@ -5,7 +5,7 @@ import type {
 import type { QuickPickItem } from "vscode";
 import type { ClientContext } from "../../core/context.js";
 import { projectLabel, type ReviewChoices } from "./review-picker.js";
-import { freeze, previewRevision, routerProfile } from "./router-target.js";
+import { candidate, isFullPreview, previewRevision, routerProfile } from "./router-target.js";
 import { comparableRelease } from "./inspected-site.js";
 import { location } from "./router-migration-items.js";
 import { brief, entryDestination, urlSample } from "./router-url-entries.js";
@@ -114,7 +114,8 @@ function targetReading(row: Row) {
 export function contextDetails(review: NavigationContextReview, row: Row | undefined): string {
   const value = row?.outcome;
   return [
-    join(review.projectKey, row && profile(row), row?.activeProfile === freeze && `${previewRevision}, unreleased`, row?.installedVersion && `manifest ${row.installedVersion}`),
+    join(review.projectKey, row && profile(row), isFullPreview(row?.activeProfile) && `${previewRevision(row.activeProfile)}, unreleased`,
+      row?.installedVersion && `manifest ${row.installedVersion}`),
     review.kind === "template" ? review.text : join(review.operation, review.text),
     row && `In: ${chain(row)}`,
     row && join(row.placement, row.owner && `owner ${row.owner}`),
@@ -217,8 +218,8 @@ export function contextChoices(
   if (release) {
     actions.push({
       action: "compare", label: "Review for Aurelia 2.0", description: multiple ? "All placements" : undefined,
-      detail: release === "2.0.0-rc.2" ? `Unreleased preview · ${previewRevision} · no install. Review a change where supported.`
-        : `Unreleased preview · ${previewRevision} · no install. Compare only; edits require RC.2.`,
+      detail: release === "2.0.0-rc.2" ? `Unreleased candidate · ${previewRevision(candidate)} · no install. Review a change where supported.`
+        : `Unreleased candidate · ${previewRevision(candidate)} · no install. Compare only; edits require RC.2.`,
     });
   }
   const versions = new Set((row ? [row] : review.rows).map(entry => entry.installedVersion));

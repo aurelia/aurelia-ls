@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type {
   NavigationContextReview, NavigationContextRow, RouterMigrationEntry, RouterMigrationSite, RouterMigrationSiteReview,
 } from "@aurelia-ls/language-server/protocol";
-import { freeze, previewRevision } from "./router-target.js";
+import { candidate, previewRevision } from "./router-target.js";
 
 /** Only published, actively selected rules at the actual registrations. A matching
  * manifest alone is not enough; preview rules can share a manifest with RC.2. */
@@ -32,7 +32,7 @@ export function inspectedSite(
   const release = comparableRelease(active);
   if (!release || index.projectKey !== active.projectKey || index.projectRootUri !== active.projectRootUri
     || index.documentVersion !== active.documentVersion || !isDeepStrictEqual(index.configuration, active.configuration)
-    || index.activeProfile !== "installed" || index.target !== freeze || !index.targetRevision.startsWith(previewRevision)) {
+    || index.activeProfile !== "installed" || index.target !== candidate || !index.targetRevision.startsWith(previewRevision(candidate))) {
     return null;
   }
   const matches = sites.filter(site => sameOperation(active, site));

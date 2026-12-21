@@ -102,6 +102,44 @@ test("a shared file cannot identify the 2.0 preview or switch the profile, even 
   expect(shared?.explanation).toContain("does not identify the entire installation");
 });
 
+test("shared preview files do not select a profile and mixed evidence does not suggest a single build", () => {
+  const candidate = "candidate-5e3888dfe6";
+  const freeze = "freeze-5ca34bb1f0";
+  const active: FrameworkReview = {
+    ...review, installed: { ...review.installed, sharedEntries: 1, conflicts: 1 },
+    targets: [...review.targets, { profile: freeze, label: "2.0 preview" }, { profile: candidate, label: "2.0 candidate" }],
+    active: { ...review.active, packages: [
+      { ...edge, build: { state: "conflict", matches: [freeze, candidate], reason: "Shared by previews" } },
+    ] },
+  };
+  const choices = frameworkChoices(active);
+  expect(choices.slice(3).map(choice => choice.compareTo)).toEqual([candidate, freeze, rc1]);
+  expect(choices[0]?.description).not.toContain("rules not active");
+  const shared = frameworkReviewItems(vscode, active, false, uri);
+  expect(shared.all[0]?.explanation).not.toContain("frameworkProfile");
+  expect(shared.packages[2]?.detail).toContain("matches 2.0 preview, 2.0 candidate");
+  expect(shared.packages[2]?.detail).not.toContain("only");
+  const latest: FrameworkReview = {
+    ...active, installed: { ...active.installed, candidateEntries: 1, conflicts: 2 },
+    active: { ...active.active, packages: [...active.active.packages,
+      { ...edge, name: "@aurelia/router", build: { state: "conflict", matches: [candidate], reason: "Unreleased" } },
+    ] },
+  };
+  expect(frameworkChoices(latest)[0]?.description).toContain("2.0 candidate rules not active");
+  const only = frameworkReviewItems(vscode, latest, false, uri);
+  expect(only.all[0]?.explanation).toContain('"frameworkProfile": "candidate-5e3888dfe6"');
+  expect(only.packages[3]?.detail).toContain("only the 2.0 candidate");
+  const mixed: FrameworkReview = {
+    ...latest, installed: { ...latest.installed, freezeEntries: 1, conflicts: 3 },
+    active: { ...latest.active, packages: [...latest.active.packages,
+      { ...edge, name: "@aurelia/runtime", build: { state: "conflict", matches: [freeze], reason: "Unreleased" } },
+    ] },
+  };
+  const explanation = frameworkReviewItems(vscode, mixed, false, uri).all[0]?.explanation;
+  expect(explanation).toContain("mix of builds");
+  expect(explanation).not.toContain("frameworkProfile");
+});
+
 test.each(["build", "serve", "both"] as const)("warns about a %s Vite remap even on a matched analyzer entry", viteRemap => {
   const active = { ...review, installed: { ...review.installed, remapped: [edge.name] },
     active: { ...review.active, packages: [{
@@ -190,25 +228,28 @@ test.each(["type", "value"] as const)("identifies leaf declaration drift indepen
   expect(item.source).toBeUndefined();
 });
 
-test("a restored RC.2 type can remove a published mismatch but now differ from the selected freeze", () => {
+test.each([
+  ["candidate-5e3888dfe6", "2.0 candidate", "differentFromCandidate", "candidateDifferences"],
+  ["freeze-5ca34bb1f0", "2.0 preview", "differentFromFreeze", "freezeDifferences"],
+] as const)("a restored RC.2 type can match the release yet differ from %s", (profile, label, packages, files) => {
   const leaf = "dist/types/compiler-result.d.ts";
   const active: FrameworkReview = {
-    ...review, installed: { ...review.installed, differentFromFreeze: [edge.name] },
-    active: { ...review.active, profile: "freeze-5ca34bb1f0", label: "2.0 preview", packages: [
+    ...review, installed: { ...review.installed, [packages]: [edge.name] },
+    active: { ...review.active, profile, label, packages: [
       { ...edge, name: "aurelia", kind: "type", declarationIssues: ["dist/types/index.d.ts"], runtimeFile: null },
-      { ...edge, kind: "type", freezeDifferences: [leaf], runtimeFile: null },
+      { ...edge, kind: "type", [files]: [leaf], runtimeFile: null },
     ] },
   };
   const choice = frameworkChoices(active);
-  expect(choice[1]?.description).toBe("Differs from 2.0 preview: " + edge.name);
+  expect(choice[1]?.description).toBe(`Differs from ${label}: ${edge.name}`);
   expect(choice[0]?.description).not.toContain("not active");
   const items = frameworkReviewItems(vscode, active, false, uri);
-  const [unlikeFreeze, unlikeRc2] = items.packages.filter(item => item.explanation);
-  expect(unlikeFreeze?.detail).toContain("vs 2.0 preview: " + leaf);
-  expect(unlikeFreeze?.explanation).toContain("Missing or different from the 2.0 preview");
-  expect(unlikeFreeze?.explanation).not.toContain("Check types vs published release");
+  const [unlikePreview, unlikeRc2] = items.packages.filter(item => item.explanation);
+  expect(unlikePreview?.detail).toContain(`vs ${label}: ${leaf}`);
+  expect(unlikePreview?.explanation).toContain(`Missing or different from the ${label}`);
+  expect(unlikePreview?.explanation).not.toContain("Check types vs published release");
   expect(unlikeRc2?.explanation).toContain("Check types vs published release");
-  expect(unlikeRc2?.detail).not.toContain("vs 2.0 preview");
+  expect(unlikeRc2?.detail).not.toContain(`vs ${label}`);
 });
 
 test("keeps app importers distinguishable in a short row and complete in details", () => {
