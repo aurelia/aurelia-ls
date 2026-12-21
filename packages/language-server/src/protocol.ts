@@ -24,6 +24,7 @@ import type {
   SemanticMigrationAssessment,
   SemanticMigrationRow,
   SemanticNativeProjectConfigurationRow,
+  SemanticNavigationContext,
   SemanticRouterEditTarget,
   SemanticRouterMigrationRequest,
   SemanticRouterMigrationResult,
@@ -64,6 +65,7 @@ export const AureliaProtocolRequest = {
   AnalysisLimitations: "aurelia/analysisLimitations",
   BuildProfile: "aurelia/buildProfile",
   FrameworkReport: "aurelia/frameworkReport",
+  NavigationContext: "aurelia/navigationContext",
   RouterMigration: "aurelia/routerMigration",
   RouterMigrationSites: "aurelia/routerMigrationSites",
   RouterProjects: "aurelia/routerProjects",
@@ -96,6 +98,7 @@ export type AureliaServerRequests = Pick<{
   [AureliaProtocolRequest.AnalysisLimitations]: Rpc<AnalysisLimitationsParams | undefined, AnalysisLimitationsResponse>;
   [AureliaProtocolRequest.BuildProfile]: Rpc<BuildProfileParams, BuildProfileResponse>;
   [AureliaProtocolRequest.FrameworkReport]: Rpc<FrameworkReportParams, FrameworkReportResponse>;
+  [AureliaProtocolRequest.NavigationContext]: Rpc<NavigationContextParams, NavigationContextResponse>;
   [AureliaProtocolRequest.RouterMigration]: Rpc<RouterMigrationParams, RouterMigrationResponse>;
   [AureliaProtocolRequest.RouterMigrationSites]: Rpc<RouterMigrationSitesParams, RouterMigrationSitesResponse>;
   [AureliaProtocolRequest.RouterProjects]: Rpc<Record<string, never>, RouterProjectsResponse>;
@@ -620,6 +623,45 @@ export type FrameworkReportResponse =
   | { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" }
   | FrameworkMigrationReview
   | FrameworkReview;
+
+/** A single active routing operation, not a comparison or an edit request. */
+export interface NavigationContextParams {
+  readonly uri: string;
+  readonly position: Position;
+  readonly documentVersion: number;
+}
+
+type NavigationRow = SemanticNavigationContext["rows"][number];
+export type NavigationLevel = Omit<NavigationRow["chain"][number], "source"> & {
+  readonly source: ReviewLocation | null;
+};
+export type NavigationContextRow = Omit<NavigationRow,
+  "ownerSource" | "placementSource" | "registration" | "chain" | "origin" | "start" | "matched" | "outcome"> & {
+  readonly ownerSource: ReviewLocation | null;
+  readonly placementSource: ReviewLocation | null;
+  readonly registration: ReviewLocation | null;
+  readonly chain: readonly NavigationLevel[];
+  readonly origin: NavigationLevel | null;
+  readonly start: NavigationLevel | null;
+  readonly matched: NavigationLevel | null;
+  readonly outcome: RouterMigrationOutcome | null;
+};
+export interface NavigationContextReview extends NavigationContextParams,
+  Pick<SemanticNavigationContext, "kind" | "operation" | "reason"> {
+  readonly status: "review";
+  readonly projectKey: string;
+  readonly projectRootUri: string;
+  readonly configuration: FrameworkReview["configuration"];
+  readonly source: ReviewLocation;
+  readonly selection: ReviewLocation;
+  readonly text: string;
+  readonly rows: readonly NavigationContextRow[];
+  readonly coverage: `${SemanticRuntimeAnswer<unknown>["coverage"]}`;
+  /** Includes the selected cursor, interpretation, located sources and semantic read revision. */
+  readonly evidenceKey: string;
+}
+export type NavigationContextResponse = RouterMigrationFailure | NavigationContextReview
+  | { readonly status: "not-at-route"; readonly reason: string | null };
 
 /** A deliberate project-wide what-if, never an editor setting or a source of Problems. */
 export type LatestRouterMigrationTarget = typeof LATEST_ROUTER_MIGRATION_TARGET;
