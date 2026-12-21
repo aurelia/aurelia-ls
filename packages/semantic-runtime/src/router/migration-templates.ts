@@ -4,7 +4,7 @@ import { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { TemplateCompilerIssueKind } from '../template/compiler-issue.js';
-import { AttributeClassificationKind } from '../template/attribute-syntax.js';
+import { AttributeClassificationKind, type AttributeSyntax } from '../template/attribute-syntax.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import { HtmlNamespaceKind, htmlElementAttributeOwnersByAttributeProduct, type HtmlElementAttributeOwner } from '../template/html-ir.js';
 import {
@@ -114,10 +114,14 @@ function inputValue(
 
 function hostBehavior(
   host: HtmlElementAttributeOwner, kind: RouterResourceInstructionKind, useHref: boolean | null,
+  syntaxes: ReadonlyMap<ProductHandle | null, AttributeSyntax>,
 ): Pick<MigrationInput, 'native' | 'reason' | 'excluded'> {
   const attribute = (name: string) => host.attributes.find(attr => runtimeAttributeName(attr.rawName, host.namespace) === name);
   const has = (name: string) => attribute(name) != null;
-  if (host.attributes.some(attr => /^(?:target|download|external|data-external)\./u.test(runtimeAttributeName(attr.rawName, host.namespace)))) {
+  if (host.attributes.some(attr => {
+    const syntax = syntaxes.get(attr.productHandle);
+    return syntax?.command != null && /^(?:target|download|external|data-external)$/u.test(syntax.target);
+  })) {
     return { excluded: 'unknown', reason: 'Link interception depends on a bound target, download or external marker.' };
   }
   if (kind === RouterResourceInstructionKind.Href && (has('external') || has('data-external'))) {
@@ -155,7 +159,7 @@ export function* templateMigrationInputs(
     const ownerSource = index.source(target.declarationSourceAddressHandle);
     const owners = htmlElementAttributeOwnersByAttributeProduct(c.html.nodes, c.html.attributes);
     const reachable = resourceLocalCompilerReachableHtmlAttributeProductHandles(resource);
-    const targets = new Map(c.attributeSyntax.syntaxes.map(syntax => [syntax.attribute.productHandle, syntax.target]));
+    const syntaxes = new Map(c.attributeSyntax.syntaxes.map(syntax => [syntax.attribute.productHandle, syntax]));
     const classifications = new Map(c.attributeClassification.classifications.map(row => [row.syntaxProductHandle, row]));
     const failures = new Set(c.bindingCommandLowering.issues.flatMap(issue =>
       issue.issueKind === TemplateCompilerIssueKind.BindingToNonBindable && issue.sourceAddressHandle != null
@@ -259,9 +263,9 @@ export function* templateMigrationInputs(
         group.push(occurrence);
         grouped.set(placement, group);
       }
-      const behavior = hostBehavior(host, kind, options?.useHref ?? null);
+      const behavior = hostBehavior(host, kind, options?.useHref ?? null, syntaxes);
       const other = (pattern: RegExp) => host.attributes.some(attr => attr.productHandle !== handle
-        && (pattern.test(attr.rawName) || pattern.test(targets.get(attr.productHandle) ?? '')));
+        && (pattern.test(attr.rawName) || pattern.test(syntaxes.get(attr.productHandle)?.target ?? '')));
       const customReceiver = receivers(instruction, kind).length !== 0;
       const customHost = customReceiver && hrefHostKind(host) === 'anchor';
       const competing = customHost || other(/^(?:\.\.\.|(?:as-element|href|load|onclick|click)(?:\.|$))/iu);

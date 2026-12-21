@@ -488,7 +488,17 @@ function renderedHref(scope: Placement, path: string, suffix: string, input: Mig
     // Managed href began applying the deployment base before hash-mode load.
     const hash = scope.options.useUrlFragmentHash === true;
     const includeBase = input.slot === 'href' ? rules.managedHrefBase : !hash || rules.hashLoadBase;
-    if (!includeBase) return (hash ? '/#/' : '') + joinRoutePath(scope.prefix, path) + suffix;
+    // RC ViewportInstructionTree.toUrl(false) joins *instructions*, not
+    // the normalized address from the last successful activation. Only
+    // the first empty level is removed. A later empty layout can produce
+    // /accounts/42//security, which does not reopen /accounts/42/security.
+    const parents: string[] = [];
+    for (let cursor = scope; cursor.parent; cursor = cursor.parent) parents.unshift(cursor.owner.paths[0]!);
+    if (parents[0] === '') parents.shift();
+    const prefix = parents.join('/');
+    const rendered = (hash ? '/#/' : '') + (prefix ? prefix + '/' : '') + path + suffix;
+    if (!includeBase) return rendered;
+    return deploymentPrefix(scope.options.deployment.pathname, false) + '/' + rendered.replace(/^\//u, '');
   }
   return address(scope, path, suffix, preview);
 }

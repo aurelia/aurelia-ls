@@ -3,6 +3,7 @@ import type { SemanticRouterMigrationSource as Source } from '../api/router-migr
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
+import { TemplateProductDetails } from '../template/product-details.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { imperativeRegistrationProblem } from './imperative.js';
 import { collectGuardNavigation } from './imperative-guards.js';
@@ -47,14 +48,15 @@ function templateTarget(
   store: KernelStore, app: AureliaAppWorldProjectEmission, resource: TemplateResourceRuntimeAnalysisEmission,
   at: Location, selected?: ProductHandle,
 ): TemplateTarget | null {
-  const { html, attributeSyntax, bindingCommandLowering } = resource.compilation;
-  for (const attr of html.attributes) {
-    if (selected != null && attr.productHandle !== selected) continue;
-    if (!/^(?:load|href)(?:\.|$)/iu.test(attr.rawName)) continue;
+  const { attributeSyntax, bindingCommandLowering } = resource.compilation;
+  for (const syntax of attributeSyntax.syntaxes) {
+    const handle = syntax.attribute.productHandle;
+    if (handle == null || (selected != null && handle !== selected)) continue;
+    if (syntax.target !== 'load' && syntax.target !== 'href') continue;
+    const attr = store.readProductDetail(TemplateProductDetails.HtmlAttribute, handle);
+    if (!attr) continue;
     const value = navigationSource(store, app, attr.valueAddressHandle);
     if (!contains(value, at)) continue;
-    const syntax = attributeSyntax.syntaxes.find(row => row.attribute.productHandle === attr.productHandle);
-    if (syntax?.target !== 'load' && syntax?.target !== 'href') continue;
     const segments = bindingCommandLowering.multiBindingSegments.filter(s => s.attribute.productHandle === attr.productHandle);
     if (!segments.length) return { resource, attribute: attr.productHandle, selection: value, explicitContext: false };
     const explicitContext = segments.some(s => s.bindable?.reference.name === 'context');

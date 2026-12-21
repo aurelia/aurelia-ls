@@ -137,3 +137,63 @@ test('the receiver, start and actual table can all differ on the same screen', a
     });
   } finally { close(); }
 }, 90_000);
+
+test.each([null, FREEZE_PROFILE])('empty children count for clicks but RC and freeze render different hrefs (%s)', async profile => {
+  const { one, close } = await fixture(profile, {
+    'app.ts': source.replace("path: 'account'", "path: 'accounts/42'").replace("path: 'profile'", "path: ''"),
+  });
+  try {
+    const direct = await one('layout.html', 'security');
+    const local = await one('page.html', 'security');
+    const sibling = await one('page.html', '../security');
+    expect(direct).toMatchObject({
+      start:{component:'Account'}, status:'planned', outcome:{
+        destination:{component:'Security'}, href:'/accounts/42/security', copied:{component:'Security'},
+      },
+    });
+    expect(sibling).toMatchObject({
+      parentSteps:1, start:{component:'Account'}, matched:{component:'Account'}, status:'planned',
+      outcome:{destination:{component:'Security'}, href:'/accounts/42/security', address:'/accounts/42/security'},
+    });
+    expect(local).toMatchObject({
+      start:{component:'Profile'}, status:'failure', failureCode:'AUR3401', matched:null,
+      outcome: {
+        destination:null, address:null, reload:null,
+        href: profile ? '/accounts/42/security' : '/accounts/42//security',
+        copied: profile ? {component:'Security'} : null,
+      },
+    });
+    const identity = await one('page.html', 'sign-in');
+    expect(identity.outcome?.href).toBe(profile ? '/accounts/42/security' : '/accounts/42//sign-in');
+    expect(identity.outcome?.copied?.component ?? null).toBe(profile ? 'Security' : null);
+  } finally { close(); }
+}, 90_000);
+
+test.each([true, false])('the registered attribute pattern, not the written name, selects a router link (%s)', async shorthand => {
+  const { read, one, close } = await fixture(FREEZE_PROFILE, {
+    'app.ts': shorthand ? source
+      .replace('StandardConfiguration, customElement', 'StandardConfiguration, ShortHandBindingSyntax, customElement')
+      .replace('register(StandardConfiguration,', 'register(StandardConfiguration,ShortHandBindingSyntax,') : source,
+    'page.html': `<a :load="'../security'">Link</a>
+      <a :href="'../security'">Anchor</a>
+      <a :target="'_blank'" load="../security">Target</a>
+      <a load="../security" :download="filename">Download</a>`,
+  });
+  try {
+    for (const operation of ['load', 'href']) {
+      const row = await read('page.html', `:${operation}="'../security'"`, '../security');
+      if (!shorthand) expect(row.selection).toBeNull();
+      else {
+        expect(row.rows).toHaveLength(1);
+        expect(row.rows[0]).toMatchObject({
+          status:'planned', start:{component:'Account'}, outcome:{destination:{component:'Security'}, href:'/account/security'},
+        });
+      }
+    }
+    for (const tail of ['>Target', ' :download']) {
+      const row = await one('page.html', 'load="../security"' + tail, '../security');
+      if (!shorthand) expect(row.status).toBe('planned');
+      else expect(row).toMatchObject({status:'unknown', reason:expect.stringContaining('bound target'), outcome:null});
+    }
+  } finally { close(); }
+}, 90_000);
