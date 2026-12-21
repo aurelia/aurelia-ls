@@ -1,5 +1,17 @@
 # Aurelia MCP and CLI · Unreleased
 
+## Where a form writes the wrong type
+
+An option can take a number and turn it into text. That's valid HTML.
+The mistake may be writing that text back to a numeric property.
+Run `aurelia_check` on the saved template and follow the warning to
+the select's binding. In the [orders example](../../vscode/README.md#five-orders-per-page-eight-on-page-two),
+change the option to `model.bind="size"`, save and check again.
+
+For a route that won't open, check the component's **script** too.
+The router can try to call a field named `loaded` even though TypeScript
+accepts it as data. The new warning points to the field.
+
 ## No edits, nine places to check
 
 Suppose your class has a property called `selected` and another

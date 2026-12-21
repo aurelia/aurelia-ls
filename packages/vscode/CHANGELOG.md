@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Which binding should change?
+
+A warning under `pageSize` can mean the fix belongs on the option.
+If `size` and `pageSize` are numbers, use `model.bind="size"` on the option
+and keep `value.bind="pageSize"` on the select. The warning now also
+covers inline lists such as `repeat.for="size of [5, 10, 20]"`.
+
+An ordinary `href.bind` or `<img load.trigger="ready = true">` no
+longer prompts you to register the router. On a routed page, check the
+script for fields like `loaded = ''` that the router would try to call.
+
 ### Start at the number on screen
 
 Put the cursor on `itemId` in `${routeParams.itemId}`. Run

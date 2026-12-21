@@ -4,6 +4,16 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
+### Five orders per page, eight on page two
+
+With ten orders, our pager looked right. With thirteen, the third page
+repeated the last three orders from page two. The page size had changed
+from `5` to `"5"`.
+
+The editor and `aurelia_check` now flag the [write to the numeric field](packages/vscode/README.md#five-orders-per-page-eight-on-page-two)
+even when the list of sizes is written directly in the template. The
+option itself is allowed to turn a number into text.
+
 ### Trace a route parameter from a link to the page
 
 Start on a link, a `loading` or `canLoad` argument, or a template

@@ -250,6 +250,50 @@ VS Code also groups findings and runs its own validators, so the counts
 needn't agree. If a problem stays on text you replaced, [capture a support
 report](#troubleshooting) before reloading.
 
+### Five orders per page, eight on page two
+
+**In this source build, after 0.6.0:** if the warning is under `pageSize`,
+look at what the option sends back.
+
+```html
+<select value.bind="pageSize">
+  <option repeat.for="size of [5, 10, 20]" value.bind="size">${size}</option>
+</select>
+```
+
+Suppose `pageSize` starts as the number `5`. Choose 10, then 5. The
+option's `value` is text, so the component can receive the string `"5"`.
+The difference is easy to miss until the next page:
+
+```ts
+const start = (this.page - 1) * this.pageSize;
+return this.orders.slice(start, start + this.pageSize);
+```
+
+On page two, multiplication gives you the number `5`. Addition gives you
+`"55"`. With ten orders you still get five. With thirteen, you get all
+eight remaining orders.
+
+To keep the number, change **only the option** to `model.bind="size"`.
+Leave `value.bind="pageSize"` on the select. A plain `model="5"` won't
+set the option's model property. If you store the preference as text,
+keep the text and convert it before doing arithmetic.
+
+Check the component's `pageSize`, not the browser's `select.value`. The
+latter is a string in both versions.
+
+### A field that stops navigation
+
+An item page can typecheck with `loaded = ''` and still fail when you
+open it. The router calls `loaded` as a method. If the field holds an
+ID, rename it to `loadedId` and update its uses. If you meant to run
+code after loading, define a method instead.
+
+In this source build, look for the warning on the field in the routed
+component's script. An ordinary child component can use the same name
+for data. The warning depends on being able to connect the component
+to a route and show that the value isn't callable.
+
 ### Quick fixes
 
 Open the light bulb on a finding. For example, you may be able to declare
