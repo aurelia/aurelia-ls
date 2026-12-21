@@ -537,7 +537,7 @@ _No in-memory diff._
         {
           "anomaly": null,
           "file": "src/guidance-truth-canary-app.html",
-          "message": "Owner type 'GuidanceTruthCanaryApp' did not project member '$ghostLocal'; Aurelia astAssign can still write to runtime objects.",
+          "message": "This binding writes to '$ghostLocal', but no matching property was found. Check the spelling or declare the property.",
           "range": {
             "end": {
               "character": 33,

@@ -268,7 +268,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "TypeChecker target-to-source assignment is not assignable after observer and value-converter writeback (number -> string); Aurelia runtime still passes the observer value to astAssign.",
+      "message": "The binding on 'value' can write a number to 'reachedChildValue', which expects a string.",
       "range": {
         "end": {
           "character": 58,
@@ -330,7 +330,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding source type string is not assignable to target 'value' of type number.",
+      "message": "reachedChildValue has type string, but 'value' expects number.",
       "range": {
         "end": {
           "character": 58,
@@ -392,7 +392,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding source type string is not assignable to target 'value' of type number.",
+      "message": "blockedChildValue has type string, but 'value' expects number.",
       "range": {
         "end": {
           "character": 74,

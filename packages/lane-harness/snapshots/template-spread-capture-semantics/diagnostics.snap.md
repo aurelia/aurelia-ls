@@ -118,7 +118,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding source type string | undefined may be nullish, but target 'title' requires string.",
+      "message": "optionalSpread.title may be null or undefined, but 'title' expects string.",
       "range": {
         "end": {
           "character": 44,
@@ -180,7 +180,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding source type string | undefined may be nullish, but target 'title' requires string.",
+      "message": "presentUndefinedSpread.title may be null or undefined, but 'title' expects string.",
       "range": {
         "end": {
           "character": 52,

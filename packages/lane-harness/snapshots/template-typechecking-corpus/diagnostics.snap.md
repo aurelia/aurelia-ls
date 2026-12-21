@@ -1349,7 +1349,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Source member 'readonlyText' is readonly in the TypeChecker surface, but Aurelia astAssign performs a runtime property assignment. TypeChecker target-to-source assignment is not assignable after observer and value-converter writeback (string -> \"Readonly\"); Aurelia runtime still passes the observer value to astAssign.",
+      "message": "TypeScript marks 'readonlyText' as read-only, but this binding writes to it. This input can write text to 'readonlyText', which expects a value of type \"Readonly\".",
       "range": {
         "end": {
           "character": 76,
@@ -1411,7 +1411,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Source member 'getterOnlyText' is a getter without a setter at runtime.",
+      "message": "'getterOnlyText' has a getter but no setter. Bind changes to a writable property instead.",
       "range": {
         "end": {
           "character": 80,
@@ -1473,7 +1473,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "TypeChecker target-to-source assignment is not assignable after observer and value-converter writeback (string -> number); Aurelia runtime still passes the observer value to astAssign.",
+      "message": "This input can write text to 'count', which expects a number. Convert the text to a number before storing it.",
       "range": {
         "end": {
           "character": 67,
@@ -1535,7 +1535,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Owner type 'Readonly<Record<string, string>>' exposes a readonly string index signature; Aurelia astAssign still writes to runtime objects.",
+      "message": "TypeScript marks 'readonlyRecord[activeKey]' as read-only, but this binding writes to it.",
       "range": {
         "end": {
           "character": 96,
@@ -1598,7 +1598,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Source member 'readonlyText' is readonly in the TypeChecker surface, but Aurelia astAssign performs a runtime property assignment. TypeChecker target-to-source assignment is not assignable after observer and value-converter writeback (string -> \"Readonly\"); Aurelia runtime still passes the observer value to astAssign.",
+      "message": "TypeScript marks 'readonlyText' as read-only, but this binding writes to it. This input can write text to 'readonlyText', which expects a value of type \"Readonly\".",
       "range": {
         "end": {
           "character": 75,
@@ -1660,7 +1660,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "TypeChecker target-to-source assignment is not assignable after observer and value-converter writeback (string -> number); Aurelia runtime still passes the observer value to astAssign.",
+      "message": "This input can write text to 'count', which expects a number. Check the converter's fromView result.",
       "range": {
         "end": {
           "character": 73,
@@ -1722,7 +1722,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding source type number is not assignable to target 'requiredText' of type string.",
+      "message": "count has type number, but 'requiredText' expects string.",
       "range": {
         "end": {
           "character": 69,
@@ -1784,7 +1784,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding source type string | null may be nullish, but target 'requiredText' requires string.",
+      "message": "nullableText may be null or undefined, but 'requiredText' expects string.",
       "range": {
         "end": {
           "character": 77,
@@ -1847,7 +1847,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Source member 'readonlyText' is readonly in the TypeChecker surface, but Aurelia astAssign performs a runtime property assignment. TypeChecker target-to-source assignment is not assignable after observer and value-converter writeback (string -> \"Readonly\"); Aurelia runtime still passes the observer value to astAssign.",
+      "message": "TypeScript marks 'readonlyText' as read-only, but this binding writes to it. The binding on 'current' can write text to 'readonlyText', which expects a value of type \"Readonly\".",
       "range": {
         "end": {
           "character": 76,
@@ -2403,7 +2403,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding source type number is not assignable to target 'requiredText' of type string.",
+      "message": "item.score has type number, but 'requiredText' expects string.",
       "range": {
         "end": {
           "character": 76,
