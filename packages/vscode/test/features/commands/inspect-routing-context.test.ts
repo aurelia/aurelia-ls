@@ -562,3 +562,67 @@ test.each(["open", undefined] as const)("an unproved lookup cannot borrow a comp
   active.pick.hide();
   await pending;
 });
+
+test("reverse examples keep a concrete mount separate from an excluded query collision", async () => {
+  const example = input("A-24", 2);
+  const projected = { ...example, row: { ...example.row, parameters: {
+    ...example.row.parameters!, query: [{ key: "id", value: "query-private" }],
+  } } };
+  const h = harness(readSite([projected]));
+  const pending = h.run();
+  const list = await h.picker();
+  expect(list.pick.title).toContain("Fresh reads");
+  expect(list.items[0]?.label).toBe('billing.id → "A-24"');
+  expect(list.items[0]?.detail).toContain("Query id excluded");
+  expect(list.items[0]?.detail).not.toContain("query-private");
+  list.pick.accept(0);
+  const detail = await h.picker(1);
+  expect(detail.items[0]?.detail).toBe("From accounts/:id · Query id excluded");
+  detail.pick.hide();
+  await pending;
+});
+
+test("a declared but absent key stays visible beside another key and excluded query fields", async () => {
+  const h = trace({ ...first, chain: [], reads: [{ ...child, results: [
+    { key: "request", values: [{ ...detailId, value: "D-53" }], reason: null },
+    { key: "id", values: [], reason: null },
+    { key: "tag", values: [], reason: null },
+  ] }] });
+  const pending = h.run();
+  const list = await readParameters(h);
+  expect(list.items[0]?.label).toBe("current.id → absent");
+  expect(list.items[0]?.detail).toContain("+2 keys");
+  list.pick.accept(0);
+  const detail = await h.picker(2);
+  expect(detail.items[0]?.label).toBe('request → "D-53"');
+  expect(detail.items[1]?.label).toBe("id → absent");
+  expect(detail.items[2]?.label).toBe("tag · excluded by this read");
+  detail.pick.hide();
+  await pending;
+});
+
+test("a parameter reader cannot navigate to a descendant path outside its scope", async () => {
+  const h = trace({ ...first, reads: [{ ...parent, depth: 1 }] });
+  const pending = h.run();
+  const list = await readParameters(h);
+  list.pick.accept(0);
+  const detail = await h.picker(2);
+  expect(detail.items.some(item => item.label.includes("accounts/:id"))).toBe(true);
+  expect(detail.items.some(item => item.label.includes("details/:id"))).toBe(false);
+  detail.pick.accept(0);
+  await pending;
+  expect(h.message.mock.calls[0]?.[1]?.detail).toContain("A stored value can differ");
+  expect(h.message.mock.calls[0]?.[1]?.detail).not.toContain("D-52");
+});
+
+test("a proven path without a getRouteParameters call does not rule out lifecycle consumers", async () => {
+  const h = trace({ ...first, reads: [] });
+  const pending = h.run();
+  const list = await readParameters(h);
+  expect(list.items).toContainEqual(expect.objectContaining({
+    label: "Coverage", detail: "No getRouteParameters call established. Check loading(params) and guards separately.",
+  }));
+  expect(list.items.some(row => row.label === "Path values")).toBe(true);
+  list.pick.hide();
+  await pending;
+});

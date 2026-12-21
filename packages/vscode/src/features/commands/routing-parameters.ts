@@ -75,6 +75,21 @@ function queryInputs(data: NavigationParameters | undefined) {
   return data?.query?.map(field => `${field.key}=${literal(field.key, field.value)}`) ?? [];
 }
 
+// Labels concern a call on this exact navigation, never the contents of
+// a field (the component can be reused or have captured an earlier read).
+function primary(read: NavigationParameterProjection, key: string | null) {
+  const result = key != null ? read.results.find(item => item.key === key)
+    : read.results.find(item => read.declaredKeys.includes(item.key))
+      ?? read.results.find(item => item.values?.length) ?? read.results[0];
+  const label = result ? `${reader(read)}.${result.key} → ${resultText(read, result)}`
+    : join(reader(read), key, "unresolved");
+  return { label: short(label), result };
+}
+
+function excludedQuery(read: NavigationParameterProjection, result: Result, data?: NavigationParameters) {
+  return read.includesQuery === false && data?.query?.some(field => field.key === result.key);
+}
+
 export function inspectParameters(row: NavigationContextRow): ContextChoice | undefined {
   const data = row.parameters;
   if (!data || (!data.reads.length && !data.chain.some(level => level.path.length) && !data.query?.length && !data.reason)) return;
@@ -114,17 +129,19 @@ export function parameterChoices(
 
   if (view.kind === "incoming") {
     const { read, incoming, owners, reason, key } = view.reader;
-    subject = join([reader(read), key].filter(Boolean).join("."), read.mergeStrategy, "Incoming examples");
+    subject = join("Incoming examples", [reader(read), key].filter(Boolean).join("."), read.mergeStrategy, "Fresh reads");
     placeholder = "Choose a navigation · a fresh call can differ from a stored value";
     for (const example of incoming ?? []) {
       const { row } = example;
       const data = row.parameters;
       const supplied = paths(data?.chain ?? []);
-      const query = queryInputs(data).join(", ");
+      const { label, result } = primary(example.read, key);
+      const query = result && excludedQuery(example.read, result, data) ? `Query ${result.key} excluded`
+        : example.read.includesQuery && data?.query?.length ? "Query: " + queryInputs(data).join(", ") : null;
       items.push({
         action: "parameters", view: { kind: "example", from: view, example },
-        label: sourceName(ctx, example.source), description: short(join(example.operation, row.placement, routerProfile(row.activeProfile))),
-        detail: short(join(supplied, query) || example.read.reason || "No proven path values"),
+        label, description: sourceName(ctx, example.source),
+        detail: short(join(supplied, query, example.read.reason, row.placement, routerProfile(row.activeProfile))),
       });
     }
     const message = reason ?? read.reason ?? review.reason;
@@ -148,16 +165,18 @@ export function parameterChoices(
     for (const read of data.reads) {
       // Separate the first key's source from other keys (such as a query
       // field). All projections stay available in the selected read.
-      const result = read.results.find(item => read.declaredKeys.includes(item.key)) ?? read.results[0];
+      const { label, result } = primary(read, null);
       const count = read.results.length - 1;
-      const label = result ? `${reader(read)}.${result.key} → ${resultText(read, result)}` : join(reader(read), "unresolved");
+      const excluded = read.results.filter(item => item !== result && item.values?.length === 0 && excludedQuery(read, item, data));
+      const countLabel = count === excluded.length ? (count === 1 ? "1 query key excluded" : `${count} query keys excluded`)
+        : (count === 1 ? "+1 key" : `+${count} keys`);
       items.push({ action: "parameters", view: { kind: "read", from: view, read },
-        label: short(label), description: read.mergeStrategy,
+        label, description: read.mergeStrategy,
         detail: short(join(result ? origin(result, data.chain) : read.reason,
-          sourceName(ctx, read.method ?? read.source), count > 0 && `+${count} more`)) });
+          sourceName(ctx, read.method ?? read.source), count > 0 && countLabel)) });
     }
     if (data.reason || !data.reads.length) {
-      const why = data.reason ?? "No parameter read was established for this navigation.";
+      const why = data.reason ?? "No getRouteParameters call established. Check loading(params) and guards separately.";
       explain("Coverage", why, why);
     }
     if (data.chain.some(level => level.path.length)) {
@@ -181,11 +200,12 @@ export function parameterChoices(
     placeholder = join(row.placement, "A stored value can differ");
     back = { action: "parameters", view: view.from, label: example ? "Back to incoming examples" : "Back to parameter reads" };
     const displayed = read.results.filter(result => key == null || result.key === key);
+    const excluded = displayed.filter(result => result.values?.length === 0 && excludedQuery(read, result, data));
     for (const result of displayed) {
+      if (excluded.includes(result)) continue;
       const value = `${result.key} → ${resultText(read, result)}`;
-      const detail = origin(result, chain) || (result.values == null ? read.reason ?? "Insufficient evidence for this read"
-        : read.includesQuery === false && data?.query?.some(item => item.key === result.key)
-          ? "Present in the query, which this read excludes" : "No supplied value for this read");
+      const detail = join(origin(result, chain) || (result.values == null ? read.reason ?? "Insufficient evidence for this read"
+        : "No supplied value for this read"), excludedQuery(read, result, data) && `Query ${result.key} excluded`);
       const lines = [
         join(read.owner, reader(read), read.mergeStrategy), value, detail,
         read.includesQuery == null ? "Query handling unresolved" : read.includesQuery ? "Includes query" : "Excludes query",
@@ -194,6 +214,11 @@ export function parameterChoices(
         row.placement, sourceName(ctx, source), "For a fresh call on this navigation. A stored value can differ.",
       ];
       explain(value, detail, lines.filter(Boolean).join("\n"), sourceName(ctx, source));
+    }
+    if (excluded.length) {
+      const keys = excluded.map(item => item.key).join(", ");
+      const reason = "This read excludes the query. These keys are present in the URL but absent from the returned object.";
+      explain(`${keys} · excluded by this read`, "Present in the query, absent from this read", reason, sourceName(ctx, source));
     }
     if (!displayed.length) {
       const why = read.reason ?? data?.reason ?? "No value established for this key.";
@@ -210,7 +235,8 @@ export function parameterChoices(
     items.splice(primary < 0 ? items.length : primary, 0, back);
   }
   items.push({ action: "recheck", label: "Recheck at cursor" });
-  return { title: short(join(project, subject, unsaved && "Unsaved")), placeholder: short(placeholder), items, back };
+  const limited = review.coverage !== "complete";
+  return { title: short(join(project, limited && "Limited", unsaved && "Unsaved", subject)), placeholder: short(placeholder), items, back };
 }
 
 function plainLines(text: string) {
