@@ -5,7 +5,7 @@ import { expect, test } from 'vitest';
 
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { FREEZE_PROFILE } from '../src/framework/versions.js';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE, type SemanticFrameworkTarget } from '../src/framework/versions.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { IterateBindingInstruction } from '../src/template/instruction-ir.js';
 import { IterateBinding } from '../src/template/runtime-binding.js';
@@ -304,6 +304,110 @@ declare const options: RequestInit;
     expect(mixed.filter(row => row.rule.startsWith('validation-object-')).map(row => row.status))
       .toEqual(['unknown', 'unknown', 'unknown']);
     expect(mixed.find(row => row.rule === 'validation-message-key')?.status).toBe('changed');
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 90_000);
+
+test('retry limits follow the request replacement on this configuration, not every retry policy', async () => {
+  const overlay = new MutableProjectSourceOverlay();
+  const script = readFileSync(entry, 'utf8') + `
+import { HttpClient, type HttpClientConfiguration } from '@aurelia/fetch-client';
+import { factory, resolve } from '@aurelia/kernel';
+// 🔐 Refresh auth on each attempt.
+declare const token: string;
+const client = resolve(factory(HttpClient));
+client().configure(c => c.withInterceptor({
+  request(req) {
+    const headers = new Headers(req.headers);
+    headers.set('Authorization', 'Bearer ' + token);
+    return new Request(req, { headers });
+  }
+}).rejectErrorResponses().withRetry({ maxRetries: 1 }));
+client().configure(settings => {
+  settings.withInterceptor({ request: async r => r.clone() });
+  settings.useStandardConfiguration();
+  return settings.withRetry();
+});
+client().configure(c => c.withInterceptor({ request: r => Promise.resolve(r.clone()) })['withRetry']({ maxRetries: 2 }));
+
+client().configure(c => c.withRetry({ maxRetries: 1, beforeRetry: r => r.clone() }));
+client().configure(c => c.withInterceptor({ request(r) { r.headers.set('X-App', token); return r; } }).withRetry());
+client().configure(c => c.withInterceptor({ response: r => r.clone() }).withRetry());
+client().configure(c => c.withInterceptor({ request: () => new Response() }).withRetry());
+client().configure(c => c.withInterceptor({ request: r => r.clone() }).withRetry({ maxRetries: 0 }));
+client().configure(c => c.withInterceptor({ request: r => r.clone() }).withRetry({ maxRetries: 1, doRetry: () => false }));
+declare const other: HttpClientConfiguration;
+client().configure(c => {
+  other.withInterceptor({ request: r => r.clone() });
+  c.withRetry();
+});
+client().configure(c => {
+  if (token) c.withInterceptor({ request: r => r.clone() });
+  c.withRetry();
+});
+declare const override: { request?(r: Request): Request };
+client().configure(c => c.withInterceptor({ request: r => r.clone(), ...override }).withRetry());
+function local(Request: typeof globalThis.Request) {
+  client().configure(c => c.withInterceptor({ request: r => new Request(r) }).withRetry());
+}
+const fake = { withInterceptor(_: unknown) { return this; }, withRetry() {} };
+fake.withInterceptor({ request: (r: Request) => r.clone() }).withRetry();
+// Invalid order has a separate configuration diagnostic, not this migration.
+client().configure(c => c.withRetry().withInterceptor({ request: r => r.clone() }));
+`;
+  overlay.write(entry, script);
+  const runtime = await createSemanticRuntime({
+    workspaceRoot,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const rule = 'fetch-retry-replacement-budget';
+    const compare = (compareTo: SemanticFrameworkTarget, selected = rule) => {
+      const report = runtime.frameworkReport({ projectKey, compareTo });
+      return assessFrameworkMigration(report).rows.filter(row => row.source && row.rule === selected);
+    };
+    const expected = ['withRetry({ maxRetries: 1 }', 'withRetry();', "'withRetry'"].map(anchor => {
+      const start = script.indexOf(anchor);
+      return { filePath: entry, start, end: start + anchor.split('(')[0]!.length };
+    });
+    const forward = compare(CANDIDATE_PROFILE);
+    expect(forward.map(row => row.source)).toEqual(expected);
+    for (const row of forward) {
+      expect(row.status).toBe('changed');
+      expect(row.before).toContain('URL');
+      expect(row.after).toContain('maxRetries');
+    }
+    const freeze = compare(FREEZE_PROFILE);
+    expect(freeze.map(row => row.before)).toEqual(forward.map(row => row.before));
+    for (const row of freeze) {
+      expect(row.status).toBe('changed');
+      expect(row.after).toContain('reset');
+    }
+    const manifest = path.join(workspaceRoot, 'package.json');
+    overlay.write(manifest, JSON.stringify({
+      private: true, dependencies: { '@aurelia/fetch-client': 'https://pkg.pr.new/@aurelia/fetch-client@review' },
+    }));
+    expect(compare(CANDIDATE_PROFILE).map(row => row.status)).toEqual(expected.map(() => 'unknown'));
+    overlay.write(manifest, JSON.stringify({ private: true, type: 'module' }));
+    const profile = path.join(workspaceRoot, 'aurelia.project.json');
+    overlay.write(profile, JSON.stringify({ version: 2, frameworkProfile: CANDIDATE_PROFILE }));
+    for (const target of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', FREEZE_PROFILE] as const) {
+      const rollback = compare(target);
+      expect(rollback.map(row => row.source)).toEqual(expected);
+      expect(rollback.map(row => row.status)).toEqual(expected.map(() => 'changed'));
+      expect(rollback.map(row => row.before)).toEqual(forward.map(row => row.after));
+      expect(rollback.map(row => row.after)).toEqual(target === FREEZE_PROFILE
+        ? freeze.map(row => row.after) : forward.map(row => row.before));
+    }
+    expect(compare(CANDIDATE_PROFILE).map(row => row.status)).toEqual(expected.map(() => 'unchanged'));
+    // The policy for aborts and default methods did not change between previews.
+    const policy = compare(FREEZE_PROFILE, 'fetch-retry');
+    expect(policy.length).toBeGreaterThan(expected.length);
+    expect(policy.every(row => row.status === 'unchanged')).toBe(true);
+    overlay.write(entry, script.replace('async r => r.clone()', 'async r => r'));
+    expect(compare(FREEZE_PROFILE)).toHaveLength(2);
+    overlay.write(entry, script);
+    expect(compare(FREEZE_PROFILE).map(row => row.source)).toEqual(expected);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 90_000);
 

@@ -29,6 +29,7 @@ import {
 } from '../template/template-controller-semantics.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath, isTypeSystemPathAtOrUnder } from '../type-system/source-file-path.js';
+import { hasRequestReplacement } from './fetch-retry.js';
 
 type Location = Pick<SemanticFrameworkObservation, 'filePath' | 'start' | 'end'>;
 
@@ -98,6 +99,21 @@ function retry(location: Location, framework: SemanticFrameworkSelection): Seman
   return observation(location, framework.rules, 'fetch-retry',
     'The interceptor can attempt retries after abort and for POST or PATCH by default. It can lose the original Request.',
     'The interceptor skips aborted requests and keeps a Request for retries. Only GET, HEAD, OPTIONS, PUT and DELETE retry by default.');
+}
+
+function replacementBudget(policy: SemanticFrameworkObservation, framework: SemanticFrameworkSelection): SemanticFrameworkObservation {
+  const budget = observation(policy, framework.rules, 'fetch-retry-replacement-budget',
+    'Replacing the request on each attempt can reset the retry count. A single fetch can exceed maxRetries.',
+    'The replacement keeps the remaining allowance. With maxRetries: 1, the initial attempt gets at most one retry.');
+  if (budget.state === 'unknown') return budget;
+  if (budget.value === 'enabled') return { ...budget, value: 'budget-preserved' };
+  // The earlier transport bug is not the reset bug. A retry hook could run
+  // even when a second request never reached the intended endpoint.
+  if (policy.state === 'unknown') return { ...policy, rule: budget.rule };
+  return policy.value === 'enabled' ? { ...budget, value: 'budget-reset' } : {
+    ...budget, value: 'request-lost',
+    message: 'A retry can fail to construct the URL or send a GET to a different URL, losing the original method and body.',
+  };
 }
 
 // A JS entry can be identical across these packages' declaration changes.
@@ -327,7 +343,11 @@ export function collectPluginSites(
       }
       if (member.text === 'withRetry' || bodyMethods.has(member.text)) {
         if (!owns(method, '@aurelia/fetch-client')) return;
-        if (api === 'HttpClientConfiguration' && member.text === 'withRetry') rows.push(retry(location, framework));
+        if (api === 'HttpClientConfiguration' && member.text === 'withRetry') {
+          const policy = retry(location, framework);
+          rows.push(policy);
+          if (hasRequestReplacement(call, parent, owner)) rows.push(replacementBudget(policy, framework));
+        }
         if (api === 'HttpClient' && bodyMethods.has(member.text)) {
           const body = formBody(call, member.text, owner);
           if (body) rows.push(observation({ filePath, start: body.getStart(), end: body.end }, framework.rules, 'fetch-body-content-type',
