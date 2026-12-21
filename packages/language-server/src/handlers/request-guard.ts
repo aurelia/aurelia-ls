@@ -10,6 +10,7 @@ import {
   type CancellationToken,
 } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
+import type { PresentationIssue } from "../runtime/open-document-source-text-overlay.js";
 import { diagnosticRequestFailure } from "../diagnostic-failure.js";
 import type { AureliaDiagnosticStage } from "../diagnostic-failure-protocol.js";
 import {
@@ -29,15 +30,7 @@ export type SemanticRuntimeDocumentAdmissionFailure =
   | "outside-workspace"
   | "not-authored"
   | "ambiguous"
-  | "conflicting-presentation";
-
-/** A standard unversioned read can name the selected presentation, an
- * identical buffer or a sole normalized URI. With conflicting text a third
- * spelling does not tell us which buffer supplied the request. */
-export function hasPresentationConflict(ctx: ServerContext, uri: string): boolean {
-  const others = ctx.conflictingPresentations(uri);
-  return others.length > 0 && (others.includes(uri) || !ctx.documents.get(uri));
-}
+  | PresentationIssue;
 
 /** Versioned requests require a live editor, not just readable source bytes.
  * A closed SourceDocument reports version zero to satisfy TextDocument, which
@@ -50,10 +43,12 @@ export function readRequestedDocument(
   const document = operation.documents.openDocument(request.uri);
   if (!document) return { status: "unavailable", version: null } as const;
   // Normalizing a URI does not grant another presentation's version.
-  if (document.version !== request.documentVersion || (document.uri !== request.uri
-    && (!ctx.documentUris.sameDocument(document.uri, request.uri)
-      || ctx.competingSourceUris().some(uri => ctx.documentUris.sameDocument(uri, request.uri))))) {
-    return { status: "changed", version: document.version } as const;
+  const changed = { status: "changed", version: document.version } as const;
+  if (document.version !== request.documentVersion) return changed;
+  if (document.uri !== request.uri) {
+    const presentation = ctx.presentations.inspect(request.uri);
+    if (!presentation || presentation.shared || presentation.issue
+      || presentation.editor.uri !== document.uri || presentation.editor.version !== document.version) return changed;
   }
   return { status: "current", document } as const;
 }
@@ -156,7 +151,7 @@ export async function runSemanticRuntimeDiagnosticRequest<TItem>(
   ) => ReturnType<SemanticRuntimeLspDiagnosticRenderer<TItem>>,
 ): Promise<SemanticRuntimeLspDiagnosticReport<TItem>> {
   const observation = beginSupportObservation(ctx, "diagnostics", request.uri);
-  const documentVersion = ctx.documents?.get(request.uri)?.version;
+  const { version: documentVersion, isCurrent } = ctx.presentations.capture(request.uri);
   const requestEpoch = documentVersion == null ? undefined : ctx.semanticRuntime.supportState?.().requestEpoch;
   let stage: AureliaDiagnosticStage = "session";
   try {
@@ -172,6 +167,9 @@ export async function runSemanticRuntimeDiagnosticRequest<TItem>(
           return result;
         },
       ));
+    // A clean close/reopen can keep the semantic receipt valid without
+    // preserving the editor that started the pull. This includes cache hits.
+    if (!isCurrent()) throw new SemanticRuntimeLspRequestAbortedError("stale");
     observation.finish({ outcome: "succeeded" });
     return result;
   } catch (error) {
@@ -185,7 +183,7 @@ export async function runSemanticRuntimeDiagnosticRequest<TItem>(
       throw incident.response;
     }
     const staleDiagnostic = terminal.outcome === "stale" && documentVersion != null && requestEpoch != null
-      && ctx.documents.get(request.uri)?.version === documentVersion && ctx.semanticRuntime.supportState().requestEpoch === requestEpoch
+      && isCurrent() && ctx.semanticRuntime.supportState().requestEpoch === requestEpoch
       ? diagnosticInputStaleness(failure, stage, documentVersion, requestEpoch)
       : undefined;
     observation.finish({ ...terminal, staleDiagnostic });

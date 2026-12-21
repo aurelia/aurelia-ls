@@ -144,11 +144,13 @@ function createLifecycleHarness() {
       semanticRuntime.configureWorkspace();
     }),
     ownsDocument: (uri: string) => documentUris.ownsDocument(uri),
-    openWorkspaceDocument: (uri: string) => documentUris.workspaceHostPath(uri) == null
-      ? null
-      : openDocuments.get(documentUris.key(uri)) ?? null,
-    conflictingPresentations: () => [],
-    synchronizedInputs: (_document: TextDocument, fileName: string) => ({ paths: [fileName], competingAlias: false }),
+    presentations: {
+      metadata: (uri: string) => documentUris.workspaceHostPath(uri) == null
+        ? null : openDocuments.get(documentUris.key(uri)) ?? null,
+      watchedInputs: (uri: string) => openDocuments.has(documentUris.key(uri)) ? [] : null,
+      inspect: () => null,
+      synchronizedInputs: (_document: TextDocument, fileName: string) => ({ paths: [fileName], competingAlias: false }),
+    },
     readWorkspaceHostFile: vi.fn((filePath: string) => hostFiles.get(path.resolve(filePath))),
     openDocument: (uri: string) => documentUris.ownsDocument(uri)
       ? openDocuments.get(documentUris.key(uri)) ?? null

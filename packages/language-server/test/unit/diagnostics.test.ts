@@ -11,6 +11,8 @@ import { appDiagnosticPresentation } from "@aurelia-ls/semantic-runtime";
 import { registerDiagnosticHandlers } from "../../src/handlers/diagnostics.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 
+import { emptyPresentations } from "./test-document-uris.js";
+
 const uri = "file:///C:/projects/app/src/my-app.html";
 const token = {
   isCancellationRequested: false,
@@ -99,8 +101,7 @@ function createDiagnosticHarness(programDocument: TextDocument | null = document
       },
     },
     documentUris,
-    conflictingPresentations: () => [],
-    openWorkspaceDocument: () => null,
+    presentations: emptyPresentations(documentUris),
     semanticRuntime: {
       runDiagnosticRequest,
     },

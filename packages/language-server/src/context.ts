@@ -2,12 +2,11 @@ import type { Connection, TextDocuments } from "vscode-languageserver/node";
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import { NodeSemanticRuntimeProjectInputHost } from "@aurelia-ls/semantic-runtime";
 import type { Logger } from "./services/types.js";
-import { OpenDocumentSourceTextOverlay, type SynchronizedSourceInputs } from "./runtime/open-document-source-text-overlay.js";
+import { OpenDocumentSourceTextOverlay, type EditorPresentations } from "./runtime/open-document-source-text-overlay.js";
 import {
   checkpointSemanticRuntimeLspOperation,
   SemanticRuntimeLspRequestAbortedError,
   SemanticRuntimeLspSession,
-  type SemanticRuntimeLspOpenDocumentMetadata,
 } from "./runtime/semantic-runtime-session.js";
 import {
   WorkspaceDocumentUris,
@@ -51,23 +50,10 @@ export interface ServerContext {
   ): void;
 
   ownsDocument(uri: DocumentUri): boolean;
-  /**
-   * Find synchronized open-document metadata anywhere in the coarse workspace,
-   * including hard-excluded dependency roots. Semantic handlers must read text
-   * through their operation-owned document facade instead of this lifecycle helper.
-   */
-  openWorkspaceDocument(uri: DocumentUri): OpenWorkspaceDocument | null;
-  /** Open presentations of this canonical source with different content from the selected input. */
-  conflictingPresentations(uri: DocumentUri): readonly DocumentUri[];
-  competingSourceUris(): readonly DocumentUri[];
-  synchronizedInputs(document: TextDocument, fileName: string): SynchronizedSourceInputs;
+  /** Editor identity only. Semantic text comes from the operation's document facade. */
+  readonly presentations: EditorPresentations;
   /** Read the current filesystem value without applying synchronized editor overlays. */
   readWorkspaceHostFile(filePath: string): string | undefined;
-}
-
-interface OpenWorkspaceDocument extends SemanticRuntimeLspOpenDocumentMetadata {
-  /** Only a linked editor can lose its target without a text change. */
-  readonly linkState?: "original" | "changed";
 }
 
 export interface ServerClientSupport {
@@ -107,7 +93,7 @@ export function createServerContext(init: ServerContextInit): ServerContext {
       } : null,
     ),
     projectInputCurrentnessPolicy: sourceTextOverlay,
-    openDocumentMetadata: (uri) => openWorkspaceDocument(uri),
+    openDocumentMetadata: (uri) => sourceTextOverlay.metadata(uri),
     linkedPresentationUri: (fileName) => sourceTextOverlay.linkedPresentationUri(fileName),
     publishEffect: (effect) => {
       switch (effect.kind) {
@@ -130,23 +116,6 @@ export function createServerContext(init: ServerContextInit): ServerContext {
     semanticTokensRefresh: false,
     diagnosticRefresh: false,
   };
-
-  function openWorkspaceDocument(
-    uri: DocumentUri,
-  ): OpenWorkspaceDocument | null {
-    if (documentUris.workspaceHostPath(uri) == null) {
-      return null;
-    }
-    const document = sourceTextOverlay.openDocument(uri);
-    if (!document) return null;
-    const linkState = sourceTextOverlay.linkState(document);
-    return {
-      uri: document.uri,
-      languageId: document.languageId,
-      version: document.version,
-      ...(linkState && { linkState }),
-    };
-  }
 
   return {
     connection,
@@ -176,10 +145,7 @@ export function createServerContext(init: ServerContextInit): ServerContext {
     typeScriptProgramDiagnostics: "semantic-runtime",
 
     ownsDocument: (uri) => documentUris.ownsDocument(uri),
-    openWorkspaceDocument,
-    conflictingPresentations: (uri) => sourceTextOverlay.conflictingPresentations(uri),
-    competingSourceUris: () => sourceTextOverlay.competingSourceUris(),
-    synchronizedInputs: (document, fileName) => sourceTextOverlay.synchronizedInputs(document, fileName),
+    presentations: sourceTextOverlay,
     readWorkspaceHostFile: (filePath) => workspaceHost.readFile(filePath),
   };
 }

@@ -29,13 +29,13 @@ describe("createServerContext", () => {
     });
     ctx.configureWorkspace(rootUri);
 
-    expect(ctx.openWorkspaceDocument(uri)).toEqual({
+    expect(ctx.presentations.metadata(uri)).toEqual({
       uri,
       languageId: "html",
       version: 1,
     });
-    expect(ctx.openWorkspaceDocument(uri)).not.toHaveProperty("getText");
-    expect(ctx.openWorkspaceDocument(uri)).toEqual({
+    expect(ctx.presentations.metadata(uri)).not.toHaveProperty("getText");
+    expect(ctx.presentations.metadata(uri)).toEqual({
       uri,
       languageId: "html",
       version: 1,
@@ -58,7 +58,7 @@ describe("createServerContext", () => {
     });
     ctx.configureWorkspace(rootUri);
 
-    expect(ctx.openWorkspaceDocument(uri)).toEqual({
+    expect(ctx.presentations.metadata(uri)).toEqual({
       uri,
       languageId: "html",
       version: 1,
@@ -82,7 +82,7 @@ describe("createServerContext", () => {
     ctx.configureWorkspace(rootUri, [excludedRootUri]);
 
     expect(ctx.ownsDocument(uri)).toBe(false);
-    expect(ctx.openWorkspaceDocument(uri)).toEqual({
+    expect(ctx.presentations.metadata(uri)).toEqual({
       uri,
       languageId: "html",
       version: 1,

@@ -10,6 +10,7 @@ import {
 } from "@aurelia-ls/semantic-runtime";
 import { isHostPathAtOrUnder, type WorkspaceDocumentUris } from "../utils/document-uri.js";
 import { isAnalyzedSourceDocumentUri } from "../utils/document-kind.js";
+import type { SemanticRuntimeLspOpenDocumentMetadata } from "./semantic-runtime-session.js";
 
 export interface OpenTextDocumentStore {
   get(uri: string): TextDocument | undefined;
@@ -47,6 +48,29 @@ export interface SynchronizedSourceInputs {
   readonly paths: readonly string[];
   readonly competingAlias: boolean;
 }
+
+export type PresentationIssue = "conflicting-presentation" | "retargeted-presentation";
+
+/** Reading the selected buffer, addressing a particular version and
+ * authorizing a rewrite have different requirements. This describes the
+ * editor side only: project ownership belongs to the managed operation. */
+interface OpenPresentation {
+  readonly editor: SemanticRuntimeLspOpenDocumentMetadata;
+  readonly issue: PresentationIssue | null;
+  readonly shared: boolean;
+  readonly conflicts: readonly string[];
+}
+
+interface EditBlocker {
+  /** Project membership must be checked at this source, not at the editor. */
+  readonly sourceUri: string;
+  readonly editorUri: string;
+  readonly reason: "retargeted" | "duplicate";
+}
+
+/** Handlers never acquire live text through presentation metadata. */
+export type EditorPresentations = Pick<OpenDocumentSourceTextOverlay,
+  "metadata" | "inspect" | "capture" | "editBlockers" | "synchronizedInputs" | "watchedInputs">;
 
 interface CanonicalOpenDocumentBucket {
   readonly aliases: Map<string, IndexedOpenDocument>;
@@ -111,19 +135,52 @@ export class OpenDocumentSourceTextOverlay implements
       : null;
   }
 
-  /** Equivalent URI spellings can stay open with different text. Only
-   * project coordinates onto a buffer that agrees with the selected input. */
-  conflictingPresentations(uri: string): readonly string[] {
-    const bucket = this.documentsByCanonicalKey.get(this.documentUris.key(uri));
-    if (!bucket || bucket.aliases.size < 2) return [];
-    const selected = bucket.current.document;
+  metadata(uri: string): SemanticRuntimeLspOpenDocumentMetadata | null {
+    const document = this.openDocument(uri);
+    if (!document) return null;
+    return { uri: document.uri, languageId: document.languageId, version: document.version };
+  }
+
+  inspect(uri: string): OpenPresentation | null {
+    const editor = this.metadata(uri);
+    if (!editor) return null;
+    const { current, aliases } = this.documentsByCanonicalKey.get(this.documentUris.key(uri))!;
+    const selected = current.document;
     const conflicts: string[] = [];
-    for (const { document } of bucket.aliases.values()) {
-      if (document !== selected && (document.languageId !== selected.languageId || document.getText() !== selected.getText())) {
-        conflicts.push(document.uri);
-      }
+    const selectedMoved = this.retargeted(selected);
+    let requestedMoved = selectedMoved;
+    for (const { document } of aliases.values()) {
+      if (document === selected) continue;
+      const moved = this.retargeted(document);
+      if (document.uri === uri) requestedMoved = moved;
+      if (moved !== selectedMoved || document.languageId !== selected.languageId
+        || document.getText() !== selected.getText()) conflicts.push(document.uri);
     }
-    return conflicts;
+    // An unversioned read can name the winner, an agreeing buffer or a
+    // normalized spelling. Identical text does not restore a moved pin.
+    const issue = requestedMoved ? "retargeted-presentation"
+      : conflicts.length && (conflicts.includes(uri) || !aliases.has(uri)) ? "conflicting-presentation"
+      : null;
+    return { editor, issue, shared: this.isShared(current), conflicts };
+  }
+
+  /** Configuration can resolve after close/reopen at the very same version.
+   * Each indexed entry denotes one synchronization, even when TextDocuments
+   * mutates the same TextDocument instance. Track both request and winner. */
+  capture(uri: string) {
+    const key = this.documentUris.key(uri);
+    const requested = this.documentsByUri.get(uri);
+    const selected = this.documentsByCanonicalKey.get(key)?.current;
+    return {
+      version: requested?.document.version,
+      isCurrent: () => this.documentsByUri.get(uri) === requested
+        && this.documentsByCanonicalKey.get(key)?.current === selected,
+    };
+  }
+
+  private isShared(input: IndexedOpenDocument): boolean {
+    return this.documentsByCanonicalKey.get(input.canonicalKey)!.aliases.size > 1
+      || (input.physical != null && (this.physicalDocuments.get(input.physical.key)?.size ?? 0) > 1);
   }
 
   readFile(fileName: string): string | undefined {
@@ -150,27 +207,38 @@ export class OpenDocumentSourceTextOverlay implements
    * can hide the only template use even when the plan has no edits there.
    * Report locators only; the current operation decides project membership.
    */
-  competingSourceUris(): readonly string[] {
-    const inputs = new Map<string, string>();
-    const add = (input: string) => {
-      const file = this.documentUris.authoredHostPath(input);
-      if (file != null) inputs.set(this.documentUris.key(file), this.documentUris.uriForHostPath(file));
-    };
-    for (const { aliases, current } of this.documentsByCanonicalKey.values()) {
-      // The visible disk source is not proof that the displaced buffer has
-      // no use. In particular it cannot authorize a native script rename.
-      if (aliases.size > 1 || this.retargeted(current.document)) add(current.document.uri);
-    }
-    for (const presentations of this.physicalDocuments.values()) {
-      if (presentations.size < 2) continue;
-      for (const { physical } of presentations) {
-        if (physical?.workspacePath == null) continue;
-        add(physical.fileName);
-        add(physical.workspacePath);
-        for (const reader of physical.readers) add(reader);
+  editBlockers(): readonly EditBlocker[] {
+    const blocked = new Map<string, EditBlocker>();
+    for (const input of this.documentsByUri.values()) {
+      const { document } = input;
+      const moved = this.retargeted(document);
+      if (!moved && !this.isShared(input)) continue;
+      const file = this.documentUris.authoredHostPath(document.uri);
+      if (!file) continue;
+      // The editor can live outside the project that read the draft. A
+      // displaced buffer has exactly the same footprint as a synchronized
+      // edit: its locator, original target and observed alternate readers.
+      for (const candidate of this.synchronizedInputs(document, file).paths) {
+        const source = this.documentUris.authoredHostPath(candidate);
+        if (!source) continue;
+        const key = this.documentUris.key(source);
+        if (!moved && blocked.has(key)) continue;
+        blocked.set(key, {
+          sourceUri: this.documentUris.uriForHostPath(source), editorUri: document.uri,
+          reason: moved ? "retargeted" : "duplicate",
+        });
       }
     }
-    return [...inputs.values()];
+    return [...blocked.values()];
+  }
+
+  /** Closed files use normal dependency checks. For an open file, ordinary
+   * saves are covered by synchronization. A watched link can move or return
+   * without a buffer event, including for configuration inputs. */
+  watchedInputs(uri: string, fileName: string): readonly string[] | null {
+    const document = this.openDocument(uri);
+    if (!document) return null;
+    return this.pins.get(document)?.linked ? this.synchronizedInputs(document, fileName).paths : [];
   }
 
   /** Invalidate the editor path, its pinned target and known dependent spellings together. */

@@ -29,7 +29,7 @@ import {
   createContextTestOperation,
   createTestOperation,
 } from "./test-request-guard.js";
-import { testWorkspaceDocumentUris } from "./test-document-uris.js";
+import { emptyPresentations, testWorkspaceDocumentUris } from "./test-document-uris.js";
 
 const testText = "<template>\n  <my-el></my-el>\n</template>";
 const documentUris = testWorkspaceDocumentUris("/app");
@@ -113,9 +113,7 @@ function createInlayRegistrationHarness(operationOverrides: Record<string, unkno
     semanticRuntime,
     clientSupport: { configurationPull: true },
     documents: { get: () => undefined },
-    openWorkspaceDocument: () => null,
-    competingSourceUris: () => [],
-    conflictingPresentations: () => [],
+    presentations: emptyPresentations(documentUris),
     documentUris,
     logger: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     ownsDocument: vi.fn(() => true),

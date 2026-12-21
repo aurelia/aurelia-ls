@@ -4175,16 +4175,7 @@ function createSession(
       beforeHostOperation,
     ),
     projectInputCurrentnessPolicy: sourceTextOverlay,
-    openDocumentMetadata: (uri) => {
-      const document = sourceTextOverlay.openDocument(uri);
-      return document == null
-        ? null
-        : {
-            uri: document.uri,
-            languageId: document.languageId,
-            version: document.version,
-          };
-    },
+    openDocumentMetadata: (uri) => sourceTextOverlay.metadata(uri),
     linkedPresentationUri: fileName => sourceTextOverlay.linkedPresentationUri(fileName),
     publishEffect,
   });

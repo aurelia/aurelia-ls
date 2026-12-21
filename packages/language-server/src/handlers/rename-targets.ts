@@ -5,7 +5,9 @@ import type { ProtocolWorkspaceEdit } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 
-type EditSourceContext = Pick<ServerContext, "documentUris" | "competingSourceUris" | "openWorkspaceDocument">;
+type EditSourceContext = Pick<ServerContext, "documentUris"> & {
+  readonly presentations: Pick<ServerContext["presentations"], "editBlockers">;
+};
 
 /** Do not infer the absence of a use from the last editor that synchronized it. */
 export async function editInputProblem(
@@ -13,19 +15,19 @@ export async function editInputProblem(
   operation: SemanticRuntimeLspOperation,
   scope: { readonly origin: string } | { readonly projectKey: string },
 ): Promise<string | null> {
-  const inputs = ctx.competingSourceUris();
+  const inputs = ctx.presentations.editBlockers();
   if (!inputs.length) return null;
   const owners = "projectKey" in scope
     ? [scope] : (await operation.authoredSourceOwnership(scope.origin)).value.owners;
   if (owners.length !== 1) return "The selected source does not have a unique Aurelia project.";
   const projectKey = owners[0]!.projectKey;
-  for (const uri of inputs) {
-    const membership = await operation.authoredSourceOwnership(uri);
+  for (const { sourceUri, editorUri, reason } of inputs) {
+    const membership = await operation.authoredSourceOwnership(sourceUri);
     if (membership.value.owners.some(owner => owner.projectKey === projectKey)) {
-      if (ctx.openWorkspaceDocument(uri)?.linkState === "changed") {
-        return `The link to ${uri} changed while the file was open. Preserve your draft and reopen the file before editing.`;
+      if (reason === "retargeted") {
+        return `The link to ${editorUri} changed while the file was open. Preserve your draft and reopen the file before editing.`;
       }
-      return `Multiple open documents refer to ${uri}. Close the duplicate and retry the edit.`;
+      return `Multiple open documents refer to ${sourceUri}. Close the duplicate and retry the edit.`;
     }
   }
   return null;

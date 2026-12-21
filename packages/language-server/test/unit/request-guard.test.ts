@@ -36,6 +36,7 @@ function context() {
   };
   return {
     ownsDocument: vi.fn(() => true),
+    presentations: { capture: () => ({ isCurrent: () => true }) },
     semanticRuntime: {
       runRequest: vi.fn(async (
         _isCancellationRequested: (() => boolean) | null,
@@ -409,13 +410,35 @@ describe("semantic-runtime request boundary", () => {
     expect(ctx.logger.log).toHaveBeenCalledWith(expect.stringContaining("stale"));
   });
 
+  test("does not publish even a cached report into a reopened editor at the same version", async () => {
+    const ctx = context();
+    let incarnation = 1;
+    const host = {
+      ...ctx,
+      presentations: { capture: () => {
+        const captured = incarnation;
+        return { version: 1, isCurrent: () => captured === incarnation };
+      } },
+      semanticRuntime: {
+        ...ctx.semanticRuntime,
+        runDiagnosticRequest: async () => {
+          incarnation++;
+          return { kind: "unchanged", resultId: "old" };
+        },
+      },
+    };
+    await expect(runSemanticRuntimeDiagnosticRequest(
+      host as never, token as never, { ...diagnosticRequest, previousResultId: "old" }, () => [],
+    )).rejects.toMatchObject({ code: LSPErrorCodes.ServerCancelled, data: { retriggerRequest: true } });
+  });
+
   test("retains repeated stale diagnostic evidence without treating input changes or cancellations as failures", async () => {
     let version = 1;
     let epoch = 4;
     const ctx = context();
     const host = {
       ...ctx,
-      documents: { get: () => ({ version }) },
+      presentations: { capture: () => ({ version, isCurrent: () => true }) },
       semanticRuntime: { ...ctx.semanticRuntime, supportState: () => ({ requestEpoch: epoch }) },
     };
     const pull = (key: string | null, cancelled = false) => runSemanticRuntimeDiagnosticRequest(

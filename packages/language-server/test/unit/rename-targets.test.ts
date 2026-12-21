@@ -26,7 +26,9 @@ test("edits need one owner and a physical target in that app, not just a readabl
       }),
     });
     const check = (target: string, version: number | null = null) =>
-      renameTargetProblem({ documentUris, openWorkspaceDocument: () => null, competingSourceUris: () => competing }, operation, origin, {
+      renameTargetProblem({ documentUris, presentations: {
+        editBlockers: () => competing.map(uri => ({ sourceUri: uri, editorUri: uri, reason: "duplicate" })),
+      } }, operation, origin, {
         aureliaRename: { selectionKey: "selection", planKey: "proof", preservedAliases: null },
         aureliaWorkspaceEditTransaction: {
           schema: AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,

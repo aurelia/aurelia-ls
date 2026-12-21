@@ -81,15 +81,15 @@ function watchedAnalyzedSourceContentPaths(
   for (const change of changes) {
     if (change.type !== FileChangeType.Changed) continue;
     if (!isAnalyzedSourceDocumentUri(change.uri)) continue;
-    // didChange covers ordinary open files. A watcher can report a link
-    // replacement or its reversal while the buffer stays at one version.
-    const open = ctx.openWorkspaceDocument(change.uri);
-    if (open && open.linkState == null) continue;
     const filePath = ctx.documentUris.workspaceHostPath(change.uri);
     if (filePath == null || isProjectTopologyConfigurationPath(filePath)) continue;
-    if (open || ctx.semanticRuntime.mayDependOnFileContent(filePath)) filePaths.add(filePath);
+    const inputs = ctx.presentations.watchedInputs(change.uri, filePath);
+    if (inputs) {
+      if (!inputs.length) continue;
+      for (const input of inputs) filePaths.add(input);
+    } else if (ctx.semanticRuntime.mayDependOnFileContent(filePath)) filePaths.add(filePath);
     const dependency = linkedWorkspaceTarget(ctx.documentUris, filePath);
-    if (dependency != null && ctx.openWorkspaceDocument(ctx.documentUris.uriForHostPath(dependency)) == null
+    if (dependency != null && ctx.presentations.metadata(ctx.documentUris.uriForHostPath(dependency)) == null
       && ctx.semanticRuntime.mayDependOnFileContent(dependency)) filePaths.add(dependency);
   }
   return [...filePaths];
@@ -119,10 +119,7 @@ function projectConfigurationValueChangePaths(
     if (change.type !== FileChangeType.Changed) continue;
     const hostPath = ctx.documentUris.workspaceHostPath(change.uri);
     if (hostPath == null || !isProjectTopologyConfigurationPath(hostPath)) continue;
-    // Linked configuration can move or return without a buffer event too.
-    const open = ctx.openWorkspaceDocument(change.uri);
-    if (open && open.linkState == null) continue;
-    filePaths.push(hostPath);
+    filePaths.push(...(ctx.presentations.watchedInputs(change.uri, hostPath) ?? [hostPath]));
   }
   return filePaths;
 }
@@ -444,7 +441,7 @@ function synchronizedDocumentValueChanged(
     ?? { text: editorComparableWorkspaceHostText(ctx, filePath) };
   // A losing buffer can be edited back into agreement (or closed) without
   // changing the text seen by the compiler. Its old notice still needs a refresh.
-  const conflicts = ctx.conflictingPresentations(uri);
+  const conflicts = ctx.presentations.inspect(uri)?.conflicts ?? [];
   state.openDocumentEffectiveValues.set(key, { text, conflicts });
   return previous.text !== text || (previous.conflicts?.length ?? 0) !== conflicts.length
     || conflicts.some((alias) => !previous.conflicts?.includes(alias));
@@ -461,7 +458,7 @@ function closedDocumentValueChanged(
   const previous = state.openDocumentEffectiveValues.get(key)?.text ?? synchronizedText;
   // A second presentation URI may still own this file. The overlay has
   // already processed didClose and selected the remaining synchronized buffer.
-  const remaining = ctx.openWorkspaceDocument(uri);
+  const remaining = ctx.presentations.metadata(uri);
   const document = remaining == null ? null : ctx.documents.get(remaining.uri);
   if (document != null) {
     return synchronizedDocumentValueChanged(ctx, uri, filePath, document.getText());
@@ -488,7 +485,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
     if (filePath == null || !tracksSynchronizedDocumentValue(e.document.uri, filePath)) return;
     const state = lifecycleRefreshState(ctx);
     if (state.shutdown != null) return;
-    rememberOpenDocumentHostValue(ctx, e.document.uri, filePath, ctx.synchronizedInputs(e.document, filePath).competingAlias);
+    rememberOpenDocumentHostValue(ctx, e.document.uri, filePath, ctx.presentations.synchronizedInputs(e.document, filePath).competingAlias);
     ctx.logger.log(`didOpen ${e.document.uri}`);
   });
 
@@ -544,7 +541,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
       ctx.logger.log(`document text synchronization retained host value ${uri}`);
       return;
     }
-    const { paths } = ctx.synchronizedInputs(e.document, filePath);
+    const { paths } = ctx.presentations.synchronizedInputs(e.document, filePath);
     if (isProjectTopologyConfigurationPath(filePath)) {
       recordProjectConfigurationChanged(ctx, "project configuration text synchronization", paths);
       return;
@@ -565,9 +562,9 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
     // have used the synchronized buffer's push guarantee; they must now validate disk (including BOM).
     // This is not a user edit and must not schedule an analysis/diagnostics wave.
     if (!tracksSynchronizedDocumentValue(uri, filePath)) return;
-    const { paths, competingAlias } = ctx.synchronizedInputs(e.document, filePath);
+    const { paths, competingAlias } = ctx.presentations.synchronizedInputs(e.document, filePath);
     if (!closedDocumentValueChanged(ctx, uri, filePath, e.document.getText()) && !competingAlias) {
-      if (ctx.openWorkspaceDocument(uri) == null) ctx.semanticRuntime.releaseSynchronizedFile(filePath);
+      if (ctx.presentations.metadata(uri) == null) ctx.semanticRuntime.releaseSynchronizedFile(filePath);
       ctx.logger.log(`document close retained host value ${uri}`);
       return;
     }

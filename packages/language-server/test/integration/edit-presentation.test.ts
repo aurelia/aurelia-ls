@@ -5,9 +5,81 @@ import { expect, test } from "vitest";
 import { LSPErrorCodes, type CodeAction } from "vscode-languageserver/node";
 import { AureliaProtocolRequest, type RenameFromTsResponse } from "../../src/protocol.js";
 import {
-  changeDocument, collectEdits, createAureliaAppFixture, fileUri, initialize, observeDiagnosticRefreshes, openDocument, positionAt, startServer, waitForExit,
+  changeDocument, collectEdits, createAureliaAppFixture, createFixture, fileUri, initialize, observeDiagnosticRefreshes, openDocument, positionAt, startServer, waitForExit,
   type RenameResult,
 } from "./helpers/lsp-harness.js";
+
+test("a displaced draft belongs to its original reader even when its editor is outside that project", async () => {
+  const saved = "<p>${leader}</p>";
+  const draft = "<p>${driver}</p>";
+  const script = [
+    "import { customElement } from 'aurelia'; import template from './day/badge.html';",
+    "@customElement({ name: 'delivery', template }) export class App { driver = 'Alex'; leader = 'Noah'; }",
+  ].join("\n");
+  const app = (name: string) => ({
+    [name + "/package.json"]: JSON.stringify({ name, type: "module", dependencies: { aurelia: "^2.0.0-rc.2" } }),
+    [name + "/tsconfig.json"]: JSON.stringify({
+      compilerOptions: { module: "ESNext", moduleResolution: "Bundler", target: "ES2022", allowArbitraryExtensions: true },
+      include: ["src"],
+    }),
+    [name + "/src/main.ts"]: "import Aurelia from 'aurelia'; import { App } from './app'; Aurelia.app(App).start();",
+    [name + "/src/app.ts"]: script,
+    [name + "/src/day/badge.html"]: saved,
+  });
+  const fixture = createFixture({
+    "package.json": JSON.stringify({ name: "workspace", private: true, workspaces: ["delivery", "peer"] }),
+    ...app("delivery"), ...app("peer"),
+    "delivery/src/night/badge.html": saved,
+  });
+  const link = path.join(fixture, "scratch");
+  const select = (name: string) => symlinkSync(path.join(fixture, "delivery/src", name), link, process.platform === "win32" ? "junction" : "dir");
+  select("day");
+  const { connection, child, dispose, getStderr } = startServer(fixture);
+  const uri = fileUri(fixture, "scratch/badge.html");
+  const source = fileUri(fixture, "delivery/src/day/badge.html");
+  const rename = (name: string, newName?: string) => connection.sendRequest<RenameFromTsResponse>(
+    AureliaProtocolRequest.RenameFromTypeScript, {
+      uri: fileUri(fixture, name + "/src/app.ts"), position: positionAt(script, script.indexOf("driver") + 1), newName,
+    });
+  const native = { status: "not-applicable", reason: "no-aurelia-references" };
+  const move = async (target: string) => {
+    unlinkSync(link);
+    select(target);
+    await connection.sendNotification("workspace/didChangeWatchedFiles", { changes: [{ uri, type: 2 }] });
+  };
+  try {
+    await initialize(connection, child, getStderr, fixture);
+    expect(await rename("delivery")).toMatchObject(native);
+    openDocument(connection, uri, "html", draft);
+    expect(await connection.sendRequest(AureliaProtocolRequest.SourceOwnership, { uri })).toMatchObject({
+      owners: [{ projectKey: "workspace" }],
+    });
+    expect(await connection.sendRequest(AureliaProtocolRequest.SourceOwnership, { uri: source })).toMatchObject({
+      owners: [{ projectKey: "delivery" }],
+    });
+    const observed = { status: "available", templateReferenceCount: 1 };
+    expect(await rename("delivery")).toMatchObject(observed);
+    await move("night");
+    for (const name of [undefined, "pilot"]) {
+      expect(await rename("delivery", name)).toMatchObject({
+        status: "blocked", reason: "ambiguous-input", message: expect.stringContaining("scratch/badge.html"),
+      });
+      expect(await rename("peer", name)).toMatchObject(native);
+    }
+    await move("day");
+    expect(await rename("delivery")).toMatchObject(observed);
+    await move("night");
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri } });
+    expect(await rename("delivery", "pilot")).toMatchObject(native);
+    expect(readFileSync(fileURLToPath(source), "utf8")).toBe(saved);
+    expect(readFileSync(fileURLToPath(uri), "utf8")).toBe(saved);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(fixture, { recursive: true, force: true });
+  }
+}, 90_000);
 
 test("replacing a directory link cannot turn the old draft into a clean view or authorize a script-only edit", async () => {
   const first = "<p>${driver}</p>";
@@ -62,8 +134,20 @@ test("replacing a directory link cannot turn the old draft into a clean view or 
       expect(await scriptRename(name)).toMatchObject({ status: "blocked", message: expect.stringContaining("badge.html") });
     }
 
+    // A second spelling can be pinned after the move. Although the two
+    // drafts match byte for byte, only the new one can use the night file.
+    const alias = uri.replace("badge.html", "%62adge.html");
+    openDocument(connection, alias, "html", draft);
+    expect(await pullDiagnosticReport(alias)).toMatchObject({ kind: "full", items: [missing] });
+    const displaced = await pullDiagnosticReport(uri);
+    expect(displaced).toMatchObject({ kind: "full", items: [{ code: "retargeted-open-document" }] });
+    expect(await connection.sendRequest("textDocument/definition", cursor)).toBeNull();
+    await expect(connection.sendRequest("textDocument/rename", { ...cursor, newName: "pilot" }))
+      .rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed, message: expect.stringContaining("link") });
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: alias } });
+
     await move("day");
-    const restored = await pullDiagnosticReport(uri, detached.resultId);
+    const restored = await pullDiagnosticReport(uri, displaced.resultId);
     expect(restored).toMatchObject({ kind: "full", items: [missing] });
     expect(await prepare()).toMatchObject({ placeholder: "driver" });
     await move("night");

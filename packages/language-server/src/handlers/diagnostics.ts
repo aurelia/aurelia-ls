@@ -24,7 +24,7 @@ import {
   mapSemanticProjectConfigurationDiagnostics,
   mapSemanticRuntimeAppDiagnostics,
 } from "../mapping/lsp-types.js";
-import { hasPresentationConflict, readRequestedDocument, runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
+import { readRequestedDocument, runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
 import { buildProfileDiagnostics } from "./build-profile.js";
 
 const DIAGNOSTIC_PRESENTATION_SCHEMA = "lsp-document-diagnostics/v3";
@@ -42,26 +42,27 @@ async function documentDiagnostics(
   // A diagnostic pull has no version. The requested buffer can disagree with
   // the compiler's input even when they have the same canonical URI and version.
   // Cache this notice separately so a healthy report can't mask the conflict.
-  const conflict = hasPresentationConflict(ctx, params.textDocument.uri);
-  const moved = ctx.openWorkspaceDocument(params.textDocument.uri)?.linkState === "changed";
+  const issue = ctx.presentations.inspect(params.textDocument.uri)?.issue;
   return runSemanticRuntimeDiagnosticRequest(ctx, token, {
     uri: params.textDocument.uri,
     identifier: params.identifier ?? null,
     previousResultId: params.previousResultId ?? null,
-    projectionKey: DIAGNOSTIC_PRESENTATION_SCHEMA + (moved ? ":retargeted" : conflict ? ":conflict" : ""),
+    projectionKey: issue ? DIAGNOSTIC_PRESENTATION_SCHEMA + ":" + issue : DIAGNOSTIC_PRESENTATION_SCHEMA,
   }, async (operation, setStage) => {
     const document = operation.documents.ensureProgramDocument(params.textDocument.uri);
-    if (document == null) {
-      if (moved && ctx.ownsDocument(params.textDocument.uri)) {
+    if (document == null || issue === "retargeted-presentation") {
+      if (issue && ctx.ownsDocument(params.textDocument.uri)) {
         setStage("ownership");
         const membership = await operation.authoredSourceOwnership(params.textDocument.uri);
-        if (membership.value.owners.length === 1) return [retargetedDocumentNotice()];
+        if (membership.value.owners.length === 1) {
+          return [issue === "retargeted-presentation" ? retargetedDocumentNotice() : conflictingDocumentNotice()];
+        }
       }
       return [];
     }
 
     if (isNativeProjectConfiguration(ctx, document.uri)) {
-      if (conflict) return [conflictingDocumentNotice()];
+      if (issue === "conflicting-presentation") return [conflictingDocumentNotice()];
       setStage("configuration");
       const answer = await operation.projectConfigurationDiagnostics(document.uri);
       setStage("mapping");
@@ -101,7 +102,7 @@ async function documentDiagnostics(
     if (ownership.value.owners.length !== 1) {
       return [];
     }
-    if (conflict) return [conflictingDocumentNotice()];
+    if (issue === "conflicting-presentation") return [conflictingDocumentNotice()];
 
     setStage("analysis");
     const answer = await operation.appDiagnostics(document);

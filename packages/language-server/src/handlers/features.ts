@@ -77,7 +77,6 @@ import {
 } from "../protocol.js";
 import { handleSemanticTokensFull } from "./semantic-tokens.js";
 import {
-  hasPresentationConflict,
   runSemanticRuntimeDocumentRequest,
   runSemanticRuntimeRequest,
   type SemanticRuntimeDocumentAdmissionFailure,
@@ -161,15 +160,9 @@ export async function handleHover(
  * close/reopen, and a different URI can now supply the same canonical source.
  */
 function capturePresentation(ctx: ServerContext, uri: string): () => void {
-  const requested = ctx.documents.get(uri);
-  const active = ctx.openWorkspaceDocument(uri);
-  const selected = active && ctx.documents.get(active.uri);
+  const { isCurrent } = ctx.presentations.capture(uri);
   return () => {
-    const current = ctx.openWorkspaceDocument(uri);
-    if (ctx.documents.get(uri) !== requested || current?.uri !== active?.uri || current?.version !== active?.version
-      || (active && ctx.documents.get(active.uri) !== selected)) {
-      throw new SemanticRuntimeLspRequestAbortedError("stale");
-    }
+    if (!isCurrent()) throw new SemanticRuntimeLspRequestAbortedError("stale");
   };
 }
 
@@ -632,6 +625,9 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
     () => null,
     (guard) => handleDocumentHighlight(ctx, params, guard)));
   const unavailableRename = (uri: string) => (_operation: SemanticRuntimeLspOperation, failure: SemanticRuntimeDocumentAdmissionFailure) => {
+    if (failure === "retargeted-presentation") {
+      throw new ResponseError(LSPErrorCodes.RequestFailed, `The link to ${uri} changed. Preserve your draft and reopen the file before editing.`);
+    }
     if (failure === "conflicting-presentation") {
       throw new ResponseError(LSPErrorCodes.RequestFailed, `Multiple open documents disagree about ${uri}. Close the duplicate and retry the rename.`);
     }
@@ -736,9 +732,8 @@ function documentRequest<T>(
     whenUnavailable,
     (operation) => {
       assertCurrent?.();
-      return hasPresentationConflict(ctx, uri)
-        ? whenUnavailable(operation, "conflicting-presentation")
-        : handler(operation);
+      const issue = ctx.presentations.inspect(uri)?.issue;
+      return issue ? whenUnavailable(operation, issue) : handler(operation);
     },
     { requireExactProjectOwner: true },
   );

@@ -15,6 +15,7 @@ import {
 import { SourceDocument } from "../../src/runtime/source-document.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 import { createFixture, fileUri } from "../integration/helpers/lsp-harness.js";
+import { emptyPresentations } from "./test-document-uris.js";
 import { createTestOperation, testAnalysisGeneration } from "./test-request-guard.js";
 
 const oldText = 'load="reports"';
@@ -40,7 +41,7 @@ async function setup(alias = false) {
   documentUris.configure(fileUri(root, "."));
   const ctx = {
     documentUris, ownsDocument: (uri: string) => documentUris.ownsDocument(uri),
-    competingSourceUris: (): readonly string[] => [],
+    presentations: emptyPresentations(documentUris),
   } as ServerContext;
   const file = path.join(root, alias ? "via" : "views", "shared.html");
   const uri = documentUris.uriForHostPath(path.join(root, "entry.ts"));

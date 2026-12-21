@@ -167,13 +167,14 @@ describe("OpenDocumentSourceTextOverlay", () => {
     store.add(TextDocument.create(uri("alias"), "typescript", 2, "edited"));
     expect(read.validateObservedValue().isCurrent).toBe(false);
     store.add(TextDocument.create(uri("other-alias"), "typescript", 1, "conflict"));
-    expect(new Set(overlay.competingSourceUris())).toEqual(new Set([uri("alias"), uri("other-alias"), uri("first")]));
+    expect(new Set(overlay.editBlockers().map(x => x.sourceUri))).toEqual(new Set([uri("alias"), uri("other-alias"), uri("first")]));
+    expect(overlay.inspect(uri("alias"))).toMatchObject({ shared: true, issue: null });
     expect(overlay.synchronizedInputs(store.get(uri("alias"))!, file("alias")).competingAlias).toBe(true);
     expect(host.readFile(file("first"))).toBe("first");
     expect(host.readFile(file("alias"))).toBe("edited");
     expect(host.readFile(file("other-alias"))).toBe("conflict");
     store.remove(uri("other-alias"));
-    expect(overlay.competingSourceUris()).toEqual([]);
+    expect(overlay.editBlockers()).toEqual([]);
     expect(overlay.linkState(store.get(uri("alias"))!)).toBe("original");
     expect(host.readFile(file("first"))).toBe("edited");
     const locatorRead = authority.captureExactFileContentRead(file("alias"));
@@ -185,7 +186,11 @@ describe("OpenDocumentSourceTextOverlay", () => {
     store.add(stale);
     expect(overlay.openDocument(uri("alias"))).toBe(stale);
     expect(overlay.linkState(stale)).toBe("changed");
-    expect(overlay.competingSourceUris()).toEqual([uri("alias")]);
+    expect(overlay.inspect(uri("alias"))).toMatchObject({ issue: "retargeted-presentation" });
+    expect(overlay.watchedInputs(uri("alias"), file("alias"))).toEqual([file("alias"), file("first")]);
+    expect(overlay.editBlockers()).toEqual(["alias", "first"].map(name => ({
+      sourceUri: uri(name), editorUri: uri("alias"), reason: "retargeted",
+    })));
     expect(overlay.linkedPresentationUri(file("alias"))).toBeNull();
     expect(overlay.fileExists(file("alias"))).toBeUndefined();
     expect(host.readFile(file("alias"))).toBe("second");
@@ -194,7 +199,7 @@ describe("OpenDocumentSourceTextOverlay", () => {
     store.remove(uri("alias"));
     // didClose must still invalidate the original target, not grant the new one a stale overlay.
     const closed = overlay.synchronizedInputs(stale, file("alias"));
-    expect(overlay.competingSourceUris()).toEqual([]);
+    expect(overlay.editBlockers()).toEqual([]);
     expect(closed.paths.map(input => uris.key(input))).toEqual([uris.key(file("alias")), uris.key(file("first"))]);
     expect(closed.competingAlias).toBe(false);
     const live = TextDocument.create(uri("second"), "typescript", 1, "new buffer");
@@ -309,15 +314,49 @@ describe("OpenDocumentSourceTextOverlay", () => {
       "export const value = 3;",
     ));
     expect(overlay.readFile(fileName)).toBe("export const value = 3;");
-    expect(overlay.competingSourceUris()).toEqual([documentUris.uriForHostPath(fileName)]);
+    expect(overlay.editBlockers().map(x => x.sourceUri)).toEqual([documentUris.uriForHostPath(fileName)]);
 
     documents.remove(canonicalUri);
-    expect(overlay.competingSourceUris()).toEqual([]);
+    expect(overlay.editBlockers()).toEqual([]);
     expect(overlay.readFile(fileName)).toBe("export const value = 2;");
 
     documents.remove(equivalentUri);
     expect(overlay.readFile(fileName)).toBeUndefined();
     expect(documents.allCalls).toBe(1);
+  });
+
+  test("distinguishes readable, exclusive and current presentations at a reused version", () => {
+    const root = path.resolve("workspace/open-document-overlay");
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(root).href);
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(store, uris);
+    const file = path.join(root, "queue.html");
+    const first = pathToFileURL(file).href;
+    const second = first.replace("queue.html", "%71ueue.html");
+    const third = first.replace("queue.html", "q%75eue.html");
+    const open = (uri: string, value: string) => store.add(TextDocument.create(uri, "html", 1, value));
+    expect(overlay.watchedInputs(first, file)).toBeNull();
+    open(first, "old");
+    const pending = overlay.capture(first);
+    expect(overlay.inspect(third)).toMatchObject({ issue: null, shared: false, editor: { uri: first } });
+    expect(overlay.watchedInputs(first, file)).toEqual([]);
+    open(second, "new");
+    expect(pending.isCurrent()).toBe(false);
+    expect(overlay.inspect(first)).toMatchObject({ issue: "conflicting-presentation", conflicts: [first] });
+    expect(overlay.inspect(second)).toMatchObject({ issue: null, shared: true, editor: { uri: second } });
+    expect(overlay.inspect(third)).toMatchObject({ issue: "conflicting-presentation" });
+    open(first, "new");
+    expect(overlay.inspect(third)).toMatchObject({ issue: null, shared: true, conflicts: [] });
+    expect(overlay.editBlockers()).toHaveLength(1);
+    const request = overlay.capture(first);
+    store.remove(second);
+    expect(request.isCurrent()).toBe(true);
+    expect(overlay.editBlockers()).toEqual([]);
+    store.remove(first);
+    open(first, "new");
+    expect(request.isCurrent()).toBe(false);
+    expect(store.allCalls).toBe(1);
   });
 
   test.runIf(process.platform === "win32")("preserves the workspace URI spelling for case-folded host paths", () => {
