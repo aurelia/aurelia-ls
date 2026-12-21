@@ -14,7 +14,7 @@ import {
   RuntimeBindingPrimitiveValueKind as Primitive,
   RuntimeBindingDataFlowSourceAssignmentReasonKind as AssignmentReason,
 } from '../observation/runtime-binding-observation.js';
-import { RuntimeOperationReachability } from '../runtime-expression/runtime-operation.js';
+import { runtimeOperationMayBeReached } from '../runtime-expression/runtime-operation.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
 import { readVisibleTemplateResourceDefinition } from '../template/compiler-resource-lookup.js';
 import { HtmlAttribute, HtmlElement, HtmlNamespaceKind } from '../template/html-ir.js';
@@ -131,20 +131,23 @@ export function formWriteAtCursor(
       && value.span.start === source.start && value.span.end === source.end) return {source, name:row.sourceName};
     return {source};
   };
-  const projected = writeEffect(store, flow, channel);
+  const plan = resource.runtimeAnalysis.expressionResourcePlan;
+  const openBehavior = plan.behaviorEntries.some(entry => entry.binding.productHandle === flow.binding.productHandle
+    && entry.bindOrder != null && (entry.issue != null || entry.builtInResource == null));
+  const projected = openBehavior ? 'unknown' : writeEffect(store, flow, channel);
   const effect = matcherKind === 'unknown' && projected !== 'none' ? 'unknown' : projected;
   const compares = effect !== 'none' && (control === 'radio' || control === 'select'
     || control === 'checkbox' && channel.channelKind !== Channel.CheckedBoolean);
   const item = effect !== 'none' && (control === 'radio' || control === 'checkbox' && channel.channelKind !== Channel.CheckedBoolean);
   const selected = item && checked
-    ? checkedElementValueSource(node, attrs, rendering, resource.runtimeAnalysis.expressionResourcePlan) : null;
+    ? checkedElementValueSource(node, attrs, rendering, plan) : null;
   const option = channel.soleOptionBinding?.binding.productHandle;
   const optionBinding = option && rendering.readBinding(option);
   const supplied = supplier(control === 'select' && effect !== 'none' && optionBinding instanceof PropertyBinding
     ? optionBinding : selected);
   const matcherBinding = matcher?.binding.productHandle && rendering.readBinding(matcher.binding.productHandle);
   const comparison = compares && matcherBinding instanceof PropertyBinding ? supplier(matcherBinding) : null;
-  const applications = resource.runtimeAnalysis.expressionResourcePlan.converterEntries.filter(entry =>
+  const applications = plan.converterEntries.filter(entry =>
     entry.binding.productHandle === flow.binding.productHandle && entry.expressionProductHandle === flow.expressionProductHandle);
   const converter = chain.length === 1 && applications.length === 1 && applications[0]!.expression === chain[0]
     ? readVisibleTemplateResourceDefinition(store, applications[0]!.resource) : null;
@@ -200,7 +203,9 @@ function isText(store: KernelStore, value: RuntimeBindingDataFlow['targetToSourc
 function writeEffect(
   store: KernelStore, flow: RuntimeBindingDataFlow, channel: RuntimeBindingValueChannel,
 ): Write['effect'] {
-  if (flow.sourceEvaluationReachability !== RuntimeOperationReachability.Reached || flow.frameworkErrorCode) return 'unknown';
+  // An unrelated controller can leave activation of the entire view open.
+  // Describe what this binding does if active, never a blocked bind chain.
+  if (!runtimeOperationMayBeReached(flow.sourceEvaluationReachability) || flow.frameworkErrorCode) return 'unknown';
   if (flow.direction === Direction.SourceToTarget) return 'none';
   if (flow.direction !== Direction.TargetToSource && flow.direction !== Direction.TwoWay) return 'unknown';
   if (channel.authority === Authority.Open) return 'unknown';

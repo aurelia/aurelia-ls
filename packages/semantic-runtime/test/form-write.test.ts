@@ -100,6 +100,36 @@ test('withholds off-site and uncertain claims and keeps the selected inline owne
 },60_000);
 
 
+test('a sibling controller can leave activation open without changing what the search field writes', async () => {
+  const search = '<input value.bind="state.searchText">';
+  const html = [
+    search, '<input type="checkbox" checked.bind="state.onlyInStock">',
+    '<p if.bind="true">No products match ${state.searchText}</p>',
+    '<input value.bind="state.searchText & missing">',
+    '<input value.bind="state.searchText | missing">',
+    '<input value.to-view="state.searchText">',
+  ].join('\n');
+  const vm = model.replace('managed=true;', "readonly state = {searchText:'', onlyInStock:false}; managed=true;");
+  const f = await fixture(html, vm, path.resolve(import.meta.dirname, '../../../fixtures/hello-world'));
+  try {
+    const text = f.at('searchText');
+    expect(text).toMatchObject({
+      control:'input', effect:'assignment', direction:'two-way', valueType:'string',
+      summary:"Writes text to 'state.searchText'.", expressionSource:{start:html.indexOf('searchText')},
+    });
+    expect(f.at('value.bind')).toEqual(text);
+    expect(f.at('onlyInStock')).toMatchObject({effect:'assignment',control:'checkbox',valueType:'boolean'});
+    expect(f.at('searchText}')).toBeUndefined();
+    expect(f.at('searchText &')).toMatchObject({effect:'unknown'});
+    expect(f.at('searchText |')).toMatchObject({effect:'unknown'});
+    expect(f.at('value.to-view')).toMatchObject({effect:'none'});
+    await f.change(view,search);
+    expect(f.at('searchText')).toEqual(text);
+    await f.change(view,html);
+    expect(f.at('searchText')).toEqual(text);
+  } finally { f.dispose(); }
+},60_000);
+
 test('text hints describe the whole transfer without guessing from a union display', async () => {
   const html = [
     '<select value.bind="lead"><option repeat.for="size of [5,10,20]" value.bind="size"></option></select>',
@@ -230,13 +260,13 @@ export class MyApp {
   reverse: number[]=[]; reverseMulti: number[]=[]; copyRows: Area[]=[];
 }`;
 
-async function fixture(html:string, vm = model) {
+async function fixture(html:string, vm = model, workspace = root) {
   const overlay = new MutableProjectSourceOverlay();
-  const write = (file:string, text:string) => overlay.write(path.join(root,file),text);
+  const write = (file:string, text:string) => overlay.write(path.join(workspace,file),text);
   write(view,html);
   write(script,vm);
   const runtime = await createSemanticRuntime({
-    workspaceRoot: root, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+    workspaceRoot: workspace, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
   });
   const open = () => runtime.openApp({analysisDepth:'binding-observation',includeAuthoringTemplates:true});
   let app = await open();
@@ -245,7 +275,7 @@ async function fixture(html:string, vm = model) {
     get app() { return app; },
     async change(file:string,text:string) { write(file,text); app = await open(); },
     info(marker:string, skip = 0, filePath = view) {
-      const current = overlay.readFile(path.join(root,filePath))!;
+      const current = overlay.readFile(path.join(workspace,filePath))!;
       const start = current.indexOf(marker);
       if (start < 0) throw new Error('Missing ' + marker);
       const offset = start + skip;

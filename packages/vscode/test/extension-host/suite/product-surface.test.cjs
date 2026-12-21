@@ -63,6 +63,13 @@ const memberHoverMarkdown = [
   "searchText: string",
   "```",
 ].join("\n");
+const searchInput = 'value.bind="state.searchText"';
+const searchInputHoverMarkdown = [
+  memberHoverMarkdown,
+  "",
+  "Writes text to 'state.searchText'.  ",
+  "With the text cursor here: F1 · `Aurelia: Inspect Binding`",
+].join("\n");
 const letLocalHoverMarkdown = [
   "```ts",
   "preview: CatalogItem",
@@ -1093,9 +1100,15 @@ suite("extension-host product surface", () => {
     const resourceHover = hoverMarkdownText(resourceHoverResult);
     const bindableHover = hoverMarkdownText(bindableHoverResult);
 
+    const inputHover = await exactHoverAt(
+      document,
+      searchInput,
+      "searchText",
+      searchInputHoverMarkdown,
+    );
     const memberHover = await exactHoverAt(
       document,
-      "state.searchText",
+      'No products match ${state.searchText}',
       "searchText",
       memberHoverMarkdown,
     );
@@ -1119,6 +1132,7 @@ suite("extension-host product surface", () => {
     );
     assertBoundedHoverCard(resourceHover, "custom-element resource");
     assertBoundedHoverCard(bindableHover, "typed bindable");
+    assertBoundedHoverCard(hoverMarkdownText(inputHover), "form input");
     assertBoundedHoverCard(hoverMarkdownText(memberHover), "member");
     assertBoundedHoverCard(hoverMarkdownText(letLocalHover), "let local");
     assertBoundedHoverCard(hoverMarkdownText(repeatLocalUseHover), "repeat-local use");
@@ -1451,7 +1465,7 @@ suite("extension-host product surface", () => {
           && componentDocument.getText() === componentBaseline
           && !templateDocument.isDirty
           && !componentDocument.isDirty
-          && (await hoverMarkdown(templateDocument, "state.searchText", "searchText")) === memberHoverMarkdown,
+          && (await hoverMarkdown(templateDocument, searchInput, "searchText")) === searchInputHoverMarkdown,
         "the parent-hover cleanup should restore the checked-in component and template",
         120_000,
       );
@@ -1574,7 +1588,7 @@ suite("extension-host product surface", () => {
           && componentDocument.getText() === componentBaseline
           && !templateDocument.isDirty
           && !componentDocument.isDirty
-          && (await hoverMarkdown(templateDocument, "state.searchText", "searchText")) === memberHoverMarkdown,
+          && (await hoverMarkdown(templateDocument, searchInput, "searchText")) === searchInputHoverMarkdown,
         "the documented-member cleanup should restore the checked-in hover surface",
         120_000,
       );
@@ -2036,7 +2050,7 @@ suite("extension-host product surface", () => {
           && componentDocument.getText() === componentBaseline
           && !templateDocument.isDirty
           && !componentDocument.isDirty
-          && (await hoverMarkdown(templateDocument, "state.searchText", "searchText")) === memberHoverMarkdown,
+          && (await hoverMarkdown(templateDocument, searchInput, "searchText")) === searchInputHoverMarkdown,
         "the call-signature cleanup should restore the checked-in hover surface",
         120_000,
       );
@@ -2129,8 +2143,8 @@ suite("extension-host product surface", () => {
         ]);
       }
       await waitFor(
-        async () => (await hoverMarkdown(templateDocument, "state.searchText", "searchText"))
-          === memberHoverMarkdown,
+        async () => (await hoverMarkdown(templateDocument, searchInput, "searchText"))
+          === searchInputHoverMarkdown,
         "hover budget witness cleanup should restore the checked-in component and template",
         60_000,
       );
@@ -2308,8 +2322,8 @@ suite("extension-host product surface", () => {
 
   test("preserves hover ranges and resource symbols through native editor commands", async () => {
     const templateDocument = await showAureliaDocument("src/my-app.html");
-    const memberHovers = await hoversAt(templateDocument, "state.searchText", "searchText");
-    const memberHover = memberHovers.find((hover) => hoverMarkdownText(hover) === memberHoverMarkdown);
+    const memberHovers = await hoversAt(templateDocument, searchInput, "searchText");
+    const memberHover = memberHovers.find((hover) => hoverMarkdownText(hover) === searchInputHoverMarkdown);
     assert(memberHover, "Expected an Aurelia member hover through the native hover provider.");
     assert(memberHover.range instanceof vscode.Range, "Expected the native hover to retain its authored range.");
     assert.strictEqual(templateDocument.getText(memberHover.range), "searchText");
