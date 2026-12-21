@@ -188,6 +188,7 @@ interface TypeSystemSourceFileIndexes {
 /** Derived fingerprint of the exact evaluated TS/JS source view consumed by one TypeScript Program. */
 export class TypeSystemEvaluatedSourceSnapshot {
   constructor(
+    readonly evaluation: StaticProjectEvaluationResult,
     readonly revision: string,
     readonly sources: ReturnType<StaticProjectEvaluationResult['readEvaluatedSources']>,
   ) {}
@@ -209,7 +210,7 @@ export function typeSystemEvaluatedSourceSnapshot(
     fileName: canonicalTypeSystemPath(source.sourceFile.fileName),
     sourceTextRevision: sourceTextContentRevision(source.sourceFile.text),
   }))));
-  return new TypeSystemEvaluatedSourceSnapshot(revision, sources);
+  return new TypeSystemEvaluatedSourceSnapshot(evaluation, revision, sources);
 }
 
 /** Current TypeScript Program/checker epoch for one booted project frame. */
@@ -253,7 +254,6 @@ export class TypeSystemProject {
     /** Ownership policy for checker-only source locations reached by this Program. */
     readonly programSources: TypeSystemProgramSourceCatalog,
     private readonly sourceFilesByModuleKey: ReadonlyMap<string, ts.SourceFile>,
-    private readonly sourceFilesByPath: ReadonlyMap<string, ts.SourceFile>,
     private readonly moduleKeysByPath: ReadonlyMap<string, string>,
     private readonly programSourceFilesByPath: ReadonlyMap<string, ts.SourceFile>,
     private readonly overlaySourcesByPath: ReadonlyMap<string, TypeSystemOverlaySource>,
@@ -262,7 +262,7 @@ export class TypeSystemProject {
     private readonly inputReadScope: SemanticRuntimeProjectInputReadScope,
     private readonly moduleResolver: ProjectModuleResolver,
     private readonly configuredCheckers: ReadonlyMap<ProjectCompilerConfiguration, TypeSystemProject> = new Map(),
-    compilerConfigPath: string | null = null,
+    private readonly compilerConfigPath: string | null = null,
   ) {
     this.bootSourceAdmissionsByPath = typeSystemBootSourceAdmissionIndex(project);
     this.sourceAdmissionsByPath = typeSystemEvaluationSourceAdmissionIndex(project, evaluation);
@@ -295,12 +295,30 @@ export class TypeSystemProject {
     return this.inputReadScope.readRegisteredInputs();
   }
 
-  /** Advance the stable compiler-host facade after this checker generation's exact host reads still match. */
+  /** Reuse the checker only after proving the evaluated-source revision and the compiler host reads. */
   tryRebaseCurrentInputGeneration(
     inputGeneration: SemanticRuntimeProjectInputGeneration,
+    snapshot: TypeSystemEvaluatedSourceSnapshot,
     validationScope: ComputationReadValidationScope,
-  ): boolean {
-    return this.inputReadScope.tryRebaseCurrentInScope(inputGeneration, validationScope);
+  ): TypeSystemProject | null {
+    if (snapshot.revision !== this.evaluatedSourceRevision) return null;
+    if (!this.inputReadScope.tryRebaseCurrentInScope(inputGeneration, validationScope)) return null;
+    if (snapshot.evaluation === this.evaluation) return this;
+
+    // An HTML-only edit can rebuild the evaluator without changing the TypeScript text.
+    // Keep the Program and checker, but give each checker a fresh view of the evaluator's
+    // admissions and exact syntax nodes. Old app views must retain their own inverse maps.
+    const sources = typeSystemSourceFileIndexes(snapshot.sources);
+    const configured = new Map<ProjectCompilerConfiguration, TypeSystemProject>();
+    const rebind = (owner: TypeSystemProject) => new TypeSystemProject(
+      owner.epoch, owner.project, snapshot.evaluation, snapshot.revision,
+      owner.program, owner.checker, owner.configDiagnostics, owner.configFilePath, owner.profile,
+      owner.programSources, sources.byModuleKey, sources.moduleKeyByPath, owner.programSourceFilesByPath,
+      owner.overlaySourcesByPath, owner.overlaySourcePaths, owner.diagnosticSourcePaths,
+      owner.inputReadScope, owner.moduleResolver, configured, owner.compilerConfigPath,
+    );
+    for (const [config, owner] of this.configuredCheckers) configured.set(config, rebind(owner));
+    return rebind(this);
   }
 
   /** Read an evaluator-owned source file by evaluator module key. */
@@ -830,13 +848,13 @@ export class TypeSystemProjectBuilder {
     const inputs = project.inputGeneration.createReadScope('type-system-project');
     const checkers = new Map<ProjectCompilerConfiguration, TypeSystemProject>();
     const snapshot = typeSystemEvaluatedSourceSnapshot(evaluation);
-    const primary = this.buildConfigured(project, evaluation, snapshot, buildOptions, null, inputs, checkers);
+    const primary = this.buildConfigured(project, snapshot, buildOptions, null, inputs, checkers);
     const configurations = project.compilerOptions.participatingConfigurations;
     if (configurations.size > 1) {
       // The aggregate is still available for app-wide operations. Each configured checker owns
       // its own roots and ambient scope, and contributes to the same validated input generation.
       for (const config of configurations) {
-        checkers.set(config, this.buildConfigured(project, evaluation, snapshot, buildOptions, config, inputs, checkers));
+        checkers.set(config, this.buildConfigured(project, snapshot, buildOptions, config, inputs, checkers));
       }
     }
     return primary;
@@ -844,7 +862,6 @@ export class TypeSystemProjectBuilder {
 
   private buildConfigured(
     project: ProjectBootFrame,
-    evaluation: StaticProjectEvaluationResult,
     evaluatedSourceSnapshot: TypeSystemEvaluatedSourceSnapshot,
     buildOptions: TypeSystemProjectBuildOptions,
     config: ProjectCompilerConfiguration | null,
@@ -941,7 +958,7 @@ export class TypeSystemProjectBuilder {
     return new TypeSystemProject(
       typeSystemProjectEpochForChecker(checker),
       project,
-      evaluation,
+      evaluatedSourceSnapshot.evaluation,
       evaluatedSourceSnapshot.revision,
       program,
       checker,
@@ -973,7 +990,6 @@ export class TypeSystemProjectBuilder {
       },
       this.programSources,
       sourceFiles.byModuleKey,
-      sourceFiles.byPath,
       sourceFiles.moduleKeyByPath,
       programSourceFilesByPath,
       overlaySourcesByPath,

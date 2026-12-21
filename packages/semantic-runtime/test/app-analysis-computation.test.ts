@@ -395,6 +395,75 @@ describe('app analysis computation', () => {
     expect(secondOverlay?.text).not.toContain('item.missingLabel');
   }, 60_000);
 
+  test('keeps a checker-backed attribute pattern registered across an HTML-only edit', async () => {
+    const fixtureRoot = pressureFixtureRoot('resource-registration-effective-definitions');
+    const templateFileName = path.join(fixtureRoot, 'src/effective-definitions-app.html');
+    const sourceOverlay = new MutableSourceOverlay();
+    // Both the aggregate and the owning configured checker must return the current evaluator's nodes.
+    const config = path.join(fixtureRoot, 'tsconfig.json');
+    const { compilerOptions } = JSON.parse(readFileSync(config, 'utf8'));
+    sourceOverlay.write(config, JSON.stringify({
+      files: [],
+      references: ['main', 'resources'].map(name => ({ path: `./tsconfig.${name}.json` })),
+    }));
+    for (const name of ['main', 'resources']) {
+      sourceOverlay.write(path.join(fixtureRoot, `tsconfig.${name}.json`), JSON.stringify({
+        compilerOptions, files: [`src/${name}.ts`, 'src/aurelia-assets.d.ts'],
+      }));
+    }
+    const projectInputAuthority = new SemanticRuntimeProjectInputAuthority(
+      new NodeSemanticRuntimeProjectInputHost(sourceOverlay),
+    );
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: fixtureRoot,
+      storeKey: 'contract:attribute-pattern-checker-reuse',
+      projectInputAuthority,
+    });
+    const read = async () => {
+      const app = await runtime.openApp({ analysisDepth: 'runtime-topology', templateAnalysisBreadth: 'resource-local' });
+      const inventory = app.resourceInventory({ size: 100 });
+      const patterns = app.emission.templates.compilerWorlds.flatMap(world =>
+        world.attributePatterns.flatMap(({ executable }) => executable.patterns.map(entry => entry.pattern))
+      );
+      const source = app.emission.evaluation.readEvaluatedSources().find(s => s.moduleKey === 'src/resources.ts')!;
+      const types = app.emission.typeSystem;
+      const owner = types.forSourceFile(source.sourceFile.fileName);
+      expect(owner.checker === types.checker).toBe(false);
+      const result = {
+        coverage: inventory.coverage,
+        openVisibility: inventory.value.completeness.openVisibility,
+        created: patterns.includes('PART::created'),
+        decorated: patterns.includes('PART.data'),
+      };
+      return { result, types, owner, source };
+    };
+    const healthy = { coverage: 'complete', openVisibility: 0, created: true, decorated: true };
+    const before = await read();
+    expect(before.result).toEqual(healthy);
+
+    sourceOverlay.write(templateFileName, readFileSync(templateFileName, 'utf8') + '\n');
+    projectInputAuthority.advance();
+    const after = await read();
+    expect(after.types.checker).toBe(before.types.checker);
+    expect(after.owner.checker).toBe(before.owner.checker);
+    expect(after.result).toEqual(healthy);
+    expect(after.source.sourceFile).not.toBe(before.source.sourceFile);
+    for (const { types, owner, source } of [before, after]) {
+      for (const checkerView of [types, owner]) {
+        expect(checkerView.readEvaluatedSourceFileByModuleKey(source.moduleKey) === source.sourceFile).toBe(true);
+      }
+    }
+
+    // A real registration edit must not reuse the old checker or retain the removed factory result.
+    const main = path.join(fixtureRoot, 'src/main.ts');
+    sourceOverlay.write(main, readFileSync(main, 'utf8').replace('    CreatedAttributePatternRegistration,', ''));
+    projectInputAuthority.advance();
+    const removed = await read();
+    expect(removed.types.checker).not.toBe(after.types.checker);
+    expect(removed.result).toEqual({ ...healthy, created: false });
+    runtime.retireWorkspaceIncarnation();
+  }, 60_000);
+
   test('keeps spread-member flow identity stable when an earlier candidate closes from open', async () => {
     const fixtureRoot = pressureFixtureRoot('template-spread-capture-semantics');
     const sourceFileName = path.join(fixtureRoot, 'src/template-spread-capture-semantics-app.ts');

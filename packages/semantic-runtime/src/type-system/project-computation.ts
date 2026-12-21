@@ -25,6 +25,7 @@ import type {
 import {
   TypeSystemProjectBuilder,
   typeSystemEvaluatedSourceSnapshot,
+  type TypeSystemEvaluatedSourceSnapshot,
   type TypeSystemProject,
 } from './project.js';
 
@@ -160,12 +161,13 @@ class TypeSystemEvaluationSourceRead implements ComputationRead {
     return [this.evaluation.computationAuthority];
   }
 
-  canRebaseTo(
+  matchingSnapshot(
     evaluation: StaticProjectEvaluationGeneration<null>,
     validationScope: ComputationReadValidationScope,
-  ): boolean {
-    return validationScope.validate(evaluation).isCurrent
-      && typeSystemEvaluatedSourceSnapshot(evaluation.readBaseline(validationScope)).revision === this.observedRevision;
+  ): TypeSystemEvaluatedSourceSnapshot | null {
+    if (!validationScope.validate(evaluation).isCurrent) return null;
+    const snapshot = typeSystemEvaluatedSourceSnapshot(evaluation.readBaseline(validationScope));
+    return snapshot.revision === this.observedRevision ? snapshot : null;
   }
 
   rebaseTo(evaluation: StaticProjectEvaluationGeneration<null>): void {
@@ -184,7 +186,7 @@ export class TypeSystemProjectGeneration implements ComputationRead {
     readonly computationAuthority: ComputationGenerationAuthority,
     readonly project: ProjectBootFrame,
     private readonly evaluationSources: TypeSystemEvaluationSourceRead,
-    private readonly typeSystem: TypeSystemProject,
+    private typeSystem: TypeSystemProject,
     readonly programSourceBorrowerKey: string,
   ) {
     this.readKey = `type-system-project-generation:${project.projectKey}`;
@@ -265,13 +267,14 @@ export class TypeSystemProjectGeneration implements ComputationRead {
       || project.observedRevision !== this.project.observedRevision
       || !this.owner.isAdmitted(this)
       || !this.project.readRegisteredInputs().every((read) => validationScope.validate(read).isCurrent)
-      || !this.evaluationSources.canRebaseTo(evaluation, validationScope)
     ) {
       return false;
     }
-    if (!this.typeSystem.tryRebaseCurrentInputGeneration(project.inputGeneration, validationScope)) {
-      return false;
-    }
+    const snapshot = this.evaluationSources.matchingSnapshot(evaluation, validationScope);
+    if (snapshot == null) return false;
+    const current = this.typeSystem.tryRebaseCurrentInputGeneration(project.inputGeneration, snapshot, validationScope);
+    if (current == null) return false;
+    this.typeSystem = current;
     this.evaluationSources.rebaseTo(evaluation);
     return true;
   }
