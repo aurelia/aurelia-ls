@@ -3,6 +3,7 @@ import { expect, test, vi } from 'vitest';
 import * as navigation from '../src/router/navigation-context.js';
 import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
 import { SemanticAppQueryKind as Q, type SemanticTemplateCursorInfoResult } from '../src/api/contracts.js';
+import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
@@ -51,6 +52,28 @@ test('a route cursor selects exactly the UTF-16 operand; absence is not invalid 
       ...cursor, filePath: path.join(root, 'app.html'), offset: prefix.length + 6,
     } });
     expect(direct.value).toEqual(result.value);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('a removed literal ID is a failed lookup, not a dynamic binding', async () => {
+  const { root, save, dispose } = linkedRouterReviewApp();
+  save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: FREEZE_PROFILE }));
+  save('app.ts', renamed.replace('class App {}', 'class App { destination!: string }'));
+  const link = '<a load="route: reports">Show</a>';
+  const dynamic = '<a load="route.bind: destination">Show</a>';
+  save('app.html', [link, dynamic, '<au-viewport></au-viewport>'].join('\n'));
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    const read = async (line: number, character: number) => (await runtime.answerAppQuery({
+      ...request, kind: Q.TemplateCursorInfo, cursor: { filePath: 'app.html', line, character },
+    })).value as SemanticTemplateCursorInfoResult;
+    const missing = await read(0, link.indexOf('reports'));
+    expect(missing.navigationContext?.rows).toMatchObject([{ status: 'failure', failureCode: 'AUR3405' }]);
+    expect(missing.uncertainty?.category).not.toBe('dynamic-route-target');
+    const unresolved = await read(1, dynamic.indexOf('destination'));
+    expect(unresolved.navigationContext?.rows).toMatchObject([{ status: 'unknown' }]);
+    expect(unresolved.navigationContext?.rows[0]?.outcome?.destination).toBeFalsy();
+    expect(unresolved.uncertainty).toMatchObject({ affectedDomain: 'route', affectedLocus: 'route-target' });
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
@@ -103,6 +126,8 @@ test('a retained navigation and the ordinary hover follow route-only edits, with
       const plain = (await runtime.answerAppQuery(hover)).value as SemanticTemplateCursorInfoResult;
       expect(plain.routerComparison).toBeUndefined();
       expect(plain.navigationContext).toEqual(direct.value);
+      expect(plain.selectedRouteTarget).toBeTruthy();
+      expect(plain.displayText).not.toContain('Selected route target:');
       expect(receipt(direct)?.isCurrent()).toBe(true);
     }
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }

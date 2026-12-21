@@ -641,6 +641,10 @@ function readTemplateCursorInfoValue(
     ? templateNavigationContextAt(store, emission, readContext.selection.resource, attribute, at)
     : navigationContextAt(store, emission, at);
   if (navigationContext?.reason != null && !navigationContext.selection) missingInputs.push('router-navigation-target-source');
+  // A dynamic binding can genuinely have no declaration. A closed
+  // no-match (e.g. a removed ID) is not evidence that the author used one.
+  const resolvedNavigation = navigationContext?.selection != null && navigationContext.rows.length > 0
+    && !navigationContextOpen(navigationContext);
   const routerComparison = navigation?.routerComparison;
   const comparison = routerComparison == null ? null : readContext.selections.map(selection =>
     compareRouterLink(store, emission, selection.resource,
@@ -675,6 +679,8 @@ function readTemplateCursorInfoValue(
       {
         ...baseValue,
         ...(navigationContext?.selection == null ? {} : { navigationContext }),
+        ...(resolvedNavigation && baseValue.uncertainty?.category === 'dynamic-route-target'
+          ? { uncertainty: null } : {}),
         ...(comparison == null ? {} : { routerComparison: comparison }),
       },
       diagnostics,
@@ -1373,7 +1379,10 @@ function semanticTemplateCursorInfoDisplayText(
       ? 'The public attribute name is unresolved. The fallback match does not establish a binding or mode.'
       : `Selected bindable: ${value.selectedBindable.attribute} (${selectedBindableModeDisplay(value.selectedBindable)}).`);
   }
-  if (value.selectedRouteTarget != null) {
+  // The token selected for Go to Definition may be a path even when a
+  // legacy router dispatches the same string by ID. Leave that distinction
+  // to the active placement evidence, not a second, conflicting verdict.
+  if (value.selectedRouteTarget != null && !value.navigationContext) {
     lines.push(`Selected route target: ${value.selectedRouteTarget.targetKind} ${value.selectedRouteTarget.matchedName}.`);
   }
   if (value.routerComparison != null) lines.push(value.routerComparison.displayText);
