@@ -18,7 +18,8 @@ import { evaluate, navigationOrigin, type Effect, type NavigationLookup } from '
 import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
-import { NavigationParameters } from './navigation-parameters.js';
+import { NavigationParameters, type ParameterSite } from './navigation-parameters.js';
+import { hookTargetAt, type HookTarget } from './lifecycle-parameter-target.js';
 import { parameterTargetAt, type ParameterTarget } from './parameter-target.js';
 
 interface Location {
@@ -142,7 +143,7 @@ export function navigationContextAt(
     && app.project.sourceOwnership.admissionForHostPath(at.filePath) != null;
   if (script) {
     if (maybeImperativeNavigationTarget(at.filePath, app.project.inputGeneration.host.readFile(at.filePath) ?? '', at.offset)) {
-      const reader = parameterTargetAt(store, app, at);
+      const reader = parameterTargetAt(store, app, at) ?? hookTargetAt(app, at);
       if (reader) return readContext(store, app, reader, incoming, signal);
       return inspect(store, app, at, [], true, signal);
     }
@@ -281,17 +282,19 @@ function readPlacement(
 /** A reverse inspection lists only source-backed examples landing on
  * the selected read in this app. A method hover never runs this scan. */
 export function readContext(
-  store: KernelStore, app: AureliaAppWorldProjectEmission, target: ParameterTarget, incoming: boolean, signal?: AbortSignal,
+  store: KernelStore, app: AureliaAppWorldProjectEmission, target: ParameterTarget | HookTarget, incoming: boolean, signal?: AbortSignal,
 ): SemanticNavigationContext {
   const { selection, reads, key } = target;
   const source = target.source.start <= selection.start && target.source.end >= selection.end ? target.source : selection;
   const text = app.project.inputGeneration.host.readFile(source.filePath)?.slice(source.start, source.end);
   if (!text || source.filePath !== selection.filePath) return absent('The parameter read no longer matches the authored text.');
   const index = new MigrationContexts(store, app, null, signal);
-  const parameters = new NavigationParameters(index, new Set(reads), target.storageMembers, key);
+  const storage = 'storageMembers' in target ? target.storageMembers : undefined;
+  const parameters = new NavigationParameters(index, new Set<ParameterSite>(reads), storage, key);
   const read = parameters.describe(target.read);
   if (!read) return absent('The selected read has no admitted source.');
   const owners = parameters.owners(reads);
+  if (read.hook && !owners.length) return absent();
   const examples: SemanticNavigationParameterIncoming[] | null = incoming ? [] : null;
   let reason = target.partial ?? read.reason ?? owners.find(owner => owner.reason)?.reason
     ?? (owners.length ? null : 'No routed owner was proved for this parameter read.');
@@ -325,7 +328,7 @@ export function readContext(
     if (!examples.length) reason ??= 'No static incoming example was proved in this app. Runtime inputs and browser entries are not searched.';
   }
   return {
-    source, selection, text, kind: null, operation: 'getRouteParameters', rows: [], reason: null,
+    source, selection, text, kind: null, operation: read.hook ?? 'getRouteParameters', rows: [], reason: null,
     reader: { read, owners, key, incoming: examples, reason },
   };
 }
