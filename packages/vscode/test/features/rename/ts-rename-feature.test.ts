@@ -814,6 +814,39 @@ describe("RenameFeature", () => {
     expect(h.warnings.at(-1)).toContain(detail);
   });
 
+  test.each(["script", "template"])("vetoes a router key instead of yielding a partial %s rename", async origin => {
+    const h = createContext();
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    const script = origin === "script";
+    const document = script
+      ? createDocument("typescript", "file:///app.ts", 7, "type Request = { requestId: string }")
+      : createDocument("html", "file:///app.html", 7, "${routeParams.requestId}");
+    const position = new StubPosition(0, 17);
+    const refusal = {
+      status: "refused" as const, reason: "route-parameter-key", editBlocker: "route-parameter-key" as const,
+      message: "The type cannot rename this key.", selectedMemberName: "requestId",
+      review: {
+        projectRootUri: "file:///", documentVersion: 7,
+        source: { uri: "file:///app.ts", documentVersion: 7, contentRevision: "sha256:example",
+          range: { start: { line: 0, character: 17 }, end: { line: 0, character: 26 } } },
+      },
+      candidates: [], candidateCount: 0, templateReferenceCount: 1, typeScriptReferenceCount: 1,
+    };
+    if (script) vi.mocked(h.ctx.lsp.renameFromTs).mockResolvedValueOnce(refusal);
+    else vi.mocked(h.ctx.lsp.prepareTemplateRename).mockRejectedValueOnce(Object.assign(new Error(refusal.message), {
+      data: { ...refusal, mappingFailures: [] },
+    }));
+    expect(await provider.prepareRename(document, position)).toBeDefined();
+    expect(h.warnings[0]).toContain("Cannot rename “requestId” · app.ts:1:18");
+    expect(h.warnings[0]).toContain("The router supplies this key.");
+    expect(await provider.provideRenameEdits(document, position, "receiptCode")).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toContain("No rename to “receiptCode” (first check)");
+    expect(h.warnings.at(-1)).toContain("review the route and its callers");
+    expect(h.ctx.lsp.renameTemplate).not.toHaveBeenCalled();
+    expect(h.ctx.lsp.renameFromTs).toHaveBeenCalledTimes(script ? 1 : 0);
+  });
+
   test.each(["script", "template"])("keeps a disputed listener off native fallback from %s", async origin => {
     const h = createContext();
     await activateFeature(h.ctx);

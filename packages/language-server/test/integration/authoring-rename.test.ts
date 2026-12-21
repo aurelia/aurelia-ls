@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
 import { LSPErrorCodes } from "vscode-languageserver/node";
@@ -18,6 +18,69 @@ const edits = (result: ProtocolWorkspaceEdit) => result.documentChanges!.flatMap
     return { file: path.basename(normalizedUriPath(change.textDocument.uri)), text: edit.newText, start: edit.range.start };
   });
 });
+
+test("a router-owned key is not a member rename; its field and the child input remain editable", async () => {
+  const root = copyFixtureDirectory(path.resolve(fixture, "../app-pattern-routed-state-backed-form"));
+  // A real router import, not a local namesake or a type-only declaration alias.
+  for (const name of ["aurelia", "@aurelia/router", "@aurelia/kernel", "@aurelia/runtime-html"]) {
+    const link = path.join(root, "node_modules", name);
+    mkdirSync(path.dirname(link), { recursive: true });
+    symlinkSync(realpathSync(path.resolve(import.meta.dirname, "../../../semantic-runtime/node_modules", name)), link, "junction");
+  }
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const ts = "src/routes/form-route.ts", html = "src/routes/form-route.html";
+  const script = fileUri(root, ts), template = fileUri(root, html);
+  const body = readFileSync(path.join(root, ts), "utf8"), view = readFileSync(path.join(root, html), "utf8");
+  const key = "requestId", newName = "receiptCode";
+  const declaration = body.indexOf(key + ": string");
+  const range = { start: positionAt(body, declaration), end: positionAt(body, declaration + key.length) };
+  const at = (index: number) => ({ textDocument: { uri: template }, position: positionAt(view, index + 1) });
+  const selected = at(view.lastIndexOf("." + key) + 1);
+  try {
+    await initialize(connection, child, getStderr, root);
+    openDocument(connection, script, "typescript", body);
+    openDocument(connection, template, "html", view);
+    expect(await connection.sendRequest("textDocument/definition", selected)).toMatchObject([
+      { targetUri: script, targetSelectionRange: range },
+    ]);
+    const refs = await connection.sendRequest("textDocument/references", {
+      ...selected, context: { includeDeclaration: true },
+    });
+    expect(refs).toHaveLength(3);
+    const refusal = {
+      reason: "route-parameter-key", editBlocker: "route-parameter-key", selectedMemberName: key,
+      review: { source: { uri: script, range, contentRevision: aureliaWorkspaceEditContentRevision(body) } },
+    };
+    for (const replacement of [undefined, newName]) {
+      const proposed = replacement == null ? {} : { newName: replacement };
+      await expect(connection.sendRequest(replacement == null ? "textDocument/prepareRename" : "textDocument/rename", {
+        ...selected, ...proposed,
+      })).rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed, data: refusal });
+      const result = await connection.sendRequest<RenameFromTsResponse>(AureliaProtocolRequest.RenameFromTypeScript, {
+        uri: script, position: positionAt(body, declaration + 1), documentVersion: 1, ...proposed,
+      });
+      expect(result).toMatchObject({ status: "refused", ...refusal });
+      expect(result).not.toHaveProperty("workspaceEdit");
+    }
+
+    // Same expression, three different identities: child input, local field and runtime key.
+    const plan = (index: number) => connection.sendRequest<ProtocolWorkspaceEdit>("textDocument/rename", { ...at(index), newName });
+    const field = edits(await plan(view.lastIndexOf("routeParams.")));
+    expect(field).toHaveLength(5);
+    expect(field).toContainEqual({ file: "form-route.ts", start: positionAt(body, body.indexOf("routeParams =")), text: newName });
+    const input = edits(await plan(view.indexOf("request-id.bind")));
+    expect(input).toHaveLength(4);
+    expect(input).toContainEqual({ file: "form-route.html", start: positionAt(view, view.indexOf("request-id.bind")), text: "receipt-code" });
+    expect([...field, ...input]).not.toContainEqual({ file: "form-route.ts", start: range.start, text: newName });
+    expect(readFileSync(path.join(root, ts), "utf8")).toBe(body);
+    expect(readFileSync(path.join(root, html), "utf8")).toBe(view);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120_000);
 
 test("the public alias and internal member have different edits and rechecking sees an unedited dependency", async () => {
   const root = copyFixtureDirectory(fixture);

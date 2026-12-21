@@ -66,6 +66,7 @@ export function refusalFor(error: unknown): Refusal {
         return { ...base, cause: "declaration outside edit scope" };
       }
       break;
+    case "route-parameter-key": return { ...base, cause: "route parameter key" };
     case "name-conflict": return { ...base, cause: "name conflict" };
     case "invalid-new-name": return { ...base, cause: "invalid new name" };
     case "unresolved-candidates":
@@ -85,6 +86,9 @@ function guidance({ uncertainBinding, observation, cause }: Refusal) {
     return `Uncertain ${uncertainBinding}. Run Aurelia: Review Framework Version → Inspect packages by importer.`;
   }
   if (observation) return "Check what this key observes. Changing the field alone can stop updates.";
+  if (cause === "route parameter key") {
+    return "The router supplies this key. Changing its type won’t rename it. Rename the local field instead, or review the route and its callers.";
+  }
   if (cause === "name conflict") return "This name could change what the code reads. Try a different name.";
   return "Check the other use before renaming. References alone don’t prove a safe edit.";
 }

@@ -808,7 +808,7 @@ export async function handleRenameFromTs(
       };
     }
     const refused = answer.value.status === "invalid-name" || reason === "unresolved-candidates"
-      || reason === "name-conflict" || reason === "shared-template-targets";
+      || reason === "name-conflict" || reason === "shared-template-targets" || reason === "route-parameter-key";
     return {
       status: refused ? "refused" : "blocked",
       reason,
