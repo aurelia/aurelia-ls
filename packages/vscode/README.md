@@ -81,6 +81,30 @@ the edits to VS Code, it can't check them again when you click Apply or
 prevent you from deselecting individual edits. If you expect to leave a
 preview open while you work, use the Aurelia command.
 
+### When the template only shows the total
+
+**In this source build, after 0.6.0:** a rename can stay in one script and
+still need Aurelia. Suppose a quote displays `${total}`, never `${price}`:
+
+```ts
+import { computed } from '@aurelia/runtime';
+
+export class Quote {
+  qty = 2;
+  price = 7;
+
+  @computed('price')
+  get total() { return this.price * this.qty; }
+
+  increase() { this.price++; }
+}
+```
+
+Preview `price` → `fare` from the declaration. Look for **four** replacements:
+the declaration, both uses of `this.price` and the key in `@computed('fare')`.
+If the key still says `price`, the total can stay at 14 while the price rises.
+After saving, increase the price twice. The total should move to 16, then 18.
+
 ### Renaming a public binding
 
 With `@bindable({ attribute: 'display-label' }) labelText`, the component
@@ -96,6 +120,17 @@ converters and binding behaviors when the extension can find their declarations
 and check their uses.
 
 ### When a rename stops
+
+An F2 name box can still appear after Aurelia has refused the edit.
+In this source build, the warning can offer **Show Location**. Choose it
+to select the disputed use, which may be in another file. **Details**
+explains the refusal. If the file has changed, start a fresh preview
+rather than following an old warning.
+
+For example, `@computed('pr\x69ce')` in the quote still observes `price`.
+Replace just the text between the quotes with `price`, then preview the
+rename again. If you can't verify which property a key names, leave the
+name alone.
 
 In `<button disabled.bind>Approve</button>`, `disabled` names both the
 button property and the value on your view model. Renaming them together
@@ -122,6 +157,13 @@ Aurelia can refuse the entire edit.
 If the proposed component name already appears in the app, check those
 tags too. Registering a component under that name can change what an
 untouched tag renders. Pick a free name in the affected scope.
+
+If **Find All References** still shows a use, that doesn't mean it's safe
+to change it. For an uncertain listener or `<let>` binding, run
+[**Aurelia: Review Framework Version**](#review-the-framework-version) →
+**Inspect packages by importer**. Check which compiler the app actually
+loads. For a rejected [project setting](#sharing-project-settings), check
+the owning app's `aurelia.project.json` and its effective exclusions.
 
 When Aurelia refuses F2, it won't offer just the HTML or script half of the
 rename. Ordinary script symbols still go to the TypeScript provider. If you
