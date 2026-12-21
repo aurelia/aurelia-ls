@@ -49,6 +49,12 @@ function contract(key: ServiceReceiver | null): ServiceReceiver | null {
 }
 
 function symbolAt(types: TypeSystemProject, expression: ts.Expression): ts.Symbol | null {
+  // In load(target, { context }) the ordinary symbol names the property of the options bag.
+  // Follow the value binding instead, through the same initializer, write and service checks as a longhand.
+  if (ts.isIdentifier(expression) && ts.isShorthandPropertyAssignment(expression.parent)) {
+    const property = types.readProgramNode(expression.parent);
+    return property ? types.checker.getShorthandAssignmentValueSymbol(property) ?? null : null;
+  }
   return types.readProgramSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name
     : ts.isElementAccessExpression(expression) ? expression.argumentExpression : expression);
 }

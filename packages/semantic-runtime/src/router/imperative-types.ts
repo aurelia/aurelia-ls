@@ -103,6 +103,8 @@ export interface ImperativeNavigationInput extends ImperativeOwner {
   readonly context: 'root' | 'owner' | 'parent' | 'unknown';
   /** A context operand was supplied, even if it happens to select the receiver's default start. */
   readonly explicitContext?: true;
+  /** The target is open, but this call's context operand is understood. Service and placement still need proof. */
+  readonly dynamicTargetOnly?: true;
   readonly value: ImperativeNavigationValue;
   /** A closed load option, separate from instruction parameters. An empty bag is still present. */
   readonly queryParams?: Readonly<Record<string, string>>;

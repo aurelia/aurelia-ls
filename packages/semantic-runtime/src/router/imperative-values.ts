@@ -123,6 +123,10 @@ class NavigationValueReader {
     } else if (!ts.isIdentifier(node)) {
       return node;
     }
+    // Keep an unshadowed undefined through a const alias. It can reset a contextual router
+    // when supplied as the context property, but is not a navigation target in its own right.
+    if (ts.isIdentifier(node) && node.text === 'undefined'
+      && !this.types(node).readProgramSymbolAtLocation(node)?.declarations?.length) return node;
     const binding = this.declaration(node);
     if (binding == null) return null;
     if (ts.isClassDeclaration(binding)) return this.reassigned(binding) ? null : node;

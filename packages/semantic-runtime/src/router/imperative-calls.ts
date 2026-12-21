@@ -219,7 +219,8 @@ export function projectNavigationCall(
       value: { kind: 'unknown', reason },
     };
   }
-  const value = completeCall(call) ? readDispatchValue(app, argument, operation) : readNavigationValue(app, argument);
+  const complete = completeCall(call);
+  const value = complete ? readDispatchValue(app, argument, operation) : readNavigationValue(app, argument);
   if (context.context !== 'root' && owner.ownerIdentity == null && context.reason == null) {
     return {
       ...site, ownership: 'router', context: 'unknown', explicitContext: context.explicitContext, value,
@@ -228,6 +229,8 @@ export function projectNavigationCall(
   }
   return {
     ...site, ...context, ownership: 'router', value,
+    ...(complete && value.kind === 'unknown' && context.context !== 'unknown'
+      && context.reason == null && !owner.receiverOverride && { dynamicTargetOnly: true }),
     serviceMembers: context.serviceMembers == null ? receiver?.serviceMembers
       : [...context.serviceMembers, ...receiver?.serviceMembers ?? []],
     reason: owner.receiverOverride

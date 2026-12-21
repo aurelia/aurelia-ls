@@ -47,8 +47,17 @@ export function navigationContext(
   const local = receiver.receiver !== 'IRouter';
   const base: Context = receiver.context ?? (local ? 'owner' : 'root');
   const argumentsList = call.arguments;
+  const second = argumentsList[1];
+  const bag = operation === 'load' || operation === 'createViewportInstructions';
+  const options = bag && second ? constantExpression(app, second) : null;
+  // An authored override is independent of whether the rest of the call is understood. It is
+  // not proof of the final context: a spread, a duplicate field or a dynamic value can change it.
+  const hasContextField = options && ts.isObjectLiteralExpression(options)
+    && options.properties.some(field => (isOptionAssignment(field) || ts.isShorthandPropertyAssignment(field))
+      && readPropertyName(field.name) === 'context');
+  const explicitContext = second && !ts.isSpreadElement(argumentsList[0]!) && !ts.isSpreadElement(second)
+    && (bag ? hasContextField : !local) ? true : undefined;
   const needsHydratedContext = local && !receiver.deferred ? true : undefined;
-  let explicitContext: true | undefined;
   const known = (context: Context, eager = false): ContextProof => ({
     context, explicitContext, reason: null, needsHydratedContext: eager ? true : needsHydratedContext,
   });
@@ -65,18 +74,12 @@ export function navigationContext(
   } else if (argumentsList.length > (operation === 'load' || !local ? 2 : 1)) {
     return unknown('Additional arguments do not have a supported interpretation for this router overload.');
   }
-  const second = argumentsList[1];
   if (second == null) return known(base);
-  if (operation === 'load' || operation === 'createViewportInstructions') {
-    if (isNullish(app, second)) return known(base);
-    const options = constantExpression(app, second);
+  if (bag) {
+    if (isNullish(app, second, options)) return known(base);
     if (options == null || !ts.isObjectLiteralExpression(options)) {
       return unknown('Navigation options can supply a different context, query, fragment or history policy.');
     }
-    // Record the authored operand independently of the resolved start or an unsupported sibling
-    // option. Presence is not permission to assume the value of a dynamic or overridden context.
-    if (options.properties.some(property => (isOptionAssignment(property) || ts.isShorthandPropertyAssignment(property))
-      && readPropertyName(property.name) === 'context')) explicitContext = true;
     let explicit: ts.Expression | null = null;
     let queryParams: ImperativeNavigationInput['queryParams'];
     for (const property of options.properties) {
@@ -106,7 +109,6 @@ export function navigationContext(
     return queryParams == null ? proof : { ...proof, queryParams };
   }
   // IRouter.generatePath and IRouter.isActive take a context directly, not an options bag.
-  explicitContext = true;
   return isNullish(app, second) ? known('root') : contextArgument(second);
 
   function contextArgument(argument: ts.Expression): ContextProof {
@@ -146,9 +148,11 @@ function readRouteContext(source: ts.Expression, readReceiver: ReadReceiver): Im
   return { ...parent, context: source.name.text };
 }
 
-function isNullish(app: AureliaAppWorldProjectEmission, expression: ts.Expression): boolean {
-  const node = constantExpression(app, expression) ?? unwrapExpression(expression);
+function isNullish(app: AureliaAppWorldProjectEmission, expression: ts.Expression, value = constantExpression(app, expression)): boolean {
+  const node = value ?? unwrapExpression(expression);
   if (node.kind === ts.SyntaxKind.NullKeyword) return true;
+  // The emitted JS spelling for undefined. Never evaluate an arbitrary void operand.
+  if (ts.isVoidExpression(node)) return ts.isNumericLiteral(unwrapExpression(node.expression));
   if (!ts.isIdentifier(node) || node.text !== 'undefined') return false;
   const types = app.typeSystem.forSourceFile(node.getSourceFile().fileName);
   return !types.readProgramSymbolAtLocation(node)?.declarations?.length;
