@@ -196,6 +196,7 @@ export class RuntimeBindingValueChannelMaterializer {
       for (const emission of this.recordsForBindingValueChannels(input, channelDrafts, source, {
         input: {
           runtimeBindings: input.runtimeBindings,
+          expressionResourcePlan: input.expressionResourcePlan,
           controllerBind: input.controllerBind,
         },
         instructionScopes,

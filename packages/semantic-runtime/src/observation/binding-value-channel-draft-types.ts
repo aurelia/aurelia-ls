@@ -10,6 +10,7 @@ import type {
   CheckerTypeReference,
 } from '../type-system/type-shape.js';
 import type { RuntimeRenderingEmission } from '../template/runtime-rendering-materializer.js';
+import type { RuntimeExpressionResourcePlan } from '../template/runtime-expression-resource-plan.js';
 import type { RuntimeControllerBindEmission } from '../template/runtime-controller-bind-materializer.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { RuntimeInstructionScopeLookup } from './runtime-binding-expression.js';
@@ -56,6 +57,7 @@ export type RuntimeBindingValueChannelDraftResult = {
 export interface BindingValueChannelDraftContext {
   readonly input: {
     readonly runtimeBindings: RuntimeRenderingEmission;
+    readonly expressionResourcePlan: RuntimeExpressionResourcePlan;
     readonly controllerBind: RuntimeControllerBindEmission;
   };
   readonly instructionScopes: RuntimeInstructionScopeLookup;

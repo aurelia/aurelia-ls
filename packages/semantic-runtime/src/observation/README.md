@@ -761,6 +761,9 @@ emission: the parent select owns the authored option node, while the child synth
 and its child scope. That closes the common `option repeat.for="..." value.bind="product.id"` DOM stringification case
 without scanning source text. The same applies inside optgroups and a rendered `<template repeat.for="...">` wrapper.
 Bare templates are inert; arbitrary controllers or dynamically produced nodes do not establish option ownership.
+Only an own `model` property takes precedence over the option value. A literal `model="5"` leaves the DOM value
+or label in charge, unlike `model.bind="5"`. Interpolation assigns text. A from-view-only model does not assign
+the field to the option and cannot prove that the select will receive that field's type.
 
 Listener value channels mirror framework `ListenerBinding.callSource(event)`: the binding expression is evaluated, and
 if the result is a function Aurelia invokes that function with the DOM event. Event-handler invocation typing therefore

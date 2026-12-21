@@ -661,6 +661,14 @@ export class RuntimeBindingValueChannelDraftSupport {
         && candidate.node.productHandle === option.productHandle && candidate.target === target);
       if (binding instanceof InterpolationBinding) return dynamicText();
       if (!(binding instanceof PropertyBinding)) continue;
+      const mode = context.input.expressionResourcePlan.effectivePropertyBindingMode(binding);
+      if (mode === TemplateBindingMode.Open || mode === TemplateBindingMode.FromView) {
+        // A reverse-only binding reads *into* the expression. For value
+        // the DOM attribute/label still applies. Observing model can itself
+        // install an own property, but its value isn't the receiving field.
+        if (mode === TemplateBindingMode.FromView && target === nativeSelectValueBindingSemantics.optionValueTarget) continue;
+        return { valueType: null, valueDomain: [], primitiveValueDomain: [] };
+      }
       const value = target === nativeSelectValueBindingSemantics.optionModelTarget
         ? this.bindingValueExpression(`${local}:element-model`, binding, context)
         : this.domValueBindingExpression(`${local}:element-value`, binding, context, null);
@@ -682,8 +690,7 @@ export class RuntimeBindingValueChannelDraftSupport {
     binding: PropertyBinding | undefined,
     context: BindingValueChannelDraftContext,
   ): RuntimeBindingValueChannel['soleOptionBinding'] {
-    if (!binding || (binding.target !== 'model' && binding.target !== 'value')
-      || binding.bindingMode === TemplateBindingMode.FromView || binding.bindingMode === TemplateBindingMode.Open) return;
+    if (!binding || (binding.target !== 'model' && binding.target !== 'value')) return;
     const target = context.input.controllerBind.targetAccesses.find(access => access.binding.productHandle === binding.productHandle);
     if (target?.targetKind !== RuntimeBindingTargetKind.Node || target.targetProperty !== binding.target) return;
     if (context.input.runtimeBindings.bindings.some(other => other instanceof PropertyBinding

@@ -115,6 +115,23 @@ test('a rendered repeat wrapper contributes option bindings but an inert templat
   } finally { f.runtime.retireWorkspaceIncarnation(); }
 }, 30_000);
 
+test('a reverse-only option binding does not supply the receiving field as its model', async () => {
+  const html = [
+    '<select value.bind="choice"><option model.from-view="id">Five</option></select>',
+    '<select value.bind="other"><option value.from-view="label">Five</option></select>',
+    '<select value.bind="ordinary"><option model.one-time="number">Five</option></select>',
+    '<select value.bind="disputed"><option model.bind="another & fromView">Five</option></select>',
+  ].join('\n');
+  const f = await fixture(`choice=5; other:'Five'='Five'; ordinary=5; disputed=5; id=5; label=''; number=5; another=5;`,html);
+  try {
+    const { selectFlow } = await f.read();
+    expect(selectFlow('choice')).toMatchObject({targetToSourceAssignable:null,openReason:expect.any(String)});
+    expect(selectFlow('other')).toMatchObject({targetToSourceValueType:"'Five'",targetToSourceAssignable:true});
+    expect(selectFlow('ordinary')).toMatchObject({targetToSourceValueType:'number',targetToSourceAssignable:true});
+    expect(selectFlow('disputed')).toMatchObject({targetToSourceAssignable:null,openReason:expect.any(String)});
+  } finally { f.runtime.retireWorkspaceIncarnation(); }
+}, 30_000);
+
 test('only an assigned model property overrides the option value or rendered label', async () => {
   const examples = [
     ['bare', '<option model="5">Six</option>', "'Six'", false],
