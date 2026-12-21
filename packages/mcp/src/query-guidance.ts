@@ -37,7 +37,25 @@ function activeRoute(kind: SemanticAppQuery['kind'], answer: SemanticRuntimeAnsw
   if (answer.result !== Result.Answered) return;
   const route = kind === Query.NavigationContext ? answer.value as SemanticNavigationContext
     : kind === Query.TemplateCursorInfo ? (answer.value as SemanticTemplateCursorInfoResult | null)?.navigationContext : null;
-  return route && navigationReview(route, answer.analysisBasis);
+  if (!route) return;
+  const review = navigationReview(route, answer.analysisBasis);
+  if (review.page.exhausted) return { ...review, guidance: null };
+  // Expert queries don't take task cursors. This is a new inspection, not
+  // a continuation in the current menu. Never invent a workspace or owner.
+  const guidance = 'Partial expert preview. If permitted on the separate default menu, start a fresh aurelia_explain'
+    + ' with view=navigation at the same saved position. Keep the workspace, project, hints and exclusions.'
+    + ' Follow its nextCall in one session (CLI: start with --jsonl). Otherwise report the missing rows.';
+  const selected = route.selection;
+  const inspection = selected && {
+    menu: 'default', tool: 'aurelia_explain',
+    selector: { filePath: selected.filePath, offset: selected.start, view: 'navigation' },
+  };
+  const handoff = inspection && Buffer.byteLength(JSON.stringify(inspection)) <= 1024
+    ? { defaultInspection: inspection } : {};
+  return {
+    ...review, guidance, context: { ...review.context, ...handoff },
+    lines: [guidance, ...review.lines],
+  };
 }
 
 export function expertQuery(
@@ -88,7 +106,7 @@ export function expertBatch(
       const text = route.lines.join('\n');
       const label = 'reader' in route.context ? 'Parameter read' : `${route.context.placementCount} active placements`;
       comparisons.push(`#${index + 1} ` + (Buffer.byteLength(text) <= 2048 ? text
-        : label + '. See structuredContent for this route context.'));
+        : label + '. See structuredContent for this route context.' + (route.guidance ? ' ' + route.guidance : '')));
     }
     // Two targets at the same cursor otherwise have identical batch
     // summaries. Reuse the issuer's bounded hover, not its full proof.

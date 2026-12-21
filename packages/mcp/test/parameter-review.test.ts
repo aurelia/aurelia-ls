@@ -115,6 +115,54 @@ test('stdio: start from one record read, inspect saved examples, add a caller an
   } finally { await client.close(); app.dispose(); }
 }, 150_000);
 
+test('stdio: a bounded expert preview points to the exact read on a permitted default menu, not an expert page', async () => {
+  const app = account('ts', true);
+  const scope = { workspaceRoot: app.root, projectKey: 'account-desk', excludedWorkspaceRoots: ['old'] };
+  const clients = [new Client({ name: 'review', version: '1' }), new Client({ name: 'trace', version: '1' })] as const;
+  const [expert, tasks] = clients;
+  try {
+    await expert.connect(new StdioClientTransport({ command: process.execPath, args: [server, '--expert'] }));
+    const point = app.at('parent-id');
+    const reply = await expert.callTool({ name: 'aurelia_app_query', arguments: {
+      ...scope, queryKind: 'navigation-context', includeIncoming: true, cursor: { filePath: point.file, ...point.position },
+    } }) as CallToolResult;
+    const text = reply.content.map(item => item.type === 'text' ? item.text : '').join('\n');
+    expect(reply.isError, text).not.toBe(true);
+    expect(text).toContain('separate default menu');
+    expect(text).toContain('aurelia_explain');
+    expect(text).toContain('Otherwise report the missing rows');
+    const result = reply.structuredContent!.value as SemanticRuntimeAnswer<{
+      defaultInspection: { menu: string; tool: string; selector: object };
+    }>;
+    expect(result.page).toBeNull();
+    const { defaultInspection } = result.value;
+    expect(defaultInspection).toEqual({ menu: 'default', tool: 'aurelia_explain', selector: {
+      filePath: path.join(app.root, point.file), offset: point.start, view: 'navigation',
+    } });
+    await expert.close();
+    await tasks.connect(new StdioClientTransport({ command: process.execPath, args: [server] }));
+    let call: Call | null = { name: defaultInspection.tool, arguments: { ...scope, ...defaultInspection.selector } };
+    const seen = new Set<number>();
+    while (call) {
+      expect(call.name).toBe('aurelia_explain');
+      expect(call.arguments).toMatchObject({ ...scope, ...defaultInspection.selector });
+      const next = await tasks.callTool(call) as CallToolResult;
+      expect(next.isError).not.toBe(true);
+      const page = next.structuredContent!.value as Detail;
+      expect(page.page?.totalRows).toBe(5);
+      const examples = page.value.navigationContext.reader!.incoming!;
+      expect(examples.length).toBeGreaterThan(0);
+      for (const example of examples) {
+        expect(example.read.mergeStrategy).toBe('parent-first');
+        expect(seen.has(example.source.start)).toBe(false);
+        seen.add(example.source.start);
+      }
+      call = page.value.nextCall;
+    }
+    expect(seen.size).toBe(5);
+  } finally { await Promise.all(clients.map(client => client.close())); app.dispose(); }
+}, 150_000);
+
 test('JavaScript CLI and expert batches bind incoming evidence to a requested key, not its name across every owner', () => {
   const app = account('js', true);
   try {
@@ -145,6 +193,22 @@ test('JavaScript CLI and expert batches bind incoming evidence to a requested ke
     expect(again.value.reader).toEqual(ordinary.value.navigationContext.reader);
     expect(single.value.reader).toEqual(selected.value.navigationContext.reader);
     expect(single.value.reader.incoming.length).toBeGreaterThan(0);
+    expect(single.value.reader.incoming.length).toBeLessThan(single.value.reader.incomingCount);
+    const handoff = single.value.defaultInspection;
+    expect(handoff).toEqual({ menu: 'default', tool: 'aurelia_explain', selector: {
+      filePath: path.join(app.root, input.file), offset: input.start, view: 'navigation',
+    } });
+    expect(single.value.displayText).toContain('aurelia_explain with view=navigation');
+    expect(single.value.displayText).toContain('start with --jsonl');
+    expect(single.value).not.toHaveProperty('nextCall');
+    expect(again.value).not.toHaveProperty('defaultInspection');
+    expect(batch.value.rows[1].answer.value.defaultInspection).toEqual(handoff);
+    expect(batch.value.displayText).toContain('Partial expert preview');
+    const [fresh] = ask(false, [{ name: handoff.tool, arguments: { ...scope, ...handoff.selector } }]);
+    expect(fresh.value.navigationContext.reader).toEqual(single.value.reader);
+    expect(fresh.value.nextCall).toMatchObject({ name: 'aurelia_explain', arguments: {
+      ...scope, ...handoff.selector, page: { cursor: expect.any(String) },
+    } });
     expect(single.value.displayText).toContain('No live value');
     expect(single.value.displayText).toContain('tag: ["a","b"] from query');
     expect(batch.value.rows[0].answer.value.reader).toEqual(again.value.reader);

@@ -586,6 +586,17 @@ order and route IDs, not the order of properties in a type declaration.
 Check `omitted` and counts: expert previews are bounded, not an exhaustive
 list of callers.
 
+**Seeing only 2 of 5 example placements?** There is no expert page
+cursor for this query. If the **default** menu is available and permitted,
+start a fresh [`aurelia_explain` inspection](task-comparison.md#which-record-does-this-read-source-build)
+at the same position with `view: "navigation"`. When present,
+`defaultInspection.selector` supplies the exact file and offset. Add
+the same workspace root, project key, hints and exclusions. Confirm
+the project and saved sources still match; expert analysis options
+don't automatically transfer. Follow the default task's `nextCall`
+in that session (CLI: start in `--jsonl`). If the task isn't available,
+report the partial result rather than changing permissions.
+
 ### Review a router link (0.4.0)
 
 On a saved template, put the cursor **inside the value** of a root link.
