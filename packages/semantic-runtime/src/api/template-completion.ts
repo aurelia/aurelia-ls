@@ -3,6 +3,9 @@ import ts from 'typescript';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { blockedFacadeRegistrationSpread } from '../configuration/aurelia-evaluation-runtime.js';
 import { isStaticInvocationOccurrence } from '../evaluation/invocation.js';
+import path from 'node:path';
+import { navigationContextAt, templateNavigationContextAt } from '../router/navigation-context.js';
+import { navigationContextOpen } from './navigation-context.js';
 import { compareRouterLink } from './router-comparison.js';
 import { uncertainBindingAtCursor } from './template-binding-uncertainty.js';
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
@@ -523,6 +526,7 @@ export function readSemanticTemplateCursorInfo(
     {
       selection: SemanticRuntimeAnswerSelection.Exact,
       coverage: !ambiguous && read.missingInputs.length === 0 && read.value.routerComparison?.status !== 'unknown'
+        && (value.navigationContext == null || !navigationContextOpen(value.navigationContext))
         && value.selectedBindable?.attributeOrigin !== 'open'
         && !sharedOwnerContexts?.some(owner => owner.selectedBindable?.attributeOrigin === 'open')
         ? SemanticRuntimeAnswerCoverage.Complete
@@ -627,6 +631,14 @@ function readTemplateCursorInfoValue(
     ...(uncertain ? [uncertain.editBlocker === 'let-target-unverified' ? 'let-target:unverified' : 'listener-target:unverified'] : []),
   ])];
   const cursorOffset = readContext.locus.cursor.offset;
+  const attribute = cursorContext.htmlAttributeProductHandle;
+  const at = cursorOffset == null || attribute == null || cursorContext.valueSiteProductHandle == null ? null
+    : { filePath: path.resolve(workspaceRootDir, readContext.locus.cursor.filePath), offset: cursorOffset };
+  // Stay local to the selected attribute on ordinary hovers. A shared source
+  // needs every eligible owner, not whichever template happened to come first.
+  const navigationContext = at == null || attribute == null ? null : readContext.selections.length === 1
+    ? templateNavigationContextAt(store, emission, readContext.selection.resource, attribute, at)
+    : navigationContextAt(store, emission, at);
   const comparison = routerComparison == null ? null : readContext.selections.map(selection =>
     compareRouterLink(store, emission, selection.resource,
       selection === readContext.selection ? cursorContext : queryForOwnerCursor(store, emission, readContext.locus, selection),
@@ -657,7 +669,11 @@ function readTemplateCursorInfoValue(
   return {
     missingInputs,
     value: withCursorDiagnosticPresentation(
-      comparison == null ? baseValue : { ...baseValue, routerComparison: comparison },
+      {
+        ...baseValue,
+        ...(navigationContext?.selection == null ? {} : { navigationContext }),
+        ...(comparison == null ? {} : { routerComparison: comparison }),
+      },
       diagnostics,
       emission.project.projectKey,
       cursorOffset,

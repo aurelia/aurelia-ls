@@ -53,3 +53,8 @@ export interface SemanticNavigationContext {
   readonly rows: readonly SemanticNavigationContextRow[];
   readonly reason: string | null;
 }
+
+/** A known failure is an answer. Don't confuse it with an unproved lookup. */
+export function navigationContextOpen(value: SemanticNavigationContext): boolean {
+  return value.reason != null || value.rows.some(row => row.status === 'unknown');
+}

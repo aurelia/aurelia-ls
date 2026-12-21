@@ -616,9 +616,8 @@ function answerSemanticAppQuerySelectorProblem(
   const catalogRow = semanticAppQueryCatalogRow(query.kind as SemanticAppQueryKind);
   const unsupportedFields = unsupportedSemanticAppQuerySelectorFields(query);
   if (unsupportedFields.length === 0) {
-    // Reference/edit queries have no file-only interpretation. A missing selector is not
-    // the same as a valid cursor at which no symbol happens to be selected.
-    if (query.cursor == null && appQueryNeedsReferenceFamily(query)) {
+    // A missing selector is not the same as a valid cursor at which no target was selected.
+    if (query.cursor == null && (query.kind === SemanticAppQueryKind.NavigationContext || appQueryNeedsReferenceFamily(query))) {
       return answer(
         SemanticRuntimeAnswerResult.Invalid,
         `Semantic app query '${query.kind}' requires a source cursor.`,
@@ -4367,6 +4366,8 @@ export class SemanticApp {
         return this.frameworkCapabilityDemands(query.page, query.detail, query.sourceFile);
       case SemanticAppQueryKind.FrameworkCapabilityExplanation:
         return this.frameworkCapabilityExplanation(query);
+      case SemanticAppQueryKind.NavigationContext:
+        return this.templateQueries.navigationContext(query);
       case SemanticAppQueryKind.RouterOverview:
         return this.routerOverview({
           rowPageSize: query.rowPageSize ?? query.page?.size,

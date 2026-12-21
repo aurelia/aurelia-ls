@@ -72,6 +72,8 @@ import {
 import { SourceTextCursor } from '../inquiry/locus.js';
 import { canonicalTypeSystemSourcePath } from '../type-system/source-file-path.js';
 import { resolveSemanticSourceCursor } from './source-cursor.js';
+import { navigationContextAt } from '../router/navigation-context.js';
+import { navigationContextOpen } from './navigation-context.js';
 import {
   compilerWorldLabel,
   describeAddress,
@@ -916,6 +918,30 @@ export class SemanticAppTemplateQueries {
       if (source == null || cursor.offset > source.text.length) return { ...query, cursor: undefined };
     }
     return { ...query, cursor };
+  }
+
+  navigationContext(input: SemanticAppQuery): SemanticRuntimeAnswer<unknown> {
+    this.requireCurrentGeneration();
+    const { cursor } = this.queryWithResolvedCursor(input);
+    if (cursor?.offset == null) {
+      return answer(
+        SemanticRuntimeAnswerResult.Invalid, 'Select a position within the source file.',
+        { missingInputs: ['cursor'] }, NON_APPLICABLE_ANSWER_OPTIONS,
+      );
+    }
+    const value = navigationContextAt(this.store, this.emission, {
+      filePath: path.resolve(this.workspaceRootDir, cursor.filePath), offset: cursor.offset,
+    });
+    const multiple = value.rows.length > 1;
+    const summary = value.reason ?? (value.selection == null
+      ? 'No router navigation target was identified here.'
+      : multiple ? `This navigation has ${value.rows.length} placements. Inspect each starting context separately.`
+      : 'Inspected this navigation under the active router registration.');
+    return answer(SemanticRuntimeAnswerResult.Answered, summary, value, {
+      selection: value.selection == null ? SemanticRuntimeAnswerSelection.Absent
+        : multiple ? SemanticRuntimeAnswerSelection.Ambiguous : SemanticRuntimeAnswerSelection.Exact,
+      coverage: navigationContextOpen(value) ? SemanticRuntimeAnswerCoverage.Open : SemanticRuntimeAnswerCoverage.Complete,
+    });
   }
 
   templateRenameFromTypeScript(
