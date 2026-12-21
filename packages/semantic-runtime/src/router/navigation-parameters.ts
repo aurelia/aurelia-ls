@@ -10,7 +10,7 @@ import type { MigrationContexts, Placement } from './migration-context.js';
 import type { Effect } from './migration-effect.js';
 import { previewId, type NavigationEndpoint } from './migration-resolution.js';
 import type { ConfigurableRouteModel, RouteConfigModel, RouteContextParameterReadModel as Read } from './model.js';
-import { parameterReadProblem, parameterReadReceiver } from './parameter-target.js';
+import { parameterReadKeys, parameterReadProblem, parameterReadReceiver } from './parameter-target.js';
 
 interface Step {
   readonly level: Level;
@@ -216,9 +216,11 @@ export class NavigationParameters {
         const reason = refusal ?? problem;
         const includesQuery = refusal ? null : read.includeQueryParams ?? attempt.scope.options.treatQueryAsParameters;
         const available = chain.slice(0, depth + 1);
-        const fields = new Set([...keys, ...queryValues.keys(), ...read.declaredParameterNames]);
-        // A selected JS property (or an open TS index) can be absent
-        // without ever appearing in a declared parameter shape.
+        // A JS property (or an open TS index) can be absent without
+        // appearing in a declaration. Uses tell us which keys to explain,
+        // never what value, if any, the selected instruction supplies.
+        const fields = new Set([...keys, ...queryValues.keys(), ...read.declaredParameterNames,
+          ...parameterReadKeys(this.index.app, read)]);
         if (this.key != null) fields.add(this.key);
         const results = [...fields].map(key => merge(read, available, key, queryValues.get(key), includesQuery, reason));
         reads.push({ ...description, depth, includesQuery, results,

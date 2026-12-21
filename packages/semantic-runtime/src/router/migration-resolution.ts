@@ -287,7 +287,7 @@ export class NavigationResolver {
             ? result.path.replace(/^\/|\/$/gu, '') : result.path;
           const picked = this.select(scope, route, component ? 'component' : 'id', result.endpoint.path,
             path, parameters, viewport, preview,
-            new URLSearchParams([...result.query]).toString());
+            new URLSearchParams([...result.query]).toString(), result.endpoint.configurableRoute.identityHandle);
           if (picked.kind !== 'match') return picked;
           if (!best || result.consumed.size > Object.keys(best.destination.parameters).length) best = picked;
         }

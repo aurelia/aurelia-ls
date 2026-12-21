@@ -149,6 +149,14 @@ test('a consumed JS key can be absent without appearing in a generic or the sele
     const direct = reader.incoming!.find(item=>item.kind==='template')!;
     expect(direct.read.results.find(item=>item.key==='id')).toEqual({key:'id',values:[],reason:null});
     expect(direct.read.results.find(item=>item.key==='request')?.values).toMatchObject([{depth:1,origin:'path',value:'x'}]);
+    const cursor = {filePath:path.join(app.root, 'app.html'), line:0, character:10, offset:10};
+    const answer = await runtime.answerAppQuery({
+      kind:'navigation-context', analysisDepth:'binding-observation', appRetention:'retain-app', cursor,
+    });
+    const forward = (answer.value as SemanticNavigationContext).rows[0]!.parameters!;
+    expect(forward.reads.find(item=>item.label==='current')?.results).toEqual(direct.read.results);
+    expect(forward.reads.find(item=>item.label==='filters')?.results.find(row=>row.key==='mode'))
+      .toEqual({key:'mode',values:[],reason:null});
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 },90_000);
 
@@ -189,4 +197,38 @@ test('a duplicate key in one path is not a pair of route levels, and an empty in
     expect(selected.incoming).toEqual([]);
     expect(selected.reason).toMatch(/No static incoming/);
   } finally { empty.close(); }
+},90_000);
+
+test.each([null, FREEZE_PROFILE])('structured input, activation and re-entry are not interchangeable (%s)', async profile => {
+  const script = source.replace("accounts/b/details/d?mode=edit", "accounts/b/details/d")
+    .replace("requests/:request", "requests/:id")
+    .replace("this.router.load('accounts/b/details/d')", "this.router.load({component:'direct',params:{id:'a%2Fb',mode:'preview'}})");
+  const {inspect,close} = await fixture(profile, script);
+  try {
+    const row = (await inspect("component:'direct'", 'direct')).rows[0]!;
+    expect(row.outcome?.destination?.parameters).toEqual({id:profile ? 'a%2Fb':'a/b'});
+    expect(row.outcome?.reload?.parameters).toEqual({id:'a%2Fb'});
+    const parameters = row.parameters!;
+    expect(parameters.query).toEqual([{key:'mode',value:'preview'}]);
+    expect(parameters.reads.find(item=>item.label==='current')?.results.find(item=>item.key==='id')?.values)
+      .toMatchObject([{depth:1,origin:'path',value:profile ? 'a%2Fb':'a/b'}]);
+    expect(parameters.reads.find(item=>item.label==='filters')?.results.find(item=>item.key==='mode')?.values)
+      .toMatchObject([{depth:1,origin:'query',value:'preview'}]);
+  } finally { close(); }
+},90_000);
+
+test('a retained parent supplies an unknown id but does not displace a newly planned child-first winner', async () => {
+  const script = source.replace("template:'<au-viewport></au-viewport>'", "template:'<a load=\"details/local\">Detail</a><au-viewport></au-viewport>'");
+  const {inspect,close} = await fixture(FREEZE_PROFILE,script);
+  try {
+    const row = (await inspect('details/local')).rows[0]!;
+    expect(row.outcome?.destination?.component).toBe('Detail');
+    expect(row.outcome?.address).toBeNull();
+    const parameters = row.parameters!;
+    expect(parameters.chain[1]?.path).toEqual([{key:'id',value:null}]);
+    const ids = (label:string) => parameters.reads.find(item=>item.label===label)!.results.find(item=>item.key==='id')!;
+    expect(ids('current')).toMatchObject({reason:null,values:[{depth:2,origin:'path',value:'local'}]});
+    expect(ids('billing')).toMatchObject({reason:expect.stringMatching(/retained/),values:[{depth:1,origin:'path',value:null}]});
+    expect(ids('trail').values?.map(item=>item.value)).toEqual([null,'local']);
+  } finally { close(); }
 },90_000);
