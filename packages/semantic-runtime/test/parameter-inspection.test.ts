@@ -144,6 +144,23 @@ test('an explicit reverse search does not turn its bounded sample into proof abo
   expect((await ask(local)).value).toEqual(localAnswer.value);
 }, 90_000);
 
+test('an eager whole-path recognition keeps each parameter at its actual declaring level', async () => {
+  const { ask, set } = await fixture();
+  const eager = script.replace('RouterConfiguration).app', 'RouterConfiguration.customize({useEagerLoading:true})).app');
+  set('app.ts', eager);
+  set('app.html', page.replace('?view=list', ''));
+  const answer = await ask(forward);
+  const navigation = answer.value as SemanticNavigationContext;
+  expect(navigation.rows[0]?.outcome?.destination?.component).toBe('Job');
+  const params = navigation.rows[0]?.parameters;
+  expect(params?.chain).toMatchObject([
+    { depth: 0, path: [] },
+    { depth: 1, routeId: 'garages', path: [{ key: 'id', value: 'G1' }] },
+    { depth: 2, routeId: 'jobs', path: [{ key: 'id', value: 'J1' }] },
+  ]);
+  expect(examples(await ask(reverse))).toEqual([[page.indexOf('load='), 'owner', [['garages', 'G1']]]]);
+}, 60_000);
+
 test('dynamic reader options do not hide a proved navigation or give the old table a silent default', async () => {
   const { ask, set } = await fixture();
   const policy = script.replace("mergeStrategy:'parent-first'", "mergeStrategy:'parent-first', ...this.policy")
