@@ -72,7 +72,7 @@ They never pick the newest file. Compare both reported hashes against
 the pack result, even if the filename and version have not changed.
 
 ```powershell
-$archive = (Resolve-Path 'packages/mcp/.release/aurelia-ls-mcp-0.4.0.tgz').Path
+$archive = (Resolve-Path 'packages/mcp/.release/aurelia-ls-mcp-0.5.0.tgz').Path
 pnpm --filter @aurelia-ls/mcp probe:release-tarball $archive
 pnpm --filter @aurelia-ls/mcp probe:project-local-install $archive
 ```
