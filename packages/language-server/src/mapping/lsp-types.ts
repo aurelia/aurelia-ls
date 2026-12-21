@@ -93,7 +93,7 @@ import type { SemanticRuntimeLspDocumentSnapshot } from "../runtime/semantic-run
 import { SourceDocument } from "../runtime/source-document.js";
 import { workspaceEditConflictFailures } from "./workspace-edit-conflicts.js";
 import { navigationSite } from "./navigation-site.js";
-import { navigationHover } from "./navigation-hover.js";
+import { navigationBindingHover, navigationHover } from "./navigation-hover.js";
 
 export type LookupReadableDocumentFn = (uri: DocumentUri) => TextDocument | null;
 export type LookupDocumentSnapshotFn = (
@@ -832,7 +832,7 @@ export function mapSemanticRuntimeTemplateHover(
     || !semanticRuntimeHoverHasPotentialCard(value)) {
     // There may be no single route declaration. A proved occurrence can
     // still explain its multiple placements or a failure to resolve.
-    return { value: site && context ? navigationHover(context, site) : null, failures: [] };
+    return { value: site && context && !context.reader ? navigationHover(context, site) : null, failures: [] };
   }
   if (!semanticRuntimeHoverHtmlNamespaceIsValid(value.html.namespace)) {
     return { value: null, failures: ["Hover HTML namespace has an unsupported value."] };
@@ -885,7 +885,7 @@ export function mapSemanticRuntimeTemplateHover(
   // Do not turn a property, bindable or expression hover into a routing
   // result merely because it occurs in an attribute used for navigation.
   const card = cardMapping.value;
-  if (site && context && (!card?.locus || card.locus === "route-target")) {
+  if (site && context && !context.reader && (!card?.locus || card.locus === "route-target")) {
     const diagnostic = value.diagnosticPresentation?.kind === "presented"
       ? value.diagnostics[value.diagnosticPresentation.group.primary.rowIndex] : null;
     const hover = navigationHover(context, site, {
@@ -932,6 +932,14 @@ export function mapSemanticRuntimeTemplateHover(
     };
   }
 
+  // Enrich only the selected binding or its exact missing-member warning.
+  // Never claim a containing expression or move a neighboring diagnostic.
+  const binding = card?.locus === "selected-member" || card?.locus === "selected-expression";
+  const missing = !card?.identity && card?.status?.kind === "diagnostic" && card.status.code === "missing-expression-member";
+  if (site && context?.reader && (binding || missing) && rangesEqual(site.range, effectiveRange)) {
+    const enriched = navigationBindingHover(context.reader, site, card, content);
+    if (enriched) return { value: enriched, failures: [] };
+  }
   return {
     value: {
       contents: { kind: "markdown", value: content },

@@ -3,12 +3,12 @@ import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 import type {
   SemanticNavigationContext, SemanticNavigationContextRow, SemanticRouterMigrationDestination,
-  SemanticNavigationParameterProjection, SemanticNavigationParameterReader,
+  SemanticNavigationParameterProjection, SemanticNavigationParameterReader, SemanticNavigationParameterRead,
 } from "@aurelia-ls/semantic-runtime";
 import { SourceDocument } from "../../src/runtime/source-document.js";
 import { navigationSite } from "../../src/mapping/navigation-site.js";
-import { navigationHover } from "../../src/mapping/navigation-hover.js";
-import { HOVER_CARD_LOGICAL_LINE_LIMIT, HOVER_CARD_MARKDOWN_LIMIT } from "../../src/mapping/hover-card.js";
+import { navigationBindingHover, navigationHover } from "../../src/mapping/navigation-hover.js";
+import { HOVER_CARD_LOGICAL_LINE_LIMIT, HOVER_CARD_MARKDOWN_LIMIT, renderHoverCard, type HoverCard } from "../../src/mapping/hover-card.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 
 const folder = path.resolve("routes");
@@ -63,6 +63,70 @@ function sampleRead(label: string, depth: number, value: string): SemanticNaviga
     results: [{ key: "id", reason: null, values: [{ origin: "path", value, depth, routeId: null }] }],
   };
 }
+
+const local: SemanticNavigationParameterRead = {
+  ...reader.read, mergeStrategy: "local", label: "loading", hook: "loading", channel: "params", usedKeys: ["id"],
+};
+
+test("a lifecycle parameter is local; it never becomes a parent lookup or a prediction of invocation", () => {
+  const display = (read: SemanticNavigationParameterRead, includesQuery: boolean | null = true) => markdown({
+    ...context, operation: read.hook ?? null, kind: null, rows: [],
+    reader: { ...reader, read, owners: [{ ...reader.owners[0]!, includesQuery }] },
+  });
+  const first = display(local);
+  expect(first).toContain("loading · params · `id`");
+  expect(first).toContain("Own route: `orders/:id`");
+  expect(first).toContain("Own path keys take priority over query · if invoked");
+  expect(first).not.toMatch(/accounts|child-first|parent-first/u);
+  const next = display({ ...local, hook: "canLoad", channel: "next.params" }, false);
+  expect(next).toContain("canLoad · next.params");
+  expect(next).toContain("Own path only · if invoked");
+  expect(display(local, null)).toContain("query policy unknown");
+  expect(display({ ...local, reason: "Check the receiver" })).not.toContain("Own route:");
+});
+
+test("do not turn missing, undefined, repeated or unproved hook results into a plausible value", () => {
+  const argument: SemanticNavigationParameterProjection = {
+    ...local, depth: 2, includesQuery: true, results: [{ key: "id", values: [], reason: null }],
+  };
+  const helper = sampleRead("stored", 2, "query");
+  const grouped = { ...helper, includesQuery: true, results: [
+    { key: "id", reason: null, values: [{ origin: "query" as const, value: ["Q1", "Q2"], depth: 2, routeId: null }] },
+  ] };
+  const display = (read: SemanticNavigationParameterProjection) => markdown({
+    ...context, kind: "template", rows: [{ ...row, parameters: {
+      reads: [grouped, read], chain: declarations, query: [{ key: "id", value: "Q1" }, { key: "id", value: "Q2" }], reason: null,
+    } }],
+  });
+  expect(display(argument)).toContain('`loading params` → `absent` · fresh `stored` → `["Q1","Q2"]`');
+  const omitted = { ...argument, results: [{ ...argument.results[0]!, ownUndefined: true as const }] };
+  expect(display(omitted)).toContain("`loading params` → `undefined`");
+  for (const other of [
+    { ...argument, reason: "Unknown" }, { ...argument, usedKeys: ["other"] }, { ...argument, owner: "Elsewhere" },
+    { ...argument, results: [{ key: "id", values: null, reason: "Unproved" }] },
+  ]) {
+    expect(display(other)).not.toMatch(/Q1|Q2|absent|undefined|If called/u);
+  }
+});
+
+test("a routing supplement yields to real template evidence, never displacing a diagnostic or dropping a caveat", () => {
+  const card: HoverCard = {
+    identity: { language: "ts", authored: "id", typeDetail: ": string" },
+    context: [{ prefix: "First" }, { prefix: "Second" }],
+    status: { kind: "diagnostic", severity: "error", code: "issue", summary: "Check the target" },
+  };
+  const binding = renderHoverCard(card)!;
+  const hover = navigationBindingHover(reader, site(), card, binding);
+  expect(hover?.aureliaBindingMarkdown).toBe(binding);
+  const combined = (hover?.contents as { value: string }).value;
+  expect(combined.startsWith(binding)).toBe(true);
+  expect(combined).toContain("Error `issue`: Check the target");
+  expect(combined).toContain("Active: RC.2");
+  expect(combined).toContain("A stored value can differ");
+  expect(combined).toContain("Inspect Routing Context");
+  expect(navigationBindingHover({ ...reader, reason: "Unproved" }, site(), card, binding)).toBeNull();
+  expect(navigationBindingHover(reader, site(), card, "x".repeat(HOVER_CARD_MARKDOWN_LIMIT))).toBeNull();
+});
 
 test("a read explains how keys are selected, not which record arrived or was cached", () => {
   const branch = reader.owners[0]!;

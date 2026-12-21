@@ -1,14 +1,14 @@
 import {
   FREEZE_PROFILE, semanticFrameworkProfileLabel,
   type SemanticNavigationContext, type SemanticNavigationContextRow,
-  type SemanticNavigationLevel, type SemanticRouterComparison, type SemanticRouterMigrationDestination,
+  type SemanticNavigationLevel, type SemanticNavigationParameterReader, type SemanticRouterComparison, type SemanticRouterMigrationDestination,
 } from "@aurelia-ls/semantic-runtime";
 import type { Hover } from "vscode-languageserver/node";
 import type { ActiveNavigationProjection } from "../protocol.js";
 import {
   HOVER_CARD_LOGICAL_LINE_LIMIT, HOVER_CARD_MARKDOWN_LIMIT, hoverCardMarkdownCodePointLength,
   fitsHoverContext as fitsContext, wholeHoverCode as complete, wholeHoverProse as prose,
-  hoverCode, hoverProse, renderHoverCard, type HoverCardStatus,
+  hoverCode, hoverProse, renderHoverCard, type HoverCard, type HoverCardStatus,
 } from "./hover-card.js";
 import { parameterLinkCue, parameterReaderCard } from "./navigation-parameter-hover.js";
 import type { NavigationSite } from "./navigation-site.js";
@@ -182,6 +182,51 @@ function fits(lines: string[]) {
     && hoverCardMarkdownCodePointLength(lines.join(breaks)) <= HOVER_CARD_MARKDOWN_LIMIT;
 }
 
+function header(subject: string, rules: string | null): string {
+  return `**Aurelia** · ${subject}${rules ? " · Active: " + rules : ""}`;
+}
+
+function readerCard(reader: SemanticNavigationParameterReader, site: NavigationSite, template: boolean) {
+  const { title, short, details } = parameterReaderCard(reader, site.text, template);
+  const rules = profile(reader.owners);
+  const heading = fitsContext(header(title, rules)) ? header(title, rules) : header(short, rules);
+  return { heading, details };
+}
+
+/** A template field keeps its type, existing binding evidence and Problems
+ * status. Add only facts that fit alongside those, never instead of them.
+ * Keep the original independently retrievable by a client with hidden edits. */
+export function navigationBindingHover(
+  reader: SemanticNavigationParameterReader, site: NavigationSite, card: HoverCard, markdown: string,
+): (Hover & ActiveNavigationProjection) | null {
+  const { heading, details } = readerCard(reader, site, true);
+  // One signature (the code fence is not a logical line), up to two
+  // contextual lines and one status. Count even optional context.
+  const context = Math.min(card.context?.length ?? 0, 2);
+  const used = Number(!!card.identity) + context + Number(!!card.status);
+  const separator = context && card.status ? breaks : "\n\n";
+  const choices = [[heading, ...details, inspect]];
+  // A declaration is optional; a placement refusal or stored-value
+  // qualifier is not. Drop neither just to make space for the cue.
+  const owner = reader.owners[0];
+  const qualifier = details.at(-1);
+  if (qualifier && reader.owners.length === 1 && !owner?.reason && !reader.reason && !reader.read.reason) {
+    choices.push([heading, qualifier, inspect]);
+    const combined = heading + " · " + qualifier;
+    if (fitsContext(combined)) choices.push([combined, inspect]);
+  }
+  for (const lines of choices) {
+    if (used + lines.length > HOVER_CARD_LOGICAL_LINE_LIMIT) continue;
+    const value = markdown + separator + lines.join(breaks);
+    if (hoverCardMarkdownCodePointLength(value) > HOVER_CARD_MARKDOWN_LIMIT) continue;
+    return {
+      aureliaNavigation: true, aureliaBindingMarkdown: markdown,
+      contents: { kind: "markdown", value }, range: site.range,
+    };
+  }
+  return null;
+}
+
 /** Display static evidence, never a current page. Preserve a whole verdict,
  * diagnostic and path to inspection before any optional comparisons. */
 export function navigationHover(
@@ -190,14 +235,11 @@ export function navigationHover(
   presentation: NavigationPresentation = {},
 ): Hover & ActiveNavigationProjection {
   const { rows, reader } = value;
-  const header = (subject: string, rules: string | null) => `**Aurelia** · ${subject}${rules ? " · Active: " + rules : ""}`;
   const render = (lines: string[]): Hover & ActiveNavigationProjection => ({
     aureliaNavigation: true, contents: { kind: "markdown", value: lines.join(breaks) }, range: site.range,
   });
   if (reader) {
-    const { title, short, details } = parameterReaderCard(reader, site.text);
-    const rules = profile(reader.owners);
-    const heading = fitsContext(header(title, rules)) ? header(title, rules) : header(short, rules);
+    const { heading, details } = readerCard(reader, site, false);
     const card = [heading, ...details, inspect];
     return render(fits(card) ? card : [heading, ...details.slice(0, 2), inspect]);
   }
