@@ -9,7 +9,7 @@ import { parseArgs } from "node:util";
 import { buildInstallInvocation, runChildProcess } from "../../packages/vscode/scripts/verify-installed-vsix.mjs";
 import { installWorkbench } from "./install.mjs";
 import { f2 } from "./journeys.mjs";
-import { renameRefusal, runWindow, saveAll, until } from "./window.mjs";
+import { renameRefusal, runWindow, saveRename, until } from "./window.mjs";
 
 const { values } = parseArgs({ options: {
   code: { type: "string" }, vsix: { type: "string" }, "native-vsix": { type: "string" },
@@ -76,10 +76,7 @@ async function check({ page, read, snap }) {
   // VS Code can persist a refactoring before the next renderer observation.
   // Assert the result, not a transient dirty tab.
   const persist = async (label, expectedScript, expectedTemplate) => {
-    const saved = () => read("app.ts") === expectedScript && read("app.html") === expectedTemplate;
-    await until(label + " applied", async () => saved() || await page.locator(".tab.dirty").count());
-    await saveAll(page);
-    await until(label + " exact files", saved);
+    await saveRename({ page, read }, { "app.ts": expectedScript, "app.html": expectedTemplate }, label);
     await snap(label);
   };
   await f2(page, "greeting", "salute");

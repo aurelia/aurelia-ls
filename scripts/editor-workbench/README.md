@@ -111,11 +111,20 @@ support for Aurelia templates.
 | `capture`, `resource` | TS rename into a template local and an invalid HTML component rename. Both must visibly refuse without a built-in fallback edit. |
 | `primary` | Renaming a custom attribute's primary bindable from a named option also moves its literal `defaultProperty`. The unqualified `display-hint.bind` stays as written. Check all five edits and undo once. |
 | `undo` | A computed public alias survives rename, one undo and one redo, including the initially closed view. |
+| `closed` | F2 on the caller changes a public binding in three files, with both child files initially closed. Undo once and save the caller alone. Check that the two children are dirty but still renamed on disk. Save them without another Undo, then Redo and check all five sources. |
+| `preview-draft` | Start the same rename through **Aurelia: Preview Rename** with a pending edit in the caller. Applying the plan must leave all three files unsaved. Run the same recovery and verify the draft survives. |
 | `preview` | Inspect an unobscured read-only diff, close it, confirm all replacements, then undo once. |
 | `stale` | Add a new reference to a third file while confirmation is open. Reject the old plan and require the extra reader in a fresh proposal. Dismiss without applying. |
 | `recheck` | Add just a comment instead. Reject the old confirmation, request the same two-file proposal anew, explicitly confirm and undo. The comment must survive both steps. |
 | `quickfix` | Add the missing member externally while its Quick Fix menu is on screen. Accepting that same action must not add another declaration. |
 | `route` | Accept a suggestion without overwriting query or fragment, undo, then prove a proposed destination on hover doesn't change the active definition. |
+
+The partial save is deliberate: it gives a repeatable checkpoint without racing
+the workbench. A real **Save All** issued before the restored editors appear
+can also miss a file. Wait for each target, not just the first dirty tab.
+The [extension-host tests](../../packages/vscode/test/extension-host/suite/rename-undo-redo.test.cjs)
+also inspect the buffers. The renderer alone cannot tell you what is in a
+closed file's unsaved buffer.
 
 The checks use Playwright against the launched workbench. DOM or keyboard
 changes can break the driver: review the failing snapshot instead of

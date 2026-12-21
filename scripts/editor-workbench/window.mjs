@@ -56,6 +56,20 @@ export async function saveAll(page) {
   await page.locator(".tabs-container .tab.dirty").first().waitFor({ state: "hidden" });
 }
 
+// Undo can restore a closed file's buffer before the workbench adds its
+// editor to Save All. Waiting for the first dirty tab can miss other files.
+// Check the targets of the current step, not the whole fixture.
+export async function saveRename({ page, read }, expected, label) {
+  const targets = Object.entries(expected);
+  const dirty = page.locator(".tabs-container .tab.dirty");
+  for (const [file, text] of targets) {
+    await until(`${label}: ${file} saved or ready to save`, async () =>
+      read(file) === text || await dirty.filter({ hasText: file }).count());
+  }
+  await saveAll(page);
+  await until(label + ": exact files", () => targets.every(([file, text]) => read(file) === text));
+}
+
 // Only the new process's own private data directory / captured stderr can
 // supply the ephemeral endpoint. Never attach to a user's existing session.
 function endpoint(data, log) {

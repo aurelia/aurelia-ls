@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { until, saveAll, renameRefusal, command } from "./window.mjs";
+import { until, saveAll, saveRename, renameRefusal, command } from "./window.mjs";
 import { migrationJourneys, routeSetup } from "./migration.mjs";
 import { continuous } from "./continuous.mjs";
 import { authoring } from "./authoring.mjs";
@@ -43,16 +43,11 @@ function computedAlias({ read, write }) {
 }
 
 async function saveAndCheck({ page, read, snap }, expected, label, {
-  origin = model, dependent = view, token = expected[model].includes("headlineText") ? "headlineText" : "labelText",
+  targets = [model, view], token = expected[model].includes("headlineText") ? "headlineText" : "labelText",
 } = {}) {
   const visible = page.locator(".part.editor .monaco-editor:visible .view-lines").first();
   await until(label + ": active buffer", async () => (await visible.innerText()).includes(token));
-  // A closed target can be saved by native rename and reopened dirty by
-  // undo. Don't issue Save All during the gap between the two notifications.
-  await until(label + ": dependent buffer", async () =>
-    read(dependent) === expected[dependent] || await page.locator(".tab.dirty").filter({ hasText: dependent }).count() > 0);
-  await saveAll(page);
-  await until(label + ": save", () => read(origin) === expected[origin] && read(dependent) === expected[dependent]);
+  await saveRename({ page, read }, Object.fromEntries(targets.map(name => [name, expected[name]])), label);
   assert.deepEqual(current(read), expected);
   await snap(label);
 }
@@ -62,6 +57,72 @@ const renamed = before => ({
   [model]: before[model].replace("labelText", "headlineText"),
   [view]: before[view].replace("labelText", "headlineText"),
 });
+
+// Unlike the explicit alias in the other journeys, this public name changes
+// in the caller, the class and its template. Start with only the caller up.
+function cardRename(mode) {
+  return {
+    setup: () => ({ file: caller, anchor: "title.bind", offset: 2 }),
+    async check(context) {
+      const { page, read, snap } = context;
+      const original = current(read);
+      const before = { ...original };
+      const targets = [caller, model, view];
+      const tabs = page.locator(".tabs-container .tab");
+      for (const file of [model, view]) assert.equal(await tabs.filter({ hasText: file }).count(), 0);
+      const dirtyTab = file => page.locator(".tabs-container .tab.dirty").filter({ hasText: file });
+      if (mode === "preview") {
+        // Keep a draft in the same file. Preview must not save it, and
+        // undoing the rename after saving must not remove it.
+        await page.keyboard.press("Home");
+        const draft = 'id="featured" ';
+        await page.keyboard.insertText(draft);
+        await page.keyboard.press("ArrowRight");
+        before[caller] = before[caller].replace("title.bind", draft + "title.bind");
+        await command(page, "Aurelia: Preview Rename");
+        const picker = page.locator(".quick-input-widget:visible").first();
+        const input = picker.locator("input:visible").first();
+        await until("review title", async () => await input.isVisible() && await input.inputValue() === "title");
+        await input.fill("cardTitle");
+        await input.press("Enter");
+        await picker.getByText("3 replacements in 3 files", { exact: true }).waitFor();
+        await picker.getByText("Continue to Confirmation", { exact: true }).click();
+        const apply = page.locator(".monaco-dialog-box:visible").getByText("Apply Rename", { exact: true });
+        await apply.waitFor();
+        await snap("confirm");
+        await apply.click();
+        for (const file of targets) await dirtyTab(file).waitFor();
+        assert.deepEqual(current(read), original, "Review must leave the entire edit buffered");
+        await snap("unsaved");
+      } else {
+        await f2(page, "title", "cardTitle");
+      }
+      const after = {
+        ...before,
+        [caller]: before[caller].replace("title.bind", "card-title.bind"),
+        [model]: before[model].replace("@bindable title", "@bindable cardTitle"),
+        [view]: before[view].replace("${title}", "${cardTitle}"),
+      };
+      const check = (expected, token, label) => saveAndCheck(context, expected, label, { targets, token });
+      await check(after, "card-title.bind", "renamed");
+      await page.keyboard.press("Control+z");
+      // Reproduce a partial save deterministically: persist the restored
+      // caller only, then recover the two children without a second Undo.
+      await until("restored caller", async () => {
+        const text = await page.locator(".part.editor .view-lines:visible").first().innerText();
+        return text.includes("title.bind") && !text.includes("card-title.bind");
+      });
+      await page.keyboard.press("Control+s");
+      await until("only caller saved", () => read(caller) === before[caller]);
+      for (const file of [model, view]) await dirtyTab(file).waitFor();
+      assert.deepEqual(current(read), { ...after, [caller]: before[caller] });
+      await snap("caller-saved");
+      await check(before, "title.bind", "undone");
+      await page.keyboard.press("Control+y");
+      await check(after, "card-title.bind", "redone");
+    },
+  };
+}
 
 async function preview(context, intervention) {
   const { page, read, write, snap } = context;
@@ -146,6 +207,8 @@ export const journeys = {
     },
   },
   preview: { setup: computedAlias, check: context => preview(context) },
+  closed: cardRename("f2"),
+  "preview-draft": cardRename("preview"),
   stale: { setup: computedAlias, check: context => preview(context, "consumer") },
   recheck: { setup: computedAlias, check: context => preview(context, "comment") },
   route: {
@@ -222,7 +285,7 @@ export const journeys = {
         [caller]: before[caller].replaceAll("message", "content"),
       };
       await f2(page, "message", "content");
-      const pair = { origin: caller, dependent: hint };
+      const pair = { targets: [caller, hint] };
       await saveAndCheck(context, after, "changed", { ...pair, token: "content.bind" });
       await page.keyboard.press("Control+z");
       await saveAndCheck(context, before, "undone", { ...pair, token: "message.bind" });
