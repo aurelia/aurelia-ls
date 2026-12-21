@@ -35,14 +35,16 @@ function instanceHook(type: ts.ClassLikeDeclarationBase, hook: HookName): ts.Pro
   const constructor = type.members.find((member): member is ts.ConstructorDeclaration =>
     ts.isConstructorDeclaration(member) && member.body != null);
   const assignment = constructor == null ? null : constructorHook(constructor, hook);
-  return assignment ?? type.members.find((member): member is ts.PropertyDeclaration =>
+  return assignment ?? type.members.findLast((member): member is ts.PropertyDeclaration =>
     ts.isPropertyDeclaration(member) && instanceHookName(member, hook)) ?? null;
 }
 
 export function hookImplementation(chain: readonly ts.ClassLikeDeclarationBase[], hook: HookName, lifecycle = false) {
-  const members = chain.flatMap(type => type.members.filter(member => instanceHookName(member, hook)));
-  const prototype = members.find(member => !ts.isPropertyDeclaration(member)
-    && (!ts.isMethodDeclaration(member) || member.body != null));
+  // JavaScript permits repeated definitions. Dispatch takes the last definition *within*
+  // a class, and consults a base prototype only if the derived class has no such member.
+  const prototype = chain.map(type => type.members.findLast(member => instanceHookName(member, hook)
+    && !ts.isPropertyDeclaration(member) && (!ts.isMethodDeclaration(member) || member.body != null)))
+    .find(member => member != null);
   // LifecycleHooksDefinition enumerates prototype property names. ComponentAgent
   // instead tests the hook in the view model instance, including arrow fields.
   if (lifecycle && prototype == null) return;

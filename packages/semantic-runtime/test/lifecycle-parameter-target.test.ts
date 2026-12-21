@@ -117,6 +117,36 @@ test('instance arrow fields mask prototypes and non-callable replacements cannot
   expect(f.hit('model.|inherited')?.reads.map(r=>r.owner)).toEqual(['South']);
 }, 60_000);
 
+test('shadowed JavaScript hooks and later replacements never claim the earlier callback', async () => {
+  const f = await setup(`const name = 'loading';
+  ${north} {
+    loading(old) { return old.old; }
+    loading(fresh) { return fresh.fresh; }
+    constructor() {
+      this.canLoad = init => !!init.first;
+      Object.assign(this, {canLoad: actual => !!actual.last});
+    }
+  }
+  ${south} {
+    loading(ordinary) { return ordinary.label; }
+    [name](computed) { return computed.selected; }
+    constructor() {
+      this.canLoad = ok => !!ok.healthy;
+      /* replace */
+    }
+  }`, 'js');
+  for (const marker of ['old.|old', 'init.|first', 'ordinary.|label']) {
+    const target = f.hit(marker);
+    expect.soft(target == null || !!target.read.reason, marker).toBe(true);
+  }
+  f.check('fresh.|fresh', 'fresh', 'params', 'fresh');
+  f.check('ok.|healthy', 'healthy', 'params', 'healthy');
+  await f.change(f.original.replace('/* replace */', "const field = 'canLoad'; this[field] = other => !!other.active;"));
+  expect(f.hit('ok.|healthy')?.read.reason).toMatch(/replace/);
+  await f.change(f.original);
+  f.check('ok.|healthy', 'healthy', 'params', 'healthy');
+}, 60_000);
+
 test('a replaced argument, a write to its bag, or a replaced callback cannot authorize a value', async () => {
   const f = await setup(`${north} {
     loading(params, next) {

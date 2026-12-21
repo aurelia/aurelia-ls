@@ -1,6 +1,7 @@
 import ts from 'typescript';
 
 import type { AureliaAppWorldProjectEmission as App } from '../configuration/app-world-project-pass.js';
+import { hasStaticModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { imperativeOwner, imperativeSource, navigationProgram } from './imperative-owners.js';
 import { readString } from './imperative-values.js';
 import { navigationMutation, receiverSymbol, receiverWrites } from './imperative-writes.js';
@@ -73,8 +74,19 @@ function indexFor(app: App): HookIndex {
         mutation: (call, write) => navigationMutation(app, checker, call, write),
       });
       if (!slots.length) continue;
-      const write = !ts.isBinaryExpression(site) && (writes ??= receiverWrites(app, admitted)).has(site);
-      const problem = write ? 'The component can replace this hook. Verify the callback in use.'
+      // The one direct constructor assignment can establish a callback. It cannot rule out
+      // a later assignment, including through a key alias or Object.assign on that instance.
+      const declaration = ts.isBinaryExpression(site)
+        ? receiverSymbol(app, checker, unwrapExpression(site.left))?.valueDeclaration : site;
+      const write = declaration && (writes ??= receiverWrites(app, admitted)).get(declaration);
+      const replacement = write && (!ts.isBinaryExpression(site) || write.repeated);
+      const computed = chain.some(type => type.members.some(candidate => {
+        if (!candidate.name || !ts.isComputedPropertyName(candidate.name)
+          || ts.isStringLiteralLike(candidate.name.expression) || hasStaticModifier(candidate)) return false;
+        const key = readString(app, candidate.name.expression);
+        return key == null || key === hook;
+      }));
+      const problem = replacement || computed ? 'The component can replace this hook. Verify the callback in use.'
         : ts.canHaveDecorators(site) && ts.getDecorators(site)?.length
           ? 'Check whether the decorator replaces this lifecycle method.' : null;
       for (const slot of slots) {
