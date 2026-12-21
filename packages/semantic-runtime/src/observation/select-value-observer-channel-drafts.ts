@@ -108,7 +108,7 @@ export class SelectValueObserverChannelDrafts {
     usesCustomMatcher: boolean,
   ): RuntimeBindingValueChannelDraft {
     const optionValues = options.map((option, index) =>
-      this.owner.optionRuntimeValue(`${local}:option:${index}`, option, context)
+      this.owner.optionRuntimeValue(`${local}:option:${index}`, option, context, targetAccess.propertyType)
     );
     const openOption = optionValues.find((option) =>
       option.valueType == null && option.valueDomain.length === 0 && option.primitiveValueDomain.length === 0
@@ -245,7 +245,7 @@ export class SelectValueObserverChannelDrafts {
     usesCustomMatcher: boolean,
   ): RuntimeBindingValueChannelDraft {
     const optionValues = options.map((option, index) =>
-      this.owner.optionRuntimeValue(`${local}:option:${index}`, option, context)
+      this.owner.optionRuntimeValue(`${local}:option:${index}`, option, context, targetAccess.propertyType)
     );
     const openOption = optionValues.find((option) =>
       option.valueType == null && option.valueDomain.length === 0 && option.primitiveValueDomain.length === 0
@@ -401,7 +401,7 @@ export class SelectValueObserverChannelDrafts {
     usesCustomMatcher: boolean,
   ): RuntimeBindingValueChannelDraft {
     const optionValues = options.map((option, index) =>
-      this.owner.optionRuntimeValue(`${local}:option:${index}`, option, context)
+      this.owner.optionRuntimeValue(`${local}:option:${index}`, option, context, targetAccess.propertyType)
     );
     const openOption = optionValues.find((option) =>
       option.valueType == null && option.valueDomain.length === 0 && option.primitiveValueDomain.length === 0

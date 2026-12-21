@@ -22,6 +22,8 @@ import { TemplateProductDetails } from '../template/product-details.js';
 import { HydrateAttributeInstruction, TemplateBindingMode } from '../template/instruction-ir.js';
 import { readBuiltInVisibleTemplateResource } from '../template/compiler-resource-lookup.js';
 import {
+  ContentBinding,
+  InterpolationBinding,
   PropertyBinding,
   RuntimeBindingTargetKind,
   type RuntimeBinding,
@@ -208,7 +210,7 @@ export class RuntimeBindingValueChannelTypeSupport {
 
   stringValueType(
     local: string,
-    binding: PropertyBinding,
+    binding: Pick<PropertyBinding, 'sourceAddressHandle'>,
     checkerSource: CheckerTypeReference | null = null,
   ): CheckerTypeReference {
     const carrier = this.readTypeShape(checkerSource)?.carrier ?? null;
@@ -642,28 +644,35 @@ export class RuntimeBindingValueChannelDraftSupport {
     local: string,
     option: HtmlElement,
     context: BindingValueChannelDraftContext,
+    stringSource: CheckerTypeReference | null,
   ): BindingValueExpression & { readonly optionBinding?: PropertyBinding } {
-    const modelBinding = this.propertyBindingForNodeTarget(
-      option,
-      context.input,
-      [nativeSelectValueBindingSemantics.optionModelTarget],
-    );
-    if (modelBinding != null) {
-      return { ...this.bindingValueExpression(`${local}:element-model`, modelBinding, context), optionBinding: modelBinding };
+    // SelectValueObserver reads an own model *property*, not a model
+    // attribute. A literal model="5" installs no property. An interpolation
+    // does install one, but transports text rather than the raw expression.
+    const { bindings } = context.input.runtimeBindings;
+    const dynamicText = (): BindingValueExpression => ({
+      valueType: this.types.stringValueType(`${local}:option-text`, option, stringSource),
+      valueDomain: [], primitiveValueDomain: [],
+    });
+    for (const target of nativeSelectValueBindingSemantics.optionValueTargets) {
+      const binding = bindings.find(candidate =>
+        (candidate instanceof PropertyBinding || candidate instanceof InterpolationBinding)
+        && candidate.node.productHandle === option.productHandle && candidate.target === target);
+      if (binding instanceof InterpolationBinding) return dynamicText();
+      if (!(binding instanceof PropertyBinding)) continue;
+      const value = target === nativeSelectValueBindingSemantics.optionModelTarget
+        ? this.bindingValueExpression(`${local}:element-model`, binding, context)
+        : this.domValueBindingExpression(`${local}:element-value`, binding, context, null);
+      return { ...value, optionBinding: binding };
     }
-    const model = this.attributeValue(option, nativeSelectValueBindingSemantics.optionModelTarget);
-    if (model != null) {
-      return staticStringValue(model);
-    }
-    const valueBinding = this.propertyBindingForNodeTarget(
-      option,
-      context.input,
-      [nativeSelectValueBindingSemantics.optionValueTarget],
-    );
-    if (valueBinding != null) {
-      return { ...this.domValueBindingExpression(`${local}:element-value`, valueBinding, context, null), optionBinding: valueBinding };
-    }
-    return staticStringValue(this.optionStaticValue(option));
+    const attribute = this.attributesFor(option).find(attr =>
+      attr.rawName.toLowerCase() === nativeSelectValueBindingSemantics.optionValueTarget);
+    if (attribute) return staticStringValue(attribute.value);
+    if (bindings.some(binding => binding instanceof ContentBinding
+      && option.children.some(child => child.productHandle === binding.node.productHandle))) return dynamicText();
+    // HTMLOptionElement.value falls back to stripped and collapsed HTML
+    // text, not the source spelling of character references or whitespace.
+    return staticStringValue(this.textContent(option).replace(/[\t\n\f\r ]+/gu, ' ').replace(/^ | $/gu, ''));
   }
 
   /** Follow the binding actually selected by optionRuntimeValue. Never
@@ -993,16 +1002,11 @@ export class RuntimeBindingValueChannelDraftSupport {
     return result;
   }
 
-  private optionStaticValue(option: HtmlElement): string {
-    return this.attributeValue(option, nativeSelectValueBindingSemantics.optionValueTarget)
-      ?? this.textContent(option).trim();
-  }
-
   private textContent(element: HtmlElement): string {
     return element.children.map((child) => {
       if (child.nodeKind === HtmlIrNodeKind.Text && child.productHandle != null) {
         const text = this.typeProjector.publication.readProductDetail(TemplateProductDetails.HtmlNode, child.productHandle);
-        return text instanceof HtmlText ? text.text : '';
+        return text instanceof HtmlText ? text.data : '';
       }
       const childElement = this.htmlElementFor(child);
       return childElement == null ? '' : this.textContent(childElement);

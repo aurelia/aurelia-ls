@@ -89,6 +89,35 @@ test('a writable select reports string writeback through either repeat source, i
   } finally { f.runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 
+test('only an assigned model property overrides the option value or rendered label', async () => {
+  const examples = [
+    ['bare', '<option model="5">Six</option>', "'Six'", false],
+    ['label', '<option model="6">5</option>', "'5'", true],
+    ['attr', '<option model="6" value="5">Six</option>', "'5'", true],
+    ['reversed', '<option value="5" model="6">Six</option>', "'5'", true],
+    ['encoded', '<option value="&#53;">Six</option>', "'5'", true],
+    ['decoded', '<option>  &#53;\t\n pairs  </option>', "'5 pairs'", true],
+    ['numeric', '<option model.bind="6" value="5">Six</option>', '6', false],
+    ['quoted', `<option model.bind="'5'">Six</option>`, "'5'", true],
+    ['both', '<option value.bind="name" model.bind="id">Six</option>', 'number', true],
+    ['interpolated', '<option model="${id}" value="6">Six</option>', 'string', false],
+    ['dynamic', '<option value="${id}">Six</option>', 'string', false],
+    ['text', '<option repeat.for="id of [5,10]">${id}</option>', 'string', false],
+    ['explicit', '<option value="5">${id}</option>', "'5'", true],
+  ] as const;
+  const html = examples.map(([field, option]) => `<select value.bind="${field}">${option}</select>`).join('\n');
+  const f = await fixture(`bare:'5'='5'; label:'5'='5'; attr:'5'='5'; reversed:'5'='5'; encoded:'5'='5'; decoded:'5 pairs'='5 pairs';
+    numeric:'5'='5'; quoted:'5'='5'; both=5; interpolated=5; dynamic=5; text=5; explicit:'5'='5'; name='Six'; id=5;`,html);
+  try {
+    const { diagnostics, selectFlow } = await f.read();
+    for (const [field, option, type, assignable] of examples) {
+      expect(selectFlow(field),option).toMatchObject({targetToSourceValueType:type,targetToSourceAssignable:assignable});
+    }
+    expect(diagnostics.filter(row => row.diagnosticKind === 'binding-source-assignment-strictness')
+      .map(row => html.slice(row.source!.start!,row.source!.end!)).sort()).toEqual(['bare','dynamic','interpolated','numeric','text']);
+  } finally { f.runtime.retireWorkspaceIncarnation(); }
+}, 30_000);
+
 test('finite option values convert as a whole domain, never as a literal subset of a wider list', async () => {
   const html = [
     select('fits', '[5,10]'),
