@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { sensitiveRoutingParameterKey } from '@aurelia-ls/semantic-runtime';
 import type {
   SemanticNavigationParameterLevel as Level,
   SemanticNavigationParameterProjection as Projection,
@@ -23,8 +24,14 @@ function location(root: string | undefined, source: Source) {
 
 function contributor(level: Level | undefined) {
   if (!level) return 'unresolved route';
-  const id = level.routeId == null ? '' : ' (ID ' + show(JSON.stringify(level.routeId)) + ')';
+  // A by-route bucket can be a friendly path, not a declared route ID.
+  const id = level.routeId == null ? '' : ' [' + show(JSON.stringify(level.routeId)) + ']';
   return show(level.component ?? level.pattern ?? 'route') + id;
+}
+
+function supplied({ key, value }: { key: string; value: string | null }) {
+  if (value == null) return show(key);
+  return show(key) + '=' + (sensitiveRoutingParameterKey(key) ? '[value hidden]' : show(JSON.stringify(value)));
 }
 
 function supplies(chain: readonly Level[], root?: string, key?: string | null) {
@@ -33,31 +40,52 @@ function supplies(chain: readonly Level[], root?: string, key?: string | null) {
     if (!fields.length) return [];
     const site = level.source ? ' · ' + location(root, level.source) : '';
     return ['  ' + contributor(level) + (level.pattern ? ' · ' + show(level.pattern) : '') + site + ': '
-      + fields.map(entry => show(entry.key) + (entry.value == null ? '' : '=' + show(JSON.stringify(entry.value)))).join(', ')];
+      + fields.map(supplied).join(', ')];
   });
 }
 
 // The issuer already determined which route contributes and in which
 // order. Never merge by spelling or derive a winner from a type argument.
-function resultText({ key, values, reason }: Result, chain: readonly Level[]) {
+function resultText({ key, values, reason }: Result, chain: readonly Level[], strategy: Projection['mergeStrategy']) {
+  const title = show(key) + ': ';
   const why = reason ? ' (' + show(reason) + ')' : '';
-  const parts = values?.map(entry => {
-    const value = entry.value == null ? 'retained value unknown' : show(JSON.stringify(entry.value));
-    const owner = entry.origin === 'query' ? 'query' : contributor(chain.find(item => item.depth === entry.depth));
-    return value + ' from ' + owner;
-  });
-  return show(key) + ': ' + (parts == null ? 'not established' : parts.length ? parts.join(', ') : 'not supplied') + why;
+  if (values == null) return title + 'not established' + why;
+  if (!values.length) return title + 'not supplied' + why;
+  if (sensitiveRoutingParameterKey(key)) return title + 'value hidden' + why;
+  const entries = values.map(entry => ({
+    source: entry.origin === 'query' ? 'query' : contributor(chain.find(item => item.depth === entry.depth)),
+    id: entry.routeId == null ? null : JSON.stringify(entry.routeId),
+    value: entry.value == null ? null : JSON.stringify(entry.value),
+  }));
+  const keyed = strategy === 'by-route';
+  if (!keyed && strategy !== 'append') {
+    return title + entries.map(item => (item.value == null ? 'retained value unknown' : show(item.value))
+      + ' from ' + item.source).join(', ') + why;
+  }
+  // One contribution is still an array or a keyed record. Keep the
+  // literal separate from its explanation; a retained value isn't null.
+  const positions = entries.map((item, index) => keyed ? item.id ?? 'unknown key' : '[' + index + ']');
+  const sources = entries.map((item, index) => show(positions[index]!) + ' ' + item.source);
+  if (entries.some(item => item.value == null || (keyed && item.id == null))) {
+    return title + entries.map((item, index) => sources[index] + ': '
+      + (item.value == null ? 'retained value unknown' : show(item.value))).join(', ') + why;
+  }
+  const literal = keyed ? '{' + entries.map(item => item.id + ':' + item.value).join(',') + '}'
+    : '[' + entries.map(item => item.value).join(',') + ']';
+  return title + show(literal) + ' from ' + sources.join(', ') + why;
 }
 
-function reading(read: Projection, chain: readonly Level[], root?: string, key?: string | null) {
+function reading(read: Projection, chain: readonly Level[], root?: string, key?: string | null, selected = false) {
   const entries = read.results.filter(entry => key != null ? key === entry.key
     : entry.values?.length !== 0 || read.declaredKeys.includes(entry.key));
   const title = [read.owner, read.label, read.mergeStrategy].filter((part): part is string => !!part).map(show).join(' · ');
   const site = location(root, read.method ?? read.source);
-  const query = read.includesQuery == null ? ' · query inclusion unknown' : read.includesQuery ? ' · includes query' : '';
-  const result = entries.map(entry => resultText(entry, chain)).join('; ');
-  return '  ' + title + query + ' · ' + site + ' → ' + (result || 'no result established')
-    + (read.reason ? ' · ' + show(read.reason) : '');
+  const query = read.includesQuery == null ? ' · query inclusion unknown' : read.includesQuery ? ' · includes query'
+    : entries.some(entry => entry.values?.length === 0) ? ' · excludes query' : '';
+  const result = entries.map(entry => resultText(entry, chain, read.mergeStrategy)).join('; ');
+  const detail = (result || 'no result established')
+    + (read.reason && !entries.some(entry => entry.reason === read.reason) ? ' · ' + show(read.reason) : '');
+  return selected ? detail : '  ' + title + query + ' → ' + detail + ' · ' + site;
 }
 
 function bounded(lines: string[]) {
@@ -77,10 +105,10 @@ function bounded(lines: string[]) {
 export function parameterLines(parameters: SemanticNavigationParameters, root?: string) {
   const { chain, query, reads, reason } = parameters;
   return bounded([
-    'Parameters for this instruction only:',
+    'Fresh parameter reads for this instruction only. A reused component may retain older values.',
     ...(reason ? ['  ' + show(reason)] : []),
     ...supplies(chain, root),
-    ...(query?.length ? ['  Query: ' + query.map(entry => show(entry.key) + '=' + show(JSON.stringify(entry.value))).join(', ')] : []),
+    ...(query?.length ? ['  Query: ' + query.map(supplied).join(', ')] : []),
     ...reads.map(read => reading(read, chain, root)),
   ]);
 }
@@ -88,17 +116,24 @@ export function parameterLines(parameters: SemanticNavigationParameters, root?: 
 /** A read selects code, not a current navigation. Even a single known
  * incoming operation is only an example and can have several placements. */
 export function readerLines(
-  reader: Reader, root: string | undefined, count: number | null,
+  reader: Reader, root: string | undefined, count: number | null, selection?: Source | null,
 ) {
   const { read, key, owners, incoming, reason } = reader;
   const title = 'Route parameter read' + (read.label ? ' · ' + show(read.label) : '') + (key == null ? '' : ' · ' + show(key))
-    + ' · ' + show(read.mergeStrategy) + ' · ' + location(root, read.method ?? read.source);
+    + ' · ' + show(read.mergeStrategy);
+  const known = read.method ?? read.source;
   const header = [
     title,
     ...(read.reason ? [show(read.reason)] : []),
     ...(reason && reason !== read.reason ? [show(reason)] : []),
-    'No live value. A type annotation does not supply a parameter.',
+    incoming ? 'No live value. A reused component may retain older values.'
+      : 'No live value. A type annotation does not supply a parameter.',
     ...(read.mergeStrategy === 'unknown' ? ['Which value wins depends on the options.'] : []),
+  ];
+  const details = [
+    ...(selection && key != null ? ['Selected key: ' + location(root, selection)] : []),
+    'getRouteParameters: ' + location(root, known),
+    ...(owners.length > 1 ? [`${owners.length} possible placements shown; no active placement selected.`] : []),
     ...owners.flatMap(owner => {
       const paths = supplies(owner.chain, root, key);
       const query = owner.includesQuery == null ? 'query inclusion unknown'
@@ -107,28 +142,32 @@ export function readerLines(
         'In ' + owner.chain.map(contributor).join(' → ') + ' · active ' + profileName(owner.activeProfile ?? 'unknown') + ' · ' + query,
         ...(owner.reason ? [show(owner.reason)] : []),
         ...paths,
-        ...(!paths.length && key != null && !owner.reason ? ['  Not declared in this path.'] : []),
+        ...(!paths.length && key != null && !owner.reason ? [
+          '  No path declaration for ' + show(key) + (owner.includesQuery === false ? '.' : '; the query may supply it.'),
+        ] : []),
       ];
     }),
   ];
   if (incoming == null) {
-    header.push(root ? 'Request saved examples to see values at specific inputs.'
-      : 'Use includeIncoming=true on this navigation-context query for saved examples.');
-    return bounded(header);
+    return bounded([...header, ...details, root ? 'Request saved examples to see values at specific inputs.'
+      : 'Use includeIncoming=true on this navigation-context query for saved examples.']);
   }
   const lines = bounded(header);
-  if (count) lines.push('A reused component may retain a value from a previous navigation.');
   lines.push(!count ? 'No matching saved inputs were established. Other callers may exist.'
-    : `Examples: ${incoming.length} of ${count} observed incoming placements. Not a complete caller list.`);
+    : `Showing ${incoming.length} of ${count} saved example placements. Other callers may exist.`);
   for (const example of incoming) {
     const { source, row, selection } = example;
     const chain = row.parameters?.chain ?? [];
+    // The full authored operation can also contain an unrelated sensitive
+    // value. Its exact source remains available without echoing the literal.
+    const hidden = chain.some(level => level.path.some(entry => sensitiveRoutingParameterKey(entry.key)))
+      || row.parameters?.query?.some(entry => sensitiveRoutingParameterKey(entry.key));
     lines.push(...bounded([
-      'For ' + location(root, selection ?? source) + ' · ' + show(example.text)
-        + (row.placement ? ' · ' + show(row.placement) : '') + ' · active ' + profileName(row.activeProfile ?? 'unknown'),
-      ...supplies(chain, root, key),
-      reading(example.read, chain, root, key),
+      'For ' + location(root, selection ?? source) + ' → ' + reading(example.read, chain, root, key, true),
+      '  ' + (hidden ? '[input value hidden]' : show(example.text)) + (row.placement ? ' · ' + show(row.placement) : '')
+        + ' · active ' + profileName(row.activeProfile ?? 'unknown'),
+      ...supplies(chain.filter(level => level.depth <= example.read.depth), root, key),
     ]));
   }
-  return lines;
+  return [...lines, ...bounded(details)];
 }

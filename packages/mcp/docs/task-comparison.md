@@ -323,7 +323,12 @@ Each example names a saved input and its placement. Under that exact
 path, a child-first read of `id` gets `D-52` from Detail. A parent-first
 read gets `A-17` from Account. Change only the account in a second link
 and the child ID can stay the same while the billing record changes.
-Inspect the link itself to see how other reads handle that input.
+Inspect the link itself to see how other reads handle that input. Use
+the saved example’s `selection.filePath` and `selection.start` as
+`filePath` and `offset`. To go back from a projected read to its
+declaration, use `method.filePath` and `method.start`. Keep the same
+workspace, project key and exclusions. If those exact positions are
+missing, don’t substitute the start of the entire operation.
 `navigationContext.rows[].parameters` keeps the destination route chain,
 query entries and reads together; the source owner chain may be different.
 
@@ -334,6 +339,11 @@ navigation are different. No observed incoming example doesn’t mean
 there are no callers. Verify the [read and the saved record](../../../docs/routing-context.md#which-id-does-the-page-read)
 in the running app, especially if a component is reused. These tools
 inspect saved code. They don’t run Save or read browser state.
+
+Some parameter summaries say **value hidden** for names such as
+`access_token`. This isn’t redaction. Source snippets, URLs, other
+readings and structured results can still contain the original values.
+Check them before sharing a report.
 
 ## Explain and rename a token
 

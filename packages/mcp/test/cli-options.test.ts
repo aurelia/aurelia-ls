@@ -16,6 +16,7 @@ test('every project task advertises the repeatable paths it accepts, without cha
     for (const task of tasks) {
       const help = describeCommand(task, false, true);
       if ('page' in task.inputSchema.shape) expect(help).toContain('--jsonl');
+      if (task.name === 'aurelia_explain') expect(help).toMatch(/getRouteParameters.*--view navigation.*not live values/u);
       if (task.name === 'aurelia_check') expect(help).toMatch(/templateScope.*registration[\s\S]*Check Active File/u);
       if (task.name === 'aurelia_rename') expect(help).toContain('omit --newName, --expectedText');
       if (task.name === 'aurelia_migration') {

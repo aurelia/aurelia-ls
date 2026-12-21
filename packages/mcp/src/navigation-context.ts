@@ -178,7 +178,7 @@ function readerReview(
     },
   };
   const lines = [
-    ...(display ? readerLines(bounded, selector?.workspaceRoot, count) : ['Route parameter read · detail omitted.']),
+    ...(display ? readerLines(bounded, selector?.workspaceRoot, count, value.selection) : ['Route parameter read · detail omitted.']),
     ...(omitted.length ? ['Over budget: ' + omitted.join(', ') + '.'] : []),
   ].map(oneLine);
   return { context, page, lines };

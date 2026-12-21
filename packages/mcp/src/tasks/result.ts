@@ -22,7 +22,10 @@ export function finishSourceTask(
     heading ?? `Saved projectKey=${projectKey} · ${result} · selection=${selection} · coverage=${coverage}.`,
     summary,
     ...(valid ? lines : []),
-    ...(page == null || (heading && !page.totalRows) ? [] : [`Page: ${page.returnedRows}/${page.totalRows}.`]),
+    ...(page == null || (heading && !page.totalRows) ? [] : [
+      `Page: ${page.returnedRows} of ${page.totalRows} rows shown.`
+        + (page.cursor != null && page.exhausted && valid ? ' End of this list.' : ''),
+    ]),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
   ].map(oneLine).join('\n');
   return { answer: { ...answer, value: { ...(valid ? value : {}), nextCall } }, text };

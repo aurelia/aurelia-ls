@@ -52,6 +52,52 @@ test('a retained path, an absent parameter, an empty query, a repeated field and
   expect(text).not.toContain('id: "D-52" from Detail');
 });
 
+test('one contribution is still an array or a route-keyed record for a grouped strategy', () => {
+  const values = [{ depth: 2, origin: 'path' as const, routeId: 'detail', value: 'D-52' }];
+  const results = [{ key: 'id', values, reason: null }];
+  const text = parameterLines({ ...parameters, reads: [
+    { ...projection, mergeStrategy: 'append', results },
+    { ...projection, mergeStrategy: 'by-route', results },
+  ] }).join('\n');
+  expect(text).toContain('id: ["D-52"] from [0] Detail');
+  expect(text).toContain('id: {"detail":"D-52"} from "detail" Detail');
+});
+
+test('a parent read does not attribute a descendant key to itself or reprint a sensitive example', () => {
+  const values = [{ depth: 1, origin: 'path' as const, routeId: 'account', value: 'A-17' }];
+  const read = { ...projection, depth: 1, results: [
+    { key: 'id', values, reason: null },
+    { key: 'key', values, reason: null },
+    { key: 'apiKey', values: [{ ...values[0]!, origin: 'query' as const, value: 'demo-value' }], reason: null },
+  ] };
+  const sensitive: SemanticNavigationParameters = {
+    ...parameters, reads: [read], query: [{ key: 'apiKey', value: 'demo-value' }],
+    chain: [
+      { ...parameters.chain[0]!, path: [{ key: 'id', value: 'A-17' }, { key: 'token', value: 'demo-path' }] },
+      parameters.chain[1]!,
+    ],
+  };
+  const visible = parameterLines(sensitive).join('\n');
+  expect(visible).toContain('id: "A-17" from Account');
+  expect(visible).toContain('key: "A-17" from Account');
+  expect(visible).toContain('token=[value hidden]');
+  expect(visible).toContain('apiKey: value hidden');
+  expect(visible).not.toContain('demo-');
+  const input = {
+    source, kind: 'template' as const, operation: 'load', text: 'demo-path?apiKey=demo-value',
+    row: { ...row, parameters: sensitive }, read,
+  };
+  const preview = navigationReview({ ...operation, kind: null, operation: 'getRouteParameters', rows: [],
+    reader: { read, key: 'id', owners: [], reason: null, incoming: [input] },
+  }, undefined);
+  const text = preview.lines.join('\n');
+  expect(text).toContain('id: "A-17" from Account');
+  expect(text).toContain('input value hidden');
+  expect(text).not.toMatch(/D-52|demo-/);
+  // A text precaution isn't redaction of the semantic evidence.
+  expect(preview.context).toMatchObject({ reader: { incoming: [{ text: input.text }] } });
+});
+
 test('read detail limits do not erase the selected navigation or turn an oversized input into a missing caller', () => {
   const oversized = { ...parameters, reads: Array(50).fill(projection) as SemanticNavigationParameterProjection[] };
   const full = { ...row, parameters: oversized };

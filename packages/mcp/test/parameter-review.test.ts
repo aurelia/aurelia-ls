@@ -69,6 +69,8 @@ test('stdio: start from one record read, inspect saved examples, add a caller an
     expect(read('query', 'tag')).toMatchObject([{ origin: 'query', value: ['a', 'b'] }]);
     expect(first.text).toMatch(/child-first.*"detail-1" from DetailRoute/);
     expect(first.text).toMatch(/parent-first.*"account-1" from AccountRoute/);
+    expect(first.text).toMatch(/by-route.*"detail":"detail-1".*"account":"account-1"/);
+    expect(first.text).toContain('A reused component may retain older values');
 
     const reader = await ask(point('parent-id'));
     expect(reader).toMatchObject({ result: 'answered', selection: 'exact', page: null, value: {
@@ -76,10 +78,15 @@ test('stdio: start from one record read, inspect saved examples, add a caller an
       incomingCall: { arguments: { ...scope, view: 'navigation', offset: app.at('parent-id').start, projectKey: expect.any(String) } },
     } });
     expect(reader.text).not.toMatch(/account-1|detail-1|Page: 0\/0/);
+    expect(reader.text).toContain('Selected key: src/detail.ts@' + app.at('parent-id').start);
+    expect(reader.text).toContain('getRouteParameters: src/detail.ts@' + app.at('parent').start);
     expect(reader.text).toContain(JSON.stringify(reader.value.incomingCall));
     const request = reader.value.incomingCall;
     const page = await ask({ ...request, arguments: { ...request.arguments, page: { size: 1 } } });
     expect(page.page).toMatchObject({ totalRows: 3, returnedRows: 1 });
+    expect(page.text).toContain('Showing 1 of 3 saved example placements');
+    expect(page.text).toMatch(/For src\/app\.html@\d+\.\.\d+ → id: "account-[12]" from AccountRoute/);
+    expect(page.text.indexOf('from AccountRoute')).toBeLessThan(page.text.indexOf('Selected key:'));
     const incoming: SemanticNavigationParameterIncoming[] = [];
     let item = page;
     while (true) {
@@ -88,6 +95,7 @@ test('stdio: start from one record read, inspect saved examples, add a caller an
       if (!item.value.nextCall) break;
       item = await ask(item.value.nextCall);
     }
+    expect(item.text).toContain('Page: 1 of 3 rows shown. End of this list.');
     const byPosition = incoming.sort((a, b) => a.source.start - b.source.start);
     expect(byPosition.map(example => example.read.results.find(entry => entry.key === 'id')!.values![0]!.value))
       .toEqual(['account-1', 'account-2', 'account-1']);
@@ -119,9 +127,11 @@ test('JavaScript CLI and expert batches bind incoming evidence to a requested ke
     ], {
       encoding: 'utf8', windowsHide: true, input: requests.map(req => JSON.stringify(req) + '\n').join(''),
     }).trim().split('\n').map(line => JSON.parse(line).value);
-    const [ordinary, selected] = ask(false, [
+    const noTag = app.at('third');
+    const [ordinary, selected, empty] = ask(false, [
       { name: 'explain', arguments: { ...scope, ...position } },
       { name: 'explain', arguments: { ...scope, ...position, view: 'navigation' } },
+      { name: 'explain', arguments: { ...scope, filePath: noTag.file, offset: noTag.start } },
     ]);
     const [single, batch, again] = ask(true, [
       { name: 'app-query', arguments: { ...scope, queryKind: query.kind, cursor: query.cursor, includeIncoming: true } },
@@ -129,6 +139,9 @@ test('JavaScript CLI and expert batches bind incoming evidence to a requested ke
       { name: 'app-query', arguments: { ...scope, queryKind: query.kind, cursor: query.cursor } },
     ]);
     expect(ordinary.value.navigationContext.reader).toMatchObject({ key: 'tag', incoming: null });
+    const withoutQuery = empty.value.navigationContext.rows[0].parameters.reads as { label: string; results: object[] }[];
+    expect(withoutQuery.find(read => read.label === 'search')?.results)
+      .toContainEqual(expect.objectContaining({ key: 'tag', values: [] }));
     expect(again.value.reader).toEqual(ordinary.value.navigationContext.reader);
     expect(single.value.reader).toEqual(selected.value.navigationContext.reader);
     expect(single.value.reader.incoming.length).toBeGreaterThan(0);
