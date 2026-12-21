@@ -277,8 +277,8 @@ and app-builder pressure.
   write-time framework failure without making recommendable generators create readonly bindable targets. The same fixture
   now includes a setter-only target to prove that Aurelia's accessor-descriptor branch includes descriptors with only a
   setter, selecting `ComputedObserver` rather than the ordinary data-property `SetterObserver`. It also carries a small
-  SVG namespace-attribute target-access case:
-  Aurelia's `xlink:*`/selected `xml:*` namespace table must route through `AttributeNSAccessor`, while SVG XML attributes
+  SVG namespace-attribute target-access case. This fixture registers `SVGAnalyzer` so the compiler preserves the
+  attribute names. Aurelia's `xlink:*`/selected `xml:*` namespace table routes through `AttributeNSAccessor`, while SVG XML attributes
   outside that table remain generic SVG/data attributes. The plain `href.bind` case proves the accessor-time attr lane
   uses the framework `DataAttributeAccessor` mirror rather than an invented attribute-accessor strategy.
 - `node-observer-strategy-errors` captures observer-forcing host-node bindings with `NodeObserverLocator.allowDirtyCheck`
