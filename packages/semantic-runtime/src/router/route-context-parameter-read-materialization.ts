@@ -95,7 +95,7 @@ interface RouteContextParameterReadSite {
   readonly end: number;
   readonly enclosingClassName: string | null;
   readonly enclosingClass: ts.ClassDeclaration | null;
-  readonly enclosingMemberName: string | null;
+  readonly storageName?: string;
   readonly declaredKeys: readonly RouteContextParameterKey[];
   readonly declaredOpenKeySpace: boolean;
   readonly mergeStrategy: RouteContextParameterMergeStrategy;
@@ -209,34 +209,19 @@ function readSourceFileRouteContextParameterReadSites(
   sourcePathByFileName: ReadonlyMap<string, string>,
 ): readonly RouteContextParameterReadSite[] {
   const sites: RouteContextParameterReadSite[] = [];
-  const visit = (
-    node: ts.Node,
-    enclosingClassName: string | null,
-    enclosingClass: ts.ClassDeclaration | null,
-    enclosingMemberName: string | null,
-  ): void => {
-    if (ts.isClassDeclaration(node) && node.name != null) {
-      ts.forEachChild(node, (child) => visit(child, node.name!.text, node, null));
-      return;
-    }
-    if (ts.isClassElement(node)) {
-      const memberName = classElementRouteContextParameterMemberName(node, context.sourceFile);
-      ts.forEachChild(node, (child) => visit(child, enclosingClassName, enclosingClass, memberName));
-      return;
-    }
+  const visit = (node: ts.Node, enclosingClass: ts.ClassDeclaration | null): void => {
+    if (ts.isClassLike(node)) enclosingClass = ts.isClassDeclaration(node) ? node : null;
     recordRouteContextParameterReadSite(
       sites,
       context,
       typeSystem,
       sourcePathByFileName,
       node,
-      enclosingClassName,
       enclosingClass,
-      enclosingMemberName,
     );
-    ts.forEachChild(node, (child) => visit(child, enclosingClassName, enclosingClass, enclosingMemberName));
+    ts.forEachChild(node, (child) => visit(child, enclosingClass));
   };
-  visit(context.sourceFile, null, null, null);
+  visit(context.sourceFile, null);
   return sites;
 }
 
@@ -316,24 +301,20 @@ function recordRouteContextParameterReadSite(
   typeSystem: TypeSystemProject,
   sourcePathByFileName: ReadonlyMap<string, string>,
   node: ts.Node,
-  enclosingClassName: string | null,
   enclosingClass: ts.ClassDeclaration | null,
-  enclosingMemberName: string | null,
 ): void {
   if (!ts.isCallExpression(node)) return;
   const access = parameterMethod(node);
   if (!access || !isAureliaRouteContextGetRouteParameters(typeSystem, access, sourcePathByFileName)) return;
   const declared = declaredRouteParameterKeys(typeSystem, node);
-  const local = ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name)
-    ? node.parent.name.text : enclosingMemberName;
   sites.push({
     ...sourceSiteForNode(context, node, {
       sourceFile: context.sourceFile,
       call: node,
       method: parameterKeyToken(access),
-      enclosingClassName,
+      enclosingClassName: enclosingClass?.name?.text ?? null,
       enclosingClass,
-      enclosingMemberName: local,
+      storageName: parameterStorageName(node),
       declaredKeys: declared.keys,
       declaredOpenKeySpace: declared.openKeySpace,
       ...routeParameterOptions(node, typeSystem),
@@ -564,7 +545,7 @@ function emitRouteContextParameterRead(
     declaredNonPathParameterNames,
     alignment,
     source.handle,
-    [], site.enclosingMemberName ?? undefined, site.runtimeOptionsProblem,
+    [], site.storageName, site.runtimeOptionsProblem,
     imperativeSource(site.call), imperativeSource(site.method),
   );
   return {
@@ -687,10 +668,13 @@ function routeContextParameterReadAlignment(
   return 'aligned';
 }
 
-function classElementRouteContextParameterMemberName(
-  element: ts.ClassElement,
-  sourceFile: ts.SourceFile,
-): string | null {
-  const name = (element as { readonly name?: ts.PropertyName }).name;
-  return name == null ? null : readPropertyName(name) ?? name.getText(sourceFile);
+/** Only the binding of the entire result can label it. In loading() neither the method nor
+ * a field receiving getRouteParameters().id is itself the parameter object. */
+function parameterStorageName(call: ts.CallExpression): string | undefined {
+  const binding = ts.findAncestor(call, node =>
+    ts.isVariableDeclaration(node) || ts.isPropertyDeclaration(node) || ts.isFunctionLike(node));
+  if (!binding || (!ts.isPropertyDeclaration(binding) && !ts.isVariableDeclaration(binding))
+    || !binding.initializer || unwrapExpression(binding.initializer) !== call) return;
+  if (ts.isVariableDeclaration(binding)) return ts.isIdentifier(binding.name) ? binding.name.text : undefined;
+  return readPropertyName(binding.name) ?? binding.name.getText();
 }

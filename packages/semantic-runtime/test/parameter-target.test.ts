@@ -205,6 +205,18 @@ test('runtime options, not type arguments, decide merge and query authority', as
   expect(row('alias')).toMatchObject({ mergeStrategy: 'parent-first', includeQueryParams: true });
 }, 60_000);
 
+test('a fresh helper call in loading is never labeled as the hook argument or its enclosing method', async () => {
+  const f = await fixture(`scope = get(Context);
+  stored = this.scope.getRouteParameters();
+  first = this.scope.getRouteParameters().id;
+  loading(params) {
+    const row = (this.scope.getRouteParameters() as {id: string});
+    const value = this.scope.getRouteParameters().id;
+    this.fresh = String(this.scope.getRouteParameters().id);
+  }`);
+  expect(f.values().map(read => read.label)).toEqual(['stored', undefined, 'row', undefined, undefined]);
+}, 60_000);
+
 test('receiver proof stays separate from a valid Aurelia declaration and can be restored', async () => {
   const f = await fixture(`scope = get(Context);
   route = this.scope.getRouteParameters();
