@@ -113,6 +113,36 @@ behavior, not compiler diagnostics, VS Code or the agent's advice.
 Both accept `language: 'js'` or `'ts'`. They don't install dependencies.
 Always call `dispose()` after the last consumer has finished.
 
+## Did changing the selection call the setter?
+
+With the same local build and Chromium as above:
+
+```sh
+node --test scripts/application-histories/alerts.test.mjs
+node scripts/application-histories/alerts-browser.mjs
+```
+
+In [Delivery alerts](alerts.mjs), check South, uncheck North, then check
+North again. The form still says **Up to date**, yet **Save** reads
+**South, North**. The first North came from saved preferences. A matcher
+finds it by ID, so unchecking removes that object. Checking again appends
+the current North. The array keeps its identity. Its property setter,
+which marks the form dirty, never runs. Compare **Email alerts**, whose
+boolean setter does run.
+
+`alertsFixture()` returns the same stage and source positions as above.
+Try `{ matcher: false }` for reference equality, `{ control: 'multiple' }`
+for a multi-select, or `{ copy: true }` to bind a converter that returns
+a fresh array. The copies change but **Save** still reads **North**.
+
+The [browser check](alerts-browser.mjs) records the actual setter and
+converter calls, object identities, displayed controls and saved labels.
+It also tests numeric conversion on a single select and a one-way checkbox.
+As a negative control, `checked.from-view` never receives the initial
+array. In this example the setter receives `undefined` during startup and
+a boolean when the user checks a box. A declared array type alone isn't
+evidence of membership edits.
+
 ## Why does the wrong shift still answer?
 
 The dispatch app always imports `@dispatch/shift`. Its package link can
