@@ -5,32 +5,14 @@ import { DefaultStaticEvaluationGuardrails } from '../evaluation/policy.js';
 import { hasStaticModifier, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } from './imperative-types.js';
+import { completeCall, isOptionAssignment } from './imperative-selection.js';
 import { constantExpression } from './imperative-values.js';
 
+export { completeCall } from './imperative-selection.js';
+
 type Context = ImperativeNavigationInput['context'];
-type ContextProof = Pick<ImperativeNavigationInput, 'context' | 'reason' | 'needsHydratedContext' | 'kernelManifest' | 'queryParams' | 'serviceMembers'>;
+type ContextProof = Pick<ImperativeNavigationInput, 'context' | 'explicitContext' | 'reason' | 'needsHydratedContext' | 'kernelManifest' | 'queryParams' | 'serviceMembers'>;
 type ReadReceiver = (receiver: ts.Expression) => ImperativeReceiver | null;
-
-/** The parser can recover a perfectly shaped options bag from a missing
- * comma. Error flags on its children need not have reached the parent.
- * Use existing parse locations only, not diagnostics for the program. */
-export function completeCall(call: ts.CallExpression): boolean {
-  // A missing ')' may be reported at the next token, beyond the call's end.
-  if (call.flags & (ts.NodeFlags.ThisNodeHasError | ts.NodeFlags.ThisNodeOrAnySubNodesHasError)) return false;
-  const file: ts.SourceFile & { readonly parseDiagnostics?: readonly ts.DiagnosticWithLocation[] } = call.getSourceFile();
-  if (file.parseDiagnostics == null) return false;
-  const start = call.getStart(file);
-  return !file.parseDiagnostics.some(error => error.start >= start && error.start <= call.end);
-}
-
-/** TS can recover a property like `transitionPlan?: 'replace'` as a
- * PropertyAssignment and defer its grammar error past parseDiagnostics. */
-export function isOptionAssignment(field: ts.ObjectLiteralElementLike): field is ts.PropertyAssignment {
-  return ts.isPropertyAssignment(field)
-    && !('questionToken' in field && field.questionToken != null)
-    && !('exclamationToken' in field && field.exclamationToken != null)
-    && !('modifiers' in field && field.modifiers != null);
-}
 
 /** Only direct data properties. Do not evaluate getters or guess the
  * runtime contents of an alias from a type or initializer. */
@@ -66,10 +48,11 @@ export function navigationContext(
   const base: Context = receiver.context ?? (local ? 'owner' : 'root');
   const argumentsList = call.arguments;
   const needsHydratedContext = local && !receiver.deferred ? true : undefined;
+  let explicitContext: true | undefined;
   const known = (context: Context, eager = false): ContextProof => ({
-    context, reason: null, needsHydratedContext: eager ? true : needsHydratedContext,
+    context, explicitContext, reason: null, needsHydratedContext: eager ? true : needsHydratedContext,
   });
-  const unknown = (reason: string): ContextProof => ({ context: 'unknown', reason });
+  const unknown = (reason: string): ContextProof => ({ context: 'unknown', explicitContext, reason });
   if (local && receiver.contract) {
     return unknown('A contextual router supplied by the caller does not establish this component’s injection context.');
   }
@@ -90,6 +73,10 @@ export function navigationContext(
     if (options == null || !ts.isObjectLiteralExpression(options)) {
       return unknown('Navigation options can supply a different context, query, fragment or history policy.');
     }
+    // Record the authored operand independently of the resolved start or an unsupported sibling
+    // option. Presence is not permission to assume the value of a dynamic or overridden context.
+    if (options.properties.some(property => (isOptionAssignment(property) || ts.isShorthandPropertyAssignment(property))
+      && readPropertyName(property.name) === 'context')) explicitContext = true;
     let explicit: ts.Expression | null = null;
     let queryParams: ImperativeNavigationInput['queryParams'];
     for (const property of options.properties) {
@@ -119,6 +106,7 @@ export function navigationContext(
     return queryParams == null ? proof : { ...proof, queryParams };
   }
   // IRouter.generatePath and IRouter.isActive take a context directly, not an options bag.
+  explicitContext = true;
   return isNullish(app, second) ? known('root') : contextArgument(second);
 
   function contextArgument(argument: ts.Expression): ContextProof {

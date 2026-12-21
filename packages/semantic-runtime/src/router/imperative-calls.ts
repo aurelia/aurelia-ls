@@ -2,15 +2,12 @@ import ts from 'typescript';
 
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { hasModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
-import { completeCall, navigationContext } from './imperative-context.js';
+import { navigationContext } from './imperative-context.js';
+import { completeCall, imperativeNavigationToken, isNavigationMethod } from './imperative-selection.js';
 import { declaredInstructionOverloads, readImperativeCallContract } from './imperative-contract-observations.js';
 import { imperativeSource } from './imperative-owners.js';
 import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } from './imperative-types.js';
 import { readDispatchValue, readNavigationValue, readString } from './imperative-values.js';
-
-const routerMethods = new Set(['load', 'generatePath', 'isActive', 'createViewportInstructions']);
-const contextMethods = new Set(['generateRelativePath', 'generateRootedPath', 'createViewportInstructions']);
-const isNavigationMethod = (name: string) => routerMethods.has(name) || contextMethods.has(name);
 
 type Access = ts.PropertyAccessExpression | ts.ElementAccessExpression;
 type ReceiverReader = (expression: ts.Expression) => ImperativeReceiver | null;
@@ -134,8 +131,7 @@ export function navigationCall(
         : 'No unambiguous Aurelia router receiver. Check who supplies this value before migrating the call.',
     };
   }
-  const allowed = receiver.receiver === 'IRouteContext' ? contextMethods : routerMethods;
-  if (!allowed.has(operation)) return null;
+  if (!isNavigationMethod(operation, receiver.receiver)) return null;
   return { operation, receiver, reason: receiver.reason };
 }
 
@@ -162,7 +158,7 @@ export function navigationEscape(
     || ts.isExportAssignment(parent) || (ts.isVariableDeclaration(parent) && ts.isVariableDeclarationList(parent.parent)
       && hasModifier(parent.parent.parent, ts.SyntaxKind.ExportKeyword)))) return null;
   const receiver = read(method.expression);
-  if (receiver == null || !(receiver.receiver === 'IRouteContext' ? contextMethods : routerMethods).has(operation)) return null;
+  if (receiver == null || !isNavigationMethod(operation, receiver.receiver)) return null;
   const reason = 'A router method is passed on as a value. Check the eventual receiver, context and arguments.';
   return {
     source: imperativeSource(use), text: use.getText(), operation, kind: 'imperative',
@@ -205,8 +201,11 @@ export function projectNavigationCall(
 ): ImperativeNavigationInput {
   const { receiver, operation } = shape;
   const anchor = argument ?? call.expression;
+  const source = imperativeSource(anchor);
+  const token = context == null ? null : imperativeNavigationToken(call);
   const site = {
-    ...owner, kind: 'imperative' as const, operation, source: imperativeSource(anchor), text: anchor.getText(),
+    ...owner, kind: 'imperative' as const, operation, source, text: anchor.getText(),
+    ...(token && { selection: { filePath: source.filePath, ...token } }),
     receiver: receiver?.receiver ?? null, routerManifest: receiver?.routerManifest ?? null,
     contract: receiver?.contract, kernelManifest: receiver?.kernelManifest,
     callContract: contract?.kind === 'tree' && receiver != null
@@ -223,7 +222,7 @@ export function projectNavigationCall(
   const value = completeCall(call) ? readDispatchValue(app, argument, operation) : readNavigationValue(app, argument);
   if (context.context !== 'root' && owner.ownerIdentity == null && context.reason == null) {
     return {
-      ...site, ownership: 'router', context: 'unknown', value,
+      ...site, ownership: 'router', context: 'unknown', explicitContext: context.explicitContext, value,
       reason: 'The routing context for this service cannot be inferred from its caller.',
     };
   }
