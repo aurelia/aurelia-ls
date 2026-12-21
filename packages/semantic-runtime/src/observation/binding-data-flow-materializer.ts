@@ -6,7 +6,9 @@ import type {
 } from '../expression/ast.js';
 import { runtimeAssignmentTargetAstForExpression } from '../expression/runtime-assignment.js';
 import {
-  BindingScope,
+  BindingContextKind,
+  type BindingScope,
+  BindingScopeCreatorKind,
 } from '../configuration/scope.js';
 import { SemanticClaim } from '../kernel/claim.js';
 import {
@@ -64,9 +66,6 @@ import {
   RuntimeValueConverterWritebackStageState,
 } from '../type-system/value-converter-writeback.js';
 import {
-  CheckerExpressionTypeEvaluationContext,
-} from '../type-system/expression-type-context.js';
-import {
   type CheckerExpressionTypeWorld,
 } from '../type-system/expression-type-world.js';
 import {
@@ -76,33 +75,22 @@ import {
   checkerCallableReferenceReturnAssignableToPrimitiveType,
 } from '../type-system/checker-primitive-types.js';
 import {
+  CheckerTypeMemberKind,
   type CheckerTypeReference,
   type CheckerTypeShape,
 } from '../type-system/type-shape.js';
-import {
-  CheckerTypeProjector,
-} from '../type-system/checker-projector.js';
-import {
-  CheckerTypeShapeAccess,
-  readCheckerTypeShape,
-} from '../type-system/checker-type-shape-access.js';
+import { TypeSystemHotDetails } from '../type-system/product-details.js';
+import type { CheckerTypeProjector } from '../type-system/checker-projector.js';
+import { CheckerTypeShapeAccess } from '../type-system/checker-type-shape-access.js';
 import type { TemplateResourceScope } from '../template/compiler-world.js';
-import {
-  TemplateBindingMode,
-} from '../template/instruction-ir.js';
-import {
-  bindingExpressionAstForProduct,
-} from '../template/expression-parse-product.js';
-import { TemplateProductDetails } from '../template/product-details.js';
+import type { TemplateBindingMode } from '../template/instruction-ir.js';
 import { ObservationProductDetails } from './product-details.js';
 import {
-  ListenerBinding,
   IterateBinding,
   PropertyBinding,
   RefBinding,
   RuntimeBindingTargetAccessStrategy,
   SpreadValueBinding,
-  StateDispatchBinding,
   type RuntimeBinding,
   type RuntimeBindingSourceOperation,
   type RuntimeBindingTargetAccess,
@@ -114,18 +102,14 @@ import {
   RuntimeBindingDataFlowDirection,
   RuntimeBindingSourceEvaluationKind,
   RuntimeBindingDataFlowSourceAssignmentKind,
-  RuntimeBindingDataFlowSourceAssignmentReasonKind,
-  RuntimeBindingDataFlowSourceKind,
-  RuntimeBindingDataFlowTypeMismatchKind,
+  type RuntimeBindingDataFlowSourceAssignmentReasonKind,
+  type RuntimeBindingDataFlowSourceKind,
+  type RuntimeBindingDataFlowTypeMismatchKind,
   RuntimeBindingObservedDependency,
   type RuntimeBindingValueChannel,
   RuntimeBindingValueChannelKind,
   RuntimeBindingValueChannelTargetMutationKind,
 } from './runtime-binding-observation.js';
-import {
-  RuntimeObservedDependencyKind,
-  RuntimeObservedMemberSourceRoute,
-} from './runtime-observed-dependency.js';
 import {
   RuntimeOperationRealization,
   RuntimeOperationReachability,
@@ -146,7 +130,6 @@ import {
   checkerContextForRuntimeBindingSourceExpressionProjection,
   RuntimeBindingSourceExpressionContextProjector,
   RuntimeBindingSourceExpressionProjectionKind,
-  type RuntimeBindingSourceExpressionContextProjection,
   type RuntimeBindingSourceExpressionProjection,
 } from './runtime-binding-source-expression-context.js';
 import {
@@ -744,7 +727,6 @@ export class RuntimeBindingDataFlowMaterializer {
         dataFlow,
         scope,
         draft,
-        context,
       ),
     };
   }
@@ -757,7 +739,6 @@ export class RuntimeBindingDataFlowMaterializer {
     dataFlow: RuntimeBindingDataFlow,
     scope: BindingScope | null,
     draft: DataFlowDraft,
-    context: BindingDataFlowContext,
   ): readonly RuntimeBindingObservedDependency[] {
     if (
       draft.ast == null
@@ -1319,11 +1300,16 @@ class BindingDataFlowSourceProjector {
       : sourceEvaluation?.kind === CheckerExpressionTypeEvaluationResultKind.Open
         ? sourceEvaluation.openKind
         : null;
-    const sourceAssignmentValueType = needsSourceWriteCapability
+    const evaluatedWriteType = needsSourceWriteCapability
       ? sourceInfo.sourceAssignmentValueTypeHint !== undefined
         ? sourceInfo.sourceAssignmentValueTypeHint
         : sourceType
       : null;
+    const sourceAssignmentValueType = evaluatedWriteType != null && sourceScope != null
+      && assignmentTarget?.$kind === 'AccessScope' && targetTypes.spreadTargetProperty == null
+      && !bindingValueChannelMutatesCollection(target.valueChannel)
+      ? this.typeAccess.declaredWriteType(sourceScope, assignmentTarget, expressionFacts.expressionTypeLocal) ?? evaluatedWriteType
+      : evaluatedWriteType;
     const targetToSourceValueType = needsSourceWriteCapability
       ? sourceInfo.targetToSourceValueTypeHint !== undefined
         ? sourceInfo.targetToSourceValueTypeHint
@@ -1388,6 +1374,24 @@ class BindingDataFlowTypeAccess implements BindingDataFlowAssignabilityTypeAcces
 
   readTypeShape(reference: CheckerTypeReference | null): CheckerTypeShape | null {
     return reference == null ? null : this.shapeAccess.resolveReference(reference);
+  }
+
+  /** A prior child binding can supply the next value read from the VM, not
+   * redefine the type of the declared property that later writes must fit. */
+  declaredWriteType(
+    scope: BindingScope, target: Extract<ExpressionAstNode, { $kind: 'AccessScope' }>, localKey: string,
+  ): CheckerTypeReference | null {
+    const { slot, context, scope: owner } = scope.locate(target.name.name, target.ancestor);
+    if (context?.contextKind !== BindingContextKind.ViewModel || slot?.targetTypeMemberHandle == null) return null;
+    for (let state = owner; state; state = state.predecessor) {
+      if (!state.scopeCreators.some(c => c.creatorKind === BindingScopeCreatorKind.RuntimeAssignment
+        && c.assignedSlotNames.includes(slot.name))) continue;
+      const member = this.publication.readHotDetail(TypeSystemHotDetails.TypeMember, slot.targetTypeMemberHandle);
+      return member?.memberKind === CheckerTypeMemberKind.Property
+        ? this.shapeAccess.declaredMemberValueType(member, `${localKey}:write`)?.toReference() ?? null
+        : null;
+    }
+    return null;
   }
 
   isRuntimeArrayInstanceType(reference: CheckerTypeReference | null): boolean {
