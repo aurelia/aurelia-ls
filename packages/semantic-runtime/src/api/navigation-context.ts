@@ -1,4 +1,5 @@
 import type { SemanticFrameworkTarget } from '../framework/versions.js';
+import type { SemanticNavigationParameters, SemanticNavigationParameterReader } from './navigation-parameters.js';
 import type { SemanticRouterMigrationKind, SemanticRouterMigrationOutcome, SemanticRouterMigrationSource } from './router-migration.js';
 
 /** One routing level, not one segment of the visible URL. */
@@ -39,6 +40,8 @@ export interface SemanticNavigationContextRow {
   readonly reason: string | null;
   /** Href, dispatch, written address and re-entry are independent facts. */
   readonly outcome: SemanticRouterMigrationOutcome | null;
+  /** Present only for an active planned navigation with parameter evidence. */
+  readonly parameters?: SemanticNavigationParameters;
 }
 
 /** An exact authored navigation occurrence, not a prediction of the current live route. */
@@ -51,10 +54,13 @@ export interface SemanticNavigationContext {
   readonly operation: string | null;
   readonly text: string | null;
   readonly rows: readonly SemanticNavigationContextRow[];
+  /** For getRouteParameters sites, kind is null and rows are empty. */
+  readonly reader?: SemanticNavigationParameterReader;
   readonly reason: string | null;
 }
 
 /** A known failure is an answer. Don't confuse it with an unproved lookup. */
 export function navigationContextOpen(value: SemanticNavigationContext): boolean {
-  return value.reason != null || value.rows.some(row => row.status === 'unknown');
+  return value.reason != null || value.reader?.reason != null
+    || value.rows.some(row => row.status === 'unknown' || row.parameters?.reason != null);
 }

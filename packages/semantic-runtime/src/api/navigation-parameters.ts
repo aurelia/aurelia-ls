@@ -1,0 +1,89 @@
+import type { SemanticFrameworkTarget } from '../framework/versions.js';
+import type { SemanticNavigationContextRow } from './navigation-context.js';
+import type { SemanticRouterMigrationKind, SemanticRouterMigrationSource as Source } from './router-migration.js';
+
+/** One supplying route, independent of the source placement's owner chain. */
+export interface SemanticNavigationParameterLevel {
+  readonly depth: number;
+  readonly component: string | null;
+  readonly routeId: string | null;
+  readonly pattern: string | null;
+  /** Mount or matched path declaration. */
+  readonly source: Source | null;
+  /** Null value means a parameter in a retained, not newly traversed, route. */
+  readonly path: readonly { readonly key: string; readonly value: string | null }[];
+}
+
+/** One contributor. Repeated query values form a single array, not append entries. */
+export interface SemanticNavigationParameterValue {
+  /** Index in the destination chain; never obtained from a URL segment count. */
+  readonly depth: number;
+  readonly origin: 'path' | 'query';
+  readonly routeId: string | null;
+  readonly value: string | readonly string[] | null;
+}
+
+export interface SemanticNavigationParameterResult {
+  readonly key: string;
+  /** Flat strategies have one winner. Append is in return order.
+   * For by-route, use each entry's routeId as its record key.
+   * Null indicates insufficient evidence; [] is an absent key. */
+  readonly values: readonly SemanticNavigationParameterValue[] | null;
+  readonly reason: string | null;
+}
+
+/** One getRouteParameters call in source. A generic does not create any values. */
+export interface SemanticNavigationParameterRead {
+  readonly source: Source;
+  readonly owner: string | null;
+  readonly label: string | null;
+  readonly ownership: 'direct' | 'inherited' | 'unmatched';
+  readonly mergeStrategy: 'child-first' | 'parent-first' | 'append' | 'by-route' | 'unknown';
+  /** Explicit option, null for a default or an unproved option. */
+  readonly includeQueryParams: boolean | null;
+  readonly declaredKeys: readonly string[];
+  readonly reason: string | null;
+}
+
+export interface SemanticNavigationParameterProjection extends SemanticNavigationParameterRead {
+  /** Reader's own routing depth. Descendants do not supply parameters to their parent. */
+  readonly depth: number;
+  readonly includesQuery: boolean | null;
+  readonly results: readonly SemanticNavigationParameterResult[];
+}
+
+export interface SemanticNavigationParameters {
+  /** Destination chain, not necessarily the same as the authored placement. */
+  readonly chain: readonly SemanticNavigationParameterLevel[];
+  /** Ordered query fields for the instruction, not the current browser. */
+  readonly query: readonly { readonly key: string; readonly value: string }[] | null;
+  readonly reads: readonly SemanticNavigationParameterProjection[];
+  readonly reason: string | null;
+}
+
+export interface SemanticNavigationParameterOwner {
+  readonly activeProfile: SemanticFrameworkTarget | null;
+  readonly registration: Source | null;
+  readonly chain: readonly SemanticNavigationParameterLevel[];
+  readonly includesQuery: boolean | null;
+  readonly reason: string | null;
+}
+
+export interface SemanticNavigationParameterIncoming {
+  readonly source: Source;
+  readonly text: string;
+  readonly kind: SemanticRouterMigrationKind;
+  readonly operation: string;
+  readonly row: SemanticNavigationContextRow;
+  /** The selected read in this specific placement. */
+  readonly read: SemanticNavigationParameterProjection;
+}
+
+export interface SemanticNavigationParameterReader {
+  readonly read: SemanticNavigationParameterRead;
+  readonly key: string | null;
+  readonly owners: readonly SemanticNavigationParameterOwner[];
+  /** Examples only. Null on a lightweight description without a reverse search. */
+  readonly incoming: readonly SemanticNavigationParameterIncoming[] | null;
+  readonly reason: string | null;
+}
