@@ -4,7 +4,7 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import { isAssignmentOperator, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
-import { isDefaultLibrarySourceFile, normalizeTypeSystemPath } from '../type-system/source-file-path.js';
+import { canonicalTypeSystemPath, isDefaultLibrarySourceFile, normalizeTypeSystemPath } from '../type-system/source-file-path.js';
 import { constantExpression, navigationAssignmentKeys, readString } from './imperative-values.js';
 
 /** In this[key], the symbol for key describes the index, not the service. In {context},
@@ -35,16 +35,28 @@ export function receiverWrites(
   app: AureliaAppWorldProjectEmission, sources: ReadonlySet<ts.SourceFile>, signal?: AbortSignal,
 ): Map<ts.Declaration, Write> {
   const writes = new Map<ts.Declaration, Write>();
+  const admitted = new Map([...sources].map(source => [canonicalTypeSystemPath(source.fileName), source]));
   const scanned = new Set<ts.Type>();
   function add(member: ts.Symbol | null, initializer: ts.Expression | null, byKey = false) {
-    for (const declaration of member?.declarations ?? []) {
-      if (!sources.has(declaration.getSourceFile())) continue;
+    for (const candidate of member?.declarations ?? []) {
+      // Another configured checker can import a separate syntax tree for this same authored file.
+      // Match the exact node in its owning Program before consulting the declaration-keyed write set.
+      const file = candidate.getSourceFile();
+      const source = sources.has(file) ? file : admitted.get(canonicalTypeSystemPath(file.fileName));
+      if (!source) continue;
+      const declaration = source === file ? candidate
+        : app.typeSystem.forSourceFile(source.fileName).readProgramDeclaration(candidate);
+      if (declaration?.getSourceFile() !== source) continue;
       const name = ts.getNameOfDeclaration(declaration);
       if (byKey && name && ts.isPrivateIdentifier(name)) continue;
+      // A derived constructor can invalidate a base field, but cannot supply that field to every
+      // other instance inheriting a method. Only initialization by the declaring class is proof.
+      const own = initializer && ts.findAncestor(initializer, ts.isClassLike) === ts.findAncestor(declaration, ts.isClassLike)
+        ? initializer : null;
       const prior = writes.get(declaration);
-      if (!prior) writes.set(declaration, { initializer, repeated: false });
+      if (!prior) writes.set(declaration, { initializer: own, repeated: false });
       else {
-        prior.initializer ??= initializer;
+        prior.initializer ??= own;
         prior.repeated = true;
       }
     }

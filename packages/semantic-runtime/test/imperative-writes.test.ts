@@ -1,7 +1,8 @@
+import path from 'node:path';
 import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { collectImperativeNavigation } from '../src/router/imperative.js';
-import { linkedRouterReviewApp } from './support/router-review-app.js';
+import { declarations, linkedRouterReviewApp } from './support/router-review-app.js';
 
 const changes = {
   key: "const key = 'router'; this[key] = this.local;",
@@ -85,3 +86,63 @@ test.each(['ts', 'js'])('receiver writes in .%s follow the destination, not the 
     }
   } finally { runtime.retireWorkspaceIncarnation(); fixture.dispose(); }
 }, 90_000);
+
+test('a write from a sibling configured checker invalidates the owning declaration, not just its imported copy', async () => {
+  const fixture = linkedRouterReviewApp();
+  const options = { module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022', types: [], skipLibCheck: true };
+  fixture.save('tsconfig.json', JSON.stringify({
+    files: [], references: [{ path: './tsconfig.app.json' }, { path: './tsconfig.helper.json' }],
+  }));
+  fixture.save('tsconfig.app.json', JSON.stringify({ files: ['app.ts', 'typings.d.ts'], compilerOptions: options }));
+  fixture.save('tsconfig.helper.json', JSON.stringify({ files: ['helper.ts'], compilerOptions: { ...options, target: 'ES2020' } }));
+  const imports = "import {resolve} from '@aurelia/kernel'; import {IRouter, IContextRouter} from '@aurelia/router'; import {swap} from './helper';\n";
+  const page = `@customElement({ name: 'profile-page', template: 'Profile' }) export class Profile {
+    router = resolve(IRouter); local = resolve(IContextRouter); backup = resolve(IRouter);
+    edit(){ swap(this); return this.router.load('reports'); }
+  }`;
+  fixture.save('app.ts', imports + declarations.replace('@route(', page + '\n@route(').replace('routes:[', 'routes:[Profile,'));
+  const save = (write: string) => fixture.save('helper.ts',
+    "import type { Profile } from './app'; export function swap(owner: Profile) {" + write + "}");
+  save('');
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture.root, projectDiscovery: 'single-root' });
+  try {
+    for (const [write, context] of [
+      ['Object.assign(owner,{backup:owner.local});', 'root'],
+      ['Object.assign(owner,{router:owner.local});', 'unknown'],
+      ['owner.router=owner.local as any;', 'unknown'],
+      ["const key='router'; owner[key]=owner.local as any;", 'unknown'],
+      ['', 'root'],
+    ] as const) {
+      save(write);
+      const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+      const types = app.emission.typeSystem;
+      expect(types.forSourceFile(path.join(fixture.root, 'app.ts')))
+        .not.toBe(types.forSourceFile(path.join(fixture.root, 'helper.ts')));
+      const call = collectImperativeNavigation(runtime.workspace.store, app.emission).find(x => x.text === "'reports'");
+      expect(call?.context, write).toBe(context);
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); fixture.dispose(); }
+}, 90_000);
+
+test('one subclass constructor cannot supply the router for an inherited method on a sibling', async () => {
+  const fixture = linkedRouterReviewApp();
+  const code = `import {resolve} from '@aurelia/kernel'; import {IRouter} from '@aurelia/router';
+    class Commands { router!: IRouter; go(){ return this.router.load('reports'); } }
+    @customElement({name:'one-view',template:'One'}) class One extends Commands { constructor(){ super(); this.router=resolve(IRouter); } }
+    @customElement({name:'two-view',template:'Two'}) class Two extends Commands {}`;
+  const source = declarations.replace('@route(', code + '\n@route(').replace('routes:[', 'routes:[One,Two,');
+  fixture.save('app.ts', source);
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture.root, projectDiscovery: 'single-root' });
+  try {
+    async function read() {
+      const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+      return collectImperativeNavigation(runtime.workspace.store, app.emission).filter(x => x.text === "'reports'");
+    }
+    const rows = await read();
+    expect(rows.map(row => row.ownerName).sort()).toEqual(['One','Two']);
+    expect(rows.find(row => row.ownerName === 'Two')).toMatchObject({ context: 'unknown', ownership: 'gap' });
+    fixture.save('app.ts', source.replace('router!: IRouter;', 'router!: IRouter; constructor(){ this.router=resolve(IRouter); }')
+      .replace('super(); this.router=resolve(IRouter);', 'super();'));
+    expect((await read()).map(row => row.context)).toEqual(['root','root']);
+  } finally { runtime.retireWorkspaceIncarnation(); fixture.dispose(); }
+}, 60_000);
