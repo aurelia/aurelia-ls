@@ -45,6 +45,33 @@ to check each surface. The [edit history](../../../../scripts/application-histor
 exchanges route owners without changing the address. It deliberately expects different
 results in a dirty editor and a saved-file query, then agreement after save.
 
+### From a placement to a parameter read
+
+On a planned navigation, start with the actual endpoint chain from the
+[resolver](migration-resolution.ts). It describes the destination, not
+the link's containing component. [Parameter projection](navigation-parameters.ts)
+uses each selected route config to find the corresponding
+[reads](route-context-parameter-read-materialization.ts). At each read the
+walk stops at that level: a parent does not acquire a descendant's keys.
+
+A [reader cursor](parameter-target.ts) reverses the question. A method, a key
+consumed from a field, and a type member with the same spelling are different
+locations. Resolve the receiver and its storage before presenting examples.
+The ordinary cursor describes the read and possible owners, without searching
+for incoming links. Request `includeIncoming: true` on `navigation-context`
+for a bounded sample. A source hit isn't proof that an instance still holds
+that value. See the [walkthrough](../../../../docs/routing-context.md#which-id-does-the-page-read)
+and [edit history](../../../../scripts/application-histories/navigation-hosts.mjs).
+
+The [contract](../api/navigation-parameters.ts) distinguishes a key missing
+from this input (empty list), a value from a retained parent (known source,
+unknown value), and an unresolved result (null list with a reason). Repeated
+query values stay grouped; append collects the groups in return order.
+For by-route, bucket by the effective route ID, not the class name.
+These are the rules of `getRouteParameters`, not lifecycle hook arguments.
+A developer can still inspect a proven route when one read is unresolved.
+Conversely, no set of example values authorizes a migration edit.
+
 ## Version-aware navigation
 
 `router-options` separates `installedRouterVersion` at the reached registration's import from

@@ -247,6 +247,18 @@ key. If each account needs its own mark per request, check that the
 key includes both IDs. Using just `billing.id` would give the first
 and third requests the same key instead.
 
+### What if the page uses `loading(params)`?
+
+Look at what the handler actually reads. The inspector traces
+`getRouteParameters()` and supported uses of its result in JavaScript
+or TypeScript. It doesn’t count every way the page can get an ID.
+A component might use its `loading` arguments, a guard or a store instead.
+
+For example, the `id` that `loading(params)` receives belongs to that
+route. Don’t apply a parent-first reading from another field to it.
+Set a breakpoint in the handler and compare `params.id` with the value
+the button uses. Change only the account and repeat.
+
 ### Can the URL tell me what’s in a field?
 
 Not by itself. Try these contrasts:
