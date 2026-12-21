@@ -192,7 +192,7 @@ function context() {
 function operation(attributeInterpretationExplanation: ReturnType<typeof vi.fn>) {
   return createTestOperation({
     documents: {
-      ensureProgramDocument: () => document,
+      openDocument: () => document,
       lookupReadableDocument: (uri: string) => documentUris.sameDocument(uri, templateUri) ? testSourceDocument(uri, templateText) : null,
     },
     attributeInterpretationExplanation,

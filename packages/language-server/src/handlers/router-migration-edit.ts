@@ -103,13 +103,11 @@ export async function handleRouterMigrationEdit(
   if (!source?.range || source.workspaceDependency) {
     return refuse("This source is shared, outside the selected project, or has no exact editable location.");
   }
-  const originDocument = operation.documents.openDocument(uri);
-  if (!originDocument || originDocument.version !== documentVersion) return { status: "stale" };
   const mapped = mapSemanticRuntimeWorkspaceEditRows([{
     source: { kind: "router-migration", label: first.operation, path: span.filePath, start: span.start, end: span.end },
     oldText, newText,
   }], {
-    documentUris: ctx.documentUris, originDocument,
+    documentUris: ctx.documentUris, originDocument: scope.originDocument,
     lookupDocumentSnapshot: uri => operation.documents.lookupDocumentSnapshot(uri),
     emptyFailure: "There is no exact replacement for this site.",
   });

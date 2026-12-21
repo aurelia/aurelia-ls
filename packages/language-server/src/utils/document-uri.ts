@@ -88,6 +88,10 @@ export class WorkspaceDocumentUris {
     }
     if (!hasExplicitUriScheme(input)) return null;
     const parsed = URI.parse(input);
+    // VS Code distinguishes a decorated document from its filesystem peer.
+    // fileURLToPath and URI.path both drop the suffix; doing that here would
+    // let a preview take over the real editor's overlay, checks and edits.
+    if (parsed.query || parsed.fragment) return null;
     if (parsed.scheme === "file" || this.belongsToWorkspaceUriSpace(parsed)) {
       return hostPathForDocumentUri(input, parsed);
     }

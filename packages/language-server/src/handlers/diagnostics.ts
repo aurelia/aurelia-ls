@@ -8,7 +8,6 @@ import {
   type DocumentDiagnosticReport,
 } from "vscode-languageserver/node";
 import type { TextDocument } from "vscode-languageserver-textdocument";
-import { URI } from "vscode-uri";
 import {
   AURELIA_PROJECT_CONFIGURATION_FILE_NAME,
   inferSourceLanguage,
@@ -25,7 +24,7 @@ import {
   mapSemanticProjectConfigurationDiagnostics,
   mapSemanticRuntimeAppDiagnostics,
 } from "../mapping/lsp-types.js";
-import { hasPresentationConflict, matchesRequestedVersion, runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
+import { hasPresentationConflict, readRequestedDocument, runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
 import { buildProfileDiagnostics } from "./build-profile.js";
 
 const DIAGNOSTIC_PRESENTATION_SCHEMA = "lsp-document-diagnostics/v3";
@@ -159,13 +158,13 @@ export async function handleActiveFileCheck(
   }
   const { uri, documentVersion } = params;
   const path = ctx.documentUris.authoredHostPath(uri);
-  const parsed = URI.parse(uri);
-  if (!path || parsed.query || parsed.fragment || !ctx.ownsDocument(uri)
+  if (!path
     || ![SourceLanguage.Html, SourceLanguage.JavaScript, SourceLanguage.TypeScript].includes(inferSourceLanguage(path))) {
     return { status: "unavailable" };
   }
-  const document = operation.documents.openDocument(uri);
-  if (document == null || !matchesRequestedVersion(ctx, params, document)) return { status: "stale" };
+  const source = readRequestedDocument(ctx, operation, params);
+  if (source.status !== "current") return { status: "stale" };
+  const { document } = source;
   const membership = await operation.authoredSourceOwnership(uri);
   if (membership.result !== SemanticRuntimeAnswerResult.Answered || !ctx.documentUris.sameDocument(membership.value.sourceFilePath, uri)) {
     return { status: "unavailable" };

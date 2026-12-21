@@ -5,6 +5,25 @@ import { describe, expect, test } from "vitest";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 
 describe("WorkspaceDocumentUris", () => {
+  test.each(["file:///C:/workspace", "vscode-remote://example/workspace"])(
+    "keeps previews distinct from authored sources under %s", root => {
+      const uris = new WorkspaceDocumentUris();
+      uris.configure(root);
+      const source = root + "/src/field.html";
+      expect(uris.ownsDocument(source)).toBe(true);
+      expect(uris.sameDocument(source, source.replace("field", "%66ield"))).toBe(true);
+      for (const preview of [source + "?preview", source + "#before"]) {
+        expect(uris.sameDocument(source, preview)).toBe(false);
+        expect(uris.ownsDocument(preview)).toBe(false);
+        expect(uris.workspaceHostPath(preview)).toBeNull();
+        expect(uris.resolve(preview).hostPath).toBeNull();
+      }
+      const encoded = root + "/src/%23field.html";
+      expect(uris.ownsDocument(encoded)).toBe(true);
+      expect(uris.hostPath(encoded)).toMatch(/#field\.html$/);
+    },
+  );
+
   test.runIf(process.platform === "win32")("keeps client-authored drive casing separate from document identity", () => {
     const documentUris = new WorkspaceDocumentUris();
     documentUris.configure("file:///C:/Workspace/App");

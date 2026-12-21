@@ -117,7 +117,7 @@ import {
   semanticSourceReferenceFilePath,
 } from "../mapping/source-locations.js";
 import {
-  matchesRequestedVersion,
+  readRequestedDocument,
   runSemanticRuntimeDocumentRequest,
   runSemanticRuntimeRequest,
   type SemanticRuntimeDocumentAdmissionFailure,
@@ -215,7 +215,7 @@ function unauthoredExplanation<Refusal>(
 ) {
   return (operation: SemanticRuntimeLspOperation) => refusedExplanation(
     operation.generation.fingerprint,
-    operation.documents.ensureProgramDocument(params.uri)?.version ?? null,
+    operation.documents.openDocument(params.uri)?.version ?? null,
     refusal("sourceNotAuthored"),
   );
 }
@@ -240,13 +240,12 @@ async function resolveExplanation<Raw, RawContender, Explanation, Contender, Ref
   },
 ) {
   const fingerprint = operation.generation.fingerprint;
-  const document = operation.documents.ensureProgramDocument(params.uri);
-  if (document == null) {
-    return refusedExplanation(fingerprint, null, feature.refusal("documentUnavailable"));
+  const source = readRequestedDocument(ctx, operation, params);
+  if (source.status !== "current") {
+    return refusedExplanation(fingerprint, source.version,
+      feature.refusal(source.status === "unavailable" ? "documentUnavailable" : "documentVersionMismatch"));
   }
-  if (!matchesRequestedVersion(ctx, params, document)) {
-    return refusedExplanation(fingerprint, document.version, feature.refusal("documentVersionMismatch"));
-  }
+  const { document } = source;
 
   const query = feature.query(document.uri);
   if ("refusal" in query) return refusedExplanation(fingerprint, document.version, query.refusal);
@@ -503,17 +502,15 @@ export async function handleSourceOwnership(
   params: SourceOwnershipParams,
   operation: SemanticRuntimeLspOperation,
 ): Promise<SourceOwnershipResponse> {
-  if (!params?.uri) {
-    throw new Error("Source ownership requires a document URI.");
+  const sourceFilePath = params?.uri && ctx.documentUris.authoredHostPath(params.uri);
+  if (!sourceFilePath) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Source ownership requires a workspace file URI.");
   }
   const generation = operation.generation;
   const answer = await operation.authoredSourceOwnership(params.uri);
-  const sourceFilePath = ctx.documentUris.authoredHostPath(params.uri);
   // Runtime template-edit ownership intentionally includes script-side inline-template carriers. The document-language
   // protocol is narrower: only converged external/HTML template sources may opt an HTML document into Aurelia mode.
-  const templateOwned = sourceFilePath == null
-    ? false
-    : await authoredTemplateDocumentOwned(ctx, operation, sourceFilePath, answer.value.owners);
+  const templateOwned = await authoredTemplateDocumentOwned(ctx, operation, sourceFilePath, answer.value.owners);
   const request = params.embeddedValidation;
   let embeddedValidation: SourceOwnershipResponse["embeddedValidation"];
   if (templateOwned && answer.value.owners.length === 1 && request && (request.styles || request.scripts)) {
@@ -753,13 +750,12 @@ export async function handleRenameFromTs(
   }
 
   const sourcePath = ctx.documentUris.authoredHostPath(params.uri);
-  if (params.documentVersion != null) {
-    const active = operation.documents.openDocument(params.uri);
-    if (!active || !matchesRequestedVersion(ctx, { uri: params.uri, documentVersion: params.documentVersion }, active)) {
-      return renameFromTsBlocked("document-changed", "The source document changed. Retry the rename.");
-    }
+  const source = params.documentVersion == null ? null
+    : readRequestedDocument(ctx, operation, { uri: params.uri, documentVersion: params.documentVersion });
+  if (source && source.status !== "current") {
+    return renameFromTsBlocked("document-changed", "The source document changed. Retry the rename.");
   }
-  const doc = sourcePath == null ? null : operation.documents.ensureProgramDocument(params.uri);
+  const doc = sourcePath == null ? null : source?.document ?? operation.documents.ensureProgramDocument(params.uri);
   if (doc == null || sourcePath == null) {
     return renameFromTsBlocked("document-unavailable", "Aurelia cross-domain rename could not read the TypeScript document.");
   }

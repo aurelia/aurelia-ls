@@ -5,6 +5,16 @@ import { workspaceFolderContainsUri } from "../../out/workspace-activation.js";
 import { createVscodeApi } from "../helpers/vscode-stub.js";
 
 describe("workspace activation path identity", () => {
+  test("does not claim a preview as the file backing the workspace", () => {
+    const { vscode } = createVscodeApi({ workspaceFolders: [{ name: "app", uri: "file:///app" }] });
+    const folder = vscode.workspace.workspaceFolders![0]!;
+    const source = vscode.Uri.parse("file:///app/src/queue.html");
+    expect(workspaceFolderContainsUri(folder as never, source as never)).toBe(true);
+    for (const suffix of [{ query: "preview" }, { fragment: "before" }]) {
+      expect(workspaceFolderContainsUri(folder as never, { ...source, ...suffix } as never)).toBe(false);
+    }
+  });
+
   test("follows the detected host case policy for workspace containment", () => {
     const { vscode } = createVscodeApi({
       workspaceFolders: [{ name: "app", uri: "file:///CaseRoot/Workspace" }],

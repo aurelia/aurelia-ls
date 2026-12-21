@@ -287,7 +287,7 @@ function operation(
 ) {
   return createTestOperation({
     documents: {
-      ensureProgramDocument: () => programDocument,
+      openDocument: () => programDocument,
       lookupReadableDocument: (uri: string) => documentUris.sameDocument(uri, templateUri) ? testSourceDocument(uri, templateText) : null,
     },
     frameworkCapabilityExplanation,

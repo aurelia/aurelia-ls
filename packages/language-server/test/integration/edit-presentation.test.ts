@@ -120,6 +120,16 @@ test("one retained session never chooses an edit by presentation order, includin
     await initialize(connection, child, getStderr, fixture);
     openDocument(connection, source, "html", html);
     await expectLabelRename();
+    // Neither a virtual template that lacks this use nor a virtual model
+    // can authorize native-only fallback or become a workspace edit target.
+    for (const [uri, language, text] of [
+      [source + "?preview", "html", "<p>Ready</p>"],
+      [model + "#preview", "typescript", script.replace("label", "title")],
+    ] as const) {
+      openDocument(connection, uri, language, text);
+      await expectLabelRename();
+      await connection.sendNotification("textDocument/didClose", { textDocument: { uri } });
+    }
     const [action] = await connection.sendRequest<CodeAction[]>("textDocument/codeAction", {
       textDocument: { uri: source }, range: { start: position, end: position }, context: { diagnostics: [] },
     });

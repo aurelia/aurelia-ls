@@ -44,6 +44,35 @@ export class AppRoot { filter = ''; }`;
     expect((await pullDiagnostics(target, 30_000)).map(row => [row.code, row.range]))
       .toEqual(before.findings.map(row => [row.code, row.range]));
     expect((await check())).toMatchObject({ evidenceKey: before.evidenceKey });
+    const name = html.indexOf("checked.bind");
+    const position = positionAt(html, name);
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: target } });
+    // An on-disk SourceDocument uses version zero to satisfy TextDocument.
+    // That is not evidence that the editor is still open at version zero.
+    const explainZero = () => connection.sendRequest(AureliaProtocolRequest.AttributeInterpretationExplanation, {
+      uri: target, documentVersion: 0, projectKey: before.owner.projectKey, position,
+      range: { start: position, end: positionAt(html, name + "checked.bind".length) },
+    });
+    expect(await explainZero()).toMatchObject({
+      documentVersion: null, result: { status: "refused", refusal: { kind: "documentUnavailable" } },
+    });
+    openDocument(connection, target, "html", html, 0);
+    expect(await explainZero()).toMatchObject({ documentVersion: 0, result: { status: "explained" } });
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: target } });
+    openDocument(connection, target, "html", html);
+    // A preview buffer can name the same path without being that file.
+    // Its apparent repair must not change any request about the real source.
+    for (const uri of [target + "?preview=before", owner + "#alternate"]) {
+      const preview = uri.startsWith(target) ? "<p>Ready</p>" : script.replace("filter = '';", "includeCustomers = false;");
+      openDocument(connection, uri, uri.startsWith(target) ? "html" : "typescript", preview);
+      expect(await check()).toMatchObject({ status: "checked", findings: before.findings });
+      expect(await pullDiagnostics(target, 30_000)).toMatchObject(before.findings.map(({ code, range }) => ({ code, range })));
+      expect(await check(uri)).toEqual({ status: "unavailable" });
+      await expect(connection.sendRequest(AureliaProtocolRequest.SourceOwnership, { uri }))
+        .rejects.toMatchObject({ code: ErrorCodes.InvalidParams });
+      expect(await pullDiagnostics(uri, 30_000)).toEqual([]);
+      await connection.sendNotification("textDocument/didClose", { textDocument: { uri } });
+    }
     // Another presentation of the same host path is live at the very same
     // version, but only that presentation repaired the expression.
     const alias = target.replace("queue.html", "%71ueue.html");
@@ -53,8 +82,6 @@ export class AppRoot { filter = ''; }`;
     for (const method of [AureliaProtocolRequest.BuildProfile, AureliaProtocolRequest.FrameworkReport]) {
       expect(await connection.sendRequest(method, { uri: target, documentVersion: 1 })).toEqual({ status: "stale" });
     }
-    const name = html.indexOf("checked.bind");
-    const position = positionAt(html, name);
     expect(await connection.sendRequest(AureliaProtocolRequest.AttributeInterpretationExplanation, {
       uri: target, documentVersion: 1, projectKey: before.owner.projectKey, position,
       range: { start: position, end: positionAt(html, name + "checked.bind".length) },

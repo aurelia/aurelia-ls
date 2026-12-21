@@ -313,7 +313,7 @@ function operation(
 ) {
   return createTestOperation({
     documents: {
-      ensureProgramDocument: () => programDocument,
+      openDocument: () => programDocument,
       lookupReadableDocument: (uri: string) => {
         if (documentUris.sameDocument(uri, templateUri)) return testSourceDocument(uri, templateText);
         if (uri.endsWith("/other.html")) return testSourceDocument(uri, templateText);

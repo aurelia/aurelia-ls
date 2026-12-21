@@ -4,7 +4,7 @@ import type { BuildProfileParams, BuildProfileResponse, BuildProfileReview } fro
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { stableDigest } from "../utils/stable-digest.js";
 import { reviewLocations } from "./review-locations.js";
-import { matchesRequestedVersion } from "./request-guard.js";
+import { readRequestedDocument } from "./request-guard.js";
 
 /** Project selection, both Vite defaults, and the source locations belong to one managed read. */
 export async function handleBuildProfile(
@@ -16,8 +16,9 @@ export async function handleBuildProfile(
     throw new ResponseError(ErrorCodes.InvalidParams, "Build review needs an open document URI and version.");
   }
   if (!ctx.ownsDocument(params.uri)) return { status: "unowned" };
-  const document = operation.documents.openDocument(params.uri);
-  if (document == null || !matchesRequestedVersion(ctx, params, document)) return { status: "stale" };
+  const source = readRequestedDocument(ctx, operation, params);
+  if (source.status !== "current") return { status: "stale" };
+  const { document } = source;
   const { owners } = (await operation.authoredSourceOwnership(params.uri)).value;
   if (owners.length !== 1) return { status: owners.length === 0 ? "unowned" : "ambiguous" };
   const { projectKey, projectRootDir } = owners[0]!;

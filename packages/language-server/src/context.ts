@@ -67,7 +67,7 @@ export interface ServerContext {
 
 interface OpenWorkspaceDocument extends SemanticRuntimeLspOpenDocumentMetadata {
   /** Only a linked editor can lose its target without a text change. */
-  readonly linkState: "original" | "changed" | null;
+  readonly linkState?: "original" | "changed";
 }
 
 export interface ServerClientSupport {
@@ -138,11 +138,13 @@ export function createServerContext(init: ServerContextInit): ServerContext {
       return null;
     }
     const document = sourceTextOverlay.openDocument(uri);
-    return document == null ? null : {
+    if (!document) return null;
+    const linkState = sourceTextOverlay.linkState(document);
+    return {
       uri: document.uri,
       languageId: document.languageId,
       version: document.version,
-      linkState: sourceTextOverlay.linkState(document),
+      ...(linkState && { linkState }),
     };
   }
 

@@ -39,17 +39,23 @@ export function hasPresentationConflict(ctx: ServerContext, uri: string): boolea
   return others.length > 0 && (others.includes(uri) || !ctx.documents.get(uri));
 }
 
-/** A canonicalized request may name a sole equivalent presentation. It
- * cannot borrow a different buffer's version while both are open. */
-export function matchesRequestedVersion(
+/** Versioned requests require a live editor, not just readable source bytes.
+ * A closed SourceDocument reports version zero to satisfy TextDocument, which
+ * is also an actual version a client can send. Keep those cases distinct. */
+export function readRequestedDocument(
   ctx: ServerContext,
+  operation: SemanticRuntimeLspOperation,
   request: { readonly uri: string; readonly documentVersion: number },
-  document: { readonly uri: string; readonly version: number },
-): boolean {
-  if (document.version !== request.documentVersion) return false;
-  if (document.uri === request.uri) return true;
-  return ctx.documentUris.sameDocument(document.uri, request.uri)
-    && !ctx.competingSourceUris().some(uri => ctx.documentUris.sameDocument(uri, request.uri));
+) {
+  const document = operation.documents.openDocument(request.uri);
+  if (!document) return { status: "unavailable", version: null } as const;
+  // Normalizing a URI does not grant another presentation's version.
+  if (document.version !== request.documentVersion || (document.uri !== request.uri
+    && (!ctx.documentUris.sameDocument(document.uri, request.uri)
+      || ctx.competingSourceUris().some(uri => ctx.documentUris.sameDocument(uri, request.uri))))) {
+    return { status: "changed", version: document.version } as const;
+  }
+  return { status: "current", document } as const;
 }
 
 function semanticRuntimeCancellationProbe(

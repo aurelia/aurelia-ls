@@ -2,12 +2,11 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { AURELIA_PROJECT_CONFIGURATION_FILE_NAME } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError } from "vscode-languageserver/node";
-import { URI } from "vscode-uri";
 import type { ServerContext } from "../context.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 import { reviewLocations, type ReviewSpan } from "./review-locations.js";
-import { matchesRequestedVersion } from "./request-guard.js";
+import { readRequestedDocument } from "./request-guard.js";
 
 /** A workspace may itself be a link. Project roots, discovery anchors and
  * shared modules must resolve directly under that workspace's physical root. */
@@ -34,12 +33,12 @@ export async function selectReviewProject(
   if (typeof params?.uri !== "string" || !params.uri || !Number.isSafeInteger(params.documentVersion)) {
     throw new ResponseError(ErrorCodes.InvalidParams, "Project review needs an open document URI and version.");
   }
-  const parsed = URI.parse(params.uri);
   const { documentUris } = ctx;
   const origin = documentUris.authoredHostPath(params.uri);
-  if (parsed.query || parsed.fragment || origin == null) return { status: "unowned" } as const;
-  const document = operation.documents.openDocument(params.uri);
-  if (document == null || !matchesRequestedVersion(ctx, params, document)) return { status: "stale" } as const;
+  if (origin == null) return { status: "unowned" } as const;
+  const source = readRequestedDocument(ctx, operation, params);
+  if (source.status !== "current") return { status: "stale" } as const;
+  const { document } = source;
   const fromConfig = documentUris.hasHostFileName(params.uri, AURELIA_PROJECT_CONFIGURATION_FILE_NAME);
   const owners = fromConfig
     ? (await operation.nativeProjectConfigurations([params.uri])).value.rows
@@ -98,7 +97,7 @@ export async function selectReviewProject(
   }
 
   return {
-    status: "ready", origin, fromConfig, locations, projectRootDir,
+    status: "ready", origin, originDocument: document, fromConfig, locations, projectRootDir,
     project: { projectKey, projectRootUri, documentVersion: document.version, configuration },
   } as const;
 }

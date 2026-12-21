@@ -198,7 +198,9 @@ function orderWorkspaceFolders(folders: readonly WorkspaceFolder[]): readonly Wo
 }
 
 export function workspaceFolderContainsUri(folder: Pick<WorkspaceFolder, "uri">, uri: Uri): boolean {
-  if (folder.uri.scheme !== uri.scheme) {
+  // fsPath drops these components. A preview of an authored file isn't
+  // itself an authored workspace input, even if its language matches.
+  if (folder.uri.scheme !== uri.scheme || uri.query || uri.fragment) {
     return false;
   }
   const folderAuthority = (folder.uri as Uri & { authority?: string }).authority ?? "";
