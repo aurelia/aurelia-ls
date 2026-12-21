@@ -21,6 +21,8 @@ export interface ParameterTarget {
   readonly source: Source;
   readonly selection: Source;
   readonly key: string | null;
+  /** Ordinary fields between a consumer and its call; a template may have supplied another value. */
+  readonly storageMembers?: readonly string[];
 }
 
 interface ReaderEvidence {
@@ -93,6 +95,7 @@ function readerIndex(app: App): ReaderIndex {
       if (typescriptAccessModeForExpression(node) !== TypeScriptAccessMode.Read) return;
       let value = unwrapExpression(node.expression);
       const seen = new Set<ts.Node>();
+      const storageMembers: string[] = [];
       while (!ts.isCallExpression(value)) {
         if (seen.has(value)) return;
         seen.add(value);
@@ -104,7 +107,9 @@ function readerIndex(app: App): ReaderIndex {
         if (!declaration || declaration.getSourceFile() !== file || writes.has(declaration)) return;
         if (ts.isVariableDeclaration(declaration)) {
           if (!(declaration.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(declaration.name)) return;
-        } else if (!ts.isPropertyDeclaration(declaration)) return;
+        } else if (ts.isPropertyDeclaration(declaration)) {
+          if (ts.isIdentifier(declaration.name) || ts.isStringLiteralLike(declaration.name)) storageMembers.push(declaration.name.text);
+        } else return;
         if (!declaration.initializer) return;
         value = unwrapExpression(declaration.initializer);
       }
@@ -112,7 +117,7 @@ function readerIndex(app: App): ReaderIndex {
       if (!target) return;
       const key = ts.isPropertyAccessExpression(node) ? node.name.text : readString(app, token);
       if (key == null) return;
-      sites.push({ ...target, selection: imperativeSource(token), key });
+      sites.push({ ...target, source: imperativeSource(node), selection: imperativeSource(token), key, storageMembers });
     });
   }
   byEmission.set(app, index);
@@ -133,6 +138,7 @@ export function parameterTargetAt(store: KernelStore, app: App, at: { filePath: 
     selection.start <= at.offset && at.offset < selection.end);
   if (!target) return null;
   const source = navigationSource(store, app, target.read.sourceAddressHandle);
-  return source?.filePath === target.source.filePath && source.start === target.source.start && source.end === target.source.end
+  const call = target.read.call;
+  return source && call && source.filePath === call.filePath && source.start === call.start && source.end === call.end
     ? target : null;
 }

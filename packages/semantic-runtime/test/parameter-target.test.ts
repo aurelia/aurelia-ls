@@ -1,0 +1,169 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { expect, onTestFinished, test } from 'vitest';
+
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { maybeImperativeNavigationTarget } from '../src/router/imperative-selection.js';
+import { parameterReadProblem, parameterReadReceiver, parameterTargetAt } from '../src/router/parameter-target.js';
+import { linkedRouterReviewApp } from './support/router-review-app.js';
+
+function offset(text: string, marker: string): number {
+  const [before, after] = marker.split('|');
+  const start = text.indexOf(before! + after!);
+  expect(start, marker).toBeGreaterThanOrEqual(0);
+  return start + before!.length;
+}
+
+test('published call identity, owned method and use ranges stay separate on the account/detail application', async () => {
+  const root = path.resolve(import.meta.dirname, '../fixtures/pressure/router-route-parameter-aggregation');
+  const filePath = path.join(root, 'src/routes/detail-route.ts');
+  const text = readFileSync(filePath, 'utf8');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    const { emission } = await runtime.openApp({ analysisDepth: 'runtime-topology' });
+    const all = emission.routeContextParameterReads.readRouteContextParameterReads();
+    expect(all).toHaveLength(5);
+    for (const [label, key, strategy] of [
+      ['routeParams', 'id', 'child-first'], ['parentFirstParams', 'id', 'parent-first'],
+      ['appendParams', 'id', 'append'], ['byRouteParams', 'id', 'by-route'],
+      ['queryParams', 'mode', 'child-first'], ['queryParams', 'tag', 'child-first'],
+    ] as const) {
+      const expected = all.find(read => read.label === label)!;
+      const call = offset(text, label + ' = resolve(IRouteContext).|getRouteParameters');
+      const use = offset(text, 'this.' + label + '.|' + key);
+      for (const start of [call, use]) {
+        const method = start === call;
+        const token = method ? 'getRouteParameters' : key;
+        const at = (index: number) => parameterTargetAt(runtime.workspace.store, emission, { filePath, offset: index });
+        const hit = at(start)!;
+        expect(hit.read).toBe(expected);
+        expect(hit.read.method).toEqual({ filePath, start: call, end: call + 18 });
+        expect(hit.read.mergeStrategy).toEqual(strategy);
+        expect(hit.key).toBe(method ? null : key);
+        expect(hit.selection).toEqual({ filePath, start, end: start + token.length });
+        expect(text.slice(hit.source.start, hit.source.end)).toBe(method
+          ? text.slice(expected.call!.start, expected.call!.end) : 'this.' + label + '.' + key);
+        expect(hit.storageMembers).toEqual(method ? undefined : [label]);
+        for (const index of [start - 1, start, start + token.length - 1, start + token.length]) {
+          const selected = index >= start && index < start + token.length;
+          expect(maybeImperativeNavigationTarget(filePath, text, index)).toBe(selected);
+          expect(!!at(index)).toBe(selected);
+        }
+      }
+      expect(parameterReadProblem(emission, expected)).toBeNull();
+      expect(parameterReadReceiver(emission, expected)?.receiver).toBe('IRouteContext');
+    }
+    for (const marker of ['<{ |id:', '|mergeStrategy:', 'mergeStrategy: \'|append', 'byRouteParams.id.|detail', '|includeQueryParams']) {
+      const index = offset(text, marker);
+      expect(maybeImperativeNavigationTarget(filePath, text, index)).toBe(false);
+      expect(parameterTargetAt(runtime.workspace.store, emission, { filePath, offset: index })).toBeNull();
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+async function fixture(fields: string, ext = 'ts') {
+  const app = linkedRouterReviewApp();
+  const leaf = 'receipt.' + ext;
+  const filePath = path.join(app.root, leaf);
+  app.save('tsconfig.json', JSON.stringify({
+    compilerOptions: { allowJs: true, module: 'ESNext', target: 'ES2022', moduleResolution: 'Bundler', types: [] },
+  }));
+  const original = [
+    '\ufeff// 🧭',
+    "import {resolve as get} from '@aurelia/kernel';",
+    "import {IRouteContext as Context} from '@aurelia/router';",
+    "import {customElement} from '@aurelia/runtime-html';",
+    "@customElement({ name: 'receipt-view', template: 'Receipt' }) export class Receipt {",
+    fields,
+    '}',
+  ].join('\r\n');
+  app.save(leaf, original);
+  app.save('app.ts', [
+    "import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';",
+    "import { route, RouterConfiguration } from '@aurelia/router';",
+    "import { Receipt } from './receipt.js';",
+    "@route({ routes:[{path:'receipt/:id', component: Receipt}] }) @customElement({ name: 'host-app', template: '<au-viewport></au-viewport>' }) class App {}",
+    "new Aurelia().register(StandardConfiguration,RouterConfiguration).app({component:App, host:document.body});",
+  ].join('\n'));
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root, projectDiscovery: 'single-root' });
+  onTestFinished(() => { runtime.retireWorkspaceIncarnation(); app.dispose(); });
+  let text = original;
+  const open = async () => (await runtime.openApp({ analysisDepth: 'runtime-topology' })).emission;
+  let emission = await open();
+  function at(marker: string) {
+    return parameterTargetAt(runtime.workspace.store, emission, { filePath, offset: offset(text, marker) });
+  }
+  return {
+    at, original,
+    values: () => emission.routeContextParameterReads.readRouteContextParameterReads(),
+    problem: (marker: string) => parameterReadProblem(emission, at(marker)!.read),
+    async change(source: string) { app.save(leaf, source); text = source; emission = await open(); },
+    token(marker: string) {
+      const selection = at(marker)!.selection;
+      expect(maybeImperativeNavigationTarget(filePath, text, selection.start)).toBe(true);
+      return text.slice(selection.start, selection.end);
+    },
+  };
+}
+
+test.each(['ts', 'js'])('a .%s property use needs a real reader and a stable binding, not the same name', async ext => {
+  const f = await fixture(`scope = get(Context);
+  params = this.scope.getRouteParameters();
+  byKey = this.scope['getRouteParameters']({mergeStrategy:'append'});
+  go() {
+    const p = this.params, copy = p;
+    const key = 'id';
+    const arbitrary = { getRouteParameters(){ return { id: 'local' }; } };
+    let moving = this.params;
+    const fake = arbitrary.getRouteParameters();
+    const direct = this.scope.getRouteParameters().id;
+    return [copy.id, this.params?.id, this.byKey['id'], this.params[key], moving.id, fake.id,
+      this.params.id.extra, this.params['i\\x64'], this.params[key + 'x']];
+  }
+  other() { const copy = { id: 'shadow' }; return copy.id; }
+  setValue() { this.params.id = 'write'; }
+  `, ext);
+  expect(f.values()).toHaveLength(3);
+  const primary = f.at('params = this.scope.|getRouteParameters')!.read;
+  for (const marker of ['[copy.|id', 'this.params?.|id', 'this.params[|key]', "this.params[|'i\\x64']"]) {
+    expect(f.at(marker)?.key, marker).toBe('id');
+    expect(f.at(marker)?.read).toBe(primary);
+    expect(f.token(marker)).not.toBe('');
+  }
+  expect(f.at("this.byKey[|'id']")!.read.mergeStrategy).toBe('append');
+  expect(f.token("scope[|'getRouteParameters']")).toBe("'getRouteParameters'");
+  expect(f.at('getRouteParameters().|id')!.read).not.toBe(primary);
+  for (const marker of ['arbitrary.|getRouteParameters', 'fake.|id', 'moving.|id', 'return copy.|id',
+    'params.id.|extra', 'params.|id =', "this.params[|key + 'x']"]) {
+    expect(f.at(marker), marker).toBeNull();
+  }
+  await f.change(f.original.replace('setValue() {', 'setValue() { this.params = {};'));
+  expect(f.at('[copy.|id')).toBeNull();
+  expect(f.at('this.params?.|id')).toBeNull();
+  await f.change(f.original);
+  expect(f.at('[copy.|id')?.key).toBe('id');
+}, 90_000);
+
+test('runtime options, not type arguments, decide merge and query authority', async () => {
+  const f = await fixture(`scope = get(Context);
+  read(useChild:boolean) {
+    const policy = useChild ? {mergeStrategy:'child-first' as const} : {};
+    const spread = this.scope.getRouteParameters({mergeStrategy:'parent-first', ...policy});
+    const dynamic = this.scope.getRouteParameters({includeQueryParams:useChild});
+    const omitted = this.scope.getRouteParameters();
+    const typed = this.scope.getRouteParameters<{id:string},'append'>();
+    const explicit = this.scope.getRouteParameters({mergeStrategy:'by-route', includeQueryParams:false});
+    const clear = this.scope.getRouteParameters({mergeStrategy:undefined, includeQueryParams:undefined});
+    const opts = {mergeStrategy:'parent-first',includeQueryParams:true} as const;
+    const alias = this.scope.getRouteParameters(opts);
+  }`);
+  const row = (name: string) => f.at(name + ' = this.scope.|getRouteParameters')!.read;
+  expect(row('spread')).toMatchObject({ mergeStrategy: 'unknown', runtimeOptionsProblem: expect.any(String) });
+  expect(row('dynamic')).toMatchObject({ mergeStrategy: 'child-first', runtimeOptionsProblem: expect.stringMatching(/includeQueryParams/) });
+  for (const name of ['omitted', 'typed', 'clear']) {
+    expect(row(name)).toMatchObject({ mergeStrategy: 'child-first', includeQueryParams: null });
+    expect(row(name).runtimeOptionsProblem).toBeUndefined();
+  }
+  expect(row('explicit')).toMatchObject({ mergeStrategy: 'by-route', includeQueryParams: false });
+  expect(row('alias')).toMatchObject({ mergeStrategy: 'parent-first', includeQueryParams: true });
+}, 60_000);
