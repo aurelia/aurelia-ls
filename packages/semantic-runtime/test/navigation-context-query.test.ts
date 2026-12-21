@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import * as navigation from '../src/router/navigation-context.js';
 import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
 import { SemanticAppQueryKind as Q, type SemanticTemplateCursorInfoResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
@@ -51,6 +52,30 @@ test('a route cursor selects exactly the UTF-16 operand; absence is not invalid 
     } });
     expect(direct.value).toEqual(result.value);
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('an unproved source stays open on hover and navigation work is not required for references', async () => {
+  const { root, save, dispose } = linkedRouterReviewApp();
+  save('app.html', markup);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const inspect = vi.spyOn(navigation, 'templateNavigationContextAt');
+  try {
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const target = { ...cursor, offset: prefix.length };
+    app.ask({ kind: Q.TemplateReferences, cursor: target });
+    expect(inspect).not.toHaveBeenCalled();
+    inspect.mockReturnValueOnce({
+      selection: null, source: null, kind: null, operation: null, text: null, rows: [],
+      reason: 'Overlapping sources do not establish one navigation token.',
+    });
+    const result = app.ask({ kind: Q.TemplateCursorInfo, cursor: target });
+    expect(inspect).toHaveBeenCalledOnce();
+    expect(result).toMatchObject({
+      result: 'answered', coverage: 'open',
+      value: { missingInputs: expect.arrayContaining(['router-navigation-target-source']) },
+    });
+    expect((result.value as SemanticTemplateCursorInfoResult).navigationContext).toBeUndefined();
+  } finally { inspect.mockRestore(); runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
 test('a retained navigation and the ordinary hover follow route-only edits, without borrowing the comparison', async () => {

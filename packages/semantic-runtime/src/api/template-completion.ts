@@ -9,7 +9,7 @@ import { navigationContextOpen } from './navigation-context.js';
 import { compareRouterLink } from './router-comparison.js';
 import { uncertainBindingAtCursor } from './template-binding-uncertainty.js';
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
-import type { SemanticRouterMigrationTarget } from '../framework/versions.js';
+import type { SemanticAppQuery } from './contracts.js';
 
 import {
   answerTemplateCompletion,
@@ -478,7 +478,8 @@ export function readSemanticTemplateCursorInfo(
   cursor: SemanticRuntimeSourceCursorInput | null | undefined,
   detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined = SemanticDiagnosticProjectionPolicy.TypeProjection,
-  routerComparison?: SemanticRouterMigrationTarget,
+  /** Navigation is presentation, not part of resolving a reference or edit. */
+  navigation?: Pick<SemanticAppQuery, 'routerComparison'>,
 ): {
   answer: SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
   uncertain: ReturnType<typeof uncertainBindingAtCursor>;
@@ -498,7 +499,7 @@ export function readSemanticTemplateCursorInfo(
     includeHandles,
     diagnosticProjection,
     uncertain,
-    routerComparison,
+    navigation,
   );
   if (uncertain) {
     const { summary, coverage } = uncertain;
@@ -593,7 +594,7 @@ function readTemplateCursorInfoValue(
   includeHandles: boolean,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined,
   uncertain: ReturnType<typeof uncertainBindingAtCursor>,
-  routerComparison?: SemanticRouterMigrationTarget,
+  navigation?: Pick<SemanticAppQuery, 'routerComparison'>,
 ): {
   readonly value: SemanticTemplateCursorInfoResult;
   readonly missingInputs: readonly string[];
@@ -632,13 +633,15 @@ function readTemplateCursorInfoValue(
   ])];
   const cursorOffset = readContext.locus.cursor.offset;
   const attribute = cursorContext.htmlAttributeProductHandle;
-  const at = cursorOffset == null || attribute == null || cursorContext.valueSiteProductHandle == null ? null
+  const at = navigation == null || cursorOffset == null || attribute == null || cursorContext.valueSiteProductHandle == null ? null
     : { filePath: path.resolve(workspaceRootDir, readContext.locus.cursor.filePath), offset: cursorOffset };
   // Stay local to the selected attribute on ordinary hovers. A shared source
   // needs every eligible owner, not whichever template happened to come first.
   const navigationContext = at == null || attribute == null ? null : readContext.selections.length === 1
     ? templateNavigationContextAt(store, emission, readContext.selection.resource, attribute, at)
     : navigationContextAt(store, emission, at);
+  if (navigationContext?.reason != null && !navigationContext.selection) missingInputs.push('router-navigation-target-source');
+  const routerComparison = navigation?.routerComparison;
   const comparison = routerComparison == null ? null : readContext.selections.map(selection =>
     compareRouterLink(store, emission, selection.resource,
       selection === readContext.selection ? cursorContext : queryForOwnerCursor(store, emission, readContext.locus, selection),

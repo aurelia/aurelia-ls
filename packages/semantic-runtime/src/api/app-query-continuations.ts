@@ -385,7 +385,7 @@ function semanticAppQueryContinuationRows(
     const site = result.value as SemanticTemplateCursorInfoResult | null;
     if (site?.selectedRouteTarget != null) {
       seeds.push(withSourceReferences(inspect(
-        'Compare this link with the unpublished #2595 preview, including click and copied address.',
+        'Compare click and copied address with the historical #2595 preview, not the current router.',
         { ...cursorQuery(SemanticAppQueryKind.TemplateCursorInfo, query), routerComparison: 'redesign-2595' },
       ), [site.activeSource, site.selectedRouteTarget.targetSource]));
     }
