@@ -58,7 +58,7 @@ export function dependencyRename(
 export function dependencyRefusal(occurrence: DependencyOccurrence, name: string, newName: string | null): string {
   const kind = occurrence.kind === 'computed' ? '@computed' : 'observation';
   const site = occurrence.source.label;
-  const message = occurrence.state === 'capture'
+  const message = occurrence.state === 'capture' && newName != null
     ? `Renaming '${name}' to '${newName}' would capture an existing ${kind} dependency at ${site}.`
     : `Cannot safely change the ${kind} dependency for '${name}' at ${site}.`;
   return message + ' ' + (occurrence.reason ?? (occurrence.state === 'capture' ? 'Choose a different name.'

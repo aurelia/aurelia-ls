@@ -95,3 +95,136 @@ test('trace an explicit path through its receiver and reserve a dangerous destin
     expect(root.edits.filter(e => e.editKind === 'computed-dependency')).toHaveLength(3);
   } finally { q.dispose(); }
 }, 60_000);
+
+test('a disputed key names its real source through repair and rollback without blocking unrelated members', async () => {
+  const q = await quote(body, form, "const savedKey = 'price';");
+  try {
+    for (const [argument, token] of [
+      [String.raw`'pr\x69ce'`, String.raw`'pr\x69ce'`],
+      ['savedKey', 'savedKey'],
+      ['{deps: [savedKey]}', 'savedKey'],
+      ['(vm: any) => vm.price', 'price'],
+    ] as const) {
+      const current = q.model.replace("@calc('price')", '@calc(' + argument + ')');
+      await q.change(script, current);
+      const start = current.indexOf(token, current.indexOf('@calc('));
+      const source = { start, end: start + token.length, path: 'src/app.ts' };
+      const expected = { coverage: 'open', editBlocker: 'observation-target-unverified',
+        candidateRows: [{ candidateReason: 'observation-target-unverified', source }] };
+      for (const [file, marker] of [[script, 'price = 7'], [view, 'price}']] as const) {
+        expect.soft(q.refs(file, marker), argument).toMatchObject(expected);
+        for (const proposed of [undefined, 'fare']) {
+          const denied = q.plan(file, marker, proposed);
+          expect.soft(denied, argument + ': ' + denied.displayText)
+            .toMatchObject({ ...expected, reason: 'unresolved-candidates', blockingSource: source, edits: [] });
+        }
+      }
+      expect.soft(q.plan(view, 'increase()', 'raise').edits, argument).toHaveLength(2);
+      await q.change(script, q.model);
+      expect(q.plan(script, 'price = 7', 'fare').edits).toHaveLength(5);
+    }
+  } finally { q.dispose(); }
+}, 90_000);
+
+test('a disputed key does not erase the other entries of a nested dependency list', async () => {
+  const q = await quote("line = new Line(); qty = 2; @calc('line.price') get total() { return this.line.price * this.qty; }",
+    '<p>${line.price} ${total}</p>', "class Line { price = 7; } const qtyKey = 'qty'; const path = 'line.price';");
+  try {
+    for (const [args, token] of [
+      ["'line.price', qtyKey", 'price'],
+      ["{ deps: ['line.price', qtyKey] }", 'price'],
+      ['path', 'path'],
+      ['{ deps: [path] }', 'path'],
+    ] as const) {
+      const current = q.model.replace("@calc('line.price')", '@calc(' + args + ')');
+      await q.change(script, current);
+      const start = current.indexOf(token, current.indexOf('@calc('));
+      for (const [file, marker] of [[view, 'price}'], [script, 'price = 7']] as const) {
+        const plan = q.plan(file, marker, 'fare');
+        expect.soft(plan, args + ': ' + plan.displayText).toMatchObject({
+          status: 'not-available', editBlocker: 'observation-target-unverified', edits: [],
+          blockingSource: { start, end: start + token.length },
+        });
+      }
+    }
+  } finally { q.dispose(); }
+}, 90_000);
+
+test('a shared decorator value and a shared options object do not authorize replacing an initializer', async () => {
+  const q = await quote(body, form, "const options = { deps: ['price'] }; const derive = calc('price');");
+  try {
+    for (const [site, expected] of [['@derive', 'derive'], ['@calc(options)', 'options']] as const) {
+      const current = q.model.replace("@calc('price')", site);
+      await q.change(script, current);
+      const start = current.indexOf(expected, current.indexOf(site));
+      expect(q.plan(view, 'price}', 'fare'), site).toMatchObject({
+        status: 'not-available', editBlocker: 'observation-target-unverified', edits: [],
+        blockingSource: { start, end: start + expected.length },
+      });
+      expect(q.plan(view, 'increase()', 'raise').edits).toHaveLength(2);
+    }
+  } finally { q.dispose(); }
+}, 60_000);
+
+test('typed selectors, automatic tracking and disjoint namesakes do not create extra dependency edits', async () => {
+  const q = await quote(body, form, "function computed(...keys: string[]) { return function() {}; } const observe = calc;");
+  try {
+    for (const replacement of [
+      '', '@computed("price")', '@calc({ flush: "sync" })', '@calc((vm: App) => vm.price)',
+      '@calc({ deps: (vm: App) => vm.price })', '@observe("price")',
+    ]) {
+      const current = q.model.replace("@calc('price')", replacement);
+      await q.change(script, current);
+      const rename = q.plan(view, 'price}', 'fare');
+      expect.soft(rename.status, replacement + ': ' + rename.displayText).toBe('available');
+      const keys = rename.edits.filter(edit => edit.editKind === 'computed-dependency');
+      expect.soft(keys, replacement).toHaveLength(replacement.startsWith('@observe') ? 1 : 0);
+      expect.soft(rename.edits, replacement).toHaveLength(
+        replacement.startsWith('@observe') || replacement.includes('vm.price') ? 5 : 4);
+    }
+  } finally { q.dispose(); }
+}, 90_000);
+
+test('the editor keeps a sole receiver for a later destination without treating it as a use', async () => {
+  const q = await quote(body.replace("@calc('price')", "@calc('fare')"), '<p>${total}</p>');
+  try {
+    expect(q.refs(script, 'price = 7').rows.some(r => r.referenceKind === 'computed-dependency')).toBe(false);
+    expect(q.plan(script, 'price = 7')).toMatchObject({ reason: 'no-aurelia-references' });
+    expect(q.plan(script, 'price = 7', undefined, true)).toMatchObject({ status: 'available', edits: [] });
+    expect(q.plan(script, 'price = 7', 'fare', true)).toMatchObject({
+      reason: 'name-conflict', edits: [], blockingSource: { start: q.model.indexOf('fare') },
+    });
+    expect(q.plan(script, 'price = 7', 'amount', true).edits).toHaveLength(3);
+  } finally { q.dispose(); }
+}, 60_000);
+
+test('a string index into a dictionary still selects the dependency on the value, not on the dictionary', async () => {
+  const q = await quote(`
+    lines: Record<string,Line> = { live: new Line() };
+    @calc('lines.live.price') get total() { return this.lines.live.price; }
+  `, '<p>${lines.live.price} ${total}</p>', 'class Line { price = 3; }');
+  try {
+    const plan = q.plan(script, 'price = 3', 'fare');
+    const start = q.model.indexOf("price'");
+    expect(plan.edits.filter(edit => edit.editKind === 'computed-dependency'), plan.displayText)
+      .toMatchObject([{ source: { start, end: start + 5 }, oldText: 'price', newText: 'fare' }]);
+  } finally { q.dispose(); }
+}, 60_000);
+
+test('one inherited decorator cannot be rewritten for just one descendant', async () => {
+  const q = await quote('price = 7;', '<p>${price}</p><p>${total}</p>', `
+    class Base { @calc('price') get total() { return 1; } }
+    class Other extends Base { price = 3; }
+  `);
+  try {
+    const inherited = q.model.replace('class App {', 'class App extends Base {');
+    await q.change(script, inherited);
+    const plan = q.plan(view, 'price}', 'fare');
+    expect(plan, plan.displayText).toMatchObject({
+      coverage: 'open', editBlocker: 'observation-target-unverified', edits: [],
+      blockingSource: { start: inherited.indexOf("'price'") + 1 },
+    });
+    await q.change(script, inherited.replace('class App extends Base', 'class App'));
+    expect(q.plan(view, 'price}', 'fare').edits).toHaveLength(2);
+  } finally { q.dispose(); }
+}, 60_000);

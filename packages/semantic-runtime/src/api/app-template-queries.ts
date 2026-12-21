@@ -754,9 +754,8 @@ export class SemanticAppTemplateQueries {
       const method = typeScriptRelatedMemberFamilyRead(this.emission, source, next ?? undefined);
       callbacks.push(method);
       const companion = dependencyRename(this.emission, source, method.family, callback, next);
-      if (companion.blocker || companion.rows.length) {
-        return refuse(`The callback '${callback}' is itself observed at ${companion.blocker?.source.label ?? companion.rows[0]?.source?.label}. Review that dependency before renaming.`, true);
-      }
+      const callbackSite = companion.blocker?.source ?? companion.rows[0]?.source;
+      if (callbackSite) return refuse(`The callback '${callback}' is itself observed at ${callbackSite.label}. Review that dependency before renaming.`, true);
       const controller = controllerRenameConflict(this.store, this.emission, callback, next, source, method.family);
       if (controller) return refuse(controller.message, controller.uncertain);
       if (notifications.callbacks.some(item => sourceReferencesMatchExactSpan(item, source))) {
