@@ -59,12 +59,13 @@ didn’t check those bindings. Don’t count the warnings as fixed.
 ## Compare with the Aurelia 2.0 preview
 
 The [source build](../README.md#develop-from-source), not the published
-0.4.0 download, supports the unreleased preview at `freeze-5ca34bb1f0`.
-The preview packages still advertise RC.2. Use `aurelia_framework`
+0.4.0 download, supports the candidate at `candidate-5e3888dfe6`
+and the earlier `freeze-5ca34bb1f0` preview. Both still advertise RC.2.
+Use `aurelia_framework`
 (`framework --view packages`) to see which files each import resolves
 to. A file can differ from published RC.2 and still match the preview.
 
-Use `aurelia_migration` (`migration --compareTo freeze-5ca34bb1f0`)
+Use `aurelia_migration` (`migration --compareTo candidate-5e3888dfe6`)
 for project rules, then follow `navigationCall` for links, calls and old
 addresses. Neither changes the active profile. See the [CLI and MCP
 examples](../docs/task-comparison.md#compare-with-the-20-preview-source-build)
@@ -125,7 +126,7 @@ structured result, `selectedCounts.changed` drops to 1 while
 - `aurelia_migration` accepts a UTF-16 `offset` alongside `filePath`.
   [Check every use of a shared link](../docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
   before editing it. Use `area: "routing"` for release comparisons;
-  `view: "navigation"` is available for the 2.0 preview and both
+  `view: "navigation"` is available for both full 2.0 previews and both
   historical router snapshots.
 - To focus on type signatures or dependency injection, use
   `area: "declarations"` or `area: "services"`. The review doesn’t

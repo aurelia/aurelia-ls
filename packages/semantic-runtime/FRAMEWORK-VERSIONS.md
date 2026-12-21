@@ -23,7 +23,7 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    automatically change which implementation the analyzer selected.
    The build state is relative to the **advertised release**. Matching only the 2.0 preview is
    evidence against an advertised RC.2 implementation, not evidence that the file is broken.
-   `freezeDifferences` reviews files against the **other reference**. Replacing just one file
+   `freezeDifferences` and `candidateDifferences` review files against **separate references**. Replacing just one file
    with its published counterpart can improve agreement with RC.2 while breaking agreement
    with the preview. Neither result selects an active preview.
 2. **Select the owner.** [Installed packages](src/framework/installed-packages.ts) reads ordinary imports
@@ -183,6 +183,26 @@ doesn't establish whether a user's task sequence would have tripped the previous
 | Mixed and dynamic apps | Manually verify duplicate DI keys, independent virtual-repeat plugin/runtime installations, inherited defaults, dynamic mode selection, computed names, wrappers, and registration or configuration that cannot be established statically. Recovery semantics or zero observed sites are not evidence of compatibility. |
 
 ### RCs ↔ the Aurelia 2.0 preview
+
+The [2.0 candidate](../../scripts/framework-candidate.json) is a separate full target
+(`candidate-5e3888dfe6`). The six changes after the freeze affect four archives:
+runtime, runtime-html, fetch-client and router. The 379 declaration files match
+the freeze. Neither a shared file nor the RC.2 manifest label selects a profile.
+Compare the same project in each direction and check the [running application](../../docs/freeze-upgrades.md).
+
+* **Observed writes** (#2624): distinguish a setter that runs without refreshing
+  the value from a write that fails. Check explicit dependencies separately.
+* **Async startup and cancellation** (#2625, #2627): a pending shutdown requested
+  from `au-started` and a guard redirect overtaking a subscriber's load were
+  regressions in the freeze, not failures on published RCs. Whether a restore
+  overwrites a retry after a route miss (#2605) is a separate question.
+* **Request replacement** (#2626): check the retry limit across cloned requests
+  separately from method eligibility. Count transport calls and inspect their URLs.
+* **Hydration and portals** (#2628, #2629): check the saved child and sibling,
+  not just initial text. Record the callback receiver independently of any
+  write to the bound override.
+
+The counts below describe **only the earlier freeze**, not the candidate.
 
 The [frozen inputs](../../scripts/framework-freeze.json) identify 31 archives and 157 internal
 edges from `5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d`. They still advertise RC.2.

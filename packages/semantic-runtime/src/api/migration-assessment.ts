@@ -251,7 +251,7 @@ const guides = new Map<string, Guide>([
     'Record the method, URL, headers and body on each attempt, then abort during the delay. Check custom doRetry decisions for POST and PATCH before replaying writes.']],
   ['fetch-retry-replacement-budget', ['services', 'Retry limit after replacing a request',
     'An interceptor that returns a new Request can give a failing operation a fresh retry allowance.',
-    'Use a mock transport that fails twice with maxRetries set to 1. Check both requests and rule out a third. Do not retry a write unless the server can safely handle a replay.']],
+    'Try a failing GET with maxRetries set to 1 against a mock. Count attempts and check every URL and method. Do not retry a write unless the server can safely handle a replay.']],
   ['fetch-body-content-type', ['services', 'Content-Type for form submissions',
     'A client default can replace the multipart boundary or URL-encoded media type supplied by the browser.',
     'Inspect the outgoing Content-Type with the configured defaults and verify that the server reads the fields. Check explicit request headers separately.']],

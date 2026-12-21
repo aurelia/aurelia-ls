@@ -119,7 +119,8 @@ to the child’s hook. The heading says **Delivery 46**, but `save()`
 returns without writing. Check the storage entries, not just the label.
 
 We saw these outcomes on RC.0, RC.1, RC.2 and the
-[unreleased 2.0 preview](freeze-upgrades.md) at `5ca34bb1f0`.
+earlier 2.0 preview at `5ca34bb1f0`. The [upgrade guide](freeze-upgrades.md)
+distinguishes that build from the later 2.0 candidate.
 
 ## What would you change?
 

@@ -448,7 +448,9 @@ a short explanation. For the full list of bindables and origins, open
 **In this source build, after 0.6.0:** put the text cursor on
 `checked.bind` or on `selected` inside the quotes. Press **F1** and run
 **Aurelia: Inspect Binding**. Press Enter on the first row for the full
-explanation, or choose a source to visit it.
+explanation, or choose a source to visit it. If an edit makes the links
+disappear, choose **Recheck Binding**. If the editor is still catching up
+with a save, wait for it to finish and recheck again.
 
 ```html
 <label repeat.for="area of areas">
@@ -523,33 +525,38 @@ choose an app. The editor opens a file it can associate with that app.
 
 #### Compare with the 2.0 preview
 
-Choose **Compare with Aurelia 2.0 preview (5ca34bb1f0, unreleased)**.
+Choose **Compare with Aurelia 2.0 candidate (5e3888dfe6, unreleased)**.
 This compares the current source, including synchronized drafts, against
 the full framework rules. **Review Router Sites** opens the same target
 for a read-only check of destinations, addresses and reloads. Neither
 command downloads Aurelia or changes the active profile.
 
-The preview still advertises RC.2. Some files are identical to the
-published release. Even a match unique to the preview identifies just that
-file. Check the dependencies, aliases and JavaScript your build and dev
-server actually use. The extension doesn't provide the preview packages.
+The candidate, the earlier preview at `5ca34bb1f0` and published RC.2 all
+advertise RC.2. Even a file that matches only one build identifies just
+that file. Check the dependencies, aliases and JavaScript your build and
+dev server actually use. The extension doesn't provide either build.
 
-Only if you're developing against that verified build, set the following
+Only if you're developing against the verified **candidate**, set the following
 fields in the app's `aurelia.project.json`, keeping other settings intact:
 
 ```json
 {
   "version": 2,
-  "frameworkProfile": "freeze-5ca34bb1f0"
+  "frameworkProfile": "candidate-5e3888dfe6"
 }
 ```
 
-**Inspect active interpretation** should now name the 2.0 preview. This choice
+Before sharing this file, check **both** tools. VS Code extension 0.6.0
+and MCP 0.4.0 reject both preview profiles and use installed rules
+instead. Leave the field out if your team needs those versions.
+
+**Inspect active interpretation** should now name the 2.0 candidate. This choice
 affects normal editing. Compare back to an individual RC to check rollback;
-choosing the preview again compares the same interpretation, not the build.
+choosing the candidate again compares the same interpretation, not the build.
 Remove `frameworkProfile` or set it to `"installed"` to return to automatic
 selection. Restore the actual packages separately. **Recheck** after either
-change. A historical master or router profile isn't the 2.0 preview.
+change. For the earlier build, use `"freeze-5ca34bb1f0"`, not a historical
+master or router profile.
 
 #### Check what is installed
 
@@ -566,7 +573,8 @@ the advertised release, even when the JavaScript matches. An unchanged
 copy TypeScript resolves. Differences from published RC.2 can be expected
 in the preview build; they don't establish which code runs.
 
-**Differs from 2.0 preview** uses a separate reference. Restoring a
+**Differs from 2.0 candidate** and **Differs from 2.0 preview** identify
+two separate references. Restoring a
 published RC.2 declaration can clear a difference from RC.2 while
 introducing a difference from the preview. Inspect the named import
 rather than treating a lower count as progress. Neither check certifies
@@ -628,7 +636,7 @@ you to a different page. Suppose one route has ID `reports` and path
 can win on RC.2 and the path can win in the redesign.
 
 **Aurelia: Review Router Migration to 2.0** compares the active app
-with the unreleased 2.0 preview at `5ca34bb1f0`. Start here to find
+with the unreleased 2.0 candidate at `5e3888dfe6`. Start here to find
 links and calls across the app. Already at the code? [Inspect just
 that link or call](#review-a-router-link) first. Both starting points
 allow you to [review an edit](#review-one-change) on RC.2.
@@ -649,7 +657,7 @@ the installed packages to review an upgrade.
 3. Inspect **Outcomes** for each placement. **Unresolved** means the editor
    couldn't establish what would happen. **Not router-owned** isn't a
    suggestion to rewrite the code. See **Coverage and totals** for gaps.
-4. Choose **Review Framework Rules** for the 2.0 preview, or **Review Router
+4. Choose **Review Framework Rules** for either full preview, or **Review Router
    Rules** for a historical snapshot, even if there are no links to change. For
    instance, a change to when a route factory runs can affect a page you
    open directly. Choose **Back to navigation sites** to return.
@@ -722,8 +730,9 @@ On RC.0 and RC.1 you can compare but not apply a change.
 **Back to Routing Context** returns to the original inspection.
 
 To add a comparison on template hover, set `aurelia.routerComparison` to
-`"freeze-5ca34bb1f0"` for the folder and point at a static `load` value.
-Use `"redesign-2595-a46dfd2565"` for the updated proposal, `"redesign-2595"`
+`"candidate-5e3888dfe6"` for the folder and point at a static `load` value.
+Use `"freeze-5ca34bb1f0"` for the earlier preview,
+`"redesign-2595-a46dfd2565"` for the updated proposal, `"redesign-2595"`
 for the earlier snapshot at `1f1641b78b`,
 or `"off"` to stop comparing. Completions, Problems and Go to Definition
 still use the active project rules.
@@ -807,7 +816,9 @@ project is active, Aurelia also checks the configuration against the files
 in your workspace.
 
 Use version 1 for exclusions and finding settings. Version 2 adds an optional
-`frameworkProfile`. If anyone still uses extension 0.5.5 or MCP 0.3.4, keep
+`frameworkProfile`. [Check which profiles both tools understand](#compare-with-the-20-preview).
+Updating one client doesn't change how the other reads your project.
+If anyone still uses extension 0.5.5 or MCP 0.3.4, keep
 version 1: those tools reject the **entire** version 2 file, including its
 exclusions. See [Project configuration](https://github.com/aurelia/aurelia-ls/blob/main/docs/project-configuration.md)
 for examples and how to switch back.

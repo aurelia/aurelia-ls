@@ -12,13 +12,13 @@ paired compiler/parser/runtime and conventions preview at Aurelia `af62886741`, 
 `compilerTarget: 'post-rc2-preview'` on `aureliaAot` explicitly. The packages still report RC.2.
 This is not automatic branch detection or a claim about a future published 2.0 build.
 
-`freeze-5ca34bb1f0` is an **editing and comparison** profile, not a third AOT target.
-Its archives also advertise RC.2. The semantic provider and the Vite adapter reject
-known frozen-only compiler, runtime and runtime-html entries rather than pairing them
+`candidate-5e3888dfe6` and `freeze-5ca34bb1f0` are **editing and comparison**
+profiles, not AOT targets. Both advertise RC.2. The semantic provider and
+the Vite adapter reject known preview compiler, runtime and runtime-html entries rather than pairing them
 with either older lowering. Shared files such as the umbrella entry cannot identify
 the graph. This check is negative evidence, not verification of arbitrary forks,
 modified entries or optimized development aliases. Use the official JIT plugin on
-the frozen preview; do not relabel it as `post-rc2-preview`.
+either build; do not relabel it as `post-rc2-preview`.
 
 ### What happened in this build?
 

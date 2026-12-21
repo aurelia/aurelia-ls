@@ -98,9 +98,18 @@ On every published RC, clicking [Print label](docs/freeze-upgrades.md#one-click-
 calls `queueLabel()` once. The 2.0 preview recognizes a second
 listener on the button, so the same click queues two jobs.
 
-In a source build, compare your app with `freeze-5ca34bb1f0` before
-changing packages. Select that target explicitly: the preview and the
-published RC.2 both report `2.0.0-rc.2`.
+In a source build, compare your app with `candidate-5e3888dfe6` before
+changing packages. The candidate, the earlier `freeze-5ca34bb1f0`
+preview and published RC.2 all report `2.0.0-rc.2`.
+
+### A retry limit belongs to the operation
+
+Suppose your HTTP client refreshes a token by returning a new request.
+You allow one retry. How many times does the server see your order?
+On the earlier preview, replacing the request could reset the allowance.
+The candidate keeps the limit. Check the method, address and body of
+each attempt as well as the count. A successful response alone doesn’t
+show that the retry reached the right endpoint.
 
 ### A watch can start firing after an upgrade
 

@@ -111,9 +111,10 @@ can propose [one change you can preview and apply](https://github.com/aurelia/au
 **Aurelia: Review Framework Version** covers the full framework.
 Its **Review Router Sites** option is read-only.
 
-These comparisons use the unreleased preview at `5ca34bb1f0`.
-It still reports RC.2. [Check which build your app uses](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#compare-with-the-20-preview)
-before choosing an active profile. No command installs the preview.
+The default 2.0 comparison now uses the candidate at `5e3888dfe6`.
+You can still select the earlier preview at `5ca34bb1f0`. Both report RC.2.
+[Check which build your app uses](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#compare-with-the-20-preview)
+before choosing an active profile. No command installs either build.
 
 ### One link, two places to check
 

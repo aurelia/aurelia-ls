@@ -13,10 +13,11 @@ or run your app. Your coding agent may have other tools that do both.
 
 **Trying the Aurelia 2.0 preview?** The published 0.4.0 download predates
 that target. [Build from source](#develop-from-source), confirm
-`aurelia_framework` lists `freeze-5ca34bb1f0`, then
+`aurelia_framework` lists `candidate-5e3888dfe6`, then
 [compare the same saved project](docs/task-comparison.md#compare-with-the-20-preview-source-build).
-The preview packages still advertise RC.2. That label alone doesn’t select
-the preview.
+The candidate and the earlier `freeze-5ca34bb1f0` preview both advertise
+RC.2. That label alone doesn’t select either. The offline guides have
+their own revision: a framework comparison doesn’t switch the guide text.
 
 ## Install the published release
 
