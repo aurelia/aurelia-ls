@@ -153,14 +153,13 @@ function choices(ctx: ClientContext, document: TextDocument, result: ActiveFileC
   }
   const name = Array.from(file.split(/[\\/]/u).at(-1) ?? file);
   title.push(name.length > 26 ? "…" + name.slice(-25).join("") : name.join(""), outcome(result));
-  return {
-    title: title.join(" · "),
-    placeholder: config && !config.source ? `${settingNotice(config)} · aurelia.project.json`
-      : result.status === "checked" || result.status === "ambiguous"
-      ? limit(result) || (items.length > 1 ? "Select a finding to go to its source" : "Editor analysis · separate from Problems and builds")
-      : "",
-    items,
-  };
+  // Recheck, configuration and owner choices aren't diagnostic rows.
+  const placeholder = config && !config.source ? `${settingNotice(config)} · aurelia.project.json`
+    : result.status === "checked" ? limit(result) || (
+      result.findings.length ? "Select a finding to go to its source"
+        : config ? settingNotice(config) : "Editor analysis · separate from Problems and builds")
+    : result.status === "ambiguous" ? limit(result) : "";
+  return { title: title.join(" · "), placeholder, items };
 }
 
 /** Remove obsolete ranges even while the picker is open. Never force a

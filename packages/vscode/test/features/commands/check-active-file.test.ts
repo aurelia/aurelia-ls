@@ -290,6 +290,23 @@ test.each(["current", "changed", "wrong project", "wrong bytes"])(
   },
 );
 
+test("a settings action is not a finding when the active file has none", async () => {
+  const h = harness();
+  const configuration = {
+    projectKey: owner.projectKey, rootUri: owner.rootUri, applicationState: "rejected" as const,
+    diagnosticCount: 1, unappliedSourceScope: true,
+    source: { uri: "file:///repo/aurelia.project.json", documentVersion: null, range: null, contentRevision: "invalid" },
+  };
+  h.checkActiveFile.mockResolvedValue({ ...checked, count: 0, findings: [], configuration });
+  const pending = h.run();
+  const picker = await h.picker();
+  expect(picker.items).toMatchObject([{ label: "Recheck" }, { label: "Open aurelia.project.json" }]);
+  expect(picker.placeholder).toContain("Configuration rejected");
+  expect(picker.placeholder).not.toContain("Select a finding");
+  picker.hide();
+  await pending;
+});
+
 test("invisible unsaved changes and an absent service are not no-owner replies", async () => {
   const h = harness();
   h.peer.languageId = "plaintext";
