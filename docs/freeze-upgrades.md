@@ -1,4 +1,4 @@
-# Comparing an RC with the Aurelia 2 API freeze
+# Comparing an RC with the Aurelia 2.0 preview
 
 A warehouse operator clicks **Print label** once. The order used to open
 as well. After the upgrade it stays closed, just as intended. Why did
@@ -6,16 +6,16 @@ the printer get **two jobs**?
 
 [Try the example](#one-click-two-listeners) · [Check your own app](#what-else-should-i-try) · [Switch back](#can-i-switch-back)
 
-The comparison target `freeze-5ca34bb1f0` is the
-[API freeze](https://github.com/aurelia/aurelia/commit/5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d),
-an **unreleased** framework revision. Its packages still say
-`2.0.0-rc.2`. Installing that version from npm gives you the published
-RC.2, not this build.
+The **2.0 preview** in this guide is one unreleased build of Aurelia
+at [`5ca34bb1f0`](https://github.com/aurelia/aurelia/commit/5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d).
+Its identifier in settings and tool requests is `freeze-5ca34bb1f0`.
+Its packages still say `2.0.0-rc.2`. Installing that version from npm
+gives you the published RC.2, not this build.
 
 Use a [source build of the language tools](development.md#build-from-source)
 that offers this target. The published VS Code extension 0.6.0 and
 MCP 0.4.0 can [compare published RCs](rc-upgrades.md) but don't know
-the freeze. Check the target list, not just the tool's version number.
+this preview. Check the target list, not just the tool's version number.
 
 ## Compare while the RC is still installed
 
@@ -29,8 +29,7 @@ Leave **Installed packages** active. You don't need a second install or
 an `aurelia.project.json` file to compare.
 
 - **VS Code:** Open a file in the app, run **Aurelia: Review Framework
-  Version** and compare with **Aurelia 2 API freeze at 5ca34bb1f0
-  (unreleased)**.
+  Version** and choose **Compare with Aurelia 2.0 preview (5ca34bb1f0, unreleased)**.
 - **MCP:** Ask `aurelia_framework` for the targets. In
   `aurelia_migration` use the same project and workspace, with
   `compareTo: "freeze-5ca34bb1f0"` and `view: "rules"`.
@@ -127,18 +126,18 @@ Run `npx tsc` and then `npx vite`. Open the address Vite prints and
 click the words **Print label** once. On every RC you should see
 **Labels queued: 1** and **Orders opened: 1**.
 
-[Compare with the freeze](#compare-while-the-rc-is-still-installed).
+[Compare with the 2.0 preview](#compare-while-the-rc-is-still-installed).
 Look for `event-modifier-fallback` at `click.trigger:left.stop.prevent`.
 On these RCs that attribute is plain text to the template compiler.
 The first listener queues one label and the click bubbles to the row.
-On the freeze the second attribute becomes a listener too. It stops
+On the preview the second attribute becomes a listener too. It stops
 the click from reaching the row, but **both** listeners on the button
 call `queueLabel()`.
 
 Try these edits from the original, reloading before each click.
 Each cell shows **labels queued / orders opened**.
 
-| Button attributes | RC.0, RC.1 and RC.2 | Freeze |
+| Button attributes | RC.0, RC.1 and RC.2 | 2.0 preview |
 | --- | --- | --- |
 | Both as written | 1 / 1 | 2 / 0 |
 | Remove only the plain `click.trigger` listener | 0 / 1 | 1 / 0 |
@@ -155,7 +154,7 @@ Replace the whole button with:
 
 Repeat the comparison and click again. The third row is why agreement
 between compilers isn't enough. You can reproduce the duplicate on an
-RC without installing the freeze.
+RC without installing the preview.
 
 For built-in modifiers, write a colon after `.trigger` or `.capture` and
 join the modifiers with `+`. Don't replace punctuation across the app:
@@ -179,7 +178,7 @@ Try a different pair of listeners on the same button:
 ```
 
 Focus the button and press Space once. In Chromium, each RC queued one
-label. The freeze queued two. This time both compilers recognized
+label. The preview queued two. This time both compilers recognized
 the binding. The **runtime** started matching `space` to the space
 character in `event.key`. The key handler ran, then the browser activated
 the button with a click. Pressing Enter still queued one.
@@ -189,21 +188,21 @@ the keyboard, try the click listener alone. Also test focus order:
 `keydown.trigger:tab+prevent` can now match Tab and prevent focus from
 moving on.
 
-## If you have the frozen build
+## If you have the preview build
 
 Work in a separate copy. Verify the [archive identities](../scripts/framework-freeze.json)
 for the packages your app uses, including nested dependencies.
 Check the lockfile and the files your build actually loads. With the
-original button, a published RC.2 compiler alongside a frozen runtime
+original button, a published RC.2 compiler alongside the preview runtime
 still gave **1 / 1**. The opposite mix gave **2 / 0**.
 
 The [package review](framework-versions.md#when-the-compiler-matches-more-than-one-release)
-can match a selected JavaScript file to both RC.2 and the freeze. The
+can match a selected JavaScript file to both RC.2 and the preview. The
 production ESM entry for `aurelia` is identical in both. A file that
-matches **only** the freeze can instead report a conflict with its
-advertised RC.2 version. The count of freeze-only entries refers to
-distinct selected files, not whole packages. Neither result selects the
-freeze automatically. Run your type checker too: identical JavaScript
+matches **only** the preview can instead report a conflict with its
+advertised RC.2 version. These matches count distinct selected files,
+not whole packages. Neither result selects the preview automatically.
+Run your type checker too: identical JavaScript
 entries can ship with [different TypeScript declarations](framework-versions.md#when-the-build-matches-but-typescript-disagrees).
 
 Once you've verified the build, set these fields in the app's
@@ -219,9 +218,9 @@ use tools that don't recognize the profile.
 ```
 
 Check the active profile. It changes analysis, not the app. Distinguish
-differences **from published RC.2** from differences **from the freeze**.
+differences **from published RC.2** from differences **from the preview**.
 Putting back an RC.2 declaration file can reduce the first count while
-introducing a difference from the freeze. Inspect the package and file;
+introducing a difference from the preview. Inspect the package and file;
 an empty list doesn't verify an installation.
 
 ## What else should I try?
@@ -230,27 +229,27 @@ an empty list doesn't verify an installation.
   `<input if.bind="open" value.bind="orders[0].code">`, start with
   order A. Close the editor, put B at the front of the same array,
   reopen and remove B. On all three RCs the input could still say B
-  while typing changed A. The freeze showed A in that sequence. Try
+  while typing changed A. The preview showed A in that sequence. Try
   your actual update order too. With another binding still observing
   the first item, reopening the editor inside a nested `batch` can
-  still show B and edit A on the freeze. Check what the app submits.
+  still show B and edit A on the preview. Check what the app submits.
 - **A price set by a parent.** Suppose a base class declares `amount`
   as bindable and defaults `currency` to EUR. Only one subclass makes
   `currency` bindable. On the RCs, defining that subclass first could
-  make its sibling accept `currency.bind` too. On the freeze the sibling
+  make its sibling accept `currency.bind` too. On the preview the sibling
   displayed and submitted EUR even though its host element's `currency`
   was GBP. If both need the input, declare it on the common base.
-- **Saved links.** [Check where the path starts](router-migration.md#comparing-with-the-api-freeze).
+- **Saved links.** [Check where the path starts](router-migration.md#comparing-with-the-20-preview).
   Open the old address directly on the new build. Repairing a link can
   fix the next click but leave the old bookmark pointing elsewhere.
 - **Skipping an RC?** Also [check the boundaries you cross](rc-upgrades.md#choose-checks-for-your-app).
   Don't add up the findings. In the [cart count example](rc-upgrades.md#does-the-cart-count-change-after-you-reopen-it),
-  only RC.2 showed three beside two rows. RC.0, RC.1 and the freeze
+  only RC.2 showed three beside two rows. RC.0, RC.1 and the preview
   all showed two.
 
 ## Can I switch back?
 
-With the freeze active, compare the **current** source with the exact
+With the preview active, compare the **current** source with the exact
 RC you intend to restore. For example, to return to RC.2, start a new
 [CLI session](#compare-while-the-rc-is-still-installed) on the upgraded
 files and ask for the rules in the other direction. In a workspace with
@@ -267,7 +266,7 @@ published RC. Retry the original links and the ones people copied during
 the upgrade on the restored app.
 
 `installed` means the packages on disk now. It doesn't remember your
-previous installation. Comparing the freeze with itself won't reconstruct
+previous installation. Comparing the preview with itself won't reconstruct
 your earlier source either.
 
 Stop the dev server. Keep repairs that work in both builds. Restore

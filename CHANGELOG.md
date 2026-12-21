@@ -6,7 +6,7 @@
 
 ### The copied link works. Why doesn’t the click?
 
-In our example on the unreleased API freeze, two links on the same
+In our example on the unreleased 2.0 preview, two links on the same
 screen both copy as `/accounts/42/security`. Paste that address and
 the sign-in settings open. Click the link in the layout and it works
 too. Click the one inside Profile and you stay on Profile.
@@ -50,11 +50,11 @@ the caller’s `panel` property to the card.
 ### One click can queue two shipping labels
 
 On every published RC, clicking [Print label](docs/freeze-upgrades.md#one-click-two-listeners)
-calls `queueLabel()` once. The unreleased API freeze recognizes a second
+calls `queueLabel()` once. The 2.0 preview recognizes a second
 listener on the button, so the same click queues two jobs.
 
 In a source build, compare your app with `freeze-5ca34bb1f0` before
-changing packages. Select that target explicitly: the freeze and the
+changing packages. Select that target explicitly: the preview and the
 published RC.2 both report `2.0.0-rc.2`.
 
 ### A watch can start firing after an upgrade

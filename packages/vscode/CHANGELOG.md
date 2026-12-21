@@ -51,16 +51,20 @@ another project that uses that draft. Keep a copy of your edits,
 reopen the linked file and check which template you’re editing
 before you retry.
 
-### Compare an app with the API freeze
+### Compare an app with the 2.0 preview
 
-**Aurelia: Review Framework Version** now offers the unreleased snapshot
-`5ca34bb1f0`. It covers the full framework, not just the two historical
-router proposals. **Review Router Sites** opens the same comparison
-read-only. Use **Aurelia: Review Router Migration to API Freeze** to check
-one proposed edit across its placements.
+In **Inspect Routing Context**, choose **Review for Aurelia 2.0**
+to compare that link or call in all its placements. For the whole
+app, run **Aurelia: Review Router Migration to 2.0**. With RC.2
+installed and active, **Review Change** checks whether the editor
+can propose [one change you can preview and apply](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#can-vs-code-change-the-link-for-me).
 
-The snapshot still reports RC.2. [Check which build your app uses](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#compare-with-the-api-freeze)
-before choosing an active profile. No command installs the snapshot.
+**Aurelia: Review Framework Version** covers the full framework.
+Its **Review Router Sites** option is read-only.
+
+These comparisons use the unreleased preview at `5ca34bb1f0`.
+It still reports RC.2. [Check which build your app uses](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#compare-with-the-20-preview)
+before choosing an active profile. No command installs the preview.
 
 ### One link, two places to check
 

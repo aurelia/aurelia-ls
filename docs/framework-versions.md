@@ -10,7 +10,7 @@ You don't need a second installation or an `aurelia.project.json` file.
 
 [Choose upgrade checks for your app](rc-upgrades.md#choose-checks-for-your-app) · [Run the same example on all three RCs](rc-upgrades.md)
 
-For the [unreleased API freeze](freeze-upgrades.md), use a source build
+For the [unreleased 2.0 preview](freeze-upgrades.md), use a source build
 and compare with `freeze-5ca34bb1f0`. That's a full framework target,
 not either of the historical router snapshots.
 
@@ -299,7 +299,7 @@ or a different Vite config can also change the result without a warning.
 | What the source build reports | Next check |
 | --- | --- |
 | `matched` | Read all matching versions. Check whether the package and entry you care about are the ones your bundler selects. |
-| `conflict` | The selected file matches a different build from the advertised version. Check the lockfile, overrides and any linked package. [The freeze also advertises RC.2](freeze-upgrades.md#if-you-have-the-frozen-build). |
+| `conflict` | The selected file matches a different build from the advertised version. Check the lockfile, overrides and any linked package. [The 2.0 preview also advertises RC.2](freeze-upgrades.md#if-you-have-the-preview-build). |
 | `unrecognized` | No catalog match for the JavaScript at that entry. Check for a patch or preview. This doesn't identify a branch. |
 | `unavailable` or no entry evidence | The tool may lack a JavaScript entry or a reference for this version. An identical file in an older release doesn't verify this one. |
 
@@ -319,15 +319,15 @@ or start a fresh MCP review without old cursors.
 ### When the build matches but TypeScript disagrees
 
 The JavaScript entries for `@aurelia/state` match between published
-RC.2 and the [API freeze](freeze-upgrades.md). The declarations for its
+RC.2 and the [2.0 preview](freeze-upgrades.md). The declarations for its
 binding renderers in `dist/types/state-templating.d.ts` differ.
 That difference alone doesn't mean dispatch or rendering changed.
 
 Even checking `dist/types/index.d.ts` isn't always enough. In
 `@aurelia/template-compiler` that file is identical on all three RCs and
-the freeze. Follow the re-export of `ITemplateCompiler`. With strict
+the preview. Follow the re-export of `ITemplateCompiler`. With strict
 null checks, TypeScript lets you read `result.instructions.length`
-after `compile()` on the RCs. With the freeze declarations it reports
+after `compile()` on the RCs. With the preview declarations it reports
 that `instructions` may be missing (TS18048). For example,
 when there's no template to compile, the compiler can return the input
 unchanged. Check for instructions before using them.
@@ -341,7 +341,7 @@ to the target declarations.
 ## When the package version hasn't changed
 
 Several different builds say `2.0.0-rc.2`. Check the revision before
-choosing a profile. [The API freeze](freeze-upgrades.md#if-you-have-the-frozen-build)
+choosing a profile. [The 2.0 preview](freeze-upgrades.md#if-you-have-the-preview-build)
 is later than the development snapshot below. The profile named
 `master-af62886741` still means that earlier snapshot.
 
@@ -438,7 +438,7 @@ instead, all non-router rules come from installed packages.
 
 For release, master and `installed` targets, the review includes routing
 rules alongside other framework rules. The
-[API freeze](router-migration.md#comparing-with-the-api-freeze) also has
+[2.0 preview](router-migration.md#comparing-with-the-20-preview) also has
 a navigation inventory. Unlike the two router snapshots, its default
 review covers the whole framework.
 
@@ -456,7 +456,7 @@ review covers the whole framework.
    catalog with `node scripts/framework-build-catalog.mjs --write`, then
    run the same command without `--write` to check it. Inspect new entry
    layouts, conditional exports and shared chunks before trusting a match.
-   Keep the [unreleased freeze](../scripts/framework-freeze.json) separate
+   Keep the [unreleased preview](../scripts/framework-freeze.json) separate
    from the published census. Check the [re-exported declarations](../scripts/framework-declarations.mjs)
    as well as each package's entry point.
 3. Check both versions. Identify which packages implement the behavior in

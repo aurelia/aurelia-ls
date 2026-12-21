@@ -55,7 +55,7 @@ or use `aurelia_framework` and `aurelia_migration` in MCP.
 
 [Upgrading between RCs](docs/rc-upgrades.md#choose-checks-for-your-app) · [Check a shared link against the historical router proposal](docs/router-migration.md#check-all-placements-before-changing-a-shared-source)
 
-Working from source? [Compare an RC with the unreleased API freeze](docs/freeze-upgrades.md)
+Working from source? [Compare an RC with the unreleased 2.0 preview](docs/freeze-upgrades.md)
 and see how one click can queue two shipping labels.
 
 [VS Code reference](packages/vscode/README.md) · [Extension changelog](packages/vscode/CHANGELOG.md) · [Project configuration](docs/project-configuration.md)

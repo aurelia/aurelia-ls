@@ -412,18 +412,18 @@ anything.
 apps. Without an active source, start the command in an active workspace and
 choose an app. The editor opens a file it can associate with that app.
 
-#### Compare with the API freeze
+#### Compare with the 2.0 preview
 
-Choose **Compare with Aurelia 2 API freeze at 5ca34bb1f0 (unreleased)**.
+Choose **Compare with Aurelia 2.0 preview (5ca34bb1f0, unreleased)**.
 This compares the current source, including synchronized drafts, against
 the full framework rules. **Review Router Sites** opens the same target
 for a read-only check of destinations, addresses and reloads. Neither
 command downloads Aurelia or changes the active profile.
 
-The frozen build still advertises RC.2. Some files are identical to the
-published release. Even a match unique to the freeze identifies just that
+The preview still advertises RC.2. Some files are identical to the
+published release. Even a match unique to the preview identifies just that
 file. Check the dependencies, aliases and JavaScript your build and dev
-server actually use. The extension doesn't provide the frozen packages.
+server actually use. The extension doesn't provide the preview packages.
 
 Only if you're developing against that verified build, set the following
 fields in the app's `aurelia.project.json`, keeping other settings intact:
@@ -435,12 +435,12 @@ fields in the app's `aurelia.project.json`, keeping other settings intact:
 }
 ```
 
-**Inspect active interpretation** should now name the freeze. This choice
+**Inspect active interpretation** should now name the 2.0 preview. This choice
 affects normal editing. Compare back to an individual RC to check rollback;
-choosing the freeze again compares the same interpretation, not the build.
+choosing the preview again compares the same interpretation, not the build.
 Remove `frameworkProfile` or set it to `"installed"` to return to automatic
 selection. Restore the actual packages separately. **Recheck** after either
-change. A historical master or router profile isn't the API freeze.
+change. A historical master or router profile isn't the 2.0 preview.
 
 #### Check what is installed
 
@@ -455,12 +455,13 @@ establish a runtime version.
 the advertised release, even when the JavaScript matches. An unchanged
 `index.d.ts` can re-export a different type from another file. Check which
 copy TypeScript resolves. Differences from published RC.2 can be expected
-in the frozen build; they don't establish which code runs.
+in the preview build; they don't establish which code runs.
 
-**Differs from freeze** uses a separate reference. For example, restoring
-the published RC.2 declaration can clear a difference from RC.2 while
-introducing a difference from the freeze. Inspect the named import rather
-than treating a lower count as progress. Neither check certifies a build.
+**Differs from 2.0 preview** uses a separate reference. Restoring a
+published RC.2 declaration can clear a difference from RC.2 while
+introducing a difference from the preview. Inspect the named import
+rather than treating a lower count as progress. Neither check certifies
+a build.
 
 **Unchanged** and **not verified for rename** can describe the same binding.
 Both readings assign it the same name, but the dev server could load a
@@ -517,9 +518,12 @@ you to a different page. Suppose one route has ID `reports` and path
 `archive`, while another has path `reports`. With `load="reports"`, the ID
 can win on RC.2 and the path can win in the redesign.
 
-**Aurelia: Review Router Migration to API Freeze** compares the active app
-with the unreleased router at `5ca34bb1f0`. Use this command for a single
-reviewed change, not the read-only handoff from the framework comparison.
+**Aurelia: Review Router Migration to 2.0** compares the active app
+with the unreleased 2.0 preview at `5ca34bb1f0`. Start here to find
+links and calls across the app. Already at the code? [Inspect just
+that link or call](#review-a-router-link) first. Both starting points
+allow you to [review an edit](#review-one-change) on RC.2.
+**Review Router Sites** from the framework comparison is read-only.
 
 **Aurelia: Review Router Migration to #2595** still starts with
 the [router snapshot at a46dfd2565](https://github.com/aurelia/aurelia/commit/a46dfd25650105672933a1769d71f0c33fce3a5c).
@@ -536,7 +540,7 @@ the installed packages to review an upgrade.
 3. Inspect **Outcomes** for each placement. **Unresolved** means the editor
    couldn't establish what would happen. **Not router-owned** isn't a
    suggestion to rewrite the code. See **Coverage and totals** for gaps.
-4. Choose **Review Framework Rules** for the freeze, or **Review Router
+4. Choose **Review Framework Rules** for the 2.0 preview, or **Review Router
    Rules** for a historical snapshot, even if there are no links to change. For
    instance, a change to when a route factory runs can affect a page you
    open directly. Choose **Back to navigation sites** to return.
@@ -548,8 +552,11 @@ A new comparison clears them. Keep your own list of URLs you've published.
 
 #### Review one change
 
-Choose **Review Change** on a supported RC.2 link, router call or `canLoad`
-redirect. For the collision above, `load="route: reports"` can preserve
+With RC.2 installed and active, choose **Review Change** on a supported
+link, router call or `canLoad` redirect. This checks one possible
+replacement across all placements without applying it.
+
+For the collision above, `load="route: reports"` can preserve
 the destination but change the address a user copies. Read **Effect and
 trade-offs** before deciding.
 **Review only** means Aurelia couldn't establish one safe edit across all
@@ -592,6 +599,13 @@ You don’t need to choose an upgrade.
   available, shows where the route is registered. The destination
   is a prediction before guards run. In your app, try the click,
   open a copy of the link and reload the address after the click.
+
+**Planning an upgrade?** Choose **Review for Aurelia 2.0** when
+available. It compares this exact link or call across **all** its
+placements, even if you selected just one. On RC.2, use
+[**Review Change**](#review-one-change) to check for a possible edit.
+On RC.0 and RC.1 you can compare but not apply a change.
+**Back to Routing Context** returns to the original inspection.
 
 To add a comparison on template hover, set `aurelia.routerComparison` to
 `"freeze-5ca34bb1f0"` for the folder and point at a static `load` value.
@@ -687,7 +701,7 @@ the light bulb or the resource's context menu instead.
 | Refresh | Update the Aurelia Resources view. |
 | Review Build Profile | [Compare Vite build and serve](#vite-build-profile). |
 | Review Framework Version | [Inspect installed packages or compare versions](#review-the-framework-version). |
-| Review Router Migration to API Freeze | [Review router sites against the unreleased freeze](#review-a-router-migration). |
+| Review Router Migration to 2.0 | [Compare the app with the 2.0 preview](#review-a-router-migration) and review possible edits. |
 | Review Router Migration to #2595 | [Check destinations, addresses and route configuration](#review-a-router-migration). |
 | Create Support Report | [Record a failure](#troubleshooting) before reloading. |
 
