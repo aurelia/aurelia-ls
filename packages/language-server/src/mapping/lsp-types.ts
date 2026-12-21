@@ -2511,6 +2511,9 @@ function hoverWriteMismatch(
   if (row.diagnosticKind !== "binding-source-assignment-strictness"
     || row.severity !== "warning" || row.frameworkErrorCode != null
     || value.diagnostics.length !== 1 || value.sharedOwnerContexts?.length || value.uncertainty
+    // On a collection path the transported item isn't a replacement
+    // for the whole field. Keep the primary explanation on open paths.
+    || value.formWrite?.effect !== "assignment" || value.formWrite.sourceName !== selectedMemberName
     || !selectedMemberName || selectedMemberName !== value.selectedMemberName
     || !ownerTypeDisplay || row.missingInputs.length !== 1
     || suggestion?.suggestionKind !== "align-assignment-type"
