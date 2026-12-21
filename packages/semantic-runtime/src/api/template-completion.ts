@@ -5,7 +5,7 @@ import { blockedFacadeRegistrationSpread } from '../configuration/aurelia-evalua
 import { isStaticInvocationOccurrence } from '../evaluation/invocation.js';
 import path from 'node:path';
 import { navigationContextAt, templateNavigationContextAt } from '../router/navigation-context.js';
-import { navigationContextOpen } from './navigation-context.js';
+import { navigationContextOpen, navigationLookupOpen } from './navigation-context.js';
 import { compareRouterLink } from './router-comparison.js';
 import { uncertainBindingAtCursor } from './template-binding-uncertainty.js';
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
@@ -644,7 +644,7 @@ function readTemplateCursorInfoValue(
   // A dynamic binding can genuinely have no declaration. A closed
   // no-match (e.g. a removed ID) is not evidence that the author used one.
   const resolvedNavigation = navigationContext?.selection != null && navigationContext.rows.length > 0
-    && !navigationContextOpen(navigationContext);
+    && !navigationLookupOpen(navigationContext);
   const routerComparison = navigation?.routerComparison;
   const comparison = routerComparison == null ? null : readContext.selections.map(selection =>
     compareRouterLink(store, emission, selection.resource,

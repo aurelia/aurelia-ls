@@ -59,8 +59,18 @@ export interface SemanticNavigationContext {
   readonly reason: string | null;
 }
 
-/** A known failure is an answer. Don't confuse it with an unproved lookup. */
+/** An unresolved read does not invalidate a proved routing decision.
+ * Only the separate migration review can authorize an edit. */
+export function navigationLookupOpen(value: SemanticNavigationContext): boolean {
+  return value.reader != null || value.reason != null || value.rows.some(row => row.status === 'unknown');
+}
+
+/** Completeness of this question, not of all possible visits. A known
+ * failure is an answer, and a missing parameter is not an unknown value. */
 export function navigationContextOpen(value: SemanticNavigationContext): boolean {
-  return value.reason != null || value.reader?.reason != null
-    || value.rows.some(row => row.status === 'unknown' || row.parameters?.reason != null);
+  const { reader } = value;
+  if (!reader) return navigationLookupOpen(value) || value.rows.some(row => row.parameters?.reason != null);
+  return value.reason != null || reader.reason != null || reader.read.reason != null
+    || reader.owners.length === 0 || reader.owners.some(owner => owner.reason != null)
+    || reader.incoming?.some(example => example.row.status === 'unknown' || example.read.reason != null) === true;
 }
