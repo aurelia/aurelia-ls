@@ -291,7 +291,9 @@ function formWriteLines(
 ) {
   const lines = [write.summary];
   if (write.detail) lines.push(write.detail);
-  if (write.writeType && write.destinationType) {
+  // A mismatch already names both sides in the explanation. Keep the
+  // independently located diagnostic, not another copy of that comparison.
+  if (!write.mismatch && write.writeType && write.destinationType) {
     const incoming = write.controlText && write.converters.length ? 'Control: text. ' : '';
     lines.push(`${incoming}Write type: ${write.textWrite ? 'text' : write.writeType}. Property type: ${write.destinationType}.`);
   }
@@ -386,7 +388,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
     details.unshift(`Multiple template owners: ${sharedOwnerContexts.length}. The cursor preview is not a shared contract.`);
   }
   if (route) details.unshift(...route.lines);
-  if (formWrite) details.push(...formWriteLines(formWrite, selectedMember?.source));
+  if (formWrite) details.unshift(...formWriteLines(formWrite, selectedMember?.source));
   if (activeSource) details.push('Source: ' + sourceLocation(activeSource));
   details.push(...review.lines);
   const attributeValueSource = adjacentAttributeValue(answer);

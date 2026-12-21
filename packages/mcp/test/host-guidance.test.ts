@@ -272,6 +272,8 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
       formWrite: { fromView: 'absent', textWrite: true, destinationType: 'number', mismatch: true },
     });
     expect(unchangedTemplate.text).not.toContain('fromView: app.ts@');
+    expect(unchangedTemplate.text).not.toContain('Write type:');
+    expect(unchangedTemplate.text).not.toContain("Check the converter's fromView result");
     expect(unchangedTemplate.text).toContain('has no fromView');
     app.save('app.ts', source);
     expect((await explain('lead')).text).toContain('fromView: app.ts@');

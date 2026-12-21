@@ -1660,7 +1660,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         },
         "typeScriptDiagnosticCode": null
       },
-      "message": "This input can write text to 'count', which expects a number. Check the converter's fromView result.",
+      "message": "This input can write text to 'count', which expects a number. 'toViewOnlyNumber' has no fromView to convert it.",
       "range": {
         "end": {
           "character": 73,
