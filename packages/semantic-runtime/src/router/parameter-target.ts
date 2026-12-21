@@ -4,8 +4,9 @@ import type { SemanticRouterMigrationSource as Source } from '../api/router-migr
 import type { AureliaAppWorldProjectEmission as App } from '../configuration/app-world-project-pass.js';
 import { TypeScriptAccessMode, typescriptAccessModeForExpression, unwrapExpression } from '../evaluation/ts-syntax.js';
 import type { KernelStore } from '../kernel/store.js';
+import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { hasLexicalComponentThis } from './imperative-context.js';
-import { createImperativeOwnerReader, imperativeSource, navigationProgram } from './imperative-owners.js';
+import { createImperativeOwnerReader, imperativeOwner, imperativeSource, navigationProgram } from './imperative-owners.js';
 import { createImperativeReceiverReader } from './imperative-receivers.js';
 import type { ImperativeReceiver } from './imperative-types.js';
 import { readString } from './imperative-values.js';
@@ -35,6 +36,7 @@ interface ReaderEvidence {
 interface ReaderIndex {
   readonly evidence: Map<Read, ReaderEvidence>;
   readonly targets: Map<string, ParameterTarget[]>;
+  readonly keys: Map<Read, Set<string>>;
 }
 
 const byEmission = new WeakMap<App, ReaderIndex>();
@@ -46,13 +48,27 @@ function readerIndex(app: App): ReaderIndex {
   if (prior) return prior;
   const evidence = new Map<Read, ReaderEvidence>();
   const targets = new Map<string, ParameterTarget[]>();
-  const index = { evidence, targets };
+  const keys = new Map<Read, Set<string>>();
+  const index = { evidence, targets, keys };
   const declared = app.routeContextParameterReads.readRouteContextParameterReads();
   if (!declared.length) return index;
   const program = navigationProgram(app);
   const owners = createImperativeOwnerReader(app, program.classes);
   const writes = receiverWrites(app, new Set(program.sources));
   const service = createImperativeReceiverReader(app, undefined, program.sources, writes);
+  const identity = (row: Read) => row.component?.resolvedIdentityHandle ?? row.component?.identityHandle;
+  const instances = new Map(program.classes.map(node => [imperativeOwner(app, node).ownerIdentity, node]));
+  const chains = new Map<Read, readonly ts.ClassLikeDeclarationBase[]>();
+  const chainFor = (read: Read) => {
+    let chain = chains.get(read);
+    if (chain) return chain;
+    const key = identity(read);
+    const node = key && instances.get(key);
+    if (!node) return [];
+    chain = app.typeSystem.forSourceFile(node.getSourceFile().fileName).readClassPrototypeChain(node);
+    chains.set(read, chain);
+    return chain;
+  };
   const declarations = new Map<string, Map<number, Read[]>>();
   for (const read of declared) {
     if (!read.call) continue;
@@ -83,12 +99,16 @@ function readerIndex(app: App): ReaderIndex {
         const resolved = receiver?.receiver === 'IRouteContext' ? receiver : null;
         const admitted = owners(node);
         for (const row of reads) {
-          const identity = row.component?.resolvedIdentityHandle ?? row.component?.identityHandle;
-          const owner = identity && admitted.find(candidate => candidate.ownerIdentity === identity);
+          const owner = admitted.find(candidate => candidate.ownerIdentity === identity(row));
+          // A base field initializer still runs in super(), before a derived field of the same name.
+          // A caller which reads storage later needs a second check against the concrete instance.
+          const field = ts.findAncestor(node, ts.isPropertyDeclaration);
+          const initializer = field && ts.isPropertyDeclaration(field) && field.initializer
+            && unwrapExpression(field.initializer) === node && chainFor(row).includes(field.parent);
           const problem = !resolved ? 'Check which route context supplies this parameter read.'
             : resolved.reason ?? (resolved.contract || resolved.context
               ? 'The supplied context may not be the context of this routed component.'
-              : !owner || owner.receiverOverride ? 'The route context cannot be tied to a single declaring component here.'
+              : !initializer && (!owner || owner.receiverOverride) ? 'The route context cannot be tied to a single declaring component here.'
               : row.runtimeOptionsProblem ?? null);
           evidence.set(row, { receiver: resolved, problem });
         }
@@ -101,6 +121,7 @@ function readerIndex(app: App): ReaderIndex {
       let value = receiver;
       const seen = new Set<ts.Node>();
       const storageMembers: string[] = [];
+      const fields: ts.PropertyDeclaration[] = [];
       while (!ts.isCallExpression(value)) {
         if (seen.has(value)) return;
         seen.add(value);
@@ -109,10 +130,11 @@ function readerIndex(app: App): ReaderIndex {
           if (value.expression.kind !== ts.SyntaxKind.ThisKeyword || !hasLexicalComponentThis(value)) return;
         }
         const declaration = receiverSymbol(app, types, value)?.valueDeclaration;
-        if (!declaration || declaration.getSourceFile() !== file || writes.has(declaration)) return;
+        if (!declaration || declaration.getSourceFile() !== file) return;
         if (ts.isVariableDeclaration(declaration)) {
-          if (!(declaration.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(declaration.name)) return;
+          if (!(declaration.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(declaration.name) || writes.has(declaration)) return;
         } else if (ts.isPropertyDeclaration(declaration)) {
+          fields.push(declaration);
           if (ts.isIdentifier(declaration.name) || ts.isStringLiteralLike(declaration.name)) storageMembers.push(declaration.name.text);
         } else return;
         if (!declaration.initializer) return;
@@ -120,13 +142,39 @@ function readerIndex(app: App): ReaderIndex {
       }
       const target = calls.get(value);
       if (!target) return;
+      const consumers = owners(node);
+      const reads = target.reads.filter(row => {
+        if (identity(row) && !consumers.some(owner => owner.ownerIdentity === identity(row))) return false;
+        return fields.every(field => {
+          const write = writes.get(field);
+          const chain = chainFor(row);
+          if (write && (write.repeated || !write.constructorOwner || !chain.length || chain.includes(write.constructorOwner))) return false;
+          if (!chain.length || ts.isPrivateIdentifier(field.name)) return true;
+          const instance = chain[0]!;
+          const owner = app.typeSystem.forSourceFile(instance.getSourceFile().fileName);
+          const type = owner.readProgramTypeAtLocation(instance);
+          const name = field.name;
+          if (!type || !ts.isIdentifier(name) && !ts.isStringLiteralLike(name)) return false;
+          const actual = checkerPropertySymbol(owner.checker, type, name.text)?.valueDeclaration;
+          return !!actual && types.readProgramDeclaration(actual) === field;
+        });
+      });
+      const read = reads[0];
+      if (!read) return;
       const key = ts.isPropertyAccessExpression(node) ? node.name.text
         : ts.isBindingElement(node) && (ts.isIdentifier(token) || ts.isStringLiteralLike(token)) ? token.text
         : readString(app, token);
       if (key == null) return;
       const selection = imperativeSource(token);
       const source = ts.isBindingElement(node) ? selection : imperativeSource(node);
-      sites.push({ ...target, source, selection, key, storageMembers });
+      const partial = reads.length < target.reads.length
+        ? 'This use may read a different field on another routed component. Check its declaration and assignments.' : undefined;
+      sites.push({ read, reads, source, selection, key, storageMembers, partial });
+      for (const row of reads) {
+        const known = keys.get(row);
+        if (known) known.add(key);
+        else keys.set(row, new Set([key]));
+      }
     });
   }
   byEmission.set(app, index);
@@ -135,6 +183,11 @@ function readerIndex(app: App): ReaderIndex {
 
 export function parameterReadReceiver(app: App, read: Read): ImperativeReceiver | null {
   return readerIndex(app).evidence.get(read)?.receiver ?? null;
+}
+
+/** Requested keys in source, not a claim that a particular execution read them or found a value. */
+export function parameterReadKeys(app: App, read: Read): readonly string[] {
+  return [...readerIndex(app).keys.get(read) ?? []];
 }
 
 export function parameterReadProblem(app: App, read: Read): string | null {

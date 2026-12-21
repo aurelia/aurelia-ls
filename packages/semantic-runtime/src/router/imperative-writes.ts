@@ -26,6 +26,8 @@ export function receiverSymbol(
 
 interface Write {
   initializer: ts.Expression | null;
+  /** A lone constructor assignment to inherited storage can affect only its own instances. */
+  readonly constructorOwner?: ts.ClassLikeDeclarationBase;
   repeated: boolean;
 }
 
@@ -51,10 +53,12 @@ export function receiverWrites(
       if (byKey && name && ts.isPrivateIdentifier(name)) continue;
       // A derived constructor can invalidate a base field, but cannot supply that field to every
       // other instance inheriting a method. Only initialization by the declaring class is proof.
-      const own = initializer && ts.findAncestor(initializer, ts.isClassLike) === ts.findAncestor(declaration, ts.isClassLike)
-        ? initializer : null;
+      const owner = initializer && ts.findAncestor(initializer, ts.isClassLike);
+      const own = owner && owner === ts.findAncestor(declaration, ts.isClassLike) ? initializer : null;
       const prior = writes.get(declaration);
-      if (!prior) writes.set(declaration, { initializer: own, repeated: false });
+      if (!prior) writes.set(declaration, {
+        initializer: own, constructorOwner: owner && ts.isClassLike(owner) ? owner : undefined, repeated: false,
+      });
       else {
         prior.initializer ??= own;
         prior.repeated = true;

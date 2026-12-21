@@ -4,7 +4,7 @@ import { expect, onTestFinished, test } from 'vitest';
 
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { maybeImperativeNavigationTarget } from '../src/router/imperative-selection.js';
-import { parameterReadProblem, parameterReadReceiver, parameterTargetAt } from '../src/router/parameter-target.js';
+import { parameterReadKeys, parameterReadProblem, parameterReadReceiver, parameterTargetAt } from '../src/router/parameter-target.js';
 import { linkedRouterReviewApp } from './support/router-review-app.js';
 
 function offset(text: string, marker: string): number {
@@ -51,6 +51,7 @@ test('published call identity, owned method and use ranges stay separate on the 
         }
       }
       expect(parameterReadProblem(emission, expected)).toBeNull();
+      expect(parameterReadKeys(emission, expected)).toEqual(label === 'queryParams' ? ['mode', 'tag'] : ['id']);
       expect(parameterReadReceiver(emission, expected)?.receiver).toBe('IRouteContext');
     }
     for (const marker of ['<{ |id:', '|mergeStrategy:', 'mergeStrategy: \'|append', 'byRouteParams.id.|detail', '|includeQueryParams']) {
@@ -194,4 +195,44 @@ test('receiver proof stays separate from a valid Aurelia declaration and can be 
     await f.change(f.original);
     expect(f.problem('this.route.|id')).toBeNull();
   }
+}, 90_000);
+
+test('inherited consumers consult the selected member on each concrete routed owner', async () => {
+  const app = linkedRouterReviewApp();
+  const filePath = path.join(app.root, 'app.ts');
+  const source = `import {resolve} from '@aurelia/kernel';
+    import {Aurelia, StandardConfiguration, customElement} from '@aurelia/runtime-html';
+    import {route, RouterConfiguration, IRouteContext} from '@aurelia/router';
+    class Common {
+      shared = resolve(IRouteContext).getRouteParameters<{id:string}>();
+      other = resolve(IRouteContext).getRouteParameters<{id:string}>();
+      get sharedId(){return this.shared.id;}
+      get otherId(){return this.other.id;}
+    }
+    @customElement({name:'north-entry',template:'North'}) class North extends Common { /* override */ }
+    @customElement({name:'south-entry',template:'South'}) class South extends Common {}
+    @route({ routes:[{path:'north/:id', component:North},{path:'south/:id', component:South}] })
+    @customElement({name:'root-app',template:'<au-viewport></au-viewport>'}) class App {}
+    new Aurelia().register(StandardConfiguration,RouterConfiguration).app({component:App, host:document.body});`;
+  app.save('app.ts', source);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root, projectDiscovery: 'single-root' });
+  try {
+    for (const change of ['', "override shared = {id:'local'};", "constructor(){super(); this.shared={id:'local'};}", '']) {
+      const current = source.replace('/* override */', change);
+      app.save('app.ts', current);
+      const { emission } = await runtime.openApp({ analysisDepth: 'runtime-topology' });
+      const hit = (marker: string) => parameterTargetAt(runtime.workspace.store, emission,
+        { filePath, offset: offset(current, marker) })!;
+      const declaration = hit('shared = resolve(IRouteContext).|getRouteParameters');
+      const consumed = hit('this.shared.|id');
+      expect(declaration.reads).toHaveLength(2);
+      expect(declaration.reads.map(read => parameterReadProblem(emission, read))).toEqual([null, null]);
+      expect(hit('this.other.|id').reads).toHaveLength(2);
+      for (const read of declaration.reads) {
+        expect(parameterReadKeys(emission, read)).toEqual(change && read.component?.localName === 'North' ? [] : ['id']);
+      }
+      expect(consumed.reads.map(read => read.component?.localName).sort()).toEqual(change ? ['South'] : ['North', 'South']);
+      expect(!!consumed.partial).toBe(!!change);
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 90_000);
