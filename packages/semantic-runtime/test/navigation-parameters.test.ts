@@ -217,6 +217,25 @@ test.each([null, FREEZE_PROFILE])('structured input, activation and re-entry are
   } finally { close(); }
 },90_000);
 
+test.each([null, FREEZE_PROFILE])('a nested instruction supplies different ids to its parent, child and query readers (%s)', async profile => {
+  const operation = "{component:'account',params:{id:'A'},children:[{component:'detail',params:{id:'B',mode:'audit'}}]}";
+  const script = source.replace("'accounts/b/details/d?mode=edit'", operation);
+  const { inspect, close } = await fixture(profile, script, '<au-viewport></au-viewport>');
+  try {
+    const row = (await inspect(operation, 'account')).rows[0]!;
+    expect(row.outcome?.address).toBe('/accounts/A/details/B?mode=audit');
+    const read = (field: string, key: string) => row.parameters!.reads.find(item => item.label === field)!
+      .results.find(item => item.key === key)?.values;
+    expect(read('head', 'id')).toEqual([{ origin: 'path', depth: 1, routeId: 'account', value: 'A' }]);
+    expect(read('billing', 'id')).toEqual(read('head', 'id'));
+    expect(read('current', 'id')).toEqual([{ origin: 'path', depth: 2, routeId: 'detail', value: 'B' }]);
+    expect(read('filters', 'mode')).toMatchObject([{ origin: 'query', value: 'audit' }]);
+    const examples = (await inspect('this.current.id', 'id', true)).reader?.incoming;
+    expect(examples).toHaveLength(1);
+    expect(examples![0]!.read.results.find(result => result.key === 'id')?.values).toEqual(read('current', 'id'));
+  } finally { close(); }
+}, 90_000);
+
 test('a retained parent supplies an unknown id but does not displace a newly planned child-first winner', async () => {
   const script = source.replace("template:'<au-viewport></au-viewport>'", "template:'<a load=\"details/local\">Detail</a><au-viewport></au-viewport>'");
   const {inspect,close} = await fixture(FREEZE_PROFILE,script);
