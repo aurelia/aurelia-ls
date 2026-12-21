@@ -27,7 +27,6 @@ import type {
 } from '../kernel/project-input.js';
 import { sourceTextContentRevision } from '../kernel/source-text-revision.js';
 import { ProjectModuleResolver, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
-import type { ResolvedPackageInstance } from '../project-analysis/package-identity.js';
 import { typeSystemProjectOptions } from './project-options.js';
 import {
   diffCompilerHostSourceFileCacheStats,
@@ -696,13 +695,6 @@ export class TypeSystemProject {
     return valueType == null ? null : constructedReturnType(this.checker, valueType) ?? valueType;
   }
 
-  /** Read an authored import edge using its owning compiler configuration and captured input generation. */
-  readImportPackage(specifier: ts.StringLiteralLike): ResolvedPackageInstance | null {
-    const owner = this.forSourceFile(specifier.getSourceFile().fileName);
-    const literal = owner.readProgramNode(specifier);
-    return literal == null ? null : owner.moduleResolver.resolveImportPackage(literal);
-  }
-
   /** Resolve the concrete syntax, including re-exports and import/require conditions, not a checker symbol. */
   readImportPackageEdge(specifier: ts.StringLiteralLike): ProjectPackageEdge {
     const source = specifier.getSourceFile();
@@ -733,9 +725,8 @@ export class TypeSystemProject {
 
   disagreesWithBareImport(
     edge: Pick<ProjectPackageEdge, 'importer' | 'specifier' | 'mode' | 'runtimeFile'>,
-    dedupeRoot?: string,
   ): boolean {
-    return this.moduleResolver.disagreesWithBareImport(edge, dedupeRoot);
+    return this.moduleResolver.disagreesWithBareImport(edge);
   }
 
   /** Resolve a package export visible from the project-root module context into its canonical symbol. */

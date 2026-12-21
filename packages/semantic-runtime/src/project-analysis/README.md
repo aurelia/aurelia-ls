@@ -44,8 +44,9 @@ execution. This probe does not alter evaluator admission or run project code.
 For dependencies of a shipped implementation, `readImplementationPackageEdge` keeps the importing package's
 location, JS format, package conditions and symlink policy but does not apply the application's TypeScript
 `paths`, `baseUrl` or suffixes. A prebuilt JS importer with only a declaration target has a
-`runtime-unavailable` opening. Actual TS source builds retain source resolution. Bundler-specific rewrites
-are not inferred from checker configuration.
+`runtime-unavailable` opening. Actual TS source builds retain source resolution. A bare JS contrast checks
+the same importer for TS remapping. A separate dedupe contrast moves the lookup to the specified root,
+not the usage mode. Neither infers bundler-specific rewrites from checker configuration.
 
 Resolver instances are receipt-local. Evaluator and TypeSystem computations each construct an instance over their own
 captured project-input read scope, so a cache hit cannot hide manifest, negative-existence, config, source, or realpath

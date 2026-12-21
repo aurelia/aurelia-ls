@@ -266,13 +266,9 @@ export class ProjectModuleResolver {
    * Recover the package behind this specific import, not the declaration chosen after checker package merging.
    * A paths mapping can select a declaration without a TypeScript packageId. Only its actual owning manifest
    * can supply a version; do not retry an unrelated node_modules package from the workspace root. Where
-   * conditions positively select a different JS owner, no single instance can speak for this import.
+   * conditions positively select a different JS owner, the edge retains the declaration owner and the
+   * contradiction. Its instance alone cannot speak for this import.
    */
-  resolveImportPackage(specifier: ts.StringLiteralLike): ResolvedPackageInstance | null {
-    const edge = this.resolveImportPackageEdge(specifier);
-    return edge.opening == null ? edge.instance : null;
-  }
-
   resolveImportPackageEdge(specifier: ts.StringLiteralLike): ProjectPackageEdge {
     const source = specifier.getSourceFile();
     const importer = path.resolve(this.rootDir, source.fileName);
@@ -301,20 +297,18 @@ export class ProjectModuleResolver {
     dedupeRoot?: string,
   ): ProjectPackageEdge {
     const importer = path.resolve(this.rootDir, containingFile);
-    if (dedupeRoot != null) {
-      // Dedupe moves the search anchor, not the importer's mode or conditions.
-      return this.implementationResolver(this.optionsForFile(importer))
-        .resolvePackageEdge(path.join(dedupeRoot, 'package.json'), specifier, inheritedMode);
-    }
     const javascript = runtimeJavaScriptExtensions.has(path.extname(importer).toLowerCase());
-    if (!javascript && !isDeclarationFilePath(importer)) {
+    if (dedupeRoot == null && !javascript && !isDeclarationFilePath(importer)) {
       return this.resolvePackageEdge(importer, specifier, inheritedMode ?? this.getImpliedNodeFormatForFile(importer));
     }
 
     const resolver = this.implementationResolver(this.optionsForFile(importer));
-    // A selected .mjs/.cjs implementation has its own format; declarations can only inherit a mode.
-    const mode = javascript ? resolver.getImpliedNodeFormatForFile(importer) ?? inheritedMode : inheritedMode;
-    const edge = resolver.resolvePackageEdge(importer, specifier, mode);
+    // A dedupe contrast replays a known usage mode when supplied. If absent, the importer's
+    // .mjs/.cjs format still applies, not the format of the synthetic root lookup.
+    const mode = javascript && (dedupeRoot == null || inheritedMode == null)
+      ? resolver.getImpliedNodeFormatForFile(importer) ?? inheritedMode : inheritedMode;
+    const anchor = dedupeRoot == null ? importer : path.join(dedupeRoot, 'package.json');
+    const edge = resolver.resolvePackageEdge(anchor, specifier, mode);
     return javascript && edge.instance != null && edge.runtimeFile == null && edge.opening == null
       ? { ...edge, opening: 'runtime-unavailable' }
       : edge;
@@ -336,19 +330,15 @@ export class ProjectModuleResolver {
     return resolver;
   }
 
-  /** Contrast a candidate with a bare JS lookup. Neither a TS paths
-   * remap nor a Vite root lookup is proof the other resolver agrees.
-   * Keep the original conditions; compare identities, not versions. */
+  /** Contrast a TS remap with bare JS at the same importer and under the same conditions. */
   disagreesWithBareImport(
     edge: Pick<ProjectPackageEdge, 'importer' | 'specifier' | 'mode' | 'runtimeFile'>,
-    dedupeRoot?: string,
   ): boolean {
     const options = this.optionsForFile(edge.importer);
-    if (!dedupeRoot && !options.paths && !options.baseUrl) return false;
-    const anchor = dedupeRoot ? path.join(dedupeRoot, 'package.json') : edge.importer;
+    if (!options.paths && !options.baseUrl) return false;
     const mode = edge.mode === 'require' ? ts.ModuleKind.CommonJS : edge.mode === 'import' ? ts.ModuleKind.ESNext : undefined;
-    const bare = this.implementationResolver(options).runtimeCandidate(edge.specifier, anchor, mode);
-    if (!bare || !edge.runtimeFile) return !!dedupeRoot || !!bare || !!edge.runtimeFile;
+    const bare = this.implementationResolver(options).runtimeCandidate(edge.specifier, edge.importer, mode);
+    if (!bare || !edge.runtimeFile) return !!bare || !!edge.runtimeFile;
     const identity = (file: string) => options.preserveSymlinks ? file : this.inputHost.realpath(file);
     return !sameHostPath(identity(bare.resolvedFileName), identity(edge.runtimeFile));
   }

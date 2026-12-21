@@ -120,8 +120,8 @@ describe('importer-scoped package edges', () => {
     const { resolver } = capture(app);
     expect(resolver.resolveImportPackageEdge(literal)).toMatchObject({
       importer: path.join(app, 'main.mts'), mode: 'import', opening: 'runtime-owner-mismatch',
+      instance: { physicalRootDir: hoisted }, runtimeFile: null, logicalRuntimeFile: null,
     });
-    expect(resolver.resolveImportPackage(literal)).toBeNull();
   });
 
   test('preserves npm alias, subpath and concrete usage conditions without reading JavaScript', () => {
@@ -241,6 +241,48 @@ describe('importer-scoped package edges', () => {
       expect(capture(root, options).resolver.resolveImplementationPackageEdge(importer, compiler)).toMatchObject({
         name: compiler, version: rc2, runtimeFile: null, opening: 'runtime-unavailable',
       });
+    },
+  );
+
+  test.each([ts.ModuleResolutionKind.Bundler, ts.ModuleResolutionKind.NodeNext])(
+    'deduping a shipped dependency moves the lookup, not its format or runtime requirement (resolution=%s)',
+    moduleResolution => {
+      const root = temporaryRoot();
+      const owner = path.join(root, 'node_modules', runtimeHtml);
+      const local = path.join(owner, 'node_modules', compiler);
+      const deduped = path.join(root, 'node_modules', compiler);
+      install(local, compiler, rc1);
+      write(path.join(deduped, 'package.json'), {
+        name: compiler, version: rc2,
+        exports: { '.': {
+          import: { types: './index.d.mts', default: './index.mjs' },
+          require: { types: './index.d.cts', default: './index.cjs' },
+        } },
+      });
+      for (const extension of ['d.mts', 'd.cts', 'mjs', 'cjs']) {
+        write(path.join(deduped, 'index.' + extension), 'export {};');
+      }
+      const options = {
+        moduleResolution,
+        module: moduleResolution === ts.ModuleResolutionKind.Bundler ? ts.ModuleKind.ESNext : ts.ModuleKind.NodeNext,
+      };
+      for (const [mode, extension] of [['import', 'mjs'], ['require', 'cjs']] as const) {
+        const importer = path.join(owner, 'caller.' + extension);
+        write(importer, mode === 'import' ? "import '@aurelia/template-compiler';" : "require('@aurelia/template-compiler');");
+        const { resolver, generation } = capture(root, options);
+        const ordinary = resolver.resolveImplementationPackageEdge(importer, compiler);
+        expect(ordinary).toMatchObject({ version: rc1, mode, runtimeFile: path.join(local, 'index.js') });
+        const runtimeFile = path.join(deduped, 'index.' + extension);
+        expect(resolver.resolveImplementationPackageEdge(importer, compiler, undefined, root))
+          .toMatchObject({ version: rc2, mode, runtimeFile, opening: null });
+        expect(generation.validateRegisteredInputValues().isCurrent).toBe(true);
+        unlinkSync(runtimeFile);
+        expect(generation.validateRegisteredInputValues().isCurrent).toBe(false);
+        const fresh = capture(root, options).resolver;
+        expect(fresh.resolveImplementationPackageEdge(importer, compiler, undefined, root))
+          .toMatchObject({ version: rc2, mode, runtimeFile: null, opening: 'runtime-unavailable' });
+        expect(fresh.resolveImplementationPackageEdge(importer, compiler)).toEqual(ordinary);
+      }
     },
   );
 
