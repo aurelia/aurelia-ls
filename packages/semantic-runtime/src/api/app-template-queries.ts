@@ -61,6 +61,7 @@ import {
   type TypeScriptSourceOperationEdit,
 } from '../source-plan/typescript-source-operation.js';
 import {
+  templateResourceCursorSelections,
   readSemanticTemplateCursorInfo,
   readSemanticTemplateCompletions,
   readSemanticTemplateDiagnostics,
@@ -74,6 +75,7 @@ import { canonicalTypeSystemSourcePath } from '../type-system/source-file-path.j
 import { resolveSemanticSourceCursor } from './source-cursor.js';
 import { navigationContextAt } from '../router/navigation-context.js';
 import { navigationContextOpen } from './navigation-context.js';
+import { templateParameterRead } from './template-parameter-read.js';
 import {
   compilerWorldLabel,
   describeAddress,
@@ -929,9 +931,14 @@ export class SemanticAppTemplateQueries {
         { missingInputs: ['cursor'] }, NON_APPLICABLE_ANSWER_OPTIONS,
       );
     }
-    const value = navigationContextAt(this.store, this.emission, {
+    const operation = navigationContextAt(this.store, this.emission, {
       filePath: path.resolve(this.workspaceRootDir, cursor.filePath), offset: cursor.offset,
     }, undefined, input.includeIncoming);
+    const value = operation.selection || operation.reason || !this.emission.routeContextParameterReads.readRouteContextParameterReads().length
+      ? operation : templateParameterRead(
+        this.store, this.emission, templateResourceCursorSelections(this.store, this.emission, cursor.filePath, cursor.offset),
+        cursor, input.includeIncoming === true,
+      ) ?? operation;
     // Several example links can reach one read. They aren't competing
     // selections, nor evidence of which values a live instance has kept.
     const { reader } = value;

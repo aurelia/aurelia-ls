@@ -6,6 +6,7 @@ import { isStaticInvocationOccurrence } from '../evaluation/invocation.js';
 import path from 'node:path';
 import { navigationContextAt, templateNavigationContextAt } from '../router/navigation-context.js';
 import { navigationContextOpen, navigationLookupOpen } from './navigation-context.js';
+import { templateParameterRead } from './template-parameter-read.js';
 import { compareRouterLink } from './router-comparison.js';
 import { uncertainBindingAtCursor } from './template-binding-uncertainty.js';
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
@@ -637,9 +638,12 @@ function readTemplateCursorInfoValue(
     : { filePath: path.resolve(workspaceRootDir, readContext.locus.cursor.filePath), offset: cursorOffset };
   // Stay local to the selected attribute on ordinary hovers. A shared source
   // needs every eligible owner, not whichever template happened to come first.
-  const navigationContext = at == null || attribute == null ? null : readContext.selections.length === 1
+  const operation = at == null || attribute == null ? null : readContext.selections.length === 1
     ? templateNavigationContextAt(store, emission, readContext.selection.resource, attribute, at)
     : navigationContextAt(store, emission, at);
+  const navigationContext = navigation && !uncertain && !operation?.selection && !operation?.reason
+    ? templateParameterRead(store, emission, readContext.selections, readContext.locus.cursor, false) ?? operation
+    : operation;
   if (navigationContext?.reason != null && !navigationContext.selection) missingInputs.push('router-navigation-target-source');
   // A dynamic binding can genuinely have no declaration. A closed
   // no-match (e.g. a removed ID) is not evidence that the author used one.
