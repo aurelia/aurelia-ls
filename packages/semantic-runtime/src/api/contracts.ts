@@ -5399,8 +5399,8 @@ export type SemanticTemplateBindingUncertainty = 'let-target-unverified' | 'list
 
 export interface SemanticTemplateReferencesResult {
   readonly displayText: string;
-  /** Why the complete family is unverified. Not edit permission or a reason to hide proven rows. */
-  readonly editBlocker?: SemanticTemplateBindingUncertainty | 'observation-target-unverified';
+  /** Why a rename cannot follow these references. Never a reason to hide proven rows. */
+  readonly editBlocker?: SemanticTemplateBindingUncertainty | 'observation-target-unverified' | 'route-parameter-key';
   /** Authority selected at the initiating cursor, independent of file extension and returned page. */
   readonly origin: 'typescript-member' | 'typescript-resource' | 'template' | null;
   readonly selectedMemberName: string | null;
@@ -5423,6 +5423,8 @@ export enum SemanticTemplateRenameStatus {
 export enum SemanticTemplateRenameUnavailableReason {
   NoSourceBackedMember = 'no-source-backed-member',
   NoAureliaReferences = 'no-aurelia-references',
+  /** The selected declaration describes a key supplied by the router, not an ordinary local field. */
+  RouteParameterKey = 'route-parameter-key',
   CursorNotOnRenameableReference = 'cursor-not-on-renameable-reference',
   TypeScriptSymbolUnavailable = 'typescript-symbol-unavailable',
   TypeScriptRenameNotAllowed = 'typescript-rename-not-allowed',

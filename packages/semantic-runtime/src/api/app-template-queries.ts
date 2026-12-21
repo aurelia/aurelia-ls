@@ -75,6 +75,7 @@ import { canonicalTypeSystemSourcePath } from '../type-system/source-file-path.j
 import { resolveSemanticSourceCursor } from './source-cursor.js';
 import { navigationContextAt } from '../router/navigation-context.js';
 import { navigationContextOpen } from './navigation-context.js';
+import { routeParameterKey } from './route-parameter-key.js';
 import { templateParameterRead } from './template-parameter-read.js';
 import {
   compilerWorldLabel,
@@ -363,7 +364,9 @@ export class SemanticAppTemplateQueries {
       ? dependencyRename(this.emission, context.targetSource, relatedMemberRead.family, context.selectedMemberName, null)
       : null;
     const candidateRows = uniqueSortedTemplateReferenceRows([...context.candidateRows, ...dependencies?.candidates ?? []]);
-    const editBlocker = context.referenceBlocker?.editBlocker ?? (dependencies?.blocker ? 'observation-target-unverified' : null);
+    const route = relatedMemberRead && routeParameterKey(this.emission, context.targetSource, relatedMemberRead.family, context.selectedMemberName);
+    const editBlocker = context.referenceBlocker?.editBlocker ?? (route ? 'route-parameter-key'
+      : dependencies?.blocker ? 'observation-target-unverified' : null);
     const allRows = [...uniqueTemplateReferenceRows([...context.rows, ...tsUsageRows, ...dependencies?.rows ?? []])]
       .sort((left, right) =>
         (left.source?.path ?? '').localeCompare(right.source?.path ?? '')
@@ -380,6 +383,7 @@ export class SemanticAppTemplateQueries {
       {
         displayText: `${rows.length} template reference row(s) for ${context.selectedMemberName}.`
           + (limitation == null ? '' : ' ' + limitation)
+          + (route ? ' ' + routeKeyRefusal(context.selectedMemberName) : '')
           + (relatedMemberRead?.family?.rename.state === TypeSystemRelatedMemberRenameState.Incomplete
             ? ' ' + relatedMemberRead.family.rename.reason : '')
           + (context.referenceBlocker?.coverage === SemanticRuntimeAnswerCoverage.Open ? ' ' + context.referenceBlocker.summary : '')
@@ -809,6 +813,16 @@ export class SemanticAppTemplateQueries {
       summary: limitation, coverage: SemanticRuntimeAnswerCoverage.Truncated,
     };
     if (blocker == null) {
+      const related = this.referenceFamily(context);
+      if (related && routeParameterKey(this.emission, context.targetSource, related.family, context.selectedMemberName)) {
+        return templateRenameUnavailable(
+          SemanticTemplateRenameUnavailableReason.RouteParameterKey,
+          routeKeyRefusal(context.selectedMemberName), context.selectedMemberName, context.targetSource, activeSource,
+          SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Complete,
+          { editBlocker: 'route-parameter-key', blockingSource: context.targetSource,
+            templateReferenceCount: context.templateUsageRows.length, typeScriptReferenceCount: relatedMemberReferenceCount(related) },
+        );
+      }
       if (!newName || newName === context.selectedMemberName) return null;
       if ('renameSurface' in context && !isBindablePropertyRenameSurface(context.renameSurface)) return null;
       const owns = (source: SemanticSourceReference | null) => 'observedTargetSources' in context
@@ -3404,6 +3418,10 @@ const TYPESCRIPT_RESERVED_IDENTIFIER_WORDS = new Set([
   'static',
   'yield',
 ]);
+
+function routeKeyRefusal(key: string) {
+  return `“${key}” is a route parameter key. Renaming its type and uses would not change what the router supplies. Rename the local field instead, or review the route and its callers together.`;
+}
 
 interface RenameBlocker {
   readonly editBlocker?: SemanticTemplateReferencesResult['editBlocker'];
