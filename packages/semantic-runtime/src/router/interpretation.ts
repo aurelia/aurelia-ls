@@ -19,6 +19,7 @@ export interface RouterInterpretation {
   readonly restoreContext: boolean;
   readonly parentBoundary: boolean;
   readonly recovery: boolean;
+  readonly redirectWaitsForSubscriber: boolean | undefined;
   readonly navigationState: boolean;
   readonly reloadState: boolean;
   readonly contextualTransition: boolean;
@@ -69,6 +70,7 @@ function interpretationForTarget(target: SemanticFrameworkTarget): RouterInterpr
     restoreContext: restore,
     parentBoundary: frameworkTargetRule(target, 'router.parent-boundary') === true,
     recovery: frameworkTargetRule(target, 'router.navigation-recovery') === true,
+    redirectWaitsForSubscriber: frameworkTargetRule(target, 'router.cancel-subscriber'),
     navigationState: frameworkTargetRule(target, 'router.navigation-state') === true,
     reloadState: frameworkTargetRule(target, 'router.reload-state') === true,
     contextualTransition: frameworkTargetRule(target, 'router.contextual-transition') === true,

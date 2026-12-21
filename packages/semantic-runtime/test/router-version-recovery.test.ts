@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
 import { declarations, linkedRouterReviewApp } from './support/router-review-app.js';
 
 const rule = 'router.navigation-recovery';
@@ -72,6 +72,32 @@ import { IRouter, IRouterEvents as Bus } from '@aurelia/router';
 }`).replace('StandardConfiguration,RouterConfiguration)',
   'StandardConfiguration,RouterConfiguration.customize({ restorePreviousRouteTreeOnError: false }))');
 
+test('a guard redirect waits for a cancel subscriber on RCs and the candidate, independently of failure recovery', async () => {
+  const app = linkedRouterReviewApp();
+  const subscriber = 'router.cancel-subscriber';
+  const event = "'au:router:navigation-cancel'";
+  const script = source.replace('watch() {', `watch() {
+    this.events.subscribe(${event}, async () => { await this.router.load('reports'); });
+    this.events.subscribe(${event}, async () => { await Promise.resolve(); await this.router.load('archive'); });`)
+    .replace("events.subscribe('au:router:navigation-error', () => this.router", `events.subscribe(${event}, () => this.router`);
+  app.save('app.ts', script);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  try {
+    const projectKey = runtime.workspace.projects[0]!.projectKey;
+    const freeze = runtime.frameworkReport({ projectKey, compareTo: FREEZE_PROFILE }).value;
+    expect(freeze.changes.filter(row => row.rule === subscriber)).toEqual([expect.objectContaining({
+      start: script.indexOf(event), end: script.indexOf(event) + event.length,
+      before: expect.stringContaining('redirect waits'), after: expect.stringContaining('can overtake'),
+    })]);
+    for (const compareTo of ['2.0.0-rc.0', '2.0.0-rc.1', CANDIDATE_PROFILE] as const) {
+      const report = runtime.frameworkReport({ projectKey, compareTo }).value;
+      expect(report.changes.some(row => row.rule === subscriber)).toBe(false);
+      expect(report.unchanged.filter(row => row.rule === subscriber)).toHaveLength(1);
+      expect(report.changes.some(row => row.rule === rule && row.start === script.indexOf(event))).toBe(compareTo === CANDIDATE_PROFILE);
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 90_000);
+
 test('compare conditional recovery at the registered event, queued request and explicit setting, not every load', async () => {
   const app = linkedRouterReviewApp();
   app.save('app.ts', source);
@@ -136,7 +162,8 @@ test('direct failure retries compare in reverse, without treating other exceptio
 
 test('custom event delivery, reassignment, a dynamic event and an unknown setting cannot prove recovery', async () => {
   const app = linkedRouterReviewApp();
-  const custom = source.replace('StandardConfiguration,RouterConfiguration.customize',
+  const custom = source.replace('console.log(this.router.isNavigating)', "this.router.load('archive')")
+    .replace('StandardConfiguration,RouterConfiguration.customize',
     'StandardConfiguration,Registration.instance(Bus, {} as Bus),RouterConfiguration.customize');
   app.save('app.ts', custom);
   const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
@@ -144,6 +171,9 @@ test('custom event delivery, reassignment, a dynamic event and an unknown settin
     const projectKey = runtime.workspace.projects[0]!.projectKey;
     const read = () => runtime.frameworkReport({ projectKey, compareTo: FREEZE_PROFILE }).value;
     const registered = read();
+    expect(registered.active.observations.find(row => row.rule === 'router.cancel-subscriber')).toMatchObject({
+      state: 'unknown', message: expect.stringContaining('IRouterEvents provider'),
+    });
     const events = registered.active.observations.filter(row => row.rule === rule && custom.slice(row.start, row.end).startsWith("'au:"));
     expect(events).toHaveLength(3);
     for (const event of events) expect(event).toMatchObject({

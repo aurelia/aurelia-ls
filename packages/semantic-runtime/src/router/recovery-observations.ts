@@ -14,9 +14,9 @@ import { routerInterpretation } from './interpretation.js';
 import type { MigrationContexts } from './migration-context.js';
 import type { RouterOptionsModel } from './model.js';
 
-type Site = 'error' | 'cancel' | 'start' | 'waiting' | 'retry' | 'restore' | 'manual';
+type Site = 'error' | 'cancel' | 'redirect' | 'start' | 'waiting' | 'retry' | 'restore' | 'manual';
 
-/** #2605 changes the router's contract, not whether an application's
+/** #2605 and #2627 change the router's contract, not whether an application's
  * particular handler runs, load fails or two requests overlap. */
 function describe(site: Site, ordered: boolean): string {
   switch (site) {
@@ -26,6 +26,9 @@ function describe(site: Site, ordered: boolean): string {
     case 'cancel': return ordered
       ? 'During navigation-cancel after a failure or route miss, isNavigating stays true; a synchronous load waits. A guard refusal still reports false.'
       : 'The router starts publishing navigation-cancel after a failure or route miss with isNavigating false, as for a guard refusal. A synchronous load can race a restore.';
+    case 'redirect': return ordered
+      ? 'If a guard redirects and this navigation-cancel handler starts a load synchronously, the redirect waits for the running navigation.'
+      : 'If a guard redirects and this navigation-cancel handler starts a load synchronously, the redirect can overtake it while the page is still loading.';
     case 'start': return ordered
       ? 'If this navigation-start handler synchronously replaces the starting navigation, the displaced load resolves false without a navigation-cancel event.'
       : 'If this navigation-start handler synchronously replaces the starting navigation, the displaced load can remain pending.';
@@ -91,12 +94,15 @@ export function routerRecoveryObservations(
 
   function record(source: ImperativeNavigationSource, options: RouterOptionsModel | null, site: Site, reason?: string | null) {
     const rules = routerInterpretation(options?.activeProfile);
-    const problem = options?.registrationProblem ?? reason ?? (options && rules ? index.providerProblem(options)
+    const subscriber = site === 'redirect';
+    const ordered = subscriber ? rules?.redirectWaitsForSubscriber : rules?.recovery;
+    const problem = options?.registrationProblem ?? reason ?? (options && ordered != null ? index.providerProblem(options)
       : 'Check the registered router and the component that owns this operation.');
     observations.push({
-      rule: 'router.navigation-recovery', ...source, state: problem == null ? 'known' : 'unknown',
-      value: problem ?? site + (rules?.recovery ? ':ordered' : ':legacy'),
-      message: (rules?.label ?? 'Unresolved router') + ': ' + (problem ?? describe(site, rules?.recovery === true)),
+      rule: subscriber ? 'router.cancel-subscriber' : 'router.navigation-recovery', ...source,
+      state: problem == null ? 'known' : 'unknown',
+      value: problem ?? site + (ordered ? ':ordered' : ':legacy'),
+      message: (rules?.label ?? 'Unresolved router') + ': ' + (problem ?? describe(site, ordered === true)),
     });
   }
 
@@ -195,12 +201,17 @@ export function routerRecoveryObservations(
     if (bus?.receiver !== 'IRouterEvents') return;
     if (name == null) {
       observe(event, 'error', [bus], 'Check the subscribed router event and whether recovery runs during error or cancellation handling.');
-    } else if (name === 'au:router:navigation-start') {
-      const callback = unwrapExpression(call.arguments[1]!);
-      if (!ts.isArrowFunction(callback) && !(ts.isFunctionExpression(callback) && !callback.asteriskToken)) return;
-      const router = replacement(callback.body);
-      if (router && router !== 'suspended') observe(event, 'start', [bus, router]);
-    } else observe(event, name === 'au:router:navigation-error' ? 'error' : 'cancel', [bus]);
+      return;
+    }
+    if (name === 'au:router:navigation-error') return observe(event, 'error', [bus]);
+    // A miss or failure and a guard redirect both publish navigation-cancel.
+    // Only the latter needs a competing load for #2627 to matter.
+    const cancel = name === 'au:router:navigation-cancel';
+    if (cancel) observe(event, 'cancel', [bus]);
+    const callback = unwrapExpression(call.arguments[1]!);
+    if (!ts.isArrowFunction(callback) && !(ts.isFunctionExpression(callback) && !callback.asteriskToken)) return;
+    const router = replacement(callback.body);
+    if (router && router !== 'suspended') observe(event, cancel ? 'redirect' : 'start', [bus, router]);
   }
 
   function visit(node: ts.Node): void {
