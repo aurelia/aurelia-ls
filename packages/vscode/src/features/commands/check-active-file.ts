@@ -1,16 +1,14 @@
-import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { ActiveFileCheckConfiguration, ActiveFileCheckResponse, SourceOwnershipOwner } from "@aurelia-ls/language-server/protocol";
 import { DiagnosticSeverity } from "vscode-languageserver-protocol";
-import type { CancellationToken, Disposable, QuickPickItem, TextDocument } from "vscode";
+import type { QuickPickItem, TextDocument } from "vscode";
 import { AureliaSemanticSessionState } from "../../client-core.js";
 import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "../../client-languages.js";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
-import { workspaceFolderContainsUri } from "../../workspace-activation.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
-import { resourceProjectRootScent } from "../resource-discovery/presentation.js";
+import { pickReview, projectLabel } from "./review-picker.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 
 interface Choice extends QuickPickItem {
@@ -72,29 +70,6 @@ function severity(value?: DiagnosticSeverity) {
     case DiagnosticSeverity.Information: return "Information";
     case DiagnosticSeverity.Hint: return "Hint";
   }
-}
-
-/** A key can be local to a Worker. Identify the root inside the visible workspace too. */
-function projectLabel(ctx: ClientContext, owner: Pick<SourceOwnershipOwner, "rootUri" | "projectKey">) {
-  const { vscode } = ctx;
-  const root = vscode.Uri.parse(owner.rootUri, true);
-  const folders = vscode.workspace.workspaceFolders ?? [];
-  const folder = folders.filter(item => workspaceFolderContainsUri(item, root))
-    .sort((a, b) => b.uri.path.length - a.uri.path.length)[0];
-  if (!folder) return line(owner.projectKey);
-  const nested = path.relative(folder.uri.fsPath, root.fsPath).replaceAll("\\", "/");
-  const aliases = folders.filter(item => item.name === folder.name);
-  let name = folder.name;
-  if (aliases.length > 1) {
-    const peers = aliases.map(item => item.uri.toString());
-    name = resourceProjectRootScent(folder.uri.toString(), peers);
-    // Keep the Explorer's folder number if even the two-part hints collide, rather than
-    // disclosing ever longer private parent paths outside the open workspace.
-    if (peers.filter(peer => resourceProjectRootScent(peer, peers) === name).length > 1) {
-      name += ` (folder ${folder.index + 1})`;
-    }
-  }
-  return line(nested && folders.length === 1 ? nested : [name, nested].filter(Boolean).join("/"));
 }
 
 function ownerLabel(ctx: ClientContext, owner: SourceOwnershipOwner) {
@@ -162,42 +137,6 @@ function choices(ctx: ClientContext, document: TextDocument, result: ActiveFileC
   return { title: title.join(" · "), placeholder, items };
 }
 
-/** Remove obsolete ranges even while the picker is open. Never force a
- * background read on a file event or carry the result to another tab. */
-function select(
-  ctx: ClientContext, document: TextDocument, token: CancellationToken, result: ActiveFileCheckResponse,
-  inputs: string, subscribe: (withdraw: () => void) => void,
-): Promise<Choice | undefined> {
-  const { vscode } = ctx;
-  const picker = vscode.window.createQuickPick<Choice>();
-  picker.matchOnDetail = true;
-  picker.matchOnDescription = true;
-  const show = (current: ActiveFileCheckResponse) => {
-    const model = choices(ctx, document, current, inputs);
-    picker.title = model.title;
-    picker.placeholder = model.placeholder;
-    picker.value = "";
-    picker.items = model.items;
-  };
-  return new Promise<Choice | undefined>(resolve => {
-    const subs: Disposable[] = [];
-    let closed = false;
-    const finish = (choice?: Choice) => {
-      if (closed) return;
-      closed = true;
-      for (const sub of subs) sub.dispose();
-      picker.dispose();
-      resolve(choice);
-    };
-    subs.push(picker.onDidAccept(() => finish(picker.selectedItems[0])),
-      picker.onDidHide(() => finish()), token.onCancellationRequested(() => finish()),
-      vscode.window.onDidChangeActiveTextEditor(editor => { if (editor?.document !== document) finish(); }));
-    show(result);
-    subscribe(() => { if (!closed) show({ status: "stale" }); });
-    picker.show();
-  });
-}
-
 export function createActiveFileCheck(ctx: ClientContext, own: OwnContribution) {
   return projectReviewCommand(ctx, own, unavailable, async cancellation => {
     const { vscode, lsp } = ctx;
@@ -229,8 +168,7 @@ export function createActiveFileCheck(ctx: ClientContext, own: OwnContribution) 
         await vscode.window.showInformationMessage(blocked);
         return false;
       }
-      let withdraw: (() => void) | undefined;
-      const watch = session.watchProject(undefined, () => withdraw?.());
+      const watch = session.watchProject();
       try {
         const ready = () => session.current() && !watch.revision && !hidden();
         const read = async (): Promise<ActiveFileCheckResponse> => {
@@ -251,7 +189,8 @@ export function createActiveFileCheck(ctx: ClientContext, own: OwnContribution) 
           peers && `${peers} other unsaved file${peers === 1 ? "" : "s"} in workspace`,
           document.isDirty ? "unsaved tab" : "saved tab", `editor v${document.version}`,
         ].filter(Boolean).join(" · ");
-        const selection = await select(ctx, document, token, result, inputs, update => { withdraw = update; });
+        const selection = await pickReview(ctx, document, token, watch,
+          choices(ctx, document, result, inputs), choices(ctx, document, { status: "stale" }, inputs));
         if (!selection || !session.sameOrigin()) return false;
         if (selection.action) {
           const fresh = await read();
