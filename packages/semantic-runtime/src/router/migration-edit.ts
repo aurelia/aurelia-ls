@@ -398,7 +398,7 @@ export function verifyMigrationChange(
     });
   }
   return {
-    reason: freeze ? 'Keep the original navigation on RC.2 and the 2.0 preview in every assessed placement.'
+    reason: freeze ? 'Keep the original navigation on RC.2 and the 2.0 preview (5ca34bb1f0) in every assessed placement.'
       : 'Keep the original navigation on RC.2 and the corrected #2595 proposal in every assessed placement.',
     preserves: ['The planned route, parameters and viewport at every placement.', 'New links and reloads resolve to the planned route for the checked base (project index.html or assumed / unless configured).'],
     tradeoffs: [...tradeoffs],

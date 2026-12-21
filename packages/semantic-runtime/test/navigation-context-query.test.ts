@@ -77,6 +77,43 @@ test('a removed literal ID is a failed lookup, not a dynamic binding', async () 
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
+test('a compiler failure, native document link and planned route are different answers at adjacent cursors', async () => {
+  const { root, save, dispose } = linkedRouterReviewApp();
+  const inputs = [
+    `<a load="path: items/:id; params.bind: {id:'42'}">Item</a>`,
+    '<svg><use href="#icon"></use></svg>',
+    '<a load="reports">Reports</a>',
+    '<au-viewport></au-viewport>',
+  ];
+  save('app.html', inputs.join('\n'));
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    const read = async (line: number, token: string) => {
+      const character = inputs[line]!.indexOf(token) + 1;
+      expect(character).toBeGreaterThan(0);
+      const point = { filePath: 'app.html', line, character };
+      const direct = await runtime.answerAppQuery({ ...request, cursor: point });
+      const hover = await runtime.answerAppQuery({ ...request, kind: Q.TemplateCursorInfo, cursor: point });
+      expect((hover.value as SemanticTemplateCursorInfoResult).navigationContext).toEqual(direct.value);
+      return direct;
+    };
+    expect(await read(0, 'items')).toMatchObject({
+      selection: 'exact', value: { rows: [{ status: 'failure', failureCode: 'AUR0707',
+        outcome: { disposition: 'compile-error', destination: null } }] },
+    });
+    expect(await read(2, 'reports')).toMatchObject({ value: {
+      rows: [{ status: 'planned', outcome: { destination: { component: 'Archive' } } }],
+    } });
+    save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: FREEZE_PROFILE }));
+    expect(await read(1, 'icon')).toMatchObject({ value: {
+      rows: [{ status: 'native', outcome: { href: '#icon', destination: null, address: null } }],
+    } });
+    expect(await read(2, 'reports')).toMatchObject({ value: {
+      rows: [{ status: 'planned', outcome: { destination: { component: 'Report' } } }],
+    } });
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);
+
 test('an unproved source stays open on hover and navigation work is not required for references', async () => {
   const { root, save, dispose } = linkedRouterReviewApp();
   save('app.html', markup);
