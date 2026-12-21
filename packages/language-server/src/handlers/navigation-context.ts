@@ -1,17 +1,25 @@
-import type { SemanticNavigationContext, SemanticNavigationLevel, SemanticTemplateCursorInfoResult } from "@aurelia-ls/semantic-runtime";
+import {
+  SemanticRuntimeAnswerCoverage, type SemanticNavigationContext, type SemanticNavigationLevel, type SemanticTemplateCursorInfoResult,
+} from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError, type LocationLink, type Position } from "vscode-languageserver/node";
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import type { ServerContext } from "../context.js";
 import { navigationOffset, navigationSite } from "../mapping/navigation-site.js";
-import type { ActiveNavigationProjection, NavigationContextParams, NavigationContextResponse, NavigationContextRow, NavigationLevel } from "../protocol.js";
+import type {
+  ActiveNavigationProjection, NavigationContextParams, NavigationContextResponse, NavigationContextRow,
+  NavigationLevel, NavigationParameterIncoming, NavigationReader,
+} from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isScriptDocument, isTemplateDocument } from "../utils/document-kind.js";
 import { stableDigest } from "../utils/stable-digest.js";
+import type { ReviewSpan } from "./review-locations.js";
 import { selectReviewProject } from "./review-project.js";
 import { inventoryOutcome, routerOutcomePaths } from "./router-migration.js";
 
-function* sourcePaths(context: SemanticNavigationContext) {
-  for (const row of context.rows) {
+type Row = SemanticNavigationContext["rows"][number];
+
+function* sourcePaths({ rows, reader }: SemanticNavigationContext) {
+  function* placement(row: Row) {
     for (const source of [row.ownerSource, row.placementSource, row.registration]) {
       if (source) yield source.filePath;
     }
@@ -19,6 +27,22 @@ function* sourcePaths(context: SemanticNavigationContext) {
       if (level?.source) yield level.source.filePath;
     }
     yield* routerOutcomePaths(row.outcome);
+    if (row.parameters) {
+      for (const level of row.parameters.chain) if (level.source) yield level.source.filePath;
+      for (const read of row.parameters.reads) yield read.source.filePath;
+    }
+  }
+  for (const row of rows) yield* placement(row);
+  if (!reader) return;
+  yield reader.read.source.filePath;
+  for (const owner of reader.owners) {
+    if (owner.registration) yield owner.registration.filePath;
+    for (const level of owner.chain) if (level.source) yield level.source.filePath;
+  }
+  for (const input of reader.incoming ?? []) {
+    yield input.source.filePath;
+    yield input.read.source.filePath;
+    yield* placement(input.row);
   }
 }
 
@@ -73,7 +97,9 @@ export async function handleNavigationContext(
   const { originDocument } = scope;
   if (navigationOffset(originDocument, position) == null) return { status: "stale" };
 
-  const answer = await operation.navigationContext(originDocument.uri, position);
+  // Inspect asks for incoming examples. Automatic hover must not search
+  // the app for links on every parameter reader.
+  const answer = await operation.navigationContext(originDocument.uri, position, true);
   if (String(answer.result) !== "answered" || !answer.analysisBasis?.revision || answer.page) return { status: "unavailable" };
   const { value } = answer;
   if (!value.selection && !value.source && !value.rows.length) return { status: "not-at-route", reason: value.reason };
@@ -88,7 +114,16 @@ export async function handleNavigationContext(
   const level = ({ component, label, depth, source }: SemanticNavigationLevel): NavigationLevel => ({
     component, label, depth, source: locate(source),
   });
-  const rows = value.rows.map((row): NavigationContextRow => ({
+  const located = <T extends { readonly source: ReviewSpan | null }>({ source, ...rest }: T) =>
+    ({ ...rest, source: locate(source) });
+  // A full operation is evidence, not necessarily a re-inspectable token.
+  // Never substitute its first or last character for an absent selection.
+  const inside = (source: ReviewSpan, token?: ReviewSpan) =>
+    token && source.filePath === token.filePath && source.start <= token.start && token.start < token.end && token.end <= source.end
+      ? locate(token) : null;
+  const locatedRead = <T extends { readonly source: ReviewSpan; readonly method?: ReviewSpan }>({ source, method, ...rest }: T) =>
+    ({ ...rest, source: locate(source), method: inside(source, method) });
+  const placement = (row: Row): NavigationContextRow => ({
     owner: row.owner, ownerSource: locate(row.ownerSource),
     placement: row.placement, placementSource: locate(row.placementSource),
     activeProfile: row.activeProfile, installedVersion: row.installedVersion,
@@ -97,10 +132,48 @@ export async function handleNavigationContext(
     origin: row.origin && level(row.origin), start: row.start && level(row.start), matched: row.matched && level(row.matched),
     prefix: row.prefix, parentSteps: row.parentSteps, mode: row.mode, ancestor: row.ancestor,
     status: row.status, failureCode: row.failureCode, reason: row.reason, outcome: inventoryOutcome(row.outcome, locate),
-  }));
+    ...(row.parameters && { parameters: {
+      query: row.parameters.query, reason: row.parameters.reason,
+      chain: row.parameters.chain.map(located), reads: row.parameters.reads.map(locatedRead),
+    } }),
+  });
+
+  let reader: NavigationReader | undefined;
+  let coverage = answer.coverage;
+  if (value.reader) {
+    const { read, owners, key, incoming } = value.reader;
+    const examples: NavigationParameterIncoming[] = [];
+    let reason = value.reader.reason;
+    for (const input of incoming ?? []) {
+      const location = locate(input.source);
+      // A reverse edge is not permission to show another project's text.
+      // Protect the complete example, not just its jump.
+      if (!location?.range || ctx.presentations.inspect(location.uri)?.issue) {
+        coverage = SemanticRuntimeAnswerCoverage.Open;
+        continue;
+      }
+      const document = operation.documents.lookupReadableDocument(location.uri);
+      if (!input.text || document?.getText(location.range) !== input.text) return { status: "stale" };
+      examples.push({
+        source: location, selection: inside(input.source, input.selection),
+        text: input.text, operation: input.operation, kind: input.kind,
+        row: placement(input.row), read: locatedRead(input.read),
+      });
+    }
+    if (incoming && incoming.length !== examples.length) {
+      reason = [reason, "Some incoming sources could not be verified in this project."].filter(Boolean).join(" ");
+    }
+    reader = {
+      key, read: locatedRead(read), incoming: incoming ? examples : null, reason,
+      owners: owners.map(({ registration, chain, ...owner }) => ({
+        ...owner, registration: locate(registration), chain: chain.map(located),
+      })),
+    };
+  }
   const review = {
     ...scope.project, uri, position, source, selection, text: site.text,
-    kind: value.kind, operation: value.operation, rows, reason: value.reason, coverage: answer.coverage,
+    kind: value.kind, operation: value.operation, rows: value.rows.map(placement),
+    ...(reader && { reader }), reason: value.reason, coverage,
   };
   return {
     status: "review", ...review,

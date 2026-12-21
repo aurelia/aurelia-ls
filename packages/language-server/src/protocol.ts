@@ -646,8 +646,11 @@ type LocatedNavigation<T extends { readonly source: unknown }> = Omit<T, "source
 };
 export type NavigationLevel = LocatedNavigation<NavigationRow["chain"][number]>;
 export type NavigationParameterLevel = LocatedNavigation<ParameterData["chain"][number]>;
-export type NavigationParameterRead = LocatedNavigation<ReaderData["read"]>;
-export type NavigationParameterProjection = LocatedNavigation<ParameterData["reads"][number]>;
+type LocatedRead<T extends ReaderData["read"]> = Omit<LocatedNavigation<T>, "method"> & {
+  readonly method?: ReviewLocation | null;
+};
+export type NavigationParameterRead = LocatedRead<ReaderData["read"]>;
+export type NavigationParameterProjection = LocatedRead<ParameterData["reads"][number]>;
 export interface NavigationParameters extends Pick<ParameterData, "query" | "reason"> {
   readonly chain: readonly NavigationParameterLevel[];
   readonly reads: readonly NavigationParameterProjection[];
@@ -658,6 +661,7 @@ export interface NavigationParameterOwner extends Pick<ReaderData["owners"][numb
 }
 export interface NavigationParameterIncoming extends Pick<NonNullable<ReaderData["incoming"]>[number], "text" | "kind" | "operation"> {
   readonly source: ReviewLocation;
+  readonly selection?: ReviewLocation | null;
   readonly row: NavigationContextRow;
   readonly read: NavigationParameterProjection;
 }

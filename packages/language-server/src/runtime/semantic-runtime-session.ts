@@ -139,7 +139,7 @@ export interface SemanticRuntimeLspOperation {
   projectConfigurationDiagnostics(uri: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticProjectConfigurationDiagnosticsResult>>;
   templateCompletions(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCompletionResult>>;
   appDiagnostics(document: TextDocument): Promise<SemanticRuntimeAnswer<SemanticAppDiagnosticsResult>>;
-  navigationContext(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticNavigationContext>>;
+  navigationContext(uri: DocumentUri, position: Position, includeIncoming?: boolean): Promise<SemanticRuntimeAnswer<SemanticNavigationContext>>;
   templateCursorInfo(uri: DocumentUri, position: Position, routerComparison?: RouterComparison): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>>;
   templateReferences(uri: DocumentUri, position: Position, includeDeclaration: boolean): Promise<SemanticRuntimeAnswer<SemanticTemplateReferencesResult>>;
   templateRename(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
@@ -1048,7 +1048,7 @@ export class SemanticRuntimeLspSession {
       projectConfigurationDiagnostics: (uri) => this.projectConfigurationDiagnostics(uri, token),
       templateCompletions: (uri, position) => this.templateCompletions(uri, position, token),
       appDiagnostics: (document) => this.appDiagnostics(document, token),
-      navigationContext: (uri, position) => this.navigationContext(uri, position, token),
+      navigationContext: (uri, position, includeIncoming) => this.navigationContext(uri, position, token, includeIncoming),
       templateCursorInfo: (uri, position, routerComparison) => this.templateCursorInfo(uri, position, token, routerComparison),
       templateReferences: (uri, position, includeDeclaration) =>
         this.templateReferences(uri, position, includeDeclaration, token),
@@ -1292,11 +1292,13 @@ export class SemanticRuntimeLspSession {
     uri: DocumentUri,
     position: Position,
     token: SemanticRuntimeLspRequestToken,
+    includeIncoming = false,
   ): Promise<SemanticRuntimeAnswer<SemanticNavigationContext>> {
     const runtime = this.runtimeForOperation(token);
     const cursor = this.operationSourceCursor(uri, position, token);
     const answer = await runtime.answerAppQuery({
       kind: SemanticAppQueryKind.NavigationContext, sourceFilePath: cursor.filePath, cursor,
+      ...(includeIncoming && { includeIncoming }),
       inquiryProfile: "lsp-cursor", includeAuthoringTemplates: true, appRetention: "retain-app",
     }) as SemanticRuntimeAnswer<SemanticNavigationContext>;
     this.assertRequestTokenActive(token);
