@@ -68,7 +68,7 @@ function writeAdvice(
   if (expected === 'string') return 'Check the option values or convert the selection to text.';
   if (expected !== 'number') return null;
   if (option === 'model') return 'Check that model.bind supplies a number.';
-  if (option === 'value') return 'If the option source is numeric, use model.bind to preserve it. Otherwise convert the text.';
+  if (option === 'value') return 'Use model.bind if the option source is numeric. Otherwise convert the text.';
   return text ? 'Use model.bind for a number, not a plain model attribute, or convert the text.' : null;
 }
 

@@ -54,7 +54,7 @@ test('describes the selected value, not the DOM property or an arbitrary option'
     expect(at(9).summary).toMatch(/text.*model\.bind.*not a plain model/u);
     expect(at(9).relatedInformation).toHaveLength(0);
     expect(at(10).summary).toEqual(at(2).summary);
-    expect(at(11).summary).toMatch(/If .*numeric.*model\.bind.*convert the text/u);
+    expect(at(11).summary).toMatch(/model\.bind if .*numeric.*convert the text/u);
     expect(at(12)).toBeUndefined();
     const cursor = await f.runtime.templateCursorInfo({ cursor: { filePath, line: 1, character: 22 } });
     expect(cursor.value.diagnostics).toMatchObject([{ summary: at(2).summary }]);
