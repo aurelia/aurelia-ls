@@ -21,11 +21,11 @@ This note describes which claims the runtime can make. It is not a minimum-versi
    (a file matching several releases) from multiple copies (separate installations). A divergent
    alternate entry or export condition calls for checking both serve and build. It doesn't
    automatically change which implementation the analyzer selected.
-   The build state is relative to the **advertised release**. Matching only the freeze is
+   The build state is relative to the **advertised release**. Matching only the 2.0 preview is
    evidence against an advertised RC.2 implementation, not evidence that the file is broken.
    `freezeDifferences` reviews files against the **other reference**. Replacing just one file
    with its published counterpart can improve agreement with RC.2 while breaking agreement
-   with the freeze. Neither result selects an active preview.
+   with the preview. Neither result selects an active preview.
 2. **Select the owner.** [Installed packages](src/framework/installed-packages.ts) reads ordinary imports
    and re-exports from the captured app and tooling graphs. The registrar can live in another package.
    [StandardConfiguration provenance](src/framework/standard-configuration.ts) follows admitted values,

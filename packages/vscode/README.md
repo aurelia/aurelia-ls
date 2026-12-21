@@ -600,6 +600,11 @@ You don’t need to choose an upgrade.
   is a prediction before guards run. In your app, try the click,
   open a copy of the link and reload the address after the click.
 
+**Surprised by the active version?** Choose **Why these rules?** to see
+the package imports for this app. An RC.2 label alone can’t distinguish
+published RC.2 from the 2.0 preview. Check which JavaScript file the
+import selects and what your build actually loads.
+
 **Planning an upgrade?** Choose **Review for Aurelia 2.0** when
 available. It compares this exact link or call across **all** its
 placements, even if you selected just one. On RC.2, use

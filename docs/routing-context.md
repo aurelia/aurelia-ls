@@ -163,6 +163,17 @@ normally from the installed packages. You can leave
 supported template link, [choose a comparison for hover](../packages/vscode/README.md#review-a-router-link).
 That doesn’t change the active rules.
 
+**Why does the editor say 2.0 preview when my package says RC.2?**
+Choose **Why these rules?** in the routing inspector. Look for the
+`@aurelia/router` import in the file that registers your router.
+The preview still advertises RC.2. The selected JavaScript can match the
+preview but not the published RC.2 file, even when both manifests agree.
+
+The reverse is possible too: you can select preview rules in
+`aurelia.project.json` while the app still loads RC.2. Check the
+[package evidence](framework-versions.md#which-version-is-the-app-using)
+and the bundle your app serves before changing the link.
+
 ## Can VS Code change the link for me?
 
 For some migrations, yes. The fix for **Check access** above is a
