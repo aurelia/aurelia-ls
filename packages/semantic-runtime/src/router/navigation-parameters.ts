@@ -11,6 +11,7 @@ import type { MigrationContexts, Placement } from './migration-context.js';
 import type { Effect } from './migration-effect.js';
 import { previewId, type NavigationEndpoint } from './migration-resolution.js';
 import type { ConfigurableRouteModel, RouteConfigModel, RouteContextParameterReadModel as Read } from './model.js';
+import { templateParameterKeys, templateParameterWrite } from './template-parameter-target.js';
 import { parameterReadKeys, parameterReadProblem, parameterReadReceiver } from './parameter-target.js';
 
 export type ParameterSite = Read | HookRead;
@@ -173,7 +174,8 @@ export class NavigationParameters {
     const description: Reader | null = source == null ? null : {
       source, method: read.method, owner: read.componentClassName, label: read.label ?? null, ownership: read.ownershipKind,
       mergeStrategy: read.mergeStrategy, includeQueryParams: read.includeQueryParams, declaredKeys: read.declaredParameterNames,
-      usedKeys: parameterReadKeys(this.index.app, read), reason: parameterReadProblem(this.index.app, read),
+      usedKeys: [...new Set([...parameterReadKeys(this.index.app, read), ...templateParameterKeys(this.index.store, this.index.app, read)])],
+      reason: parameterReadProblem(this.index.app, read),
     };
     this.descriptions.set(read, description);
     return description;
@@ -200,6 +202,7 @@ export class NavigationParameters {
       ...receiver, kind: 'imperative', ownerIdentity: owner, needsHydratedContext: receiver.deferred ? undefined : true,
     }, options, index.providerProblem(options)) ?? index.serviceInputProblem(placement, owner, receiver.serviceMembers)
       ?? index.serviceInputProblem(placement, owner, this.storageMembers)
+      ?? templateParameterWrite(index.store, index.app, owner, this.storageMembers)
       ?? index.compositionProblem(owner, options);
   }
 
