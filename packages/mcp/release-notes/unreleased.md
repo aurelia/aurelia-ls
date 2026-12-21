@@ -17,9 +17,9 @@ The [source build](../README.md#develop-from-source) now lets you
 - `candidateCount` is 9. The first reply shows five.
 - Follow `candidateCall` in the same session for the other four,
   even though there’s no next page of edits.
-- Omit `newName` from the original request to list known references.
-  Keep the nine possible uses separate. Check what `opaque` holds
-  before deciding which names should change.
+- To list known references, follow `referencesCall` when offered or
+  omit `newName` from the original request. Check what `opaque` holds
+  before deciding which of the nine possible uses should change.
 
 ## Did a warning disappear because you fixed it?
 
@@ -44,6 +44,16 @@ for project rules, then follow `navigationCall` for links, calls and old
 addresses. Neither changes the active profile. See the [CLI and MCP
 examples](../docs/task-comparison.md#compare-the-api-freeze-source-build)
 and [upgrade and rollback walkthrough](../../../docs/freeze-upgrades.md).
+
+In our test app, North and South share a template with
+`load="../reports"`. North opens its archive on RC.2 but its report
+on the freeze. South opens its report on both. An edit that restored
+North’s archive sent South to the app’s main archive by mistake.
+
+When filtering navigation by `status: "changed"`, follow `siteCall`
+to check both uses of the link. The new `projectCall` removes the
+filters and keeps you in navigation. `rulesCall` switches to project
+rules instead.
 
 ## One change in the template, two in the file
 

@@ -21,6 +21,17 @@ Write `disabled.bind="disabled"` first. Press **F2** on the name
 `disabled.bind="isDisabled"`, then check that the button stays
 disabled when `isDisabled` is true.
 
+### One slash made the error disappear
+
+In `aurelia.project.json`, the exclusion `src/views/` is invalid.
+Remove the trailing slash and the error on `discountCode` in
+`src/views/quote.html` can disappear before you even save.
+
+Run **Aurelia: Check Active File** in the template. The result now
+shows **Not checked** and the exclusion. Look for **unsaved settings**
+beside **Open aurelia.project.json**. If you meant to keep checking
+this template, remove the exclusion and recheck the binding.
+
 ### When a link starts pointing to a different file
 
 If you opened a template through a symbolic link, your draft may

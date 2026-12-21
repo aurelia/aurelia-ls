@@ -4,26 +4,37 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
-### Why the invoice card started saying “unset”
+### The price went up. Why did the total stay at 14?
 
-This invoice card displays its `caption`. The default is `unset`, but
-the caller supplies `panel`:
+Two tickets cost 7 each. Here’s how our example calculates the total:
 
-```html
-<invoice-card caption="panel"></invoice-card>
+```ts
+@computed('price')
+get total() { return this.price * this.qty; }
 ```
 
-We renamed `caption` to `ref` in the class, the card’s own template and
-the caller. The app still ran, but the card went back to **unset**.
+After we renamed `price` to `fare`, the quote still looked right.
+We clicked **Change** twice. The unit price rose to 8 and then 9,
+but the total stayed at 14. The rename changed `this.price` in the
+getter but missed the string that tells Aurelia which property to watch.
 
-On RC.2, `ref="panel"` gives the caller a reference to the element
-instead of passing the text to the card. The tools now refuse that
-rename. Choose `heading` instead and the card still says **panel**.
+**Aurelia: Preview Rename** and `aurelia_rename` now include
+`@computed('fare')` alongside the declaration, getter, button handler
+and template. If you already renamed a property, check the decorator
+too. After saving, change the price twice. In this example the total
+now goes **14 → 16 → 18**.
 
-What if the only caller already uses `caption.bind="panel"`?
-Renaming `caption` to `ref` still works in this example.
-`ref.bind="panel"` passes the value of the caller’s `panel` property
-to the card.
+### When a new name changes the binding
+
+On RC.2, `<invoice-card caption="panel">` displays **panel**.
+We renamed `caption` to `ref` in both the card and its caller.
+The card went back to its default caption: `ref="panel"` gives
+the caller a reference to the element instead. The tools now
+refuse that rename. Choose `heading` and the card still says **panel**.
+
+If the only caller already uses `caption.bind="panel"`, the rename
+to `ref` still works here. `ref.bind="panel"` passes the value of
+the caller’s `panel` property to the card.
 
 ### One click can queue two shipping labels
 
