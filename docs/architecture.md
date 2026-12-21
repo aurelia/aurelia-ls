@@ -117,6 +117,39 @@ editable. An authored HTML or SVG token may also preserve its spelling while
 the browser-normalized name is used for framework identity. These distinctions
 prevent path similarity or parser normalization from granting edit authority.
 
+## A link moves while a template is open
+
+Suppose an import still says `@dispatch/shift`, but a developer switches
+the workspace link from the day crew to the night crew. Both packages are
+still on disk. A migration tool is halfway through a report about the day
+template, and the editor has a draft open through the link.
+
+Which file is current? It depends on the operation.
+
+- **Resolving the import.** The project resolver establishes the package and
+  entry. Evaluation may read that source under its own rules; it cannot try
+  another package to get past a contradictory manifest. A physical copy with
+  the same bytes does not inherit a workspace link's ownership.
+- **Following imports in a build.** With preserved links, two paths to one
+  physical module can produce distinct dependency-injection keys. The
+  [module walk](../packages/semantic-runtime/src/framework/module-instances.ts)
+  carries the selected entry into the next lookup for each Vite command.
+  A file digest can identify the release bytes, not a live module instance.
+- **Checking the draft.** Changing the link does not move the unsaved text
+  onto the night template. The language server must still be able to
+  account for the original draft before it offers edits on either side.
+- **Continuing the report.** A new request may correctly find no matching
+  day template. The next page of the old report must instead say that the
+  continuation is stale. An empty page would silently truncate the report.
+- **Publishing a build.** The [build inputs](../packages/aot/src/build-inputs.ts)
+  record what the compiler consumed. Watching a path provides a reason to
+  recheck it. A watcher event, or the absence of one, cannot certify a build.
+
+[Replay the example](../scripts/application-histories/README.md) using the
+semantic, editor, migration or browser profiles. Compare actual file selection
+and rendered values as well as cold and retained answers: two analyses can
+agree because they both missed the active component.
+
 ## From source to a semantic answer
 
 Semantic-runtime turns a source world into answers in five broad steps.
@@ -163,6 +196,12 @@ An ordinary managed query/read operation follows this lifecycle:
 4. Finish transport or presentation mapping inside that callback.
 5. Re-check the source world and analysis basis before publishing the result.
 
+A batch uses one [publication transaction](../packages/semantic-runtime/src/api/analysis-claim.ts)
+but keeps separate evidence for each child. Asking for a list of files next
+to unresolved imports doesn't make the file list depend on static evaluation.
+The batch depends on both. A request with an unsupported selector keeps its
+place in the response without choosing a project for its neighbors.
+
 If the proof is stale, the operation fails with a typed currentness error. The
 session does not replay a callback whose mapping or side effects may already
 have run. The client may reissue the complete request.
@@ -208,9 +247,13 @@ folded into those axes. Resource publication also has its own freshness and
 failure state. Resource inventory and availability to one selected template are
 different questions.
 
-Typed facts represent uncertainty through open coverage, missing inputs, causal
-open seams, ambiguous selection, and stale currentness. Downstream features use
-those facts directly.
+For example, the compiler may establish three uses of a member but not
+whether a fourth token in a listener is another use. The
+[reference result](../packages/semantic-runtime/src/api/contracts.ts) can
+return those three locations with open coverage. Rename still needs to
+account for the fourth. The editor and MCP use the
+[typed reason](../packages/semantic-runtime/src/api/template-binding-uncertainty.ts),
+not the wording of a diagnostic, to explain that distinction.
 
 Diagnostics follow the same rule. Semantic-runtime retains the raw diagnostic
 facts and builds an answer-local presentation with a primary finding,
