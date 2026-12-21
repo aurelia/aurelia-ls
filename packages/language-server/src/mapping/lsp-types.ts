@@ -817,9 +817,10 @@ export function mapSemanticRuntimeTemplateHover(
       failures: [`Semantic runtime returned hover result=${answer.result}.`],
     };
   }
-  const uncertainLet = answer.selection === SemanticRuntimeAnswerSelection.Ambiguous
-    && answer.value.uncertainty?.category === "let-target-unverified";
-  if (!uncertainLet && answer.selection !== SemanticRuntimeAnswerSelection.Exact) {
+  const category = answer.value.uncertainty?.category;
+  const uncertainBinding = answer.selection === SemanticRuntimeAnswerSelection.Ambiguous
+    && (category === "let-target-unverified" || category === "listener-target-unverified");
+  if (!uncertainBinding && answer.selection !== SemanticRuntimeAnswerSelection.Exact) {
     // Hover is a single optional card. A successful query can legitimately have no unique subject.
     return { value: null, failures: [] };
   }
@@ -861,8 +862,8 @@ export function mapSemanticRuntimeTemplateHover(
     };
   }
 
-  if (uncertainLet) {
-    // An exact token with two plausible owners has an explanation but no
+  if (uncertainBinding) {
+    // An exact token with an uncertain binding has an explanation but no
     // definition link or member signature. Never render authored names as Markdown.
     return { value: { range, contents: { kind: "plaintext", value: value.displayText } }, failures: [] };
   }

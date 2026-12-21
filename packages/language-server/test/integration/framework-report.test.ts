@@ -328,6 +328,52 @@ test("framework review follows the exact project, captured buffers and nested co
   }
 }, 120_000);
 
+test("hover explains only the disputed listener; a proven use can still navigate while rename is withheld", async () => {
+  const model = main.replace("first = false;", "mark() {} first = false;");
+  const original = '<!-- 📦 --><button click.trigger:left.stop.prevent="mark()"></button>\r\n'
+    + '<button click.trigger:left+stop+prevent="mark()"></button>';
+  const root = createFixture({
+    ...Object.fromEntries(fixture("desk", rc2)),
+    "desk/src/app.ts": model, "desk/src/app.html": original,
+  });
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const template = fileUri(root, "desk/src/app.html");
+  const script = fileUri(root, "desk/src/app.ts");
+  const at = (text: string, offset: number) => ({
+    textDocument: { uri: template }, position: positionAt(text, offset + 1),
+  });
+  const start = original.indexOf("mark()");
+  const uncertain = at(original, start);
+  const certain = at(original, original.lastIndexOf("mark()"));
+  const definition = (params: typeof certain) => connection.sendRequest(DefinitionRequest.type, params);
+  try {
+    await initialize(connection, child, getStderr, root, { projectRootHintUris: [fileUri(root, "desk")] });
+    openDocument(connection, script, "typescript", model);
+    openDocument(connection, template, "html", original);
+    const hover = await connection.sendRequest(HoverRequest.type, uncertain);
+    expect(hover).toMatchObject({
+      range: { start: positionAt(original, start), end: positionAt(original, start + 4) },
+      contents: { kind: "plaintext", value: expect.stringContaining("click.trigger:left.stop.prevent") },
+    });
+    expect(await definition(uncertain) ?? []).toEqual([]);
+    expect(await definition(certain)).toMatchObject([{ targetUri: script }]);
+    await expect(connection.sendRequest("textDocument/rename", { ...certain, newName: "ship" }))
+      .rejects.toMatchObject({ data: { editBlocker: "listener-target-unverified" } });
+
+    const repaired = original.replace("left.stop.prevent", "left+stop+prevent");
+    changeDocument(connection, template, repaired, 2);
+    expect(await definition(uncertain)).toMatchObject([{ targetUri: script }]);
+    expect(decodeHover(await connection.sendRequest(HoverRequest.type, uncertain))).not.toContain("Cannot verify");
+    changeDocument(connection, template, original, 3);
+    expect(await definition(uncertain) ?? []).toEqual([]);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 90_000);
+
 test("full API freeze comparison, active draft and rollback keep independent ownership and edit authority", async () => {
   const model = main.replace("first = false;", "orderId = 'reserve'; spare = 2; first = false;");
   const markup = '<let order_id.bind="message" stable-name.bind="message"></let><b>${orderId} ${spare}</b>';
