@@ -53,7 +53,7 @@ test("Worker polls shared cancellation for migration and preserves independent r
     const hover = async () => decodeHover(await connection.sendRequest(HoverRequest.type, {
       textDocument: { uri }, position: { line: 0, character: 10 },
     }, token.token));
-    expect(await hover()).toMatch(/#2595.*Report at \/reports/i);
+    expect(await hover()).toMatch(/#2595.*`Report` at `\/reports`/i);
     setting = corrected;
     expect(await hover()).toContain("a46dfd2565");
     setting = "off";
@@ -122,10 +122,12 @@ test("router preview follows an unsaved route declaration and undo without chang
     expect(ordinary).not.toContain("#2595");
     configuration["aurelia.routerComparison"] = "redesign-2595";
     const original = await hover(0);
-    expect(original).toMatch(/RC\.2.*archive/i);
+    expect(original).toContain("`reports` → `Archive` · Active: RC.2");
+    expect(original).toContain("Address if accepted: `/archive`");
     expect(original).toMatch(/#2595.*report/i);
     expect(original).toContain("/reports");
-    expect(await hover(1, 17)).toMatch(/#2595.*Archive at \/archive/i);
+    const explicit = await hover(1, 17);
+    expect(explicit).toMatch(/#2595.*`Archive` at `\/archive`/i);
     expect(await hover(2)).toContain("`archive` → `Archive`");
     expect(await hover(2)).toContain("matched by path");
     await target(0, "id:'reports'");
@@ -137,7 +139,8 @@ test("router preview follows an unsaved route declaration and undo without chang
     expect(changed).toContain("`reports` → `Report` · Active: RC.2");
     expect(changed).toContain("matched by path");
     expect(changed).not.toMatch(/archive/i);
-    expect(await hover(1, 17)).toMatch(/no href/i);
+    const noLink = await hover(1, 17);
+    expect(noLink).toMatch(/#2595.*no href/i);
     await target(0, "path:'reports'");
     await target(1, "path:'reports'");
     expect(await pullDiagnostics(html, 20_000)).toEqual([]);
@@ -152,8 +155,14 @@ test("router preview follows an unsaved route declaration and undo without chang
     const named = '<a load="items/42@main">item</a>\n<au-viewport name="main"></au-viewport>';
     changeDocument(connection, html, named, 2);
     const item = await hover(0, 15);
-    expect(item).toContain("42@main");
-    expect(item).toContain("LegacyUrlSyntax");
+    expect(item).toContain("`id=42@main` at `/items/42@main`");
+    expect(item).toContain("LegacyUrlSyntax: saved `/items/42`");
+    for (const card of [ordinary, original, explicit, changed, noLink, item]) {
+      // The old joined preview and compatibility lines reached 256
+      // characters; count both Markdown delimiters and hard breaks.
+      expect(card).toContain("Active: RC.2");
+      for (const line of card.split("\n")) expect(Array.from(line).length).toBeLessThanOrEqual(160);
+    }
 
     configuration["aurelia.routerComparison"] = "off";
     const values = ["./reports", "reports?ref=123", "reports#fragment", "route: reports?ref=123", "reports@default"];

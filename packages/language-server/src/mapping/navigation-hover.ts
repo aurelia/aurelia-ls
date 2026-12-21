@@ -6,7 +6,7 @@ import {
 import type { Hover } from "vscode-languageserver/node";
 import type { ActiveNavigationProjection } from "../protocol.js";
 import {
-  HOVER_CARD_LOGICAL_LINE_LIMIT, HOVER_CARD_MARKDOWN_LIMIT, hoverCardMarkdownCodePointLength,
+  HOVER_CARD_CONTEXT_LINE_LIMIT, HOVER_CARD_LOGICAL_LINE_LIMIT, HOVER_CARD_MARKDOWN_LIMIT, hoverCardMarkdownCodePointLength,
   hoverCode, hoverProse, renderHoverCard, type HoverCardStatus,
 } from "./hover-card.js";
 import type { NavigationSite } from "./navigation-site.js";
@@ -97,37 +97,74 @@ function otherReading(
   return differentParams || selected.viewport !== other.viewport ? `${label} differs` : null;
 }
 
+// Keep complete authored values. Unlike a truncated type, a shortened
+// address or prefix can read like a different, usable route.
+function fitsContext(line: string): boolean {
+  return hoverCardMarkdownCodePointLength(line) + 2 <= HOVER_CARD_CONTEXT_LINE_LIMIT; // Markdown hard break
+}
+
+function complete(value: string | null, label = ""): string | null {
+  return !value || /[\r\n]/u.test(value) || !fitsContext(value)
+    ? null : label + hoverCode(value, HOVER_CARD_CONTEXT_LINE_LIMIT);
+}
+
+function prose(value: string): string | null {
+  if (!fitsContext(value)) return null;
+  const text = hoverProse(value);
+  return fitsContext(text) ? text : null;
+}
+
+function append(line: string, detail: string | null): string {
+  const full = detail ? line + " · " + detail : line;
+  return fitsContext(full) ? full : line;
+}
+
 /** Never invent hrefs on calls or promote a reload to the selected destination. */
 function addresses(row: Row, link: boolean): string | null {
   const to = row.outcome;
   if (!to) return null;
-  const href = to.href == null || !link ? null
-    : `${row.status === "failure" ? "Generated href" : "href"} ${hoverCode(to.href)}`;
-  const address = to.address == null || (href && to.address === to.href) ? null
-    : `${row.status === "generated" ? "Generated" : "Address if accepted:"} ${hoverCode(to.address)}`;
+  const href = link ? complete(to.href, row.status === "failure" ? "Generated href " : "href ") : null;
+  const address = link && to.address === to.href ? null
+    : complete(to.address, row.status === "generated" ? "Generated " : "Address if accepted: ");
   const reload = otherReading("Reload", to.destination, to.reload);
   const copied = link ? otherReading("Copied link", to.destination, to.copied) : null;
-  return [href, address, reload, copied].filter(Boolean).join(" · ") || null;
+  const readings = [reload, copied].filter(Boolean).join(" · ");
+  const urls = [href, address].filter(Boolean).join(" · ");
+  // When both don't fit, preserve disagreement over a string of URLs.
+  const full = [urls, readings].filter(Boolean).join(" · ");
+  return [full, readings, copied, reload, href, address].find(line => line && fitsContext(line)) ?? null;
 }
 
 function contrast(review: SemanticRouterComparison | undefined, rows: readonly Row[]): string | null {
   if (!review || review.target === review.activeProfile
     || (rows.length && rows.every(row => row.activeProfile === review.target))) return null;
-  // The original root-link preview has two validated lines of its own,
-  // including the LegacyUrlSyntax control. Keep the whole contrast labelled.
-  if (!review.assessment) {
-    return review.target === FREEZE_PROFILE ? `**Compare** · 2.0 preview: ${hoverProse(review.reason)}`
-      : `**Compare** · ${hoverProse(review.hoverLines.join(" "), 260)}`;
-  }
-  const after = review.assessment.after;
-  if (!after) return null;
   const label = review.target === FREEZE_PROFILE ? "2.0 preview" : hoverProse(semanticFrameworkProfileLabel(review.target));
-  const destination = after.destination?.component;
-  const meaning = after.disposition.startsWith("native") ? "no router click"
-    : after.disposition === "no-href" ? "no href"
-    : destination ? hoverCode(destination, 45) : hoverProse(after.summary, 70);
-  const href = after.href == null ? "" : ` · href ${hoverCode(after.href, 55)}`;
-  return `**Compare** · ${label} → ${meaning}${href}`;
+  const prefix = `**Compare** · ${label} → `;
+  const after = review.assessment?.after;
+  if (after) {
+    const destination = after.destination?.component;
+    const meaning = after.disposition.startsWith("native") ? "no router click"
+      : after.disposition === "no-href" ? "no href"
+      : destination ? hoverCode(destination, 45) : prose(after.summary) || "destination unknown";
+    const line = fitsContext(prefix + meaning) ? prefix + meaning : prefix + "destination unknown";
+    return append(line, complete(after.href, "href "));
+  }
+
+  // The historical comparison has two separately bounded lines. They
+  // don't fit in the one available here. Project the same typed facts.
+  const preview = review.preview;
+  if (!preview) return append(prefix + "unknown", prose(review.reason));
+  const click = preview.click;
+  const saved = review.withLegacyUrlSyntax?.savedAddress;
+  let line = prefix + (click ? hoverCode(click.component, 45) : "no href; click unknown");
+  if (click) {
+    const params = Object.entries(click.parameters).map(([name, value]) => name + "=" + value).join(", ");
+    line = append(line, complete(params));
+    const address = complete(click.address, " at ");
+    if (address && fitsContext(line + address)) line += address;
+    if (preview.href !== click.address) line = append(line, complete(preview.href, "href "));
+  }
+  return append(line, complete(saved?.address ?? null, "LegacyUrlSyntax: saved "));
 }
 
 interface NavigationPresentation {
@@ -157,11 +194,14 @@ export function navigationHover(
   const unknown = rows.filter(r => r.status === "unknown").length;
   const verdict = rows.length > 1 ? `${rows.length} placements${unknown ? " · " + unknown + " unknown" : ""}`
     : row ? result(row, diagnosticCode) : "destination unknown";
+  const token = complete(site.token);
   const subject = rows.length === 1 && row?.status === "planned" && row.mode === "component"
     && site.token === row.outcome?.destination?.component
-    ? `Component ${verdict}` : `${hoverCode(site.token, 74)} → ${verdict}`;
+    ? `Component ${verdict}` : token ? `${token} → ${verdict}` : verdict;
   const rules = profile(rows);
-  const heading = `**Aurelia** · ${subject}${rules ? " · Active: " + rules : ""}`;
+  const title = (what: string) => `**Aurelia** · ${what}${rules ? " · Active: " + rules : ""}`;
+  const heading = [title(subject), title(verdict)].find(fitsContext)
+    ?? title(row?.status === "planned" ? "planned destination" : "destination unknown");
   const details: string[] = [];
   let extra: string | null = null;
   if (row && rows.length === 1) {
@@ -173,7 +213,7 @@ export function navigationHover(
       details.push(`Declaration: ${kind === "route-id" ? "route ID" : "route path"}${configured}`);
     }
     extra = row.status === "unknown" && row.reason
-      ? hoverProse(row.reason, 132) : addresses(row, value.kind === "template");
+      ? prose(row.reason) : addresses(row, value.kind === "template");
   } else if (row) {
     const repeated = chain(rows[0]!) === chain(rows[1]!);
     for (const placement of rows.slice(0, 2)) {
@@ -185,7 +225,8 @@ export function navigationHover(
     }
     if (rows.length > 2) extra = `${rows.length - 2} more placements`;
   } else if (value.reason) {
-    details.push(hoverProse(value.reason, 132));
+    const reason = prose(value.reason);
+    if (reason) details.push(reason);
   }
   const tail = [...(status ? [status] : []), inspect];
   const active = [heading, ...details];
@@ -198,9 +239,8 @@ export function navigationHover(
     [...active, comparison, ...tail],
     [...active, ...tail],
     [heading, ...tail],
-    [`**Aurelia** · ${verdict}`, ...tail],
-    [`**Aurelia** · ${rows.length > 1 ? verdict : "inspect routing context"}`, ...tail],
   ];
-  const lines = options.map(items => items.filter((item): item is string => !!item)).find(fits);
+  const lines = options.map(items => items.filter((item): item is string => !!item))
+    .find(lines => lines.slice(0, -tail.length).every(fitsContext) && fits(lines));
   return { aureliaNavigation: true, contents: { kind: "markdown", value: (lines ?? tail).join(breaks) }, range: site.range };
 }

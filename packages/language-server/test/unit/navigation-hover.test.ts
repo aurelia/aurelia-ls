@@ -89,6 +89,27 @@ test("unknown placements are counted even when neither of the first two is unkno
   expect(result).toContain("Inspect Routing Context");
 });
 
+test("keeps the active negative and drops a long URL whole, including on an optional comparison", () => {
+  const long = "/receipt/" + "a".repeat(165) + "?period=May";
+  const failed = { ...row.outcome!, destination: null, address: null, href: long, reload: null, copied: destination,
+    disposition: "no-match" };
+  const rendered = navigationHover({ ...context, kind: "template", rows: [{
+    ...row, status: "failure", failureCode: "AUR3401", outcome: failed,
+  }] }, { ...site(), token: long }, { comparison: {
+    target: "freeze-5ca34bb1f0", activeProfile: "2.0.0-rc.2", reason: "a different reading",
+    installedVersion: row.installedVersion, installed: null, preview: null, withLegacyUrlSyntax: null,
+    registration: null, owner: null, source: { kind: "source-span-address", path: filePath, label: literal, start, end: selection.end },
+    slot: "primary", status: "changed", hoverLines: [],
+    displayText: "", alternatives: [], assessment: { before: failed, after: { ...failed, href: null, disposition: "no-href" }, legacy: null },
+  } });
+  const result = (rendered.contents as { value: string }).value;
+  expect(result).toContain("no match · `AUR3401` · Active: RC.2");
+  expect(result).toContain("Copied link: `Shared`");
+  expect(result).toContain("**Compare** · 2.0 preview → no href");
+  expect(result).not.toContain("/receipt/");
+  for (const line of result.split("\n")) expect(Array.from(line).length).toBeLessThanOrEqual(160);
+});
+
 test("hostile and oversized text cannot promote an address or displace a diagnostic", () => {
   const hostile = "`".repeat(90) + "\n[run](command:unwanted)";
   const repeated = { ...owner, component: hostile };
@@ -102,6 +123,7 @@ test("hostile and oversized text cannot promote an address or displace a diagnos
   expect(result).toContain("no match");
   expect(result.match(/AUR3401/g)).toHaveLength(1);
   expect(result).toContain("Cannot proceed");
+  expect(result).toContain("Active: RC.2");
   expect(result).toContain("Inspect Routing Context");
   expect(result).not.toMatch(/command:|href|Address if accepted/u);
   expect(Array.from(result).length).toBeLessThanOrEqual(HOVER_CARD_MARKDOWN_LIMIT);
