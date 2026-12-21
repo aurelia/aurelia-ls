@@ -460,7 +460,7 @@ function nodeIsObservationTyped(
   });
 }
 
-type ObservationService = 'IObservation' | 'IObserverLocator';
+type ObservationService = 'IObservation' | 'IObserverLocator' | 'Observation' | 'ObserverLocator';
 
 /** A value-side service request, not merely a structural type or an annotation. */
 export function expressionCreatesObservationRoot(

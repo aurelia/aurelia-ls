@@ -24,6 +24,32 @@ export interface DependencyOccurrence {
 
 export type DependencyOwner = 'selected' | 'unrelated' | 'ambiguous' | 'unknown';
 
+type Receivers = ReadonlyMap<ts.ClassLikeDeclarationBase, ReadonlySet<ts.ClassLikeDeclarationBase>>;
+const receiversByApp = new WeakMap<AureliaAppWorldProjectEmission, Receivers>();
+
+/** One class body can run on multiple concrete instances. Both decorator and service consumers need
+ * the base itself and every known descendant. Never carry the graph into another app generation. */
+export function dependencyClassOwners(emission: AureliaAppWorldProjectEmission): Receivers {
+  const cached = receiversByApp.get(emission);
+  if (cached) return cached;
+  const owners = new Map<ts.ClassLikeDeclarationBase, Set<ts.ClassLikeDeclarationBase>>();
+  function visit(node: ts.Node) {
+    if (ts.isClassLike(node)) {
+      for (const base of emission.typeSystem.readClassPrototypeChain(node)) {
+        const receivers = owners.get(base);
+        if (receivers) receivers.add(node);
+        else owners.set(base, new Set([node]));
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  for (const file of emission.typeSystem.readProjectEditableProgramSourceFiles()) {
+    if (!file.isDeclarationFile) visit(file);
+  }
+  receiversByApp.set(emission, owners);
+  return owners;
+}
+
 /** Possible keys for review, not authority to replace a shared declaration or assume the set is closed.
  * A widened annotation can hide a literal initialization; do not execute getters or application code. */
 export function dependencyKeyValues(expression: ts.Expression, checker: ts.TypeChecker): readonly string[] {

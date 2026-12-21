@@ -15,8 +15,9 @@ const imports = `import { resolve, IObservation, IObserverLocator } from 'aureli
 class Item { price = 3; }
 class Archived { price = 99; fare = 100; }`;
 
-async function fixture(fields: string, extra = '') {
+async function fixture(fields: string, extra = '', inherits = false) {
   const model = readFileSync(script, 'utf8').replace("message = 'Hello semantic runtime';", () => fields)
+    .replace('class App {', inherits ? 'class App extends Base {' : 'class App {')
     .replace('@customElement({', () => [imports, extra, '@customElement({'].join('\n'));
   const files = new Map([[view, '<p>${price}</p>'], [script, model]]);
   const runtime = await createSemanticRuntime({
@@ -203,6 +204,42 @@ test('same-named methods and shadowing bindings are not framework evidence', asy
   }`);
   expect(f.evidence('price = 7')).toEqual([]);
   expect(f.evidence('price = 7', null)).toEqual([]);
+}, 60_000);
+
+test('one inherited listener cannot be rewritten for just one of its receivers', async () => {
+  const f = await fixture('price = 7;', `class Base {
+    readonly watch = resolve(IObservation);
+    binding() { this.watch.watch(this, 'price', () => {}); }
+  }
+  class Other extends Base { price = 3; }`, true);
+  const blocked = f.plan(script, 'fare');
+  expect(blocked).toMatchObject({
+    status: 'not-available', edits: [], blockingSource: { start: f.start("price',") },
+  });
+  expect(blocked.displayText).toMatch(/inherited observer/);
+  await f.change(f.model.replace('App extends Base', 'App'));
+  expect(f.plan(script, 'fare').edits).toHaveLength(2);
+}, 60_000);
+
+test('constructor, container and class-token evidence survive while a named weak selector needs review', async () => {
+  const f = await fixture(`price = 7; static inject = [IObservation];
+  constructor(private readonly service: IObservation) {}
+  binding(container: IContainer) {
+    this.service.watch(this,'price', () => {});
+    container.get(IObserverLocator).getObserver(this,'price');
+    resolve(ObserverLocator).getObserver(this,'price');
+    this.service.watch(this, select, () => {});
+  }`, `import {IContainer} from 'aurelia';
+    import {ObserverLocator} from '@aurelia/runtime';
+    function select(row:any) { return row.price; }`);
+  expect(f.plan(script, 'fare')).toMatchObject({
+    status: 'not-available', edits: [], blockingSource: { start: f.start('price; }') },
+  });
+  await f.change(f.model.replace('row:any', 'row:App'));
+  const plan = f.plan(view, 'fare');
+  expect(plan.status, plan.displayText).toBe('available');
+  expect(plan.edits.filter(e => e.editKind === 'observation-dependency')).toHaveLength(3);
+  expect(plan.edits.some(e => e.source?.start === f.start('price; }'))).toBe(true);
 }, 60_000);
 
 test('an object shorthand also names the payload; an explicit payload key is never edited', async () => {
