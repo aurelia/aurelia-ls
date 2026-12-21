@@ -28,11 +28,18 @@ Convention rules come from the Vite factory admitted for both build and serve an
 Follow the admitted import or CommonJS call, including an inline `require(...).default()`. Build and serve may use
 different aliases of the same pair; sharing a version does not make different conditional entries the same provider.
 The rules apply only to files the transform reaches. An unused plugin import cannot complete or override that pair.
-Package evidence has two independent reference points. The published census tests the label an importer saw.
-The frozen preview has its own ledger, even where an entry is identical to RC.2. A review of an active
-preview or a freeze-only JS match also checks the observed package against the preview files. For example,
-putting one RC.2 declaration back into a frozen package *reduces* the count of differences from RC.2 while
-introducing a difference from the preview. Neither count selects a profile or proves which bundle executed.
+
+The published census tests the label an importer saw. The historical freeze and subsequent candidate
+have separate ledgers. A shared file cannot identify either one. For example, both use the same
+template compiler but their runtime-html implementations differ. A spelling-dependent edit needs
+the selecting runtime as well as the shared compiler. [These tests](../../test/framework-build-identity.test.ts)
+exercise both directions, including changes to only the alternate entry.
+
+An active full preview is checked against its own ledger. With no such active selection, a JS entry
+unique to one preview prompts a comparison against it, not activation. A mixed installation can have
+differences from **both** references. Restoring an RC.2 declaration may repair agreement with the
+published release while breaking agreement with the active preview. A proposed comparison alone changes
+neither the installation evidence nor edit authority.
 
 Follow the importing facade's own declaration path even if TypeScript redirects its syntax to a different
 package with the same ID. A changed leaf can contradict its unchanged barrel. Shape-aware observations check

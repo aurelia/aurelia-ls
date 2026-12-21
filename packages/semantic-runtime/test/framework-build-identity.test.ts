@@ -273,15 +273,22 @@ test('a historical profile can explain a different spelling without authorizing 
   expect(overlay.find(row => row.id === 'let-underscores')).toMatchObject({ state: 'enabled', unverifiedTarget: true });
 });
 
-test('explicit freeze spelling follows only its own verified compiler and conditional kernel files', () => {
+test.each([FREEZE_PROFILE, CANDIDATE_PROFILE])('%s edits require the corresponding runtime as well as a shared compiler', profile => {
   const pkg = (name: string, importer: string): SemanticFrameworkPackage => ({
-    ...edge(name, importer), version: two, build: { ...probe(name, two, FREEZE_PROFILE)!, variantFiles: ['dev.js'] },
+    ...edge(name, importer), version: two, build: { ...probe(name, two, profile)!, variantFiles: ['dev.js'] },
   });
   const selected = pkg(compiler, 'app');
   const helper = pkg(kernel, selected.runtimeFile!);
   const allow = (...packages: SemanticFrameworkPackage[]) =>
-    !frameworkRules(FREEZE_PROFILE, packages).find(row => row.id === 'let-underscores')!.unverifiedTarget;
+    !frameworkRules(profile, packages).find(row => row.id === 'let-underscores')!.unverifiedTarget;
   expect(allow(selected, helper)).toBe(true);
+  const renderer = pkg('@aurelia/runtime-html', 'app');
+  const other = profile === FREEZE_PROFILE ? CANDIDATE_PROFILE : FREEZE_PROFILE;
+  expect(selected.build?.matches).toEqual([FREEZE_PROFILE, CANDIDATE_PROFILE]);
+  expect(allow(selected, helper, renderer)).toBe(true);
+  const switched = { ...probe(renderer.name!, two, other)!, variantFiles: ['dev.js'] };
+  expect(allow(selected, helper, { ...renderer, build: switched })).toBe(false);
+  expect(allow(selected, helper, { ...renderer, build: { ...renderer.build!, variantIssues: ['dev.js'] } })).toBe(false);
   expect(allow(selected, edge(kernel, helper.importer))).toBe(false);
   expect(allow(selected, { ...helper, importer: 'somewhere else' })).toBe(false);
   expect(allow(selected, { ...helper, build: { ...helper.build!, variantIssues: ['dev.js'] } })).toBe(false);
