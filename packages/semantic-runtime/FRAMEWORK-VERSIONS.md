@@ -323,14 +323,17 @@ For a **local full-stack successor**, get the packet directory and the manifest 
 independently from the packager. Keep the directory intact. Use Node and tar:
 
 ```sh
-node scripts/release-versions-intake.mjs --packet "$PACKET" --manifest-sha256 "$EXPECTED_SHA256"
+node scripts/release-versions-intake.mjs --packet "$PACKET" --manifest-sha256 "$EXPECTED_SHA256" --reviewed-source "$SOURCE_ID"
 ```
 
 The [reader](../../scripts/release-versions-intake.mjs) accepts the freeze handoff layout:
 `manifest.json`, `preview.json`, `source.json`, `graph.json`, `resolution.json`,
 `app/package.json`, `app/package-lock.json` and `packs/*.tgz`. It uses the relative
-archives, not the sender's absolute paths. Compare the reported revision, tree and lock
-blob with the source handoff. Inspect the package changes and shared ESM entries.
+archives, not the sender's absolute paths. Supply an independent JSON file containing
+`rev`, `tree`, `lockBlob` and `sourceLockSha256` from the reviewed source. Omitting
+`--reviewed-source` checks internal agreement only. Inspect the package changes, ordered
+exports and shared ESM entries. File deltas compare paths present in both inventories;
+the public census retains fewer declaration leaves than the local archive manifest.
 An identical entry is not an identical archive. Each member digest, conditional entry,
 declaration inventory, local package lock, importer edge and recorded Node resolution
 must agree. A changed package count can be legitimate. A missing edge paid for by a

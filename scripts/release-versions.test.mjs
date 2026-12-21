@@ -138,6 +138,14 @@ test('an offline handoff must agree on every importer, peer and condition, not j
   assert.throws(altered(({ graph }) => graph.edges[1] = graph.edges[0]), /Duplicate importer/);
   assert.throws(altered(({ graph }) => graph.edges[1].version = '8.0.0'), /Importer edges/);
   assert.throws(altered(({ graph }) => graph.edges[0].to = root), /Importer edges/);
+  assert.throws(altered(({ lock }) => lock.packages[root].link = true), /locator/);
+  assert.throws(altered(({ lock }) => lock.packages['node_modules/vite'].link = true), /consumer dependency/);
+  assert.throws(altered(({ app }) => app.overrides = { vite: '6.0.0' }), /overrides/);
+  assert.throws(altered(({ lock }) => lock.packages[''] = { ...app, devDependencies: { vite: '6.0.0' } }), /tool requests/);
+  assert.throws(altered(({ app, graph }) => {
+    app.devDependencies = { vite: '^7' };
+    delete graph.versions.vite;
+  }), /Missing consumer tool/);
   assert.throws(altered(({ lock }) => lock.packages[root + '/' + dependency] = lock.packages[dependency]), /instance/);
   assert.throws(altered(({ lock }) => lock.packages[dependency].integrity = 'other'), /integrity/);
   assert.throws(altered(({ resolution }) => resolution.resolutions.development = resolution.resolutions.production),
@@ -153,6 +161,9 @@ test('the packet needs an independent digest before any path in it can be used',
   const renamed = JSON.stringify({ ...pin, kind: 'local-unreleased-framework-preview', rev: '5'.repeat(40) });
   writeFileSync(path.join(dir, 'manifest.json'), renamed);
   assert.throws(() => inspectPacket(dir, digest(renamed)), /reuse the freeze/);
+  const different = JSON.stringify({ ...JSON.parse(renamed), label: 'private-test' });
+  writeFileSync(path.join(dir, 'manifest.json'), different);
+  assert.throws(() => inspectPacket(dir, digest(different), pin), /Different reviewed source rev/);
 });
 
 test('a shared entry is not authority for an entire frozen archive or its alternate conditions', t => {

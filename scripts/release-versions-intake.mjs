@@ -54,7 +54,17 @@ export function checkConsumer({ manifest, source, app, lock, graph, resolution }
   assert.deepEqual(source.changed, [], 'Source inventory changed');
   assert.deepEqual(names(graph.packages), ids, 'Unexpected graph owners');
   assert.deepEqual(names(app.dependencies), names(packages), 'Missing fixture root');
-  assert.deepEqual(lock.packages[''].dependencies, app.dependencies, 'Fixture lock roots differ');
+  const root = lock.packages[''];
+  assert.deepEqual(root.dependencies, app.dependencies, 'Fixture lock roots differ');
+  assert.deepEqual(root.devDependencies ?? {}, app.devDependencies ?? {}, 'Fixture tool requests differ');
+  // The consumer manifest is outside the hashed lock. npm overrides or a
+  // linked package could change what actually gets installed at this path.
+  for (const field of ['overrides', 'workspaces', 'optionalDependencies', 'peerDependencies']) {
+    assert.ok(!app[field] && !root[field], 'Unreviewed consumer ' + field);
+  }
+  for (const name of names(app.devDependencies ?? {})) {
+    assert.ok(Object.hasOwn(graph.versions, name), 'Missing consumer tool: ' + name);
+  }
   assert.deepEqual(names(lock.packages).filter(id => /(?:^|\/)node_modules\/(?:aurelia$|@aurelia\/)/.test(id)),
     ids, 'Unexpected installed framework instance');
   const expected = [];
@@ -64,6 +74,7 @@ export function checkConsumer({ manifest, source, app, lock, graph, resolution }
     assert.deepEqual(source.inventory[name], { dir: pkg.source, version: pkg.version }, name);
     const id = moduleId(name);
     const record = lock.packages[id];
+    assert.ok(record && !record.link && (!record.name || record.name === name), 'Wrong consumer locator: ' + id);
     const resolved = 'file:../' + pkg.relativeFile;
     assert.equal(app.dependencies[name], resolved, name);
     const instance = { name, version: pkg.version, integrity: pkg.integrity, esmSha256: pkg.esmSha256, resolved };
@@ -76,7 +87,7 @@ export function checkConsumer({ manifest, source, app, lock, graph, resolution }
         const to = moduleId(request);
         const peer = group === 'peerDependencies';
         const selected = lock.packages[to];
-        assert.ok(selected && selected.version && !lock.packages[id + '/' + to],
+        assert.ok(selected && selected.version && !selected.link && !lock.packages[id + '/' + to],
           'Missing or nested consumer dependency: ' + name + ' → ' + request);
         if (internal) {
           assert.equal(range, packages[request]?.version, 'Different internal version: ' + request);
@@ -91,7 +102,9 @@ export function checkConsumer({ manifest, source, app, lock, graph, resolution }
   assert.equal(names(inventory(graph.edges)).length, graph.edges.length, 'Duplicate importer edge');
   assert.deepEqual(inventory(graph.edges), inventory(expected), 'Importer edges disagree with consumer lock');
   for (const [name, version] of Object.entries(graph.versions)) {
-    assert.equal(lock.packages[moduleId(name)]?.version, version, 'Tool version: ' + name);
+    const tool = lock.packages[moduleId(name)];
+    assert.ok(tool && !tool.link && typeof version === 'string', 'Missing or linked tool: ' + name);
+    assert.equal(tool.version, version, 'Tool version: ' + name);
   }
   assert.deepEqual(resolution.resolutions, paths, 'Consumer resolutions disagree with ordered exports');
   return {
@@ -120,7 +133,7 @@ function checkArchive(bytes, pkg) {
   return names(files).length;
 }
 
-export function inspectPacket(directory, expectedManifest) {
+export function inspectPacket(directory, expectedManifest, expectedSource) {
   const root = realpathSync.native(directory);
   function bytes(file) {
     const target = path.join(root, file);
@@ -138,13 +151,21 @@ export function inspectPacket(directory, expectedManifest) {
   if (manifest.rev === freezeRevision || manifest.label === freezeProfile) {
     assert.equal(expectedManifest, freezeManifest, 'Refusing to reuse the freeze identity');
   }
+  // A consistent set of self-reports is not an independent source check.
+  if (expectedSource !== undefined) {
+    for (const key of ['rev', 'tree', 'lockBlob', 'sourceLockSha256']) {
+      assert.ok(expectedSource[key] && manifest[key] === expectedSource[key], 'Different reviewed source ' + key);
+    }
+  }
   const source = json('source.json'), graph = json('graph.json'), resolution = json('resolution.json');
   const lockBytes = bytes('app/package-lock.json');
   const preview = json('preview.json');
   assert.equal(preview.schema, manifest.schema);
   assert.equal(preview.kind, manifest.kind);
   assert.equal(preview.label, manifest.label);
-  for (const key of ['sourceLockSha256', 'consumerLockSha256']) assert.equal(preview[key], manifest[key]);
+  for (const key of ['sourceLockSha256', 'consumerLockSha256', 'notPublishedRc2', 'versionLabelOnly', 'toolchain']) {
+    assert.deepEqual(preview[key], manifest[key], 'Different preview ' + key);
+  }
   for (const row of [source, preview]) for (const key of ['rev', 'tree', 'lockBlob']) {
     assert.equal(row[key], manifest[key], 'Source identity mismatch: ' + key);
   }
@@ -161,7 +182,7 @@ export function inspectPacket(directory, expectedManifest) {
   let payloads = 0;
   for (const [name, pkg] of Object.entries(manifest.packages)) {
     const view = preview.packages[name];
-    for (const key of ['name', 'version', 'integrity', 'sha256', 'relativeFile', 'esmSha256', 'cjsSha256', 'typesSha256']) {
+    for (const key of ['name', 'version', 'integrity', 'sha256', 'size', 'source', 'relativeFile', 'esmSha256', 'cjsSha256', 'typesSha256']) {
       assert.equal(view[key], pkg[key], 'Different preview ' + key + ': ' + name);
     }
     payloads += checkArchive(bytes(pkg.relativeFile), pkg);
@@ -169,6 +190,7 @@ export function inspectPacket(directory, expectedManifest) {
   return {
     label: manifest.label, revision: manifest.rev, tree: manifest.tree, lockBlob: manifest.lockBlob,
     manifestSha256: expectedManifest, consumerLockSha256: manifest.consumerLockSha256,
+    sourceLockSha256: manifest.sourceLockSha256, comparedToReviewedSource: expectedSource !== undefined,
     payloads, ...consumer, comparedToFreeze: packageDelta(freezeReference().packages, manifest.packages),
   };
 }
@@ -176,12 +198,15 @@ export function inspectPacket(directory, expectedManifest) {
 function main() {
   const { values } = parseArgs({ options: {
     census: { type: 'string' }, packet: { type: 'string' }, 'manifest-sha256': { type: 'string' },
+    'reviewed-source': { type: 'string' },
   } });
   assert.equal(Boolean(values.packet), Boolean(values['manifest-sha256']), 'Pair --packet with --manifest-sha256');
+  assert.ok(values.packet || !values['reviewed-source'], 'Use --reviewed-source with --packet');
   const census = read(readFileSync(values.census ?? new URL('./release-census.json', import.meta.url)));
   const discoveries = checkCensus(census, { discovery: true });
   const historical = freezeReference();
-  const packet = values.packet ? inspectPacket(values.packet, values['manifest-sha256']) : undefined;
+  const reviewed = values['reviewed-source'] ? read(readFileSync(values['reviewed-source'])) : undefined;
+  const packet = values.packet ? inspectPacket(values.packet, values['manifest-sha256'], reviewed) : undefined;
   console.log(JSON.stringify({
     purpose: 'Offline evidence review only: no package installation, behavioral qualification or profile promotion.',
     published, historical: historical.label, discoveries, packet,

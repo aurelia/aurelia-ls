@@ -114,9 +114,20 @@ export function checkCensus(census, { discovery = false } = {}) {
 export function packageDelta(before, after) {
   const absent = (left, right) => Object.keys(left).filter(k => !Object.hasOwn(right, k)).sort();
   const common = Object.keys(before).filter(k => Object.hasOwn(after, k)).sort();
+  // Compare only like-for-like artifacts. A registry census does not
+  // include every declaration leaf retained by a full source packet.
+  const changes = match => Object.fromEntries(common.flatMap(name => {
+    const a = before[name].files, b = after[name].files;
+    const files = Object.keys(b).filter(file => match.test(file) && Object.hasOwn(a, file) && b[file] !== a[file]).sort();
+    return files.length ? [[name, files]] : [];
+  }));
+  const layout = item => JSON.stringify(item.manifest?.exports ?? item.exports);
   return {
     added: absent(after, before), removed: absent(before, after),
     changed: common.filter(k => before[k].integrity !== after[k].integrity),
     sameMainEsm: common.filter(k => before[k].files['dist/esm/index.mjs'] === after[k].files['dist/esm/index.mjs']),
+    changedExports: common.filter(k => layout(before[k]) !== layout(after[k])),
+    changedJavaScript: changes(/\.[cm]?js$/u),
+    changedDeclarations: changes(/\.d\.[cm]?ts$/u),
   };
 }
