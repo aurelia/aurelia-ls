@@ -1060,9 +1060,9 @@ export interface SemanticRuntimeAppQueryBatchAnswerRow {
 /** For an app-world batch the analysis fields describe the graph that answered,
  * not the requested minimum. Reusing a wider graph does not widen child selectors. */
 export interface SemanticRuntimeAppQueryBatchResult {
-  /** Null when every child query is runtime-static and no project selection was needed. */
+  /** Null when only selector refusals and runtime-static queries remain. */
   readonly projectKey: string | null;
-  /** Null when every child query is runtime-static and no app-world analysis tier was selected. */
+  /** Null when no admitted row required a project. */
   readonly analysisDepth: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}` | null;
   /** Null when the batch did not cross an app-world entrypoint-admission boundary. */
   readonly applicationEntrypointPolicy:
@@ -1082,7 +1082,7 @@ export interface SemanticRuntimeAppQueryBatchResult {
   readonly appWorldOpened: boolean;
   /** App construction profile when explicitly requested and the batch had to open an app-world epoch. */
   readonly appProfile: SemanticRuntimeCachedAppProfileSummary | null;
-  /** App-owned query-claim snapshots when explicitly requested after child answers and before optional app-epoch disposal. */
+  /** Requested app-owned snapshots before disposal. Runtime-owned children do not become app claims. */
   readonly appQueryClaimProfiles: readonly SemanticRuntimeCachedAppQueryClaimProfileSummary[];
 }
 

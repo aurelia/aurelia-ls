@@ -198,7 +198,6 @@ import {
 import {
   appQueryBatchAuthoringTemplateSourceFiles,
   appQueryBatchNeedsAuthoringTemplates,
-  appQueryBatchSourceFilePath,
   appQueryBatchSourceFilePaths,
   appQueryNeedsAuthoringTemplates,
   appQueryNeedsReferenceFamily,
@@ -598,8 +597,10 @@ interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
   readonly kernelBoundary?: 'dispose-answer-local' | 'observe-only';
 }
 
-interface SemanticRuntimeStaticCatalogRequest {
-  readonly inquiryProfile?: SemanticRuntimeInquiryProfile | `${SemanticRuntimeInquiryProfile}` | null;
+/** Shared work for the current request, never proof that every row consumed it. */
+interface ProjectQueryEvaluation {
+  access?: StaticProjectEvaluationAccess<null>;
+  result?: StaticProjectEvaluationResult;
 }
 
 interface SemanticProjectShapeCacheEntry {
@@ -1757,144 +1758,93 @@ export class SemanticRuntime {
   }
 
   async answerAppQuery(request: SemanticRuntimeAppQueryRequest): Promise<SemanticRuntimeAnswer<unknown>> {
-    const catalogRow = semanticAppQueryCatalogRow(request.kind as SemanticAppQueryKind);
+    const catalogRow = semanticAppQueryCatalogRow(request.kind);
     const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(
       request.inquiryProfile ?? defaultInquiryProfileForRoutedAppQuery(request),
     );
-    const unsupportedSelectorAnswer = answerSemanticAppQuerySelectorProblem(request);
-    if (unsupportedSelectorAnswer != null) {
-      return this.answerRuntimeQuery(
-        {
-          inquiryProfile,
-          queryKind: request.kind,
-          queryKey: `selector-preflight|${semanticAppQueryRequestKey(request)}`,
-          responsePolicyKey: semanticRuntimePagePolicyReuseKey(null),
-          locusKey: semanticRuntimeWorkspaceLocusKey(this.workspace.workspaceKey),
-          epochKeys: [semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey)],
-          materializationPolicy: semanticAppQueryMaterializationPolicy(request, catalogRow.materializationPolicy),
-          kernelBoundary: 'observe-only',
-        },
-        () => unsupportedSelectorAnswer,
-      );
+    const refusal = answerSemanticAppQuerySelectorProblem(request);
+    if (refusal || catalogRow.runtimeBoundary === 'runtime-static') {
+      const query = refusal ? request : bindRuntimeStaticQueryPage(this.workspace.workspaceKey, request, request.pagePolicy);
+      const result = this.answerWorkspaceQuery(query, refusal, inquiryProfile, request.pagePolicy ?? null, null);
+      return refusal ? result : projectSemanticAppQueryContinuations(query, result);
     }
-    if (catalogRow.runtimeBoundary === 'runtime-static') {
-      const scopedRequest = bindRuntimeStaticQueryPage(
-        this.workspace.workspaceKey,
-        request,
-        request.pagePolicy,
-      ) as SemanticRuntimeAppQueryRequest;
-      return projectSemanticAppQueryContinuations(
-        scopedRequest,
-        this.answerRuntimeStaticAppQuery(scopedRequest, catalogRow, inquiryProfile),
-      );
-    }
-    if (isAppWorldFreeAppQuery(request)) {
-      return projectSemanticAppQueryContinuations(
-        request,
-        this.answerAppWorldFreeQuery(request, catalogRow, inquiryProfile),
-      );
-    }
-    return this.answerAppWorldQuery(request, catalogRow, inquiryProfile);
-  }
+    if (!isAppWorldFreeAppQuery(request)) return this.answerAppWorldQuery(request, catalogRow, inquiryProfile);
 
-  private answerRuntimeStaticAppQuery(
-    request: SemanticRuntimeAppQueryRequest,
-    catalogRow: SemanticAppQueryCatalogRow,
-    inquiryProfile: SemanticRuntimeInquiryProfile,
-  ): SemanticRuntimeAnswer<unknown> {
-    const query = semanticAppQueryCatalogShape(request);
-    return this.answerRuntimeQuery(
-      {
-        inquiryProfile,
-        queryKind: query.kind,
-        queryKey: semanticRuntimeStaticAppQueryKey(query),
-        responsePolicyKey: semanticRuntimePagePolicyReuseKey(
-          catalogRow.supportsPaging ? request.pagePolicy : null,
-        ),
-        locusKey: semanticRuntimeWorkspaceLocusKey(this.workspace.workspaceKey),
-        epochKeys: [semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey)],
-        materializationPolicy: semanticAppQueryMaterializationPolicy(query, catalogRow.materializationPolicy),
-        kernelBoundary: 'observe-only',
-      },
-      () => withSemanticAppQueryContinuations(
-        query,
-        answerRuntimeStaticAppQuery(query),
-        catalogRow,
-      ),
-    );
-  }
-
-  private answerAppWorldFreeQuery(
-    request: SemanticRuntimeAppQueryRequest,
-    catalogRow: SemanticAppQueryCatalogRow,
-    inquiryProfile: SemanticRuntimeInquiryProfile,
-  ): SemanticRuntimeAnswer<unknown> {
     const plan = this.planOpenApp({
       projectKey: request.projectKey,
       sourceFilePath: appQuerySourceFilePath(request),
       analysisDepth: request.analysisDepth ?? catalogRow.minimumAnalysisDepth,
-      telemetry: {
-        ...(request.telemetry ?? {}),
-        inquiryProfile,
-      },
+      telemetry: { ...request.telemetry, inquiryProfile },
     }, undefined, appQuerySourceFilePaths(request));
-    const canonicalRequest = bindProjectQueryPage(
-      this.pageIncarnation,
-      plan.project,
-      canonicalizeRuntimeAppQueryRequest(plan.project, request),
-      request.pagePolicy,
-    ) as SemanticRuntimeAppQueryRequest;
-    const query = semanticAppQueryCatalogShape(canonicalRequest);
-    let evaluationAccess: StaticProjectEvaluationAccess<null> | null = null;
-    let evaluationResult: StaticProjectEvaluationResult | null = null;
-    let evaluationProfile: SemanticRuntimeAppWorldFreeProfileSummary | null = null;
-    const readEvaluation = (): StaticProjectEvaluationResult => {
-      evaluationAccess ??= this.projectEvaluations.acquire(plan.project, aureliaAppProjectEvaluationProfile);
-      evaluationResult = evaluationAccess.readBaseline();
-      return evaluationResult;
-    };
-    const result = this.answerRuntimeQuery(
-      {
-        inquiryProfile,
-        queryKind: query.kind,
-        queryKey: semanticRuntimeAppWorldFreeQueryKey(plan.project.projectKey, query),
-        responsePolicyKey: semanticRuntimePagePolicyReuseKey(
-          catalogRow.supportsPaging ? request.pagePolicy : null,
-        ),
-        locusKey: semanticAppQueryLocusKey(plan.project.projectKey, query),
-        epochKeys: semanticRuntimeRoutedAppQueryEpochKeys(
-          this.workspace.workspaceKey,
-          plan.project.projectKey,
-          plan.project.inputGeneration.revision,
-          query,
-        ),
-        materializationPolicy: semanticAppQueryMaterializationPolicy(query, catalogRow.materializationPolicy),
-        planningReads: plan.planningReads,
-        projectInputGenerations: [plan.project.inputGeneration],
-        readComputationGenerations: () => evaluationAccess == null
-          ? []
-          : [evaluationAccess.generation.computationAuthority],
-        kernelBoundary: 'observe-only',
-      },
-      () => {
-        const queryAnswer = withSemanticAppQueryContinuations(
-          query,
-          answerAppWorldFreeQuery(
-            plan.project,
-            query,
-            readEvaluation,
-          ),
-          catalogRow,
-        );
-        evaluationProfile = appWorldFreeEvaluationProfileSummary(
-          evaluationAccess,
-          evaluationResult,
-          request.telemetry,
-        );
-        return queryAnswer;
-      },
+    const query = bindProjectQueryPage(
+      this.pageIncarnation, plan.project, canonicalizeRuntimeAppQueryRequest(plan.project, request), request.pagePolicy,
     );
-    return withAppWorldFreeEvaluationProfile(result, evaluationProfile);
+    const evaluation: ProjectQueryEvaluation = {};
+    const result = this.answerProjectQuery(plan, query, inquiryProfile, request.pagePolicy ?? null, null, evaluation);
+    return projectSemanticAppQueryContinuations(request, withAppWorldFreeEvaluationProfile(
+      result, appWorldFreeEvaluationProfileSummary(evaluation, request.telemetry),
+    ));
+  }
+
+  /** Refusals know the requested shape but have no project, regardless of their siblings. */
+  private answerWorkspaceQuery(
+    input: SemanticAppQuery,
+    refusal: SemanticRuntimeAnswer<unknown> | null,
+    inquiryProfile: SemanticRuntimeInquiryProfile,
+    pagePolicy: SemanticRuntimePagePolicy | null,
+    transaction: SemanticAnswerTransaction | null,
+  ): SemanticRuntimeAnswer<unknown> {
+    const query = semanticAppQueryCatalogShape(input);
+    const row = semanticAppQueryCatalogRow(query.kind);
+    return this.answerRuntimeQuery({
+      inquiryProfile,
+      queryKind: query.kind,
+      queryKey: refusal
+        ? `selector-preflight|${semanticAppQueryRequestKey(input)}`
+        : semanticRuntimeStaticAppQueryKey(query),
+      responsePolicyKey: semanticRuntimePagePolicyReuseKey(!refusal && row.supportsPaging ? pagePolicy : null),
+      materializationPolicy: semanticAppQueryMaterializationPolicy(query, row.materializationPolicy),
+      kernelBoundary: 'observe-only',
+    }, () => refusal ?? withSemanticAppQueryContinuations(query, answerRuntimeStaticAppQuery(query), row), transaction);
+  }
+
+  /** Standalone requests and batch children use the same issuer, including for follow-up pages. */
+  private answerProjectQuery(
+    plan: SemanticAppOpenPlan,
+    input: SemanticAppQuery,
+    inquiryProfile: SemanticRuntimeInquiryProfile,
+    pagePolicy: SemanticRuntimePagePolicy | null,
+    transaction: SemanticAnswerTransaction | null,
+    evaluation: ProjectQueryEvaluation,
+  ): SemanticRuntimeAnswer<unknown> {
+    const query = semanticAppQueryCatalogShape(input);
+    const row = semanticAppQueryCatalogRow(query.kind);
+    const project = plan.project;
+    // The acquired evaluation may be shared. Evidence belongs only to a child that asked for it.
+    let generation: ComputationGenerationReference | undefined;
+    const readEvaluation = () => {
+      const access = evaluation.access ??= this.projectEvaluations.acquire(project, aureliaAppProjectEvaluationProfile);
+      generation = access.generation.computationAuthority;
+      evaluation.result = access.readBaseline();
+      return evaluation.result;
+    };
+    return this.answerRuntimeQuery({
+      inquiryProfile,
+      queryKind: query.kind,
+      queryKey: semanticRuntimeAppWorldFreeQueryKey(project.projectKey, query),
+      responsePolicyKey: semanticRuntimePagePolicyReuseKey(row.supportsPaging ? pagePolicy : null),
+      locusKey: semanticAppQueryLocusKey(project.projectKey, query),
+      epochKeys: semanticRuntimeRoutedAppQueryEpochKeys(
+        this.workspace.workspaceKey, project.projectKey, project.inputGeneration.revision, query,
+      ),
+      materializationPolicy: semanticAppQueryMaterializationPolicy(query, row.materializationPolicy),
+      planningReads: plan.planningReads,
+      projectInputGenerations: [project.inputGeneration],
+      readComputationGenerations: () => generation ? [generation] : [],
+      kernelBoundary: 'observe-only',
+    }, () => withSemanticAppQueryContinuations(
+      query, answerAppWorldFreeQuery(project, query, readEvaluation), row,
+    ), transaction);
   }
 
   private answerAppWorldQuery(
@@ -1995,375 +1945,138 @@ export class SemanticRuntime {
   async answerAppQueries(
     request: SemanticRuntimeAppQueryBatchRequest,
   ): Promise<SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult>> {
-    let queries = [...request.queries];
+    // Capture the order once, before project selection can call back into the host. A refusal
+    // must stay with its own request even if the caller reuses the original array.
+    const requested = [...request.queries];
+    const refusals = requested.map(answerSemanticAppQuerySelectorProblem);
+    // Only admitted rows can choose a project, widen the app, demand handles or change retention.
+    const accepted = requested.filter((_, index) => !refusals[index]);
     const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(
-      request.inquiryProfile ?? defaultInquiryProfileForRoutedAppQueryBatch(queries),
+      request.inquiryProfile ?? defaultInquiryProfileForRoutedAppQueryBatch(accepted),
     );
-    const allRuntimeStatic = queries.every(isRuntimeStaticAppQuery);
-    const allUnsupported = queries.every((query) =>
-      answerSemanticAppQuerySelectorProblem(query) != null
-    );
-    if (allRuntimeStatic || allUnsupported) {
-      if (allRuntimeStatic) {
-        queries = queries.map((query) =>
-          bindRuntimeStaticQueryPage(this.workspace.workspaceKey, query, request.pagePolicy)
-        );
-      }
-      return projectSemanticAppQueryBatchContinuations(
-        queries,
-        this.answerPreAppWorldQueryBatch(queries, inquiryProfile, request.pagePolicy ?? null),
-      );
-    }
-    const routedAnswerStartedAt = request.telemetry == null ? null : performance.now();
-    const typeSystemDependencyCacheClearPolicy = normalizeTypeSystemDependencyCacheClearPolicy(
-      typeSystemDependencyCacheClearPolicyForRoutedQuery(request, inquiryProfile),
-    );
-    // Planning capture and compatible-app lookup are one synchronous routed preflight. Share only this exact proof;
-    // retained-query validation and every publication/managed-operation boundary still create fresh scopes.
-    const cachePreflightValidationScope = new ComputationReadValidationScope();
-    const plan = this.planOpenApp({
+    const demand = {
+      queries: accepted,
+      sourceFilePath: request.sourceFilePath,
+      analysisDepth: request.analysisDepth,
+      templateAnalysisBreadth: request.templateAnalysisBreadth,
+      appRetention: request.appRetention,
+      typeSystemDependencyCacheClearPolicy: request.typeSystemDependencyCacheClearPolicy,
+    };
+    const started = request.telemetry == null ? null : performance.now();
+    const validation = new ComputationReadValidationScope();
+    const paths = appQueryBatchSourceFilePaths(demand);
+    const plan = accepted.every(isRuntimeStaticAppQuery) ? null : this.planOpenApp({
       projectKey: request.projectKey,
-      sourceFilePath: appQueryBatchSourceFilePath(request),
-      analysisDepth: routedAppQueryBatchAnalysisDepth(request),
+      sourceFilePath: paths[0] ?? null,
+      analysisDepth: routedAppQueryBatchAnalysisDepth(demand),
       applicationEntrypointPolicy: request.applicationEntrypointPolicy,
-      templateAnalysisBreadth: routedAppQueryBatchTemplateAnalysisBreadth(request),
-      includeAuthoringTemplates: request.includeAuthoringTemplates ?? appQueryBatchNeedsAuthoringTemplates(queries),
-      authoringTemplateSourceFiles: request.authoringTemplateSourceFiles ?? appQueryBatchAuthoringTemplateSourceFiles(queries),
+      templateAnalysisBreadth: routedAppQueryBatchTemplateAnalysisBreadth(demand),
+      includeAuthoringTemplates: request.includeAuthoringTemplates ?? appQueryBatchNeedsAuthoringTemplates(accepted),
+      authoringTemplateSourceFiles: request.authoringTemplateSourceFiles ?? appQueryBatchAuthoringTemplateSourceFiles(accepted),
       authoringTemplateLimit: request.authoringTemplateLimit,
-      telemetry: {
-        ...(request.telemetry ?? {}),
-        inquiryProfile,
-      },
-    }, cachePreflightValidationScope, appQueryBatchSourceFilePaths(request), queries.some(appQueryNeedsReferenceFamily));
-    const canonicalQueries = queries.map((query) =>
-      bindProjectQueryPage(
-        this.pageIncarnation,
-        plan.project,
-        canonicalizeAppQueryForProject(plan.project, query),
-        request.pagePolicy,
-      )
-    );
-    if (canonicalQueries.every(isAppWorldFreeAppQuery)) {
-      return projectSemanticAppQueryBatchContinuations(
-        canonicalQueries,
-        this.answerAppWorldFreeQueryBatch(
-          plan,
-          canonicalQueries,
-          inquiryProfile,
-          request.pagePolicy ?? null,
-          request.telemetry,
-        ),
+      telemetry: { ...request.telemetry, inquiryProfile },
+    }, validation, paths, accepted.some(appQueryNeedsReferenceFamily));
+
+    const pagePolicy = request.pagePolicy ?? null;
+    const queries = requested.map((query, index) => {
+      if (refusals[index]) return query;
+      if (!plan || isRuntimeStaticAppQuery(query)) {
+        return bindRuntimeStaticQueryPage(this.workspace.workspaceKey, query, pagePolicy);
+      }
+      return bindProjectQueryPage(
+        this.pageIncarnation, plan.project, canonicalizeAppQueryForProject(plan.project, query), pagePolicy,
       );
-    }
-    const cachePreflight = this.readAppCachePreflight(plan, cachePreflightValidationScope);
-    const routedPreflightCompletedAt = routedAnswerStartedAt == null ? null : performance.now();
-    const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
-      && (cachePreflight.cachedApp == null || request.appRetention === 'dispose-app');
-    const result = this.answerAppWorldQueryBatch(
-      request,
-      plan,
-      canonicalQueries,
+    });
+    const admitted = queries.filter((_, index) => !refusals[index]);
+    const evaluation: ProjectQueryEvaluation = {};
+    const rows = (transaction: SemanticAnswerTransaction, app?: SemanticApp) => queries.map((query, index) => {
+      const child = { ...query, inquiryProfile: query.inquiryProfile ?? inquiryProfile };
+      const row = semanticAppQueryCatalogRow(child.kind);
+      const profile = normalizeSemanticRuntimeInquiryProfile(child.inquiryProfile);
+      const refusal = refusals[index] ?? null;
+      let result: SemanticRuntimeAnswer<unknown>;
+      if (refusal || !plan || row.runtimeBoundary === 'runtime-static') {
+        result = this.answerWorkspaceQuery(child, refusal, profile, pagePolicy, transaction);
+      } else if (row.runtimeBoundary !== 'app-world') {
+        result = this.answerProjectQuery(plan, child, profile, pagePolicy, transaction, evaluation);
+      } else {
+        if (!app) throw new Error(`Missing app for admitted query '${child.kind}'.`);
+        result = app.answerRoutedQuery(child, pagePolicy, transaction);
+      }
+      return {
+        index, queryKind: child.kind,
+        materializationPolicy: semanticAppQueryMaterializationPolicy(child, row.materializationPolicy),
+        answer: result,
+      };
+    });
+
+    const batch = {
       inquiryProfile,
-      cachePreflight,
-      typeSystemDependencyCacheClearPolicy,
-      disposeApp,
-    );
-    const profiledResult = routedAnswerStartedAt == null || routedPreflightCompletedAt == null
-      ? result
-      : withRoutedAnswerProfile(
-          result,
-          routedAnswerStartedAt,
-          routedPreflightCompletedAt,
-        );
-    return projectSemanticAppQueryBatchContinuations(canonicalQueries, profiledResult, disposeApp);
-  }
-
-  private answerPreAppWorldQueryBatch(
-    queries: readonly SemanticAppQuery[],
-    inquiryProfile: SemanticRuntimeInquiryProfile,
-    pagePolicy: SemanticRuntimePagePolicy | null,
-  ): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
-    return this.answerRuntimeQuery(
-      {
-        inquiryProfile,
-        queryKind: 'app-query-batch',
-        queryKey: semanticRuntimePreAppWorldQueryBatchKey(queries),
-        responsePolicyKey: semanticRuntimePagePolicyReuseKey(pagePolicy),
-        locusKey: semanticRuntimeWorkspaceLocusKey(this.workspace.workspaceKey),
-        epochKeys: [semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey)],
-        materializationPolicy: semanticAppQueryBatchMaterializationPolicy(queries),
-        kernelBoundary: 'observe-only',
-      },
-      (transaction) => {
-        const rows = queries.map((query, index) =>
-          this.preAppWorldBatchRow(query, index, inquiryProfile, pagePolicy, transaction)
-        );
-        return appQueryBatchAnswer(rows);
-      },
-    );
-  }
-
-  private preAppWorldBatchRow(
-    query: SemanticAppQuery,
-    index: number,
-    inquiryProfile: SemanticRuntimeInquiryProfile,
-    pagePolicy: SemanticRuntimePagePolicy | null,
-    transaction: SemanticAnswerTransaction,
-  ): SemanticRuntimeAppQueryBatchResult['rows'][number] {
-    const childQuery = {
-      ...query,
-      inquiryProfile: query.inquiryProfile ?? inquiryProfile,
+      queryKind: 'app-query-batch',
+      responsePolicyKey: semanticRuntimePagePolicyReuseKey(pagePolicy),
+      materializationPolicy: semanticAppQueryBatchMaterializationPolicy(admitted),
+      kernelBoundary: 'observe-only' as const,
     };
-    const unsupportedSelectorAnswer = answerSemanticAppQuerySelectorProblem(childQuery);
-    const shapedChildQuery = semanticAppQueryCatalogShape(childQuery);
-    const childInquiryProfile = normalizeSemanticRuntimeInquiryProfile(childQuery.inquiryProfile);
-    const catalogRow = semanticAppQueryCatalogRow(shapedChildQuery.kind as SemanticAppQueryKind);
-    const materializationPolicy = semanticAppQueryMaterializationPolicy(shapedChildQuery, catalogRow.materializationPolicy);
-    return {
-      index,
-      queryKind: shapedChildQuery.kind,
-      materializationPolicy,
-      answer: this.answerRuntimeQuery(
-        {
-          inquiryProfile: childInquiryProfile,
-          queryKind: shapedChildQuery.kind,
-          queryKey: unsupportedSelectorAnswer == null
-            ? semanticRuntimeStaticAppQueryKey(shapedChildQuery)
-            : `selector-preflight|${semanticAppQueryRequestKey(childQuery)}`,
-          responsePolicyKey: semanticRuntimePagePolicyReuseKey(
-            unsupportedSelectorAnswer == null && catalogRow.supportsPaging ? pagePolicy : null,
-          ),
-          locusKey: semanticRuntimeWorkspaceLocusKey(this.workspace.workspaceKey),
-          epochKeys: [semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey)],
-          materializationPolicy,
-          kernelBoundary: 'observe-only',
-        },
-        () => unsupportedSelectorAnswer ?? withSemanticAppQueryContinuations(
-          shapedChildQuery,
-          answerRuntimeStaticAppQuery(shapedChildQuery),
-          catalogRow,
-        ),
-        transaction,
-      ),
-    };
-  }
-
-  private answerAppWorldFreeQueryBatch(
-    plan: SemanticAppOpenPlan,
-    canonicalQueries: readonly SemanticAppQuery[],
-    inquiryProfile: SemanticRuntimeInquiryProfile,
-    pagePolicy: SemanticRuntimePagePolicy | null,
-    telemetry: OpenSemanticAppOptions['telemetry'],
-  ): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
-    let evaluationAccess: StaticProjectEvaluationAccess<null> | null = null;
-    let evaluationResult: StaticProjectEvaluationResult | null = null;
-    let evaluationProfile: SemanticRuntimeAppWorldFreeProfileSummary | null = null;
-    const result = this.answerRuntimeQuery(
-      {
-        inquiryProfile,
-        queryKind: 'app-query-batch',
-        queryKey: semanticRuntimeAppWorldFreeQueryBatchKey(plan.project.projectKey, plan.analysisDepth, canonicalQueries),
-        responsePolicyKey: semanticRuntimePagePolicyReuseKey(pagePolicy),
-        locusKey: semanticRuntimeRoutedAppQueryBatchLocusKey(plan.project.projectKey, canonicalQueries),
-        epochKeys: semanticRuntimeRoutedAppQueryBatchEpochKeys(
-          this.workspace.workspaceKey,
-          plan.project.projectKey,
-          plan.project.inputGeneration.revision,
-          canonicalQueries,
-        ),
-        materializationPolicy: semanticAppQueryBatchMaterializationPolicy(canonicalQueries),
-        planningReads: plan.planningReads,
-        projectInputGenerations: [plan.project.inputGeneration],
-        readComputationGenerations: () => evaluationAccess == null
-          ? []
-          : [evaluationAccess.generation.computationAuthority],
-        kernelBoundary: 'observe-only',
-      },
-      (transaction) => {
-        const readEvaluation = (): StaticProjectEvaluationResult => {
-          evaluationAccess ??= this.projectEvaluations.acquire(plan.project, aureliaAppProjectEvaluationProfile);
-          evaluationResult = evaluationAccess.readBaseline();
-          return evaluationResult;
-        };
-        const rows = canonicalQueries.map((query, index) =>
-          this.appWorldFreeBatchRow(
-            plan,
-            query,
-            index,
-            inquiryProfile,
-            readEvaluation,
-            () => evaluationAccess == null ? [] : [evaluationAccess.generation.computationAuthority],
-            pagePolicy,
-            transaction,
-          )
-        );
-        const batchAnswer = appQueryBatchAnswer(rows, plan);
-        evaluationProfile = appWorldFreeEvaluationProfileSummary(
-          evaluationAccess,
-          evaluationResult,
-          telemetry,
-        );
-        return batchAnswer;
-      },
-    );
-    return withAppWorldFreeEvaluationProfile(result, evaluationProfile);
-  }
-
-  private appWorldFreeBatchRow(
-    plan: SemanticAppOpenPlan,
-    query: SemanticAppQuery,
-    index: number,
-    inquiryProfile: SemanticRuntimeInquiryProfile,
-    readEvaluation: () => StaticProjectEvaluationResult,
-    readEvaluationGenerations: () => readonly ComputationGenerationReference[],
-    pagePolicy: SemanticRuntimePagePolicy | null,
-    transaction: SemanticAnswerTransaction,
-  ): SemanticRuntimeAppQueryBatchResult['rows'][number] {
-    const childQuery = {
-      ...query,
-      inquiryProfile: query.inquiryProfile ?? inquiryProfile,
-    };
-    const unsupportedSelectorAnswer = answerSemanticAppQuerySelectorProblem(childQuery);
-    const shapedChildQuery = semanticAppQueryCatalogShape(childQuery);
-    const childInquiryProfile = normalizeSemanticRuntimeInquiryProfile(childQuery.inquiryProfile);
-    const catalogRow = semanticAppQueryCatalogRow(shapedChildQuery.kind as SemanticAppQueryKind);
-    const materializationPolicy = semanticAppQueryMaterializationPolicy(shapedChildQuery, catalogRow.materializationPolicy);
-    return {
-      index,
-      queryKind: shapedChildQuery.kind,
-      materializationPolicy,
-      answer: this.answerRuntimeQuery(
-        {
-          inquiryProfile: childInquiryProfile,
-          queryKind: shapedChildQuery.kind,
-          queryKey: unsupportedSelectorAnswer == null
-            ? semanticRuntimeAppWorldFreeQueryKey(plan.project.projectKey, shapedChildQuery)
-            : `selector-preflight|${semanticAppQueryRequestKey(childQuery)}`,
-          responsePolicyKey: semanticRuntimePagePolicyReuseKey(
-            unsupportedSelectorAnswer == null && catalogRow.supportsPaging ? pagePolicy : null,
-          ),
-          locusKey: semanticAppQueryLocusKey(plan.project.projectKey, shapedChildQuery),
-          epochKeys: semanticRuntimeRoutedAppQueryEpochKeys(
-            this.workspace.workspaceKey,
-            plan.project.projectKey,
-            plan.project.inputGeneration.revision,
-            shapedChildQuery,
-          ),
-          materializationPolicy,
-          planningReads: plan.planningReads,
-          projectInputGenerations: [plan.project.inputGeneration],
-          readComputationGenerations: readEvaluationGenerations,
-          kernelBoundary: 'observe-only',
-        },
-        () => unsupportedSelectorAnswer ?? withSemanticAppQueryContinuations(
-          shapedChildQuery,
-          answerAppWorldFreeQuery(plan.project, shapedChildQuery, readEvaluation),
-          catalogRow,
-        ),
-        transaction,
-      ),
-    };
-  }
-
-  private answerAppWorldQueryBatch(
-    request: SemanticRuntimeAppQueryBatchRequest,
-    plan: SemanticAppOpenPlan,
-    canonicalQueries: readonly SemanticAppQuery[],
-    inquiryProfile: SemanticRuntimeInquiryProfile,
-    cachePreflight: SemanticAppCachePreflight,
-    typeSystemDependencyCacheClearPolicy: SemanticTypeSystemDependencyCacheClearPolicy,
-    disposeApp: boolean,
-  ): SemanticRuntimeAnswer<SemanticRuntimeAppQueryBatchResult> {
-    assertCompatibleRoutedAppRetention({ ...request, queries: canonicalQueries });
-    const cachedBefore = cachePreflight.cachedApp;
-    let openedApp: SemanticApp | null = null;
-    return this.answerRuntimeQuery(
-      {
-        inquiryProfile,
-        queryKind: 'app-query-batch',
-        queryKey: semanticRuntimeRoutedAppQueryBatchKey({ ...request, queries: canonicalQueries }, plan),
-        responsePolicyKey: routedAnswerReuseKey(request.pagePolicy, cachePreflight, canonicalQueries),
-        locusKey: semanticRuntimeRoutedAppQueryBatchLocusKey(plan.project.projectKey, canonicalQueries),
-        epochKeys: semanticRuntimeRoutedAppQueryBatchEpochKeys(
-          this.workspace.workspaceKey,
-          plan.project.projectKey,
-          plan.project.inputGeneration.revision,
-          canonicalQueries,
-        ),
-        materializationPolicy: semanticAppQueryBatchMaterializationPolicy(canonicalQueries),
-        planningReads: plan.planningReads,
-        projectInputGenerations: [plan.project.inputGeneration],
-        readComputationGenerations: () => openedApp == null
-          ? []
-          : [openedApp.analysisGenerationReference],
-        kernelBoundary: 'observe-only',
-        shouldReuseRetainedAnswer: () =>
-          request.includeAppProfile !== true
-          && request.includeAppQueryClaimProfiles !== true
-          && (shouldDisposeAppAfterRoutedQuery(request, inquiryProfile) || cachedBefore != null),
-        disposeAnswerSideEffects: (transaction) => {
-          return this.disposeRoutedAppAnswerSideEffects(
-            disposeApp ? openedApp ?? cachedBefore : null,
-            typeSystemDependencyCacheClearPolicy,
-            transaction.token,
-          );
-        },
-      },
-      (transaction) => {
-        const app = this.openPlannedApp(plan, transaction, cachePreflight);
-        openedApp = app;
-        const rows = canonicalQueries.map((query, index) =>
-          this.appWorldBatchRow(plan, app, query, index, inquiryProfile, request.pagePolicy ?? null, transaction)
-        );
-        const includeAppProfile = request.includeAppProfile === true;
-        const includeAppQueryClaimProfiles = request.includeAppQueryClaimProfiles === true;
-        const profilesRequested = includeAppProfile || includeAppQueryClaimProfiles;
-        const appSummary = profilesRequested ? app.cacheSummary(8, false, transaction.token) : null;
-        return appQueryBatchAnswer(rows, plan, {
-          shape: app.analysisShape(),
-          profilesRequested,
-          appProfile: includeAppProfile ? appSummary?.profile ?? null : null,
-          appQueryClaimProfiles: includeAppQueryClaimProfiles ? appSummary?.queryClaimProfiles ?? [] : [],
-        });
-      },
-    );
-  }
-
-  private appWorldBatchRow(
-    plan: SemanticAppOpenPlan,
-    app: SemanticApp,
-    query: SemanticAppQuery,
-    index: number,
-    inquiryProfile: SemanticRuntimeInquiryProfile,
-    pagePolicy: SemanticRuntimePagePolicy | null,
-    transaction: SemanticAnswerTransaction,
-  ): SemanticRuntimeAppQueryBatchResult['rows'][number] {
-    // A project-frame page in a mixed batch is still a project-frame page. Reuse
-    // the same producer and exact input proof as the standalone request instead
-    // of minting an app-generation cursor that its advertised target cannot read.
-    if (isAppWorldFreeAppQuery(query)) {
-      let evaluation: StaticProjectEvaluationAccess<null> | null = null;
-      return this.appWorldFreeBatchRow(
-        plan, query, index, inquiryProfile,
-        () => {
-          evaluation ??= this.projectEvaluations.acquire(plan.project, aureliaAppProjectEvaluationProfile);
-          return evaluation.readBaseline();
-        },
-        () => evaluation == null ? [] : [evaluation.generation.computationAuthority],
-        pagePolicy, transaction,
-      );
+    if (!plan) {
+      const answer = this.answerRuntimeQuery({
+        ...batch, queryKey: semanticRuntimePreAppWorldQueryBatchKey(queries),
+      }, transaction => appQueryBatchAnswer(rows(transaction)));
+      return projectSemanticAppQueryBatchContinuations(queries, answer);
     }
-    const childQuery = {
-      ...query,
-      inquiryProfile: query.inquiryProfile ?? inquiryProfile,
+
+    const projectBatch = {
+      ...batch,
+      locusKey: semanticRuntimeRoutedAppQueryBatchLocusKey(plan.project.projectKey, admitted),
+      epochKeys: semanticRuntimeRoutedAppQueryBatchEpochKeys(
+        this.workspace.workspaceKey, plan.project.projectKey, plan.project.inputGeneration.revision, admitted,
+      ),
+      planningReads: plan.planningReads,
+      projectInputGenerations: [plan.project.inputGeneration],
     };
-    const catalogRow = semanticAppQueryCatalogRow(childQuery.kind as SemanticAppQueryKind);
-    return {
-      index,
-      queryKind: childQuery.kind,
-      materializationPolicy: semanticAppQueryMaterializationPolicy(childQuery, catalogRow.materializationPolicy),
-      answer: app.answerRoutedQuery(childQuery, pagePolicy, transaction),
-    };
+    if (admitted.every(isAppWorldFreeAppQuery)) {
+      // Child leases compose their actual generations into the root, including retained children.
+      const answer = this.answerRuntimeQuery({
+        ...projectBatch,
+        queryKey: semanticRuntimeAppWorldFreeQueryBatchKey(plan.project.projectKey, plan.analysisDepth, queries),
+      }, transaction => appQueryBatchAnswer(rows(transaction), plan));
+      return projectSemanticAppQueryBatchContinuations(queries, withAppWorldFreeEvaluationProfile(
+        answer, appWorldFreeEvaluationProfileSummary(evaluation, request.telemetry),
+      ));
+    }
+
+    assertCompatibleRoutedAppRetention(demand);
+    const preflight = this.readAppCachePreflight(plan, validation);
+    const planned = started == null ? null : performance.now();
+    const disposable = shouldDisposeAppAfterRoutedQuery(demand, inquiryProfile);
+    const disposeApp = disposable && (preflight.cachedApp == null || request.appRetention === 'dispose-app');
+    const clearPolicy = normalizeTypeSystemDependencyCacheClearPolicy(
+      typeSystemDependencyCacheClearPolicyForRoutedQuery(demand, inquiryProfile),
+    );
+    const { includeAppProfile, includeAppQueryClaimProfiles } = request;
+    const profilesRequested = includeAppProfile === true || includeAppQueryClaimProfiles === true;
+    let opened: SemanticApp | undefined;
+    const result = this.answerRuntimeQuery({
+      ...projectBatch,
+      queryKey: semanticRuntimeRoutedAppQueryBatchKey({ queries, includeAppProfile, includeAppQueryClaimProfiles }, plan),
+      responsePolicyKey: routedAnswerReuseKey(pagePolicy, preflight, admitted),
+      readComputationGenerations: () => opened ? [opened.analysisGenerationReference] : [],
+      shouldReuseRetainedAnswer: () => !profilesRequested && (disposable || preflight.cachedApp != null),
+      disposeAnswerSideEffects: transaction => this.disposeRoutedAppAnswerSideEffects(
+        disposeApp ? opened ?? preflight.cachedApp : null, clearPolicy, transaction.token,
+      ),
+    }, transaction => {
+      opened = this.openPlannedApp(plan, transaction, preflight);
+      const answers = rows(transaction, opened);
+      const summary = profilesRequested ? opened.cacheSummary(8, false, transaction.token) : null;
+      return appQueryBatchAnswer(answers, plan, {
+        shape: opened.analysisShape(),
+        profilesRequested,
+        appProfile: includeAppProfile ? summary?.profile ?? null : null,
+        appQueryClaimProfiles: includeAppQueryClaimProfiles ? summary?.queryClaimProfiles ?? [] : [],
+      });
+    });
+    const profiled = started == null || planned == null ? result : withRoutedAnswerProfile(result, started, planned);
+    return projectSemanticAppQueryBatchContinuations(queries, profiled, disposeApp);
   }
 
   async openApp(options: OpenSemanticAppOptions = {}): Promise<SemanticApp> {
@@ -4180,13 +3893,12 @@ function withRoutedAnswerProfile<TValue>(
 }
 
 function appWorldFreeEvaluationProfileSummary(
-  access: StaticProjectEvaluationAccess<null> | null,
-  evaluation: StaticProjectEvaluationResult | null,
+  { access, result }: ProjectQueryEvaluation,
   telemetry: OpenSemanticAppOptions['telemetry'],
 ): SemanticRuntimeAppWorldFreeProfileSummary | null {
-  return access == null || evaluation == null || telemetry == null
+  return access == null || result == null || telemetry == null
     ? null
-    : semanticRuntimeAppWorldFreeProfileSummary(access, evaluation, normalizeCacheOverviewRowLimit(null));
+    : semanticRuntimeAppWorldFreeProfileSummary(access, result, normalizeCacheOverviewRowLimit(null));
 }
 
 function semanticRuntimeAppWorldFreeProfileSummary(
@@ -4477,6 +4189,11 @@ export class SemanticApp {
   ): SemanticRuntimeAnswer<unknown> {
     // An already-open app consumes the workspace-domain source spellings it returns. Unknown project-relative aliases
     // remain available only as a fallback; the runtime facade is the ambiguity-preserving entry for unbound aliases.
+    const refusal = answerSemanticAppQuerySelectorProblem(query);
+    if (refusal) {
+      // Keep the open app's lifetime checks, but don't resolve a selector we can't consume.
+      return this.answerRoutedQueryWithSourcePathReads(query, pagePolicy, this.activeQuery?.transaction ?? null, [], refusal);
+    }
     const sourcePathReadScope = this.project.inputGeneration.createReadScope(
       `semantic-open-app-query-source-path:${this.nextSourcePathReadScopeOrdinal++}`,
     );
@@ -4491,6 +4208,7 @@ export class SemanticApp {
         pagePolicy,
         this.activeQuery?.transaction ?? null,
         sourcePathReadScope.readRegisteredInputs(),
+        null,
       ),
     );
   }
@@ -4512,10 +4230,10 @@ export class SemanticApp {
     pagePolicy: SemanticRuntimePagePolicy | null,
     transaction: SemanticAnswerTransaction | null,
     sourcePathReads: readonly SemanticRuntimeProjectInputRead[],
+    unsupportedFilterAnswer = answerSemanticAppQuerySelectorProblem(query),
   ): SemanticRuntimeAnswer<unknown> {
     this.appGeneration.readCommittedEmission();
     this.project.inputGeneration.requireCurrent();
-    const unsupportedFilterAnswer = answerSemanticAppQuerySelectorProblem(query);
     if (unsupportedFilterAnswer != null) {
       const requestKey = semanticAppQueryRequestKey(query);
       return this.answerQuery(

@@ -178,11 +178,21 @@ instead of returning dead handles. App-world-free handle answers remain independ
 An incompatible app request is not itself retirement. If preparation or commit is interrupted while
 the incumbent stays current, its answer-local targets remain navigable. A sweep after a refused
 replacement must also respect direct answer ownership in other projects, not just computation manifests.
-When a client needs several related app answers, prefer `runtime.answerAppQueries(...)` over issuing several routed
-queries from the transport. The batch opens the smallest app-world depth satisfying every child query, compiles the
-union of child cursor/file authoring templates by default, records one runtime-level batch claim, and lets each child
-answer enter the app-owned query-claim graph with its own materialization policy. That gives MCP/LSP-style orientation
-a lazy answer ledger without adding an adapter-local cache or repeatedly opening and disposing the same app epoch.
+Use `runtime.answerAppQueries(...)` when a client needs several related answers. The response preserves the order
+and identity of **all** requests. Only requests that pass selector checks can choose a project, contribute authoring
+templates, require an analysis depth or keep an app open for handle navigation. An invalid cursor on a valid paged
+query is a different matter: its issuer still needs to check the cursor.
+
+For example, ask for unresolved modules, a page of source files and template references without a cursor.
+The first row needs static evaluation. The second uses the project frame and its page can be continued outside
+the batch. The third reports the missing cursor. Changing their order must not transfer evaluation dependencies
+to the source-file page or turn a missing cursor into a request to compile every template.
+[Regression tests](../../test/batch-claim-isolation.test.ts) exercise both orders and subsequent reuse.
+
+The [claim boundary](analysis-claim.ts) gives each child its own proof. The batch combines these proofs and
+publishes the whole group only after root validation. A child failure rolls back to its savepoint; a root failure
+withdraws the group. A direct app claim retains its own kernel records for navigable handles. Neither an app
+handle nor an app-owned claim is needed to answer a project-frame page, even beside an app query.
 The batch result keeps app construction profiles and app-owned query-claim profile snapshots opt-in. Low-token MCP/LSP
 orientation should leave `includeAppProfile` and `includeAppQueryClaimProfiles` unset, then use
 `analysisCacheOverview(...)` for deliberate cache inspection. Profiling scripts should pass those flags when they need
@@ -271,9 +281,8 @@ App-world-free app-query answers stay at the runtime boundary. `SourceFiles` can
 and `UnresolvedModules` can answer from read-only Aurelia
 static evaluation without emitting kernel records or opening an app epoch. `answerAppQuery(...)` and
 all-app-world-free `answerAppQueries(...)` batches therefore avoid TypeSystem construction, template compilation, and
-app-epoch disposal. When every child query is runtime-static, or every child refuses during selector preflight, the batch
-stays workspace-level too: it does not select a project, and the batch result has `projectKey: null` and
-`analysisDepth: null`. Project-frame and static-evaluation
+app-epoch disposal. A batch made up of runtime-static queries and selector refusals needs no project:
+`projectKey` and `analysisDepth` are null. Project-frame and static-evaluation
 batches still select the owning project because their answers depend on admitted source files or static project
 evaluation. All app-world-free batch results mark `appWorldOpened: false` and carry no `appProfile`; that absence is
 intentional, not missing telemetry. When a routed app-world-free request includes telemetry options, the answer envelope

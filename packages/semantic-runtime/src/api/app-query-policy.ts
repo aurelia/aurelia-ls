@@ -164,12 +164,6 @@ export function appQueryNeedsReferenceFamily(query: SemanticAppQuery): boolean {
     || query.kind === SemanticAppQueryKind.TemplateRenameFromTypeScript;
 }
 
-export function appQueryBatchSourceFilePath(
-  request: SemanticRuntimeAppQueryBatchRequest,
-): string | null {
-  return appQueryBatchSourceFilePaths(request)[0] ?? null;
-}
-
 /** Every exact source locus carried by a batch and its children. */
 export function appQueryBatchSourceFilePaths(
   request: SemanticRuntimeAppQueryBatchRequest,
