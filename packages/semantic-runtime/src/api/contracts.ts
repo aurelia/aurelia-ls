@@ -5727,7 +5727,33 @@ export interface SemanticRouterComparison {
   readonly displayText: string;
 }
 
+/** Effect of a native form binding, not a prediction that an event,
+ * comparison, assignment or a particular setter will actually run. */
+export interface SemanticFormWrite {
+  readonly control: 'checkbox' | 'radio' | 'select' | 'input' | 'textarea';
+  readonly direction: 'source-to-target' | 'target-to-source' | 'two-way' | 'open';
+  readonly effect: 'array-membership' | 'set-membership' | 'map-entry' | 'array-selection' | 'assignment' | 'none' | 'unknown';
+  readonly setter: 'bypassed' | 'possible' | 'unknown';
+  readonly matcher: 'default' | 'custom' | 'unused' | 'unknown';
+  readonly sourceName: string | null;
+  /** Type reaching the control, possibly after conversion. */
+  readonly sourceType: string | null;
+  /** Item, key or scalar exchanged by the control, before source conversion. */
+  readonly valueType: string | null;
+  /** In authored order, not a claim about which methods ran. */
+  readonly converters: readonly string[];
+  readonly bindingSource: SemanticSourceReference;
+  readonly expressionSource: SemanticSourceReference | null;
+  readonly declarationSource: SemanticSourceReference | null;
+  readonly valueSource: SemanticSourceReference | null;
+  readonly matcherSource: SemanticSourceReference | null;
+  readonly summary: string;
+  readonly detail: string | null;
+}
+
 export interface SemanticTemplateCursorInfoResult {
+  /** At the binding name or the expression's receiving member, not ordinary references to that member. */
+  readonly formWrite?: SemanticFormWrite;
   /** Active placement evidence, independent of any optional router comparison. */
   readonly navigationContext?: SemanticNavigationContext;
   readonly routerComparison?: SemanticRouterComparison;
