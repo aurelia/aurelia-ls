@@ -6,7 +6,7 @@ import {
 } from '../di/class-dependency-plan.js';
 import { readAureliaResolverWrapperCall } from '../di/resolver-wrapper-recognition.js';
 import { DefaultStaticEvaluationGuardrails } from '../evaluation/policy.js';
-import { isAssignmentOperator, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import { FrameworkServiceRootBasis } from '../framework/service-root.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
@@ -15,6 +15,8 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import { NavigationImports, type NavigationImport } from './imperative-imports.js';
 import { imperativeSources } from './imperative-owners.js';
 import { hasLexicalComponentThis } from './imperative-context.js';
+import { readString } from './imperative-values.js';
+import { receiverSymbol, receiverWrites } from './imperative-writes.js';
 import type { ImperativeReceiver } from './imperative-types.js';
 
 type ServiceReceiver = ImperativeReceiver
@@ -46,68 +48,6 @@ function contract(key: ServiceReceiver | null): ServiceReceiver | null {
   if (key == null) return null;
   return key.receiver === 'IRouter' ? { ...key, contract: true }
     : open(key, 'The receiver is typed, but the caller supplies its routing context.');
-}
-
-function symbolAt(types: TypeSystemProject, expression: ts.Expression): ts.Symbol | null {
-  // In load(target, { context }) the ordinary symbol names the property of the options bag.
-  // Follow the value binding instead, through the same initializer, write and service checks as a longhand.
-  if (ts.isIdentifier(expression) && ts.isShorthandPropertyAssignment(expression.parent)) {
-    const property = types.readProgramNode(expression.parent);
-    return property ? types.checker.getShorthandAssignmentValueSymbol(property) ?? null : null;
-  }
-  return types.readProgramSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name
-    : ts.isElementAccessExpression(expression) ? expression.argumentExpression : expression);
-}
-
-/** One source scan, not one whole-class scan per listener. Recognize only one
- * unconditional constructor assignment; never promote an overwritten field. */
-function receiverWrites(
-  app: AureliaAppWorldProjectEmission, sources: ReadonlySet<ts.SourceFile>, signal?: AbortSignal,
-): Map<ts.Declaration, ts.Expression[]> {
-  const writes = new Map<ts.Declaration, ts.Expression[]>();
-  for (const source of sources) {
-    signal?.throwIfAborted();
-    const types = app.typeSystem.forSourceFile(source.fileName);
-    const record = (input: ts.Expression): void => {
-      const target = unwrapExpression(input);
-      if (ts.isObjectLiteralExpression(target)) {
-        for (const field of target.properties) {
-          if (ts.isPropertyAssignment(field)) record(field.initializer);
-          if (ts.isShorthandPropertyAssignment(field)) record(field.name);
-          if (ts.isSpreadAssignment(field)) record(field.expression);
-        }
-      } else if (ts.isArrayLiteralExpression(target)) {
-        for (const element of target.elements) record(element);
-      } else {
-        for (const declaration of symbolAt(types, target)?.declarations ?? []) {
-          const values = writes.get(declaration) ?? [];
-          values.push(target);
-          writes.set(declaration, values);
-        }
-      }
-    };
-    const visit = (node: ts.Node): void => {
-      const target = ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind) ? node.left
-        : ts.isDeleteExpression(node) ? node.expression
-        : (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
-          && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
-          ? node.operand : null;
-      if (target != null) record(target);
-      ts.forEachChild(node, visit);
-    };
-    visit(source);
-  }
-  return writes;
-}
-
-function constructorAssignment(write: ts.Expression): ts.Expression | null {
-  if ((!ts.isPropertyAccessExpression(write) && !ts.isElementAccessExpression(write))
-    || write.expression.kind !== ts.SyntaxKind.ThisKeyword) return null;
-  const assignment = write.parent;
-  if (!ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken
-    || !ts.isExpressionStatement(assignment.parent) || !ts.isBlock(assignment.parent.parent)
-    || !ts.isConstructorDeclaration(assignment.parent.parent.parent)) return null;
-  return assignment.right;
 }
 
 /** Inspect the admitted Program, including callback bodies the static evaluator
@@ -209,7 +149,7 @@ export function createRouterServiceReader(
       // It doesn't guarantee the same value when get() actually runs. Use
       // this file's checker for writes, not the aggregate Program's node.
       const owner = unwrapExpression(call.expression.expression);
-      const symbol = symbolAt(types(owner), owner);
+      const symbol = receiverSymbol(app, types(owner), owner);
       if (symbol?.declarations?.some(declaration =>
         (writes ??= receiverWrites(app, admittedSources, signal)).has(declaration))) {
         return open(key, 'The container supplying the router can be reassigned.');
@@ -304,14 +244,13 @@ export function createRouterServiceReader(
     }
     if (!ts.isParameter(declaration) && !ts.isPropertyDeclaration(declaration)
       && !ts.isPropertyAccessExpression(declaration) && !ts.isBinaryExpression(declaration)) return null;
-    const assigned = (writes ??= receiverWrites(app, admittedSources, signal)).get(declaration) ?? [];
+    const assigned = (writes ??= receiverWrites(app, admittedSources, signal)).get(declaration);
     const result = ts.isParameter(declaration) ? parameterReceiver(declaration)
       : ts.isPropertyDeclaration(declaration) && declaration.initializer != null ? read(declaration.initializer)
         : null;
-    if (assigned.length > 0) {
-      const initializer = constructorAssignment(assigned[0]!);
-      const written = initializer == null ? null : read(initializer);
-      return assigned.length === 1 && result == null && !ts.isParameter(declaration) ? written
+    if (assigned) {
+      const written = assigned.initializer == null ? null : read(assigned.initializer);
+      return !assigned.repeated && result == null && !ts.isParameter(declaration) ? written
         : open(result ?? written, 'The router receiver can be reassigned.');
     }
     if (ts.isPropertyDeclaration(declaration) && declaration.initializer == null) {
@@ -347,7 +286,7 @@ export function createRouterServiceReader(
       }
     }
     if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return null;
-    const symbol = symbolAt(types(node), node);
+    const symbol = receiverSymbol(app, types(node), node);
     const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
     if (declaration == null) return null;
     const result = declarationReceiver(declaration);
@@ -358,9 +297,7 @@ export function createRouterServiceReader(
       return open(result, 'The service belongs to another object, not necessarily this placement.');
     }
     if (ts.isPropertyAccessExpression(node) && !ts.isPrivateIdentifier(node.name)) return viaMember(result, node.name.text);
-    if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-      return viaMember(result, node.argumentExpression.text);
-    }
+    if (ts.isElementAccessExpression(node)) return viaMember(result, readString(app, node.argumentExpression));
     return result;
   }
 

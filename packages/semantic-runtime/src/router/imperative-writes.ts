@@ -1,0 +1,147 @@
+import ts from 'typescript';
+
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { isAssignmentOperator, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import type { TypeSystemProject } from '../type-system/project.js';
+import { isDefaultLibrarySourceFile, normalizeTypeSystemPath } from '../type-system/source-file-path.js';
+import { constantExpression, navigationAssignmentKeys, readString } from './imperative-values.js';
+
+/** In this[key], the symbol for key describes the index, not the service. In {context},
+ * the ordinary symbol describes the options property rather than the binding supplying its value. */
+export function receiverSymbol(
+  app: AureliaAppWorldProjectEmission, types: TypeSystemProject, expression: ts.Expression,
+): ts.Symbol | null {
+  if (ts.isIdentifier(expression) && ts.isShorthandPropertyAssignment(expression.parent)) {
+    const property = types.readProgramNode(expression.parent);
+    return property ? types.checker.getShorthandAssignmentValueSymbol(property) ?? null : null;
+  }
+  if (ts.isElementAccessExpression(expression)) {
+    const key = readString(app, expression.argumentExpression);
+    const type = types.readProgramTypeAtLocation(expression.expression);
+    return type && key != null ? checkerPropertySymbol(types.checker, types.checker.getNonNullableType(type), key) : null;
+  }
+  return types.readProgramSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name : expression);
+}
+
+interface Write {
+  initializer: ts.Expression | null;
+  repeated: boolean;
+}
+
+/** One source scan, not one whole-class scan per listener. A direct, unconditional constructor
+ * assignment is the only write that can introduce a receiver; all others can invalidate it. */
+export function receiverWrites(
+  app: AureliaAppWorldProjectEmission, sources: ReadonlySet<ts.SourceFile>, signal?: AbortSignal,
+): Map<ts.Declaration, Write> {
+  const writes = new Map<ts.Declaration, Write>();
+  const scanned = new Set<ts.Type>();
+  function add(member: ts.Symbol | null, initializer: ts.Expression | null, byKey = false) {
+    for (const declaration of member?.declarations ?? []) {
+      if (!sources.has(declaration.getSourceFile())) continue;
+      const name = ts.getNameOfDeclaration(declaration);
+      if (byKey && name && ts.isPrivateIdentifier(name)) continue;
+      const prior = writes.get(declaration);
+      if (!prior) writes.set(declaration, { initializer, repeated: false });
+      else {
+        prior.initializer ??= initializer;
+        prior.repeated = true;
+      }
+    }
+  }
+
+  for (const source of sources) {
+    signal?.throwIfAborted();
+    const types = app.typeSystem.forSourceFile(source.fileName);
+    // An open key or source bag can supply any ordinary member, but only on the destination
+    // object. It cannot reach a #private slot, the source of a copy, or an unrelated namesake.
+    function recordKeys(object: ts.Expression, keys: readonly string[] | null, initializer: ts.Expression | null = null) {
+      const base = unwrapExpression(object);
+      let value = types.readProgramTypeAtLocation(base);
+      if (value && value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
+        const origin = constantExpression(app, base);
+        if (origin && origin !== base) value = types.readProgramTypeAtLocation(origin);
+      }
+      if (!value) return;
+      const type = types.checker.getNonNullableType(value);
+      for (const part of type.isUnion() ? type.types : [type]) {
+        if (keys != null) {
+          for (const key of keys) add(checkerPropertySymbol(types.checker, part, key), initializer, true);
+        } else if (!scanned.has(part)) {
+          scanned.add(part);
+          for (const member of types.checker.getPropertiesOfType(part)) add(member, null, true);
+        }
+      }
+    }
+
+    function record(input: ts.Expression): void {
+      const target = unwrapExpression(input);
+      if (ts.isObjectLiteralExpression(target)) {
+        for (const field of target.properties) {
+          if (ts.isPropertyAssignment(field)) record(field.initializer);
+          if (ts.isShorthandPropertyAssignment(field)) record(field.name);
+          if (ts.isSpreadAssignment(field)) record(field.expression);
+        }
+      } else if (ts.isArrayLiteralExpression(target)) {
+        for (const element of target.elements) record(element);
+      } else if (ts.isSpreadElement(target)) {
+        record(target.expression);
+      } else if (ts.isElementAccessExpression(target)) {
+        const key = readString(app, target.argumentExpression);
+        if (key != null) recordKeys(target.expression, [key], constructorAssignment(target));
+        else if (!ts.isNumericLiteral(target.argumentExpression)) recordKeys(target.expression, null);
+      } else {
+        const symbol = receiverSymbol(app, types, target);
+        if (!symbol && ts.isPropertyAccessExpression(target)) recordKeys(target.expression, [target.name.text]);
+        else add(symbol, constructorAssignment(target));
+      }
+    }
+
+    function mutation(call: ts.CallExpression) {
+      const method = unwrapExpression(call.expression);
+      if (!ts.isPropertyAccessExpression(method) && !ts.isElementAccessExpression(method)) return;
+      const object = unwrapExpression(method.expression);
+      if (!ts.isIdentifier(object) || object.text !== 'Object' && object.text !== 'Reflect') return;
+      const key = ts.isPropertyAccessExpression(method) ? method.name.text
+        : ts.isStringLiteralLike(method.argumentExpression) ? method.argumentExpression.text : null;
+      const [target, operand] = call.arguments;
+      if (!key || !target || !operand || ts.isSpreadElement(target)) return;
+      if (!types.readProgramSymbolAtLocation(object)?.declarations?.some(declaration =>
+        isDefaultLibrarySourceFile(normalizeTypeSystemPath(declaration.getSourceFile().fileName)))) return;
+      if (object.text === 'Object' && (key === 'assign' || key === 'defineProperties')) {
+        for (const bag of key === 'assign' ? call.arguments.slice(1) : [operand]) {
+          recordKeys(target, navigationAssignmentKeys(app, bag));
+        }
+      } else if (key === 'defineProperty' || object.text === 'Reflect' && (key === 'set' || key === 'deleteProperty')) {
+        const field = readString(app, operand);
+        const destination = key === 'set' ? call.arguments[3] ?? target : target;
+        recordKeys(destination, field == null ? null : [field]);
+      }
+    }
+
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node)) mutation(node);
+      const target = ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind) ? node.left
+        : (ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer)
+          ? node.initializer
+        : ts.isDeleteExpression(node) ? node.expression
+        : (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node))
+          && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)
+          ? node.operand : null;
+      if (target != null) record(target);
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+  }
+  return writes;
+}
+
+function constructorAssignment(write: ts.Expression): ts.Expression | null {
+  if ((!ts.isPropertyAccessExpression(write) && !ts.isElementAccessExpression(write))
+    || write.expression.kind !== ts.SyntaxKind.ThisKeyword) return null;
+  const assignment = write.parent;
+  if (!ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken
+    || !ts.isExpressionStatement(assignment.parent) || !ts.isBlock(assignment.parent.parent)
+    || !ts.isConstructorDeclaration(assignment.parent.parent.parent)) return null;
+  return assignment.right;
+}

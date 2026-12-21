@@ -96,6 +96,15 @@ export function readString(app: AureliaAppWorldProjectEmission, expression: ts.E
   return typeof value === 'string' ? value : null;
 }
 
+/** Only a closed own-property list can rule out a receiver overwrite. Reuse the instruction
+ * reader's confinement, spread, alias and computed-key checks; do not evaluate the copied values. */
+export function navigationAssignmentKeys(app: AureliaAppWorldProjectEmission, input: ts.Expression): readonly string[] | null {
+  const reader = new NavigationValueReader(app);
+  const node = reader.expression(input, 0);
+  const fields = node && ts.isObjectLiteralExpression(node) ? reader.fields(node, 0) : null;
+  return fields && [...fields.keys()];
+}
+
 class NavigationValueReader {
   private remaining = DefaultStaticEvaluationGuardrails.maxStatements;
 
@@ -280,7 +289,7 @@ class NavigationValueReader {
     }
   }
 
-  private fields(node: ts.ObjectLiteralExpression, depth: number): Fields | null {
+  fields(node: ts.ObjectLiteralExpression, depth: number): Fields | null {
     const fields = new Map<string, ts.Expression>();
     for (const property of node.properties) {
       if (ts.isSpreadAssignment(property)) {
