@@ -1,11 +1,10 @@
 // Opt-in: node scripts/application-histories/everyday-browser.mjs
 // Run the staged applications, not a reconstruction of select coercion or routing.
 import assert from 'node:assert/strict';
-import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { build } from 'esbuild';
 import { chromium } from 'playwright';
 import { isCliEntry } from '../is-cli-entry.mjs';
+import { visitApp } from './fixture-browser.mjs';
 import { lifecycleFixture } from './lifecycle.mjs';
 import { ordersFixture } from './orders.mjs';
 
@@ -49,53 +48,17 @@ for (const name of ['navigation-start', 'navigation-end', 'navigation-error', 'n
   });
 }`;
 
-async function visit(browser, app, modules, exercise) {
-  let page;
-  try {
-    page = await browser.newPage({ serviceWorkers: 'block', offline: true });
-    const errors = [];
-    const documents = [];
-    page.on('pageerror', error => errors.push(error.message));
-    page.setDefaultTimeout(7500);
-    const main = Object.keys(app.files).find(file => /^src\/main\.[jt]s$/.test(file));
-    const routed = '@aurelia/router' in JSON.parse(app.files['package.json']).dependencies;
-    const bundle = await build({
-      absWorkingDir: app.root, nodePaths: [modules], bundle: true, write: false, metafile: true,
-      target: 'es2022', format: 'esm', loader: { '.html': 'text' },
-      stdin: {
-        resolveDir: app.root,
-        contents: `import './${main}';
+function visit(browser, app, modules, exercise) {
+  return visitApp(browser, app, modules, {
+    origin,
+    fallback: '<h2 id="server">Order 42</h2>',
+    entry: (main, routed) => `import './${main}';
 import { CustomElement } from '@aurelia/runtime-html';
 import { tasksSettled } from '@aurelia/runtime';
 const root = CustomElement.for(document.getElementById('app'));
 window.readSize = async () => { await tasksSettled(); return root.viewModel.pageSize; };
 ${routed ? observer : ''}`,
-      },
-    });
-    const inputs = new Set(Object.keys(bundle.metafile.inputs).filter(f => f !== '<stdin>')
-      .map(file => realpathSync(path.resolve(app.root, file))));
-    const uses = name => inputs.has(realpathSync(path.join(modules, '@aurelia', name, 'dist/esm/index.mjs')));
-    assert.ok(uses('runtime-html') && uses('runtime') && uses('template-compiler'));
-    assert.equal(uses('router'), routed);
-    const shell = readFileSync(path.join(app.root, 'index.html'), 'utf8');
-    await page.route('**/*', route => {
-      const url = new URL(route.request().url());
-      if (url.origin !== origin) return route.abort();
-      if (url.pathname === '/' + main) {
-        return route.fulfill({ contentType: 'text/javascript', body: bundle.outputFiles[0].text });
-      }
-      if (route.request().resourceType() !== 'document') return route.abort();
-      documents.push(url.pathname);
-      return route.fulfill({ contentType: 'text/html', body: url.pathname === '/' ? shell : '<h2 id="server">Order 42</h2>' });
-    });
-    await page.goto(origin);
-    await page.waitForFunction(() => typeof globalThis.readSize === 'function');
-    assert.deepEqual(errors, []);
-    const result = await exercise(page);
-    return { ...result, documents, errors };
-  } finally {
-    try { await page?.close(); } finally { app.dispose(); }
-  }
+  }, exercise);
 }
 
 async function orders(page, fixed = false) {
