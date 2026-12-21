@@ -8,7 +8,7 @@ import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { frameworkInstallation } from '../src/framework/installation.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
 
-async function keys(checkerPreservesLinks = false) {
+async function keys(vite?: { checkerPreservesLinks: boolean }) {
   const workspaceRoot = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'au-di-entries-'));
   onTestFinished(() => rmSync(workspaceRoot, { recursive: true, force: true }));
   const put = (file: string, value: string | object) => {
@@ -28,7 +28,7 @@ async function keys(checkerPreservesLinks = false) {
   put('package.json', { name: 'token-entries', private: true, type: 'module' });
   const config = (development: boolean) => put('tsconfig.json', {
     compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', types: [], target: 'ESNext',
-      preserveSymlinks: checkerPreservesLinks, skipLibCheck: true, customConditions: development ? ['development'] : [] }, include: ['src'],
+      preserveSymlinks: vite?.checkerPreservesLinks, skipLibCheck: true, customConditions: development ? ['development'] : [] }, include: ['src'],
   });
   const file = 'src/main.ts';
   const program = (provider: string) => `
@@ -43,7 +43,7 @@ async function keys(checkerPreservesLinks = false) {
     app.app(App).start();
   `;
   config(false);
-  put('vite.config.ts', 'export default {}');
+  if (vite) put('vite.config.ts', 'export default {}');
   put(file, program('aurelia'));
   const runtime = await createSemanticRuntime({ workspaceRoot, projectDiscovery: 'single-root' });
   onTestFinished(() => runtime.retireWorkspaceIncarnation());
@@ -108,14 +108,14 @@ test.each([
   ['direct', 'IExpressionParser', '@aurelia/expression-parser', true],
 ] as const)('compares %s %s module IDs in the same Vite command, not the checker paths',
   async (via, token, service, checkerPreserves) => {
-    const { file, workspaceRoot, program, put, read, runtime } = await keys(checkerPreserves);
+    const { file, workspaceRoot, program, put, read, runtime } = await keys({ checkerPreservesLinks: checkerPreserves });
     const facade = via === 'facade';
     const source = program(facade ? 'aurelia' : service).replace('ITemplateCompiler', token);
     put(file, source);
     const key = path.join(workspaceRoot, 'node_modules', service);
     const link = path.join(workspaceRoot, facade ? 'node_modules/aurelia' : 'src', 'node_modules', service);
     mkdirSync(path.dirname(link), { recursive: true });
-    symlinkSync(key, link, 'junction');
+    symlinkSync(key, link, process.platform === 'win32' ? 'junction' : 'dir');
     const config = (resolve: string) => put('vite.config.ts', 'export default ({command}) => ({resolve:{' + resolve + '}});');
     const baseline = await read();
     expect(baseline.issues).toEqual([]);
@@ -142,3 +142,30 @@ test.each([
     unlinkSync(link);
     expect((await read()).issues).toEqual([]);
   }, 90_000);
+
+test('a replaced import or a shadowed name no longer establishes a split key', async () => {
+  const { put, file, read, program } = await keys({ checkerPreservesLinks: false });
+  const selected = '@aurelia/template-compiler';
+  const alternate = selected + '/development';
+  const source = program(alternate);
+  put(file, source);
+  expect((await read()).issues).toHaveLength(1);
+  const redirect = { find: alternate, replacement: selected };
+  const identity = { find: alternate, replacement: alternate };
+  const alias = (...entries: typeof redirect[]) => {
+    put('vite.config.ts', 'export default ' + JSON.stringify({ resolve: { alias: entries } }));
+  };
+
+  // While redirected, neither the original entry nor an unexamined
+  // replacement can justify a diagnosis about the requested instance.
+  alias(redirect);
+  expect((await read()).issues).toEqual([]);
+  alias(identity, redirect);
+  expect((await read()).issues).toHaveLength(1);
+  alias();
+  put(file, source.replace('const compiler = app.container.get(Key);',
+    '{ class Key {} const compiler = app.container.get(Key); }'));
+  expect((await read()).issues).toEqual([]);
+  put(file, source);
+  expect((await read()).issues).toHaveLength(1);
+}, 60_000);
