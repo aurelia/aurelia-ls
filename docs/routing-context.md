@@ -12,12 +12,13 @@ Start by finding the template that owns each link.
 
 ## Inspect a link in your app
 
-Use a [source build of the language tools](development.md#build-from-source).
-The published VS Code extension 0.6.0 and MCP 0.4.0 don’t include
-this inspection.
+Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
+for VS Code (0.7.0) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
+The 0.6.0 extension and MCP 0.4.0 can compare router snapshots but
+don't offer this inspection of the active app.
 
-1. In [VS Code](development.md#try-an-edit-in-vs-code), hover over
-   the value of `load` or the [argument in a router call](#which-router-did-the-script-call).
+1. In VS Code, hover over the value of `load` or the
+   [argument in a router call](#which-router-did-the-script-call).
    Put the cursor there, press **F1** and run **Aurelia: Inspect Routing Context**.
 2. If there are [several placements](#one-link-under-two-parents),
    choose one. The editor sees your source, including unsaved edits.
@@ -34,7 +35,7 @@ Arriving on the right page with the wrong record?
 [Trace a parameter from the link to the code that reads it](#which-id-does-the-page-read).
 If a heading and a button disagree, [compare the template with `loading`](#what-if-the-page-uses-loadingparams).
 
-For saved files, use [`aurelia_explain` or the `explain` CLI](../packages/mcp/docs/task-comparison.md#where-does-this-navigation-start-source-build)
+For saved files, use [`aurelia_explain` or the `explain` CLI](../packages/mcp/docs/task-comparison.md#where-does-this-navigation-start)
 at the same position. Use `view: "navigation"` in MCP or
 `--view navigation` in the CLI to focus on placements. Neither tool
 runs the app.
@@ -201,16 +202,18 @@ necessarily the immediate parent.
 
 ### Try it from either end
 
-Use a [source build](development.md#build-from-source). From the root
-of the language tools checkout, create a temporary RC.2 project:
+The [sample generator](../scripts/application-histories/parameters.mjs)
+needs Node.js, not a local build of the tools. From the root of a
+[repository copy](https://github.com/aurelia/aurelia-ls/archive/refs/heads/main.zip)
+(extract the ZIP first), create a temporary RC.2 project:
 
 ```sh
 node --input-type=module -e "import { parameterFixture } from './scripts/application-histories/parameters.mjs'; console.log(parameterFixture({ challenge: true }).root)"
 ```
 
 In the directory it prints, run `npm install --ignore-scripts`. Open
-that folder in the [Extension Development Host](development.md#try-an-edit-in-vs-code).
-You can inspect the code without starting the app.
+that folder in VS Code with Aurelia 2 installed. You can inspect the code
+without starting the app.
 
 - **From a link:** In `src/app.html`, hover over `account-1` in the
   first link. To compare adjacent links, press **Escape** to dismiss
@@ -225,7 +228,7 @@ You can inspect the code without starting the app.
   `app.html`. Check that the ID comes from `accounts/:id`. Choose
   **Open incoming link** to see it.
 
-On saved files, [inspect the same read in MCP or the CLI](../packages/mcp/docs/task-comparison.md#which-record-does-this-read-source-build).
+On saved files, [inspect the same read in MCP or the CLI](../packages/mcp/docs/task-comparison.md#which-record-does-this-read).
 An `ambiguous` selection here makes sense: the example also uses
 DetailRoute outside AccountRoute. Follow `incomingCall` to see what
 a **fresh call** would return for each example. The list can miss
@@ -362,5 +365,5 @@ active in every placement. For a wider search, run
 [**Aurelia: Review Router Migration to 2.0**](router-migration.md#comparing-with-the-20-preview).
 **Review Router Sites** from the framework comparison is read-only.
 
-For saved source, [`aurelia_migration` or the `migration` CLI](../packages/mcp/docs/task-comparison.md#compare-with-the-20-preview-source-build)
+For saved source, [`aurelia_migration` or the `migration` CLI](../packages/mcp/docs/task-comparison.md#compare-with-the-20-preview)
 can show a proposal. Neither applies it.

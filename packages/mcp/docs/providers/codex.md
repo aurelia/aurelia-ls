@@ -7,7 +7,7 @@ of the app itself.
 
 ## Connect the published server
 
-With [Aurelia MCP 0.4.0](../../README.md#install-the-published-release),
+With [Aurelia MCP 0.5.0](../../README.md#install-the-published-release),
 this example allows the [project check](README.md#verify-the-checker)
 and [binding review](../../../../docs/agent-workflows.md).
 `aurelia_rename` can list references or propose edits. It doesn't apply
@@ -43,7 +43,7 @@ installed script.
 
 ## Keep an existing query integration
 
-To keep query names on 0.4.0, use this **instead**. The `--expert`
+To keep query names on 0.5.0, use this **instead**. The `--expert`
 argument goes after the script path. `aurelia_app_query` supports many
 operations, not just diagnostics.
 
@@ -61,7 +61,7 @@ enabled_tools = ["aurelia_workspace_overview", "aurelia_app_query", "aurelia_pro
 
 If you're staying on [0.3.4](../../release-notes/mcp-v0.3.4.md), use
 the second example **without** the `"--expert"` argument. Don't mix the
-two lists: the 0.4.0 default has none of the query names.
+two lists: the 0.5.0 default has none of the query names.
 
 ## Check the active configuration
 

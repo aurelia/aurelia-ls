@@ -15,10 +15,12 @@ is still available as `freeze-5ca34bb1f0`. Both are unreleased. Their
 packages still say `2.0.0-rc.2`. Installing that version from npm
 gives you the published RC.2, not either build.
 
-Use a [source build of the language tools](development.md#build-from-source)
-that offers the candidate. The published VS Code extension 0.6.0 and
-MCP 0.4.0 can [compare published RCs](rc-upgrades.md) but don't know
-either target. Check the target list in each tool you use.
+You can try the example on a published RC with the
+[Aurelia 2 extension for VS Code](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
+(0.7.0) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
+Check the target list in each tool you use. Extension 0.6.0 and MCP
+0.4.0 can [compare published RCs](rc-upgrades.md) but don't recognize
+either preview.
 
 ## Compare while the RC is still installed
 
@@ -36,11 +38,13 @@ an `aurelia.project.json` file to compare.
 - **MCP:** Ask `aurelia_framework` for the targets. In
   `aurelia_migration` use the same project and workspace, with
   `compareTo: "candidate-5e3888dfe6"` and `view: "rules"`.
-- **CLI:** From the language tools checkout, start a [source CLI](../packages/mcp/README.md#develop-from-source)
-  session. Keep it open for the entire comparison:
+- **CLI:** With MCP installed locally, run this from the directory
+  containing the installation. For a separate or hoisted install,
+  [locate the CLI script](../packages/mcp/README.md#try-the-cli).
+  Keep the session open for the entire comparison:
 
 ```sh
-node packages/mcp/out/query.js --jsonl
+node ./node_modules/@aurelia-ls/mcp/au-query.js --jsonl
 ```
 
 Send one line at a time, replacing `/work/store` with the absolute
@@ -155,9 +159,9 @@ Replace the whole button with:
 </button>
 ```
 
-Repeat the comparison and click again. The third row is why agreement
-between compilers isn't enough. You can reproduce the duplicate on an
-RC without installing the candidate.
+Compare again after each of the last two edits. Both remove the
+dotted listener from the review. Only one fixes the duplicate.
+You can tell which by clicking the button on the RC you already have.
 
 For built-in modifiers, write a colon after `.trigger` or `.capture` and
 join the modifiers with `+`. Don't replace punctuation across the app:

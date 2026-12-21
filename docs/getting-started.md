@@ -41,11 +41,11 @@ and [`weekly-report.html`](../fixtures/report-export/src/weekly-report.html).
 Check where each report binds to the picker, not the input inside it.
 
 **In VS Code**, install [Aurelia 2](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-(`AureliaEffect.aurelia-2`, version 0.6.0) and open your copy of `report-export`.
+(`AureliaEffect.aurelia-2`, version 0.7.0) and open your copy of `report-export`.
 Press **F12** on `date-picker` to find its class. Go back and hover
 over `value` to see the **effective mode** at that use.
 
-**Prefer a coding agent?** [Install Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release)
+**Prefer a coding agent?** [Install Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release)
 and [connect your client](../packages/mcp/docs/providers/README.md).
 Ask the agent to find `date-picker` with `aurelia_map`, then use
 [`aurelia_explain` on `value`](../packages/mcp/README.md#ask-about-a-binding)

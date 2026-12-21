@@ -1,10 +1,10 @@
 # Aurelia tasks: MCP and CLI reference
 
-[Aurelia MCP 0.4.0](../README.md#install-the-published-release) offers the
+[Aurelia MCP 0.5.0](../README.md#install-the-published-release) offers the
 same eight tasks to your coding agent and on the command line.
 If your server advertises `aurelia_workspace_overview` instead of
 `aurelia_map`, you're on the [query menu](reference-v0.3.0.md):
-0.3.4 or `--expert` mode on 0.4.0.
+0.3.4 or `--expert` mode on 0.4.0 or 0.5.0.
 
 [Tool index](#calls) · [Switching clients](#switching-clients) · [Workspace boundaries](#workspace-boundaries) · [Diagnostic baselines](#compare-saved-checks) · [Migration](#assess-migration)
 
@@ -38,10 +38,18 @@ node /path/to/au-query.js map --workspaceRoot /work/shop --view projects
 
 ## Switching clients
 
-**Upgrading from 0.3.4?** Stop the server before replacing the package.
-A running process can keep serving the previous menu after an in-place
-install. Both modes use the same `au-mcp` name and executable.
+**Coming from 0.4.0?** Keep the same menu. Stop the old server, replace
+the package and reconnect. Refresh the client's tools, schemas, prompts
+and resources. Both versions use the same executable and tool names.
+If `aurelia_framework` is permitted, check that it offers
+`candidate-5e3888dfe6`. In expert mode, look for `navigation-context`
+in `aurelia_app_query_catalog`.
 
+Update the VS Code extension separately if you use it. A rename refused
+by one tool can still be offered by an older one. Don't use that older
+proposal to get around a refusal. [Check what else depends on the name](#when-a-dependency-is-outside-the-proposed-edits).
+
+**Coming from 0.3.4?** Stop the server before replacing the package.
 Keep [project configuration](../../../docs/project-configuration.md) at
 version 1 while any editor or MCP reader still needs it. MCP 0.3.4
 rejects a version-2 file as a whole; even unchanged exclusions can stop
@@ -87,14 +95,14 @@ or cache controls, launch with `--expert` as the first argument after the
 script path. That mode also exposes the earlier prompts and resources.
 A failed task does not switch modes.
 
-**Rolling back:** stop the server. Restore the previous dependency and lockfile,
-reinstall, and restore the old launch command (no `--expert`), permissions,
-project instructions and compatible configuration. If converting back to
-version 1, remove `frameworkProfile` too. Reconnect and repeat the scope
-check. There is no separate CLI in 0.3.4.
-
-For the previous download, see the [0.3.4 install command](../release-notes/mcp-v0.3.4.md#install-after-publication)
-and [query client setup](providers/README.md#upgrade-an-existing-connection).
+**Rolling back:** stop the server. Restore the earlier dependency and
+lockfile, reinstall, and restore the launch command, permissions,
+project instructions and [compatible configuration](../../../docs/project-configuration.md#sharing-a-configuration-and-rolling-back).
+Reconnect and repeat the scope check. MCP 0.4.0 has both menus, but
+doesn't accept either full 2.0 preview profile. If returning to
+[0.3.4](../release-notes/mcp-v0.3.4.md#install-after-publication),
+remove `--expert` and use the query menu. There is no separate CLI in
+that version.
 
 If you tried the earlier task prototype, replace `au-tasks.js` with
 `au-mcp.js` (`out/task-server.js` → `out/server.js` from source). The CLI
@@ -158,10 +166,10 @@ the selected declaration and scope, not just the spelling.
 | MCP name | CLI command | Main inputs |
 |---|---|---|
 | `aurelia_map` | `map` | Optional `projectKey`, `filePath`, feature `query` or `view: projects\|features\|files` |
-| `aurelia_explain` | `explain` | Template `filePath` and `offset` or `line`, `character`; `view: "bindables"` for public inputs. Source builds also inspect [links and router calls](#where-does-this-navigation-start-source-build) and [parameter reads](#which-record-does-this-read-source-build) |
+| `aurelia_explain` | `explain` | Saved `filePath` and `offset` or `line`, `character`. Inspect a template token, `view: "bindables"` for public inputs, or `view: "navigation"` for [links and router calls](#where-does-this-navigation-start) and [parameter reads](#which-record-does-this-read) |
 | `aurelia_rename` | `rename` | TypeScript or template position; references unless `newName` requests a plan. Optional `expectedText` with `newName` |
 | `aurelia_check` | `check` | Project or file diagnostics; `view: "summary"` or retained baseline comparison. Check `aurelia.project.json` separately. |
-| `aurelia_framework` | `framework` | Installed packages, active rules and targets; `view: "build"` or `"serve"` for Vite settings |
+| `aurelia_framework` | `framework` | Installed packages, active rules and targets; `view: "packages"` or `"rules"` for details, `"build"` or `"serve"` for Vite settings |
 | `aurelia_migration` | `migration` | Required `compareTo`, optional `area`, `status`, `filePath`, `rowId` and target-specific selectors |
 | `aurelia_find_guidance` | `find-guidance` | Offline `query`; optional docs `documentPathPrefix`. Use `view: "patterns"` to browse examples. |
 | `aurelia_read_guidance` | `read-guidance` | Offline `patternId` or `documentPath` with optional returned `sectionAnchor`; `view: "outline"` for headings |
@@ -229,7 +237,7 @@ subset of all project frames. A project chooser returned by another task
 means that task has **not** run. Repeat it with the chosen key.
 
 After a package rename, an earlier project key can disappear even when
-the app hasn't moved. In a source build, a fresh check for that key can
+the app hasn't moved. A fresh check for that key can
 return a project chooser instead of a comparison. Confirm the new owner
 and take a new baseline. Don't transfer a cursor or a baseline just
 because only one project remains.
@@ -244,14 +252,13 @@ being editable or independently checkable there. An empty feature search
 doesn't prove absence from source. Use `view: "files"` for admitted files,
 or ordinary search for arbitrary text.
 
-## Where does this navigation start? (source build)
+## Where does this navigation start?
 
 A user is on **Members**, under **Users**. An Admins link works in the
 layout but fails when moved into the page. The address in the browser
 hasn't changed. The owner of the link has.
 
-With the [source build](../README.md#develop-from-source), use
-`aurelia_explain` on the saved link **value**, or on the **first
+Use `aurelia_explain` on the saved link **value**, or on the **first
 argument** of the router call, not on the method name. For example, if
 line 12 (zero-based) starts with `return this.local.load('../admins');`,
 the first dot inside the string is character 24. Substitute your workspace and actual
@@ -261,7 +268,7 @@ position:
 {"name":"aurelia_explain","arguments":{"workspaceRoot":"/work/store","filePath":"src/members.ts","line":12,"character":24}}
 ```
 
-Read `navigationContext` under the **active** rules. On the 2.0 preview,
+Read `navigationContext` under the **active** rules. On the 2.0 candidate,
 given an `IContextRouter` call in Members and an `admins` path registered
 by Users:
 
@@ -287,12 +294,12 @@ Use `view: "navigation"` for only this evidence. Follow each `nextCall`
 in the same session. After a save, inspect the current position again
 without the old page.
 
-This inspection uses the app’s active rules. It doesn’t select the
+This inspection uses the app’s active rules. It doesn’t select a
 2.0 preview or trace the live app. To ask **what changes** under another
-version, use [migration](#assess-migration) if those tools are available.
-MCP 0.4.0 doesn't include this inspection.
+version, use [migration](#assess-migration). MCP 0.4.0 doesn't include
+this inspection.
 
-## Which record does this read? (source build)
+## Which record does this read?
 
 You’re reviewing a Save button on a detail page. The account route is
 `accounts/:id` and the child route is `details/:id`. Both fields are
@@ -322,7 +329,7 @@ Keep following `nextCall` as issued. From the CLI you can request the
 first page directly:
 
 ```sh
-node packages/mcp/out/query.js explain --workspaceRoot /work/store --filePath src/detail.ts --line 12 --character 20 --view navigation
+node /path/to/au-query.js explain --workspaceRoot /work/store --filePath src/detail.ts --line 12 --character 20 --view navigation
 ```
 
 Each example names a saved input and its placement. Under that exact
@@ -374,8 +381,9 @@ An ancestor’s `:itemId` alone doesn’t supply it. A helper **inside**
 These are hook inputs **if called**. Changing only the query can leave
 an existing instance and its stored fields intact. Check which read
 feeds the button, then observe a fresh visit and a change on the
-existing page. Verify the record that was actually saved. See
-[the lifecycle contrast](../../../docs/routing-context.md#what-if-the-page-uses-loadingparams).
+existing page. Verify the record that was actually saved.
+[Compare the hook and helper](../../../docs/routing-context.md#what-if-the-page-uses-loadingparams)
+or [try both visits on the delivery screen](../../../docs/delivery-review.md#try-two-ways-to-get-to-the-same-address).
 
 ### Rename the field or change the route?
 
@@ -399,6 +407,15 @@ A binding target and its expression can have different diagnostics. In
 When available, inspect `attributeValueSource` and follow `checkCall`
 on the same file.
 
+**Did the form assign a value?** On a checkbox bound to
+`checked.bind="selected"`, inspect `selected` in the binding, not another
+read of the same name. When available, `formWrite` explains the write.
+The [delivery alerts example](../../vscode/README.md#what-changes-when-i-check-the-box)
+adds South to an existing array. Save includes South even though the
+setter that marks the form dirty never ran. Check what the getter
+returns, which item the matcher selects and which collection Save reads.
+An absent `formWrite` isn't proof that nothing changed.
+
 For a component, attribute or template controller, follow `bindablesCall`
 when offered, or use `view: "bindables"` at the resource name. This view
 shows the public inputs of the selected declaration. A public attribute
@@ -414,21 +431,20 @@ spelling. The latter is not necessarily the property name. Check
 `selectedText`, the target, preserved alias uses, any unresolved candidates
 and the actual edits. A reference is not necessarily an edit.
 
-**When a rename is refused**, check the stated reason first. The source
-build shows applied exclusions and a `configurationCall` for configuration
-problems. A rejected policy can mean that intended exclusions are not in
-effect. Fix it and review the scope again. Check receiver ownership before
-changing a same-name lookalike. Don't use a reference list as an edit list.
+**When a rename is refused**, check the stated reason first. Look for
+applied exclusions and a `configurationCall` for configuration
+problems. If a source exclusion didn't take effect, fix it and check
+the scope again. Check receiver ownership before changing a same-name
+lookalike. Don't use a reference list as an edit list.
 
-On servers advertising `view: "candidates"` on `aurelia_rename`, the first
-reply includes up to five unproven locations. `candidateCount` counts all
-of them. If a `candidateCall` is present, follow it **as issued** in the
+In MCP 0.5.0, `aurelia_rename` can return up to five unproven locations
+in its first reply. `candidateCount` counts all of them. If a `candidateCall` is present, follow it **as issued** in the
 same session. Its `nextCall` continues the candidate list. This is separate
 from the original `nextCall` for references or edits. A 0/0 edit page can
 still have more candidate evidence. For an explicit CLI read, for example:
 
 ```sh
-node packages/mcp/out/query.js rename --workspaceRoot "/work/store" --filePath src/app.ts --offset 153 --newName chosen --view candidates --pageSize 5
+node /path/to/au-query.js rename --workspaceRoot "/work/store" --filePath src/app.ts --offset 153 --newName chosen --view candidates --pageSize 5
 ```
 
 Replace the example position with an actual saved member location. For
@@ -449,11 +465,14 @@ reviewed edits and old source slices. A chooser, a missing plan or changed
 evidence means stop and start again at the intended location. CLI exit
 status alone cannot tell you that the plan is still current.
 
-Freshness doesn't prove behavior. A short binding like `disabled.bind`
-names both sides, and `{ ticket }` also supplies a payload key. Check
-unmodified component lookups and public names too. After saving, check
-the whole project and test those uses; zero findings alone cannot confirm
-that a tag still selects the same component.
+Freshness doesn't prove behavior. Suppose the field `disabled` is true.
+In `<input disabled.bind>`, the name also identifies the property on the
+input. An older proposal could leave you with `locked.bind` and an
+**enabled** input. To rename just the field, first save
+`<input disabled.bind="disabled">`. Request a new preview and check
+that only the name inside the quotes changes on that line. After saving,
+verify the input is still disabled. Check public keys such as `{ ticket }`
+and unchanged callers too.
 
 ### When a dependency is outside the proposed edits
 
@@ -463,8 +482,8 @@ names the field. A rename to `fare` can look right on the first render
 even if the total no longer updates.
 
 **MCP 0.4.0 can miss that string, even on a successful recheck.**
-Don't apply a proposal that leaves the dependency behind. In a source
-build, inspect the declaration, template, method and dependency together.
+Don't apply a proposal that leaves the dependency behind. In 0.5.0,
+inspect the declaration, template, method and dependency together.
 If the tool can't establish what a dependency observes, inspect the
 reported source and the owner of the watched object. To read verified
 uses, repeat `aurelia_rename` at the same saved position with **neither**
@@ -578,11 +597,11 @@ to `migration`. In expert mode the equivalent detailed views remain on
   behaving differently. Inspect the requested and resolved packages, and
   read the [version-selection limits](../../../docs/framework-versions.md).
 
-### Compare with the 2.0 preview (source build)
+### Compare with the 2.0 preview
 
-Use the [source build](../README.md#develop-from-source), **not the
-published MCP 0.4.0 download**. Confirm that `aurelia_framework` lists
-the exact target you want:
+In MCP 0.5.0, ask `aurelia_framework` for the targets. If you see the
+two #2595 snapshots but neither of the following names, check which
+server your client started. MCP 0.4.0 doesn't recognize these builds.
 
 | Selector | Full framework source (unreleased) |
 |---|---|
@@ -594,11 +613,12 @@ Both advertise RC.2. Neither means the current branch head,
 The examples below compare against the candidate. Keep the earlier
 selector for reproducing an earlier review.
 
-From the LS checkout, start a retained session. A one-shot command
+Start a session with the [installed CLI](../README.md#try-the-cli).
+Substitute the path to your copy of `au-query.js`. A one-shot command
 can show totals, but it exits before you can follow a returned call.
 
 ```sh
-node packages/mcp/out/query.js --jsonl
+node /path/to/au-query.js --jsonl
 ```
 
 Send each request as one line. Replace `/work/store` with the absolute
@@ -682,12 +702,13 @@ upgrade. A reverse rule comparison doesn't perform a rollback.
 
 ### Read every page of a CLI comparison
 
-The [shipping screen](../../../docs/rc-upgrades.md) on RC.0 gave us
-ten rows with the published CLI. Asking for 20 returned seven. A page
-has a byte limit too. Don't add up filtered results to find the rest:
-they can overlap.
+If the [shipping screen](../../../docs/rc-upgrades.md) is still on RC.0,
+compare it with RC.2. Look for `let-underscores` **and**
+`observation-watch-immediate`. Don't stop at the first page. A size of
+20 is a ceiling: a byte limit can end the page sooner. Adding up
+filtered results can double-count the same finding.
 
-Start a session in the sample's `store` directory with MCP 0.4.0
+Start a session in the sample's `store` directory with MCP 0.5.0
 installed locally:
 
 ```sh
@@ -706,11 +727,11 @@ process**, not just the cursor. Repeat until there's no next call.
 If you started with a one-shot command, start over here. Its session
 ended when it exited.
 
-### Inspect the installation and a shared location in a source build
+### Inspect the installation and a shared location
 
-These selectors require the [source build](../README.md#develop-from-source).
-The 0.4.0 download supports the basic comparison above, not the extra
-package and rule views below.
+Use these views in MCP 0.5.0. If you're still on 0.4.0, the basic
+comparison works but the separate package and rule views of
+`aurelia_framework` aren't available.
 
 - **Which package did this import find?** Use `aurelia_framework` with
   `view: "packages"` and optionally `packageName: "@aurelia/template-compiler"`.
@@ -744,12 +765,13 @@ package and rule views below.
   package evidence and `nextCall` for another page of the current selection.
 
 For example, to review the [shipping screen](../../../docs/rc-upgrades.md)
-on RC.0, ask the source CLI what would change on RC.2, then compare
-the reported sites with the behavior after correcting the recipient:
+on RC.0, ask the [installed CLI](../README.md#try-the-cli) what would
+change on RC.2. Run these from the sample directory and compare the
+reported sites with the behavior after correcting the recipient:
 
 ```sh
-node packages/mcp/out/query.js framework --workspaceRoot "/work/store" --view packages --packageName "@aurelia/template-compiler"
-node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo 2.0.0-rc.2 --status changed
+node ./node_modules/@aurelia-ls/mcp/au-query.js framework --view packages --packageName "@aurelia/template-compiler"
+node ./node_modules/@aurelia-ls/mcp/au-query.js migration --compareTo 2.0.0-rc.2 --status changed
 ```
 
 ## Look up offline guidance
@@ -766,12 +788,12 @@ Use `aurelia_read_guidance` with **either** a returned `patternId`
 your app's workspace. After adapting a Pattern, use `aurelia_check` on
 the actual project; `support.followUp` is guidance, not an autofix.
 
-Check **Docs source** and `cautions` before using a snippet. The bundled
-guides have their own revision. Neither `frameworkProfile` nor `compareTo`
-changes it. A link to the current docs site can show a different page.
-For example, MCP 0.4.0 can return a guide to
+Check **Docs source** and `cautions` before using a snippet. MCP 0.5.0
+bundles the [RC.2 guides](../docs-source.json). Neither `frameworkProfile`
+nor `compareTo` changes that revision. The linked site may show a
+different page. For example, the server can return a guide to
 [`@computed` on methods](../../../docs/rc-upgrades.md#can-i-put-computed-on-a-method)
-even when you run it in an RC.0 app. Inspect the project's packages with
+even from an RC.0 app. Inspect the project's packages with
 `aurelia_framework` separately.
 
 For a concrete version check, compare your project to the candidate

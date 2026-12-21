@@ -6,12 +6,13 @@ analyzer for every edit. Put the relevant lines in a workspace rule file
 such as `AGENTS.md` or `CLAUDE.md`. Don't give an agent both sets of tool
 names or ask it to configure a second server automatically.
 
-When upgrading from 0.3.4, **replace** the old block if you switch to
-tasks. An old instruction to start with `aurelia_pattern_menu` needs the
-specialist menu; it will not switch modes for you. Review permissions and
-[verify the connected client](task-comparison.md#switching-clients).
+**Upgrading from 0.4.0?** The default tasks and expert queries are
+still separate. Restart the server and [verify the connected client](task-comparison.md#switching-clients).
+If you still use 0.3.4, keep the query block. Replace it if you switch
+to tasks: an instruction to start with `aurelia_pattern_menu` won't
+switch the server to expert mode.
 
-## Default tasks in MCP 0.4.0
+## Default tasks in MCP 0.5.0
 
 Use the relevant parts of this block if the client lists `aurelia_map`. See the [task reference](task-comparison.md).
 
@@ -68,8 +69,9 @@ Use the relevant parts of this block if the client lists `aurelia_map`. See the 
 ## Published 0.3.4 or explicit expert mode
 
 Use this block if the client lists `aurelia_workspace_overview`. The
-[query reference](reference-v0.3.0.md) marks features that require
-expert mode on 0.4.0 and aren't available on 0.3.4.
+[query reference](reference-v0.3.0.md) distinguishes the original menu
+from features added in 0.4.0 and 0.5.0. Use only the selectors your
+running server offers.
 
 ```markdown
 # Aurelia Agent Instructions

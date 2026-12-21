@@ -10,20 +10,26 @@ without running the app. Then try a link where the two disagree.
 
 [Inspect the code](#from-the-link-to-the-button) · [Run it in a browser](#try-two-ways-to-get-to-the-same-address)
 
-## Try it in the source build
+## Set up the sample
 
-From the root of a [language tools checkout](development.md#build-from-source),
-create a temporary [Review queue](../scripts/application-histories/lifecycle.mjs)
+Use [Aurelia 2 for VS Code](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
+0.7.0 or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
+For the sample generator, use Node.js 22.19 or 24 and a copy of
+[the language tools repository](https://github.com/aurelia/aurelia-ls/archive/refs/heads/main.zip).
+Extract the ZIP if needed. You don't need to install or build the tools
+in the repository.
+
+From the repository root, create a temporary [Review queue](../scripts/application-histories/lifecycle.mjs)
 project:
 
 ```sh
 node --input-type=module -e "import { lifecycleFixture } from './scripts/application-histories/lifecycle.mjs'; console.log(lifecycleFixture({ nested: true }).root)"
 ```
 
-In the directory it prints, run `npm install --ignore-scripts`.
-Open that folder in the [Extension Development Host](development.md#try-an-edit-in-vs-code).
-The sample uses published Aurelia RC.2. The published VS Code extension
-0.6.0 and MCP 0.4.0 don’t include this inspection.
+In the directory it prints, run `npm install --ignore-scripts`. The
+sample uses published Aurelia RC.2. Open that folder in VS Code or
+[inspect the saved files](#inspect-the-saved-files) with MCP or the CLI.
+You don’t need to start the app yet.
 
 ## From the link to the button
 
@@ -78,7 +84,24 @@ expression at the bottom of the template. Inside
 row. It shows **sample**. Leave that expression alone if you change
 the heading.
 
-For saved files, [compare the hook and helper in MCP or the CLI](../packages/mcp/docs/task-comparison.md#when-the-hook-and-helper-disagree).
+### Inspect the saved files
+
+Ask your agent to run `aurelia_explain` on `itemId` in the heading,
+then on `42` in the **Open delivery** link. Use the same `workspaceRoot` and
+`view: "navigation"`. With the [CLI](../packages/mcp/README.md#try-the-cli),
+run these commands from the unmodified sample directory, substituting
+the path to your copy of `au-query.js`:
+
+```sh
+node /path/to/au-query.js explain --filePath src/item.html --line 0 --character 69 --view navigation
+node /path/to/au-query.js explain --filePath src/app.html --line 1 --character 26 --view navigation
+```
+
+[Compare the hook and helper](../packages/mcp/docs/task-comparison.md#when-the-hook-and-helper-disagree)
+for the **same link**. Look for `99` at the heading and `42` in the hook.
+If there are more pages, use a [retained session](../packages/mcp/docs/task-comparison.md#calls)
+from the start and follow `nextCall` there.
+
 An incoming example tells you what a call would receive **if it ran**.
 In a component with a `canLoad` guard, inspect its input separately.
 In a variant of this app we tried `items/77?itemId=44` after opening

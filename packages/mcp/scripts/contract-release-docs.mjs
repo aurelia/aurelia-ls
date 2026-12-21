@@ -10,7 +10,7 @@ import { AURELIA_MCP_SERVER_VERSION } from '../out/tool-contracts.js';
 
 // This is the last published asset, not the version being built. Do not
 // promote the link just because packaging produced a new local tarball.
-const publishedReleaseVersion = '0.4.0';
+const publishedReleaseVersion = '0.5.0';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const file = name => path.resolve(root, name);
 const read = name => fs.readFile(file(name), 'utf8');
@@ -121,9 +121,14 @@ for (const section of codex.split(/^## /m)) {
     }
   }
 }
-for (const [, args] of expert.matchAll(/node packages\/mcp\/out\/(?:dev\/invoke|query)\.js (.+)/g)) {
-  const [mode, command] = args.split(/\s+/);
-  assert.equal(mode, '--expert', 'Development commands in the 0.3 reference require the expert menu');
+// Both menus are documented using source and installed launchers. Don't let
+// switching to an installed path silently drop an example from validation.
+const cliLine = /^[ \t]*node (?:packages\/mcp\/out\/(?:dev\/invoke|query)|(?:\/path\/to|\.\/node_modules\/@aurelia-ls\/mcp)\/au-query)\.js (\S+)(?: (.+))?\r?$/gm;
+const expertExamples = [...expert.matchAll(cliLine)];
+assert.ok(expertExamples.length > 0, 'Missing expert CLI examples');
+for (const [, mode, args = ''] of expertExamples) {
+  const [command] = args.split(/\s+/);
+  assert.equal(mode, '--expert', 'Commands in the query reference require the expert menu');
   assert.ok(expertMenu.some(tool => tool.command === command), `Unknown expert command: ${command}`);
 }
 for (const [guide, names] of [[taskRules, documentedTasks.map(([name]) => name)], [expertRules, documentedExpert]]) {
@@ -144,14 +149,14 @@ const operations = new Map(session.operations.map(operation => [operation.name, 
 const development = await read('../../docs/development.md');
 const examples = [readme, tasks, await read('../../docs/agent-workflows.md'), development,
   await read('../../docs/project-configuration.md'), await read('../../docs/rc-upgrades.md'),
-  await read('../../docs/freeze-upgrades.md')];
+  await read('../../docs/freeze-upgrades.md'), await read('../../docs/delivery-review.md')];
 const illustrated = new Set();
 const migrationExamples = [await read('../../docs/framework-versions.md'), await read('../../docs/router-migration.md')];
 let checked = 0;
 try {
   assert.deepEqual([...operations.keys()].sort(), documentedTasks.map(([name]) => name));
   for (const text of [...examples, ...migrationExamples]) {
-    for (const [, command, tail = ''] of text.matchAll(/^node (?:packages\/mcp\/out\/query|(?:\/path\/to|\.\/node_modules\/@aurelia-ls\/mcp)\/au-query)\.js (\S+)(?: (.+))?\r?$/gm)) {
+    for (const [, command, tail = ''] of text.matchAll(cliLine)) {
       if (command === 'list' || command === '--help' || (command === '--jsonl' && !tail)) continue;
       const match = documentedTasks.find(([, alias]) => command === alias);
       assert.ok(match, `Unknown default command in example: ${command}`);

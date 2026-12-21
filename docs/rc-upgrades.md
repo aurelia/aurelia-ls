@@ -16,8 +16,9 @@ Here’s the same app, with matching Aurelia packages at each release:
 [Run this example](#run-the-shipping-screen) or [choose checks for your app](#choose-checks-for-your-app).
 
 Comparing with the **unreleased** [Aurelia 2.0 candidate](freeze-upgrades.md)?
-Its packages also say RC.2. Choose `candidate-5e3888dfe6` in a source
-build of the tools, not the earlier preview or published RC.2.
+Its packages also say RC.2. Choose `candidate-5e3888dfe6` in the
+[framework review](framework-versions.md#compare-before-you-upgrade),
+not the earlier preview or published RC.2.
 
 ## Which change are you making?
 
@@ -116,7 +117,7 @@ table. Reload to reset the order.
 
 In VS Code, open the folder, select `main.ts` and
 [compare with RC.2](framework-versions.md#in-vs-code).
-Or [install Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release)
+Or [install Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release)
 in the folder and run its CLI in a second terminal:
 
 ```sh
@@ -130,14 +131,15 @@ creates `recipient_name`, so the heading falls through to the buyer’s
 settle who gets the gift.
 
 While still on RC.0, change just the comparison target to `2.0.0-rc.1`.
-The name is **unchanged**. Run the app on RC.1, though, and the counter
-behaves differently. The command checks only templates. Even without that
-filter, neither the 0.6.0 extension nor MCP 0.4.0 reports the watch change.
+The name is **unchanged**. But the counter works on RC.1. Why didn't
+it show up? The command asks only about templates. Replace
+`--area templates` with `--area bindings --status changed` to find the
+watch. The 0.6.0 extension and MCP 0.4.0 didn't report this change.
 
 To see the whole comparison, [read every page in one CLI session](../packages/mcp/docs/task-comparison.md#read-every-page-of-a-cli-comparison).
 Routing gaps in this sample aren't failed order checks. There's no
-router here. A [source build](#why-did-both-findings-disappear) can
-show both changes in the order itself.
+router here. [Compare the two findings](#why-did-both-findings-disappear)
+before and after the repairs.
 
 **Before switching releases**, stop Vite. Save the original RC.0 files,
 including `package.json` and the matching `package-lock.json`. If you
@@ -188,12 +190,11 @@ If you only support RC.1 and RC.2, keep the simpler `immediate: false`.
 
 ### Why did both findings disappear?
 
-With the [source build of the CLI](../packages/mcp/README.md#develop-from-source),
-you can compare both changes together. This part isn't in the published
-0.4.0 CLI. From the tools checkout, point at the original RC.0 sample:
+In the original RC.0 sample, run this with the [installed CLI](../packages/mcp/README.md#try-the-cli)
+to compare both changes together:
 
 ```sh
-node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo 2.0.0-rc.2 --status changed
+node ./node_modules/@aurelia-ls/mcp/au-query.js migration --compareTo 2.0.0-rc.2 --status changed
 ```
 
 Look for `let-underscores` in the template and
@@ -220,9 +221,9 @@ The two findings disappeared for different reasons:
 - The watch rule is a **gap**. The releases still differ, but the code
   no longer asks for `immediate: false`. There’s no such call to compare.
 
-`--pageSize 20` sets a maximum. To [read every page](../packages/mcp/docs/task-comparison.md#read-every-page-of-a-cli-comparison)
-with this build, run `node packages/mcp/out/query.js --jsonl` from
-the checkout. Include the app’s `workspaceRoot` in the first request.
+`--pageSize 20` sets a maximum. To [read every page](../packages/mcp/docs/task-comparison.md#read-every-page-of-a-cli-comparison),
+start `node ./node_modules/@aurelia-ls/mcp/au-query.js --jsonl` in the
+sample directory and follow `nextCall` in that session.
 
 If the order screen *still* uses the option and all you see is a gap,
 check whether the review covered that call. Try the first correction in
@@ -340,9 +341,9 @@ check what gets submitted after combining your edits.
 
 The [reactivity guide](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/essentials/reactivity.md#L169-L223)
 shows how. The [AUR0228 page](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/developer-guides/error-messages/0203-to-0227/aur0228.md)
-on the same release says only getters are allowed. You can also find
-both answers in MCP 0.4.0's bundled docs, even from an RC.0 project.
-The docs revision isn't your installed version.
+on the same release says only getters are allowed. MCP 0.5.0 still
+bundles the RC.2 guides, where you can find both answers even from an
+RC.0 project. The docs revision isn't your installed version.
 
 On RC.0, don't decorate a method with `@computed`. RC.1 and RC.2
 support it experimentally for calls in an observation context, such as a

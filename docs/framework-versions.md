@@ -4,15 +4,15 @@ Your app is on RC.2. The staging build still fails on an HTML import
 that RC.2 was supposed to fix. Did the upgrade miss something?
 
 Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-for VS Code (0.6.0) or [Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release)
+for VS Code (0.7.0) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release)
 to check which packages your app uses and [compare with another release](#compare-before-you-upgrade).
 You don't need a second installation or an `aurelia.project.json` file.
 
 [Choose upgrade checks for your app](rc-upgrades.md#choose-checks-for-your-app) · [Run the same example on all three RCs](rc-upgrades.md)
 
-For the [unreleased 2.0 candidate](freeze-upgrades.md), use a source build
-and compare with `candidate-5e3888dfe6`. The earlier preview remains
-`freeze-5ca34bb1f0`. Both cover the full framework, not just the router.
+For the [unreleased 2.0 candidate](freeze-upgrades.md), compare with
+`candidate-5e3888dfe6`. The earlier preview remains `freeze-5ca34bb1f0`.
+Both are full framework comparisons, not just router reviews.
 
 ## Which version is the app using?
 
@@ -32,15 +32,15 @@ If the build fails to import an HTML file, [check the plugin and the build comma
 Finding the plugin on disk doesn't prove it processed that file.
 
 **In VS Code**, open a file from the app. Run **Aurelia: Review Framework Version**.
-In 0.6.0 choose **Inspect active interpretation**. Under **Installed · by importer**,
-find the import from `@aurelia/runtime-html` to `@aurelia/template-compiler`.
-Check what it requested, which version it found and the manifest path.
+Choose **Inspect packages by importer**. Find the import from
+`@aurelia/runtime-html` to `@aurelia/template-compiler`. Check what it
+requested, which version it found and the manifest path.
 
 **With MCP**, call [`aurelia_map`](../packages/mcp/docs/task-comparison.md)
 with the absolute `workspaceRoot` and `view: "projects"`. Find the app by
-directory. Give `aurelia_framework` the same root and the app’s `projectKey`.
-Look for the importer and package together. Follow `nextCall` in the same
-session if there's another page.
+directory. Give `aurelia_framework` the same root, the app’s `projectKey`
+and `view: "packages"`. Look for the importer and package together.
+Follow `nextCall` in the same session if there's another page.
 
 **From the terminal**, run the [CLI](../packages/mcp/README.md#try-the-cli)
 from the app directory. With a local install:
@@ -51,9 +51,9 @@ node ./node_modules/@aurelia-ls/mcp/au-query.js framework
 
 Check the project and active profile. **Installed packages** is the
 default. A [development profile](#when-the-package-version-hasnt-changed)
-can select different rules for the same installation. If you have a
-[source build](#when-the-compiler-matches-more-than-one-release), you
-can also compare selected JavaScript entries with the published files.
+can select different rules for the same installation. Compare the
+[selected JavaScript entries](#when-the-compiler-matches-more-than-one-release)
+with the published files before relying on a version label.
 
 ## Compare before you upgrade
 
@@ -88,9 +88,9 @@ locals. A new name can make a read refer to a local for the first time.
 If the compiler is uncertain, resolve that first and try different
 values for the buyer and recipient.
 
-In the **source build**, the editor and MCP can refuse a rename when
-those two spellings would point to different owners. Don't finish it by
-renaming just the TypeScript property. [Check which compiler each build uses](#when-the-compiler-matches-more-than-one-release),
+The editor and MCP can refuse a rename when those two spellings
+would point to different owners. Don't finish it by renaming just
+the TypeScript property. [Check which compiler each build uses](#when-the-compiler-matches-more-than-one-release),
 then preview the rename again.
 
 A linked install can change that answer without changing the app or
@@ -106,10 +106,12 @@ root can change which compiler that file imports when links are preserved.
 Check the command you actually use: `serve` and `build` can have different
 settings for links, deduplication and `resolve.alias`.
 
+**Coming from extension 0.6.0 or MCP 0.4.0?** Both found the spelling
+change. Neither reported [the watch in the same component](rc-upgrades.md#what-can-the-tools-tell-you-before-you-install-rc2).
+Compare RC.0 with RC.2 using the 0.7.0 extension or MCP 0.5.0.
+Look for both `let-underscores` and `observation-watch-immediate`.
 The [implementation table](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
-describes this checkout. The published tools cover only some of these
-changes. Comparing **RC.0 to RC.2**, they find the spelling change but
-miss a [change to a watch callback in the same component](rc-upgrades.md#what-can-the-tools-tell-you-before-you-install-rc2).
+lists the rules and their limits.
 
 ### In VS Code
 
@@ -124,8 +126,8 @@ miss a [change to a watch callback in the same component](rc-upgrades.md#what-ca
    **Open Source** to inspect the binding or **Back** to review another
    finding. Longer explanations have a **More** button.
 4. Make the hyphen edit and run the comparison again. Look for
-   `recipient-name` under **Unchanged behavior** in 0.6.0 or **Matching
-   rule observations** in the source build. [Try changing the recipient](rc-upgrades.md#make-the-order-safe-to-move-in-either-direction)
+   `recipient-name` under **Matching rule observations**.
+   [Try changing the recipient](rc-upgrades.md#make-the-order-safe-to-move-in-either-direction)
    before and after the upgrade.
 
 The review includes unsaved edits. It won't apply changes or put
@@ -179,11 +181,10 @@ The first result in VS Code gives project totals. Select it for coverage and
 a breakdown by area. MCP reports the same project totals even if you ask for
 one file or one page.
 
-A **rule site** is one rule at one location. Two rules at the same location
-count twice. The published tools group results at a shared source range.
-If different parents use that template, check the behavior under each
-parent before changing the shared line. See [two findings that disappear
-for different reasons](rc-upgrades.md#why-did-both-findings-disappear).
+One line can produce more than one finding. Two rules at the same
+location count twice. A [shared link](#one-shared-link-two-results)
+can also count once per placement. Before changing the line, check
+each parent. See [two findings that disappear for different reasons](rc-upgrades.md#why-did-both-findings-disappear).
 
 | Result | What to check |
 | --- | --- |
@@ -237,7 +238,7 @@ worked in a production build on RC.1 and failed with `--mode staging`.
 Nothing in the app's `vite.config.ts` set the mode. It came from the
 command line.
 
-Comparing RC.1 with RC.2 in a **source build**, the import in
+When we compared RC.1 with RC.2, the import in
 `src/main.ts` showed up as **unchanged** for the default build. The
 project review also had a **gap** for `vite-command-html`. Filtering
 by `src/main.ts` hid that gap. Running the staging build on both releases
@@ -245,13 +246,13 @@ showed why it mattered: only RC.2 could build that import in staging.
 
 ### One shared link, two results
 
-The **source build** can report separate results for the same line
+The tools can report separate results for the same line
 when it can identify distinct placements. For example, a link in one
 template can have a different destination under each parent. A change
 under one parent and no change under the other count as two findings,
 not two edits. **Open Source** takes you to the shared line.
 **Open Placement**, when offered, takes you to the context used for
-that reading. Check the [other readings](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
+that reading. Check the [other readings](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location)
 before acting on a filtered result.
 
 ## When the compiler matches more than one release
@@ -262,14 +263,14 @@ RC.0 and RC.1 ship identical production JavaScript for the
 the same name for the recipient. But whether a correction gets counted
 depends on `@aurelia/runtime`. Those entries differ.
 
-**In a [source build](development.md#build-from-source)**, choose
-**Inspect packages by importer** in the VS Code review. If you have the
-wrong project, use **Choose App…**. In the [source CLI](../packages/mcp/README.md#develop-from-source),
-try these from the language tools checkout with the path to your copy:
+In VS Code, choose **Inspect packages by importer** in the framework
+review. If you have the wrong project, use **Choose App…**. With the
+[CLI](../packages/mcp/README.md#try-the-cli) installed locally, run these
+commands in the sample app:
 
 ```sh
-node packages/mcp/out/query.js framework --workspaceRoot "/work/store" --view packages --packageName "@aurelia/template-compiler"
-node packages/mcp/out/query.js framework --workspaceRoot "/work/store" --view packages --packageName "@aurelia/runtime"
+node ./node_modules/@aurelia-ls/mcp/au-query.js framework --view packages --packageName "@aurelia/template-compiler"
+node ./node_modules/@aurelia-ls/mcp/au-query.js framework --view packages --packageName "@aurelia/runtime"
 ```
 
 On the RC.0 sample, look at the compiler import from
@@ -296,7 +297,7 @@ pattern *might* apply, it hasn't established that the redirect happened.
 Inspect the loaded module before editing the binding. A custom resolver
 or a different Vite config can also change the result without a warning.
 
-| What the source build reports | Next check |
+| What the review reports | Next check |
 | --- | --- |
 | `matched` | Read all matching versions. Check whether the package and entry you care about are the ones your bundler selects. |
 | `conflict` | The selected file matches a different build from the advertised version. Check the lockfile, overrides and any linked package. [Both unreleased builds advertise RC.2](freeze-upgrades.md#if-you-have-the-preview-build). |
@@ -313,7 +314,7 @@ metadata. A type-only import doesn't select a runtime.
 
 These are checks of the analyzer's selected JavaScript entries, not
 proof that a whole package is unchanged or that the browser ran those
-files. After replacing a package, **Recheck** in the source extension
+files. After replacing a package, **Recheck** in VS Code
 or start a fresh MCP review without old cursors.
 
 ### When the build matches but TypeScript disagrees
@@ -365,10 +366,9 @@ compare with `master-af62886741`. Only that review uses the development
 rules.
 
 **Already running that exact checkout?** You can use those rules for
-everyday editing. First make sure everyone's tools support version 2 of
-the [project file](project-configuration.md#framework-profile). Older tools
-reject the **entire** file, including exclusions. If you still need
-[version 1](project-configuration.md#sharing-a-configuration-and-rolling-back),
+everyday editing. Make sure everyone's tools support the profile and
+version 2 of the [project file](project-configuration.md#framework-profile).
+If someone still needs [version 1](project-configuration.md#sharing-a-configuration-and-rolling-back),
 stick with a comparison.
 
 Otherwise, set these fields in the app's `aurelia.project.json`. Keep

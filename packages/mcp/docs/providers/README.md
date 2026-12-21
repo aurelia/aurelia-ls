@@ -1,6 +1,6 @@
 # Connect your coding agent to Aurelia
 
-First [install Aurelia MCP 0.4.0](../../README.md#install-the-published-release).
+First [install Aurelia MCP 0.5.0](../../README.md#install-the-published-release).
 Choose your client, then check whether it can find your app with `aurelia_map`.
 
 [Codex](codex.md) · [Claude Code](claude-code.md) · [Claude Desktop](claude-desktop.md) · [Cursor](cursor.md) · [VS Code](vscode.md)
@@ -37,7 +37,7 @@ call. The server name alone won't tell you.
 
 | Tools available | First check |
 | --- | --- |
-| `aurelia_map` and `aurelia_check` | On 0.4.0, call `aurelia_map` with `view: "projects"`. Use the same root and the returned `projectKey` with `aurelia_check` and `view: "summary"`. Omit `filePath` to check the project. |
+| `aurelia_map` and `aurelia_check` | Call `aurelia_map` with `view: "projects"`. Use the same root and the returned `projectKey` with `aurelia_check` and `view: "summary"`. Omit `filePath` to check the project. |
 | `aurelia_workspace_overview` and `aurelia_app_query` | On 0.3.4 or in expert mode, find your app with the overview. Pass its `projectKey` and the same `workspaceRoot` to `aurelia_app_query` with `queryKind: "typescript-diagnostic-summary"`. |
 
 Check the root in the reply. If a folder should stay out of the analysis,
@@ -59,16 +59,22 @@ For 0.3.4 or expert mode, use [the query example](../../README.md#using-the-quer
 
 ## Upgrade an existing connection
 
-If the server connects but offers no tools, check your client filters
-before changing the project. An allowlist of query names can hide all
-eight tasks in 0.4.0. Conversely, denying those query names
-doesn't block the new tools.
+**From 0.4.0:** Keep the same launch mode. Stop the old server,
+install 0.5.0 where the client actually looks for it and reconnect.
+Refresh the client's tools and schemas. A working `aurelia_map` call
+doesn't distinguish these versions. If `aurelia_framework` is allowed,
+check for `candidate-5e3888dfe6` in its target list. Don't change the
+app's profile just to check the connection.
 
-To keep query calls on 0.4.0, append `--expert` after the script
-as a separate argument. Otherwise [switch the instructions and permissions](../task-comparison.md#switching-clients)
-to the new tools. Don't clear restrictions to make the list longer.
-Restart the server and check both an included file and a file you expect
-to be excluded.
+**From 0.3.4:** To keep the query names, append `--expert` after the
+script as a separate argument. Otherwise [switch the instructions and permissions](../task-comparison.md#switching-clients)
+to the eight tasks. A query allowlist can hide every task; denying query
+names doesn't block the tasks. Don't clear restrictions to make the list longer.
+
+Restart the connection and check both an included file and a file you
+expect to be excluded. If you also use the Aurelia 2 extension for VS
+Code, update it separately. The extension doesn't replace the server
+your agent uses.
 
 Keep [version 1 of the project configuration](../../../../docs/project-configuration.md#sharing-a-configuration-and-rolling-back)
 while old tools still need it. Switching tools doesn't require a new project file.

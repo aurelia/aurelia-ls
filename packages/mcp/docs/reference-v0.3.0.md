@@ -1,12 +1,16 @@
 # Aurelia MCP 0.3.0 Protocol Reference
 
-This is the query interface used by [0.3.4](../release-notes/mcp-v0.3.4.md)
-and by [0.4.0](../README.md#install-the-published-release) in `--expert`
-mode. The [default tasks in 0.4.0](task-comparison.md) have different
-names and selectors. Sections marked **0.4.0** require that newer server,
-even when both versions offer a tool with the same name.
-The schemas registered by the running server and the static
-`aurelia_app_query_catalog` tool/resource are the machine-readable authorities.
+This page covers the 19 query tools. With [MCP 0.5.0](../README.md#install-the-published-release),
+start the server with `--expert` after the script path. Without it,
+you get the [eight default tasks](task-comparison.md), with different
+names and selectors.
+
+[0.3.4](../release-notes/mcp-v0.3.4.md) offered the query menu by
+default. The version in a section heading marks when that feature
+became available. MCP 0.4.0 also uses `--expert`, but doesn't have
+the 0.5.0 route inspection or full preview targets. Check the schemas
+of the running server and `aurelia_app_query_catalog` before choosing
+a query kind.
 
 For the change from 0.2.0, see the
 [0.3.0 release notes](../release-notes/mcp-v0.3.0.md).
@@ -31,7 +35,7 @@ not the compiler invoked by the build or the provider used by an editor:
 
 ## Tool Index
 
-The 0.3.0 server registers 19 strict-schema tools.
+MCP 0.5.0 retains the 19 tool names from 0.3.0.
 
 | Area | Tools |
 |---|---|
@@ -144,14 +148,14 @@ Omit `sourceFilePaths` to select every existing configuration, pass an empty
 array to select none, or pass exact workspace-relative/absolute paths. Projects
 using defaults without a native file have no inventory row.
 
-Project Configuration V1 is documented in
-[`docs/project-configuration.md`](../../../docs/project-configuration.md).
+See [project configuration](../../../docs/project-configuration.md)
+for file versions, profiles and rollback.
 
 ### Review framework versions (0.4.0)
 
-On 0.4.0 put `--expert` **after** the script path to select the query
-tools on this page. On 0.3.4 the 19 query tools need no flag, but
-the framework review isn't available.
+With MCP 0.4.0 or 0.5.0, put `--expert` **after** the script path.
+On 0.3.4 the query tools need no flag, but framework review isn't
+available.
 
 Check `tools/list` for `view: "framework"`
 on `aurelia_project_configurations`.
@@ -184,14 +188,12 @@ installs packages or writes source.
    dependency can use a nested compiler, not the one at the workspace root.
    Resolution alone does not establish registration or execution.
 
-   **In a [source build](../README.md#develop-from-source) with `--expert`**,
-   you can also use `view: "packages"` with the workspace and project key
-   and an optional `packageName`, for example `"@aurelia/template-compiler"`.
-   Omit `compareTo` and `sourceFilePaths`. Check the
-   [selected entry](../../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
-   under each importer. The published 0.4.0 expert server uses
-   `view: "framework"` for package resolution and doesn't have this
-   separate view.
+   **In MCP 0.5.0**, use `view: "packages"` with the workspace, project
+   key and optionally `packageName: "@aurelia/template-compiler"` to
+   inspect just the package rows. Omit `compareTo` and `sourceFilePaths`.
+   Check the [selected entry](../../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
+   under each importer. On 0.4.0 use `view: "framework"` for package
+   resolution; there’s no separate package view.
 
    `active.profile` is the current **interpretation**. Normally it is
    `installed`, using supported published versions. An explicit development
@@ -259,13 +261,14 @@ installs packages or writes source.
    checkout as active, the project owner can set
    `{"version":2,"frameworkProfile":"master-af62886741"}` in
    [`aurelia.project.json`](../../../docs/project-configuration.md),
-   preserving other settings. Use `"compareTo": "installed"` to compare back;
-   remove the override or set `"frameworkProfile": "installed"` to restore
+   preserving other settings. To compare back to a published RC, name it
+   explicitly. `"compareTo": "installed"` uses what's on disk now.
+   Remove the override or set `"frameworkProfile": "installed"` to restore
    automatic selection. Invalid configuration? Check `view: "diagnostics"`.
 
 ### Review router migration (0.4.0)
 
-**Source build:** for the [Aurelia 2.0 candidate](task-comparison.md#compare-with-the-20-preview-source-build),
+**MCP 0.5.0:** For the [Aurelia 2.0 candidate](task-comparison.md#compare-with-the-20-preview),
 start with `aurelia_project_configurations`, `view: "framework"` and
 `compareTo: "candidate-5e3888dfe6"`. Use `freeze-5ca34bb1f0` for
 the earlier preview. Both are unreleased. Follow `navigationCall` for
@@ -273,16 +276,17 @@ the earlier preview. Both are unreleased. Follow `navigationCall` for
 to return to the framework review. These are project-wide links, not
 filtered continuations. Compare back to an RC with `view: "framework"`.
 
-**Published 0.4.0:** this separate inventory compares **historical router
-snapshots only**. Use `redesign-2595-a46dfd2565` for revision `a46dfd2565`.
-The earlier `redesign-2595` still means `1f1641b78b`. Neither represents
-master, GA or either alternative page policy. This is not a second
-typecheck or a request to change the active profile.
-It does not run the project or apply edits. See the [migration guide](../../../docs/router-migration.md)
-for the scope of the modeled behavior.
+**Historical comparisons:** MCP 0.4.0 supports only the two pre-merge
+router snapshots in this view. Both remain available in 0.5.0.
+Use `redesign-2595-a46dfd2565` for revision `a46dfd2565` as in the
+example below. The earlier `redesign-2595` still means `1f1641b78b`.
+Neither includes the later decision about pages with no child routes.
+See [router migration](../../../docs/router-migration.md#which-router-am-i-comparing)
+for the scope of each target. A comparison doesn't activate the
+proposed profile, run the app or apply edits.
 
 1. Check `tools/list` for `view=router-migration` on
-   `aurelia_project_configurations`. Start 0.4.0 in `--expert` mode.
+   `aurelia_project_configurations`. Start the server in `--expert` mode.
    Call `aurelia_workspace_overview` with
    `projectPage: {"size": 10}`, match the intended root, and preserve the
    workspace descriptor inputs. For installed package evidence first use
@@ -301,11 +305,12 @@ for the scope of the modeled behavior.
    ```
 
    Both selectors are required. No `sourceFilePaths`, `queryKind`,
-   `routerComparison` or `target` field belongs on this call. For a text-only
-   client the same workflow is available from the source checkout:
+   `routerComparison` or `target` field belongs on this call. To see the
+   text with the [installed CLI](../README.md#try-the-cli), substitute
+   the actual script path, workspace and project key:
 
    ```sh
-   node packages/mcp/out/dev/invoke.js --expert project-configurations --workspaceRoot /work/shop --projectKey review-beta --view router-migration --compareTo redesign-2595-a46dfd2565 --pageSize 0 --text
+   node /path/to/au-query.js --expert project-configurations --workspaceRoot /work/shop --projectKey review-beta --view router-migration --compareTo redesign-2595-a46dfd2565 --pageSize 0 --text
    ```
 
 3. Check `answer = structuredContent.value` for `result`, `coverage` and
@@ -391,7 +396,7 @@ for the scope of the modeled behavior.
 
 #### Review one source change without writing
 
-On 0.4.0, pass only `siteId` alongside the workspace,
+Pass only `siteId` alongside the workspace,
 project, view and target. Use a fresh page large enough for every placement.
 Check `structuredContent.value.value.editReview`:
 
@@ -410,11 +415,11 @@ Check `structuredContent.value.value.editReview`:
   `preserves`, `tradeoffs`, and `manualChecks`. Each placement compares the
   original source and the trial (`editedBefore`, `editedAfter`,
   `editedLegacy`: active RC.2, chosen target, target with legacy URL
-  entry). The target is the corrected snapshot on published 0.4.0.
-  Source builds also support both full snapshots. These are static predictions,
-  not live navigation results.
+  entry). MCP 0.4.0 can propose an edit for the corrected #2595 snapshot.
+  MCP 0.5.0 also supports the candidate and the earlier full preview.
+  These are static predictions, not live navigation results.
 
-In the 0.4.0 example, `load="route: reports"` and `router.load({ component: 'reports' })`
+In the historical example, `load="route: reports"` and `router.load({ component: 'reports' })`
 can preserve Archive at `/archive` while a previously copied `/reports`
 opens Report under the proposal. A valid route, a component name alone or
 an empty changed filter doesn't prove the original intent was preserved.
@@ -428,7 +433,7 @@ real activation, Back, reloads and the previously recorded URLs in the app.
 
 ### Inspect Vite build and development settings (0.4.0)
 
-In 0.4.0 with `--expert`, `aurelia_project_configurations` also accepts
+In expert mode, `aurelia_project_configurations` also accepts
 two **single-project** Vite views. This is separate from the native
 file inventory above. Use `aurelia_workspace_overview` with
 `"projectPage": {"size": 10}` to find the intended root and copy its
@@ -483,8 +488,9 @@ minimum analysis depth, runtime boundary, selector support, paging, detail,
 batching, and continuation affordances. It does not accept `workspaceRoot` or
 create a managed session.
 
-The published 0.4.0 catalog has 91 query kinds. The current source
-build adds `navigation-context`, bringing the count to 92.
+MCP 0.5.0 has 92 query kinds. The addition since 0.4.0 is
+[`navigation-context`](#inspect-current-route-context).
+The 0.4.0 catalog has 91.
 
 The 18 query kinds added in 0.3.0 are:
 
@@ -543,15 +549,16 @@ keeps its own evidence. Invalid cursors must be retried without the cursor.
 More than one cause can apply. The field is optional: its absence is
 not proof that an answer is complete.
 
-### Inspect current route context (source build)
+### Inspect current route context
 
-Use `aurelia_app_query` with `queryKind: "navigation-context"` and a
-`cursor` on a link value or the first argument of a router call. For
-example, substitute the actual positions from the [worked
-case](task-comparison.md#where-does-this-navigation-start-source-build):
+In MCP 0.5.0, use `aurelia_app_query` with `queryKind: "navigation-context"`
+and a `cursor` on a link value or the first argument of a router call.
+For example, substitute the actual positions from the [worked
+case](task-comparison.md#where-does-this-navigation-start).
+Run the [installed CLI](../README.md#try-the-cli) with `--expert`:
 
 ```sh
-node packages/mcp/out/query.js --expert app-query --workspaceRoot /work/store --queryKind navigation-context --cursor src/members.ts:12:24
+node /path/to/au-query.js --expert app-query --workspaceRoot /work/store --queryKind navigation-context --cursor src/members.ts:12:24
 ```
 
 The result describes the active placement(s), not the live route.
@@ -580,10 +587,10 @@ a batch. The reader’s selection and each input’s placement are separate:
 three links to one reader need not mean three possible readers.
 
 ```sh
-node packages/mcp/out/query.js --expert app-query --workspaceRoot /work/store --queryKind navigation-context --cursor src/detail.ts:12:20 --includeIncoming
+node /path/to/au-query.js --expert app-query --workspaceRoot /work/store --queryKind navigation-context --cursor src/detail.ts:12:20 --includeIncoming
 ```
 
-See [Which record does this read?](task-comparison.md#which-record-does-this-read-source-build)
+See [Which record does this read?](task-comparison.md#which-record-does-this-read)
 for that position. At a link, each `rows[].parameters.reads` item
 retains its own result for that input. For a key, `values: null` means
 unresolved; `[]` means absent unless `ownUndefined: true`, where the
@@ -600,7 +607,7 @@ list of callers.
 
 **Seeing only 2 of 5 example placements?** There is no expert page
 cursor for this query. If the **default** menu is available and permitted,
-start a fresh [`aurelia_explain` inspection](task-comparison.md#which-record-does-this-read-source-build)
+start a fresh [`aurelia_explain` inspection](task-comparison.md#which-record-does-this-read)
 at the same position with `view: "navigation"`. When present,
 `defaultInspection.selector` supplies the exact file and offset. Add
 the same workspace root, project key, hints and exclusions. Confirm
@@ -631,17 +638,17 @@ follow-up for this comparison.
 
 This exact selector compares a supported active registration with the
 **original** unpublished #2595 rules at `1f1641b78b`, not a second
-compilation. On published 0.4.0 use the [inventory](#review-router-migration-040)
-for `a46dfd2565`. On a source build that advertises the extra selectors,
-choose `"routerComparison": "candidate-5e3888dfe6"` for the full candidate,
+compilation. In 0.4.0 use the [inventory](#review-router-migration-040)
+for `a46dfd2565`. In 0.5.0 choose
+`"routerComparison": "candidate-5e3888dfe6"` for the 2.0 candidate,
 `"freeze-5ca34bb1f0"` for the earlier preview or `"redesign-2595-a46dfd2565"`
 for the corrected historical router snapshot. Verify
 `value.routerComparison.target`. For these newer targets read `assessment`
 when present, including `before`, `after` and any `legacy` outcome;
 the original comparison fields can be null.
 Check `installedVersion` separately from `activeProfile`. The legacy
-`installed` outcome names the baseline under that profile. If the redesign
-is already active, compare back with `view: "framework", compareTo: "installed"`
+`installed` outcome names the baseline under that profile. For a return
+to published RC.2, use `view: "framework", compareTo: "2.0.0-rc.2"`
 on `aurelia_project_configurations`.
 For the original pin inspect `installed`, `preview` and `withLegacyUrlSyntax`:
 compare `href`, `click`

@@ -1,14 +1,14 @@
 # Router migration: which address did you save?
 
-Debugging the app you have now? In a source build you can
-[inspect where a link or router call starts](routing-context.md)
+Debugging the app you have now? [Inspect where a link or router call starts](routing-context.md)
 without comparing versions.
 
-Moving between RC.0, RC.1 and RC.2? [Check the published routers](#moving-between-published-rcs).
-For the [unreleased 2.0 candidate](#comparing-with-the-20-preview), use the
-separate target in a source build of the language tools.
-The booking example below compares RC.2 with a **pre-merge snapshot**,
-not another published release.
+- **Moving to the [unreleased 2.0 candidate](#comparing-with-the-20-preview)?**
+  Choose **Aurelia: Review Router Migration to 2.0** for `5e3888dfe6`.
+- **Moving between RC.0, RC.1 and RC.2?** [Compare published releases](#moving-between-published-rcs).
+- **Revisiting #2595?** The booking example below uses the [historical
+  target](#which-router-am-i-comparing). The candidate is a different
+  comparison. You can [try the same links on it](#does-the-old-address-still-work).
 
 You send a colleague a link to the agent fares in a booking app and
 bookmark the page yourself. After a router upgrade, your bookmark still
@@ -27,7 +27,7 @@ first.
 You can [review the project in VS Code](#start-with-the-project-not-a-search-for-strings)
 or [ask an agent](#compare-on-hover-or-from-an-agent) about saved files.
 Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-for VS Code (0.6.0) or [Aurelia MCP 0.4.0](../packages/mcp/README.md#install-the-published-release).
+for VS Code (0.7.0) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
 
 ## One name, two destinations
 
@@ -257,8 +257,8 @@ placements. Only 41 of those placements changed. The other five are
 all under `/south/new`, including the link above. Each of those five
 sites appears under both **Changed** and **Unchanged**.
 
-In a source build, the filtered heading uses the **whole project** as
-the denominator: 34 of 65 sites, 41 of 81 placements. The shared link
+The filtered heading uses the **whole project** as the denominator:
+34 of 65 sites, 41 of 81 placements. The shared link
 itself says **1/2 match**. Choose **Show Whole Project** to clear the
 filter without changing the app or comparison. If you preview an edit
 to a shared link, the confirmation names one example placement. Review
@@ -379,7 +379,7 @@ the agent to match the app's directory in `aurelia_map` with
 MCP doesn't write the changes. It sees saved files; VS Code can already
 be showing the effect of an unsaved route declaration. After saving,
 restart without old IDs or cursors. The CLI command is `migration`.
-In MCP 0.4.0's `--expert` mode, use
+In MCP 0.5.0's `--expert` mode, use
 `aurelia_project_configurations` with `view: "router-migration"`.
 
 ## Which router am I comparing?
@@ -391,12 +391,12 @@ with itself.
 
 | Comparison target | What it selects |
 | --- | --- |
-| `candidate-5e3888dfe6` | **Source builds only.** The [unreleased Aurelia 2.0 candidate](#comparing-with-the-20-preview), including the merged router. |
-| `freeze-5ca34bb1f0` | **Source builds only.** The earlier 2.0 preview. [Check listeners that navigate during a redirect](#did-the-retry-work). |
+| `candidate-5e3888dfe6` | The [unreleased Aurelia 2.0 candidate](#comparing-with-the-20-preview), including the merged router. The default for the 2.0 command. |
+| `freeze-5ca34bb1f0` | The earlier 2.0 preview. [Check listeners that navigate during a redirect](#did-the-retry-work). |
 | `redesign-2595-a46dfd2565` | The [later snapshot](https://github.com/aurelia/aurelia/tree/a46dfd25650105672933a1769d71f0c33fce3a5c), including the [disabled href fix](https://github.com/aurelia/aurelia/commit/00469d984e). The default for the #2595 command. |
 | `redesign-2595` | The [original snapshot](https://github.com/aurelia/aurelia/commit/1f1641b78b), read-only. This older setting still means the same revision. |
 
-With `useHref: false`, the earlier snapshot could still rewrite the
+With `useHref: false`, the original #2595 snapshot could still rewrite the
 attribute even though the router didn't handle the click. The later one
 leaves it to the browser. Check the document base and hash mode:
 `href="reports"` can request a document instead of changing an in-app
@@ -405,7 +405,7 @@ meant a router instruction, consider `load`, which this option doesn't
 affect.
 
 [The redesign merged](https://github.com/aurelia/aurelia/pull/2595)
-after both snapshots. Neither tracks master or predicts the final 2.0
+after both #2595 snapshots. Neither tracks master or predicts the final 2.0
 release. For example, the [merged router](https://github.com/aurelia/aurelia/commit/28ce9d0ca4d89bc89c63faff3e713c2e8e7ff58c)
 can restore app data in `history.state` on reload where the snapshot
 doesn't. Test that data separately. Neither snapshot includes the later
@@ -423,7 +423,7 @@ packages actually load. Use a [development profile](framework-versions.md)
 to study a specific snapshot. To plan the move from RC.2, compare the
 original source on the published packages.
 
-**In the source build**, a proposal can be refused even if the selected
+The tools can refuse a proposal even if the selected
 router file matches RC.2. For example, the dev server might load a
 preview from `index.dev.mjs` while the production build still loads
 RC.2 from `index.mjs`. An edit that preserves the production destination
@@ -433,10 +433,10 @@ After correcting the installation, request a new proposal.
 
 ## Comparing with the 2.0 preview
 
-Use the [source build](freeze-upgrades.md#compare-while-the-rc-is-still-installed).
-Leave your RC active. The 2.0 command now compares with the unreleased
+Leave your RC active. The 2.0 command compares with the unreleased
 **2.0 candidate** at `5e3888dfe6`. The #2595 command still starts with
-the pre-merge router snapshot.
+the pre-merge router snapshot. On extension 0.6.0 or MCP 0.4.0, only
+the two pre-merge snapshots are available for this site review.
 
 - **At a link or call:** run **Aurelia: Inspect Routing Context** and
   choose [**Review for Aurelia 2.0**](routing-context.md#can-vs-code-change-the-link-for-me)
@@ -533,10 +533,9 @@ to run in your app, not a list of changes the editor promises to find.
 
 In MCP, use `aurelia_migration` with `compareTo` set to the release,
 `view: "rules"` and `area: "routing"`. The separate navigation inventory
-and edit review don't target published RCs. If you
-[build the new tools from source](development.md#build-from-source),
-check the placement of each reported link. One template can supply the
-same link to several parents. [Inspect the whole range](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location-in-a-source-build)
+and edit review don't target published RCs. Check the placement of
+each reported link. One template can supply the same link to several
+parents. [Inspect the whole range](../packages/mcp/docs/task-comparison.md#inspect-the-installation-and-a-shared-location)
 before acting on a result filtered to changes.
 
 ### Can a Q3 note turn into a Q4 note?
@@ -650,7 +649,7 @@ with `"routerComparison": "redesign-2595-a46dfd2565"` in
 `initializationOptions`.
 
 For [one link or call under the active rules](routing-context.md),
-the source build accepts `aurelia/navigationContext` with the open
+send `aurelia/navigationContext` with the open
 document’s `uri`, `documentVersion` and cursor `position`. No target
 is needed. For a `review`, show each placement separately. Check
 `coverage` and `reason` before interpreting an empty list. Recheck
@@ -674,9 +673,9 @@ For a comparison with another router:
    filters, targets or apps. Reread the same page and compare
    `evidenceKey` before navigating. For stale results, start over
    without keys or cursors.
-4. **Request a proposal** only for `redesign-2595-a46dfd2565` or, with
-   the source build, `candidate-5e3888dfe6` or `freeze-5ca34bb1f0`.
-   Start from the verified RC.2 installation, not an active preview. Send
+4. **Request a proposal** only for `candidate-5e3888dfe6`, `freeze-5ca34bb1f0`
+   or `redesign-2595-a46dfd2565`. Start from the verified RC.2
+   installation, not an active preview. Send
    `aurelia/routerMigrationEdit` with `uri`, `documentVersion`, `target`,
    the inventory's `revision` and `reviewKey`, and the selected `siteId`.
    Don't supply a project, filter, path, range or replacement.

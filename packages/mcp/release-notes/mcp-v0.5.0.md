@@ -20,10 +20,10 @@ directory. For a TypeScript 7 app, keep its compiler and use an empty
 directory outside the workspace. Run `npm init -y` and
 `npm install --save-dev typescript@6.0.3` there first.
 
-Put the 0.5.0 archive in the installation directory, then run:
+Install the server and CLI together from GitHub Releases:
 
 ```sh
-npm install --save-dev ./aurelia-ls-mcp-0.5.0.tgz
+npm install --save-dev https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.0/aurelia-ls-mcp-0.5.0.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
@@ -32,7 +32,7 @@ one argument. Restart the server and refresh the client’s tools. Call
 `aurelia_map` with `view: "projects"` and the absolute path to **your app
 or monorepo** as `workspaceRoot`. Choose the project by directory and
 keep its `projectKey` on later calls. See the [client guides](../docs/providers/README.md)
-for configuration, but use the archive above for 0.5.0. The
+for configuration. The
 [eight default tasks](../docs/task-comparison.md#calls) keep their names.
 `--expert` selects the separate query tools.
 
@@ -46,18 +46,25 @@ node ./node_modules/@aurelia-ls/mcp/au-query.js map --view projects
 
 ## Which ID gets saved?
 
-In the [delivery example](../../../docs/delivery-review.md#from-the-link-to-the-button),
-ask `aurelia_explain` about `itemId` in the heading’s
-`${routeParams.itemId}`. Follow `incomingCall` in the same session
-to see links that can supply this value. In the unmodified example,
-this CLI command asks for those links directly:
+[Set up the delivery sample](../../../docs/delivery-review.md#set-up-the-sample).
+The generator uses files from the language tools repository. The
+installed server and CLI don’t need a source build.
+
+Use the generated folder as `workspaceRoot`. Ask `aurelia_explain`
+about `itemId` in the heading’s `${routeParams.itemId}`. Follow
+`incomingCall` in the same session to find saved links. Now inspect
+`42` in the **Open delivery** link in `src/app.html`.
+
+For the CLI, run these commands **in the generated folder**. Replace
+`/path/to/au-query.js` with the absolute path to the script beside
+your installed `au-mcp.js`:
 
 ```sh
-node ./node_modules/@aurelia-ls/mcp/au-query.js explain --filePath src/item.html --line 0 --character 69 --view navigation
+node /path/to/au-query.js explain --filePath src/item.html --line 0 --character 69 --view navigation
+node /path/to/au-query.js explain --filePath src/app.html --line 1 --character 26 --view navigation
 ```
 
-Now inspect the value of `load` on **Open delivery**. On a fresh visit,
-with `treatQueryAsParameters: true` in this app:
+On a fresh visit with `treatQueryAsParameters: true` in this app:
 
 | Read | Value | Source |
 | --- | --- | --- |
@@ -72,7 +79,8 @@ value on screen.
 ## When a rename returns no edits
 
 In `<input disabled.bind>`, changing `disabled` to `locked` would also
-rename the property on the input. The input could stay enabled even when `locked` is `true`.
+rename the property on the input. The input could stay enabled even
+when `locked` is `true`.
 `aurelia_rename` now refuses that plan. Save `disabled.bind="disabled"`
 first and request a new plan for the field. Check that the result keeps
 `disabled.bind="locked"`.
@@ -107,17 +115,19 @@ use `model.bind="size"` on the option. Save and check again.
 Use `aurelia_framework` with `view: "packages"` to see which files each
 import resolves to. Published RC.2 and two unreleased Aurelia 2.0 builds
 all report `2.0.0-rc.2`. Choose `candidate-5e3888dfe6` or the earlier
-`freeze-5ca34bb1f0` explicitly in `aurelia_migration`. For example:
+`freeze-5ca34bb1f0` explicitly in `aurelia_migration`. To compare your
+own app, run this from its directory:
 
 ```sh
 node ./node_modules/@aurelia-ls/mcp/au-query.js migration --compareTo candidate-5e3888dfe6
 ```
 
 The comparison doesn’t install packages or change the active profile.
-[Project rules](../docs/task-comparison.md#assess-migration) and
-navigation sites are separate views. Follow `navigationCall` to inspect
-links and router calls. Use `siteCall` to check every placement of a
-shared link before proposing a change.
+[Project rules and navigation sites](../docs/task-comparison.md#compare-with-the-20-preview)
+are separate views. For follow-ups, use MCP or start the CLI with
+`--jsonl` instead of the one-shot command above. Follow `navigationCall`
+to inspect links and router calls. Select a site and follow `siteCall`
+when offered to check all its placements.
 
 The offline guides still come from Aurelia RC.2. The reader corrects
 portal examples to use `callback-context` and `render-context` in HTML.

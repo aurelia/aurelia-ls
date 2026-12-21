@@ -81,7 +81,7 @@ as they are, then with the patch to `shared-calendar.ts`, then with the
 extra edit to Schedule. Use the browser to check the downloads and
 when **Next run** changes.
 
-### With MCP 0.4.0
+### With MCP 0.5.0
 
 After [installation](../packages/mcp/README.md#install-the-published-release),
 give the agent the absolute path to the sample as `workspaceRoot`.
@@ -104,11 +104,10 @@ Use the copy you actually edited.
    }
    ```
 
-   Follow `nextCall` while there are more rows. With Daily using
-   `SharedCalendar`, the sample returns ten references in two pages
-   (eight, then two). Open the
-   [`src/schedule.ts`](../fixtures/report-export/src/schedule.ts) result.
-   That's where `apply()` reads `this.picker.value`.
+   Follow `nextCall` in the same session until there are no more pages.
+   Check the caller in [`src/schedule.ts`](../fixtures/report-export/src/schedule.ts).
+   That's where `apply()` reads `this.picker.value`. A list that stops
+   at the HTML bindings misses the code that commits the date.
 3. Give `aurelia_explain` the original arguments above to check the mode.
    Repeat for `src/weekly-report.html` and `src/schedule.html`.
    The position is the same in all three files. Lines and characters
@@ -134,13 +133,13 @@ and send this line:
 {"name":"rename","arguments":{"filePath":"src/daily-report.html","line":3,"character":16}}
 ```
 
-Send the returned `value.value.nextCall` object as one line in the same
-session to get the rest of the references.
+While the reply includes `value.value.nextCall`, send that entire
+object as one line in the same session.
 
 ### With MCP 0.3.4
 
 Use this route if your client lists `aurelia_app_query`, including
-[expert mode on 0.4.0](../packages/mcp/docs/task-comparison.md#switching-clients).
+[expert mode on 0.5.0](../packages/mcp/docs/task-comparison.md#switching-clients).
 Give that tool the following arguments for the **tag name**. Replace
 the root with your absolute path. Line and character start at zero.
 

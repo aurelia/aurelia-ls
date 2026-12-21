@@ -97,9 +97,9 @@ override, the tools use the packages resolved from each importer, not
 the ranges in `package.json`. Missing or incompatible packages can
 leave individual rules unresolved.
 
-If you're using a source build, [check the selected JavaScript entry](framework-versions.md#when-the-compiler-matches-more-than-one-release)
-before choosing a profile. Several matches can mean several releases
-published identical bytes, not that several copies are installed.
+[Check the selected JavaScript entry](framework-versions.md#when-the-compiler-matches-more-than-one-release)
+before choosing a profile. Several matches can mean several builds
+contain the same file, not that several copies are installed.
 The release targets `2.0.0-rc.0`, `2.0.0-rc.1` and `2.0.0-rc.2`
 belong in a comparison, never in `frameworkProfile`.
 
@@ -124,8 +124,8 @@ install packages, register plugins, choose a Vite build or enable AOT.
 | `frameworkProfile` | Rules to use |
 | --- | --- |
 | `"installed"` | The resolved packages. Same as omitting the field. |
-| `"candidate-5e3888dfe6"` | **Source builds only.** The [unreleased 2.0 candidate](freeze-upgrades.md#if-you-have-the-preview-build). Verify the build first. Its packages still say RC.2. |
-| `"freeze-5ca34bb1f0"` | **Source builds only.** The [earlier 2.0 preview](freeze-upgrades.md#if-you-tried-the-earlier-preview). Same compiler as the candidate, different runtime and router. |
+| `"candidate-5e3888dfe6"` | The [unreleased 2.0 candidate](freeze-upgrades.md#if-you-have-the-preview-build). Verify the build first. Its packages still say RC.2. |
+| `"freeze-5ca34bb1f0"` | The [earlier 2.0 preview](freeze-upgrades.md#if-you-tried-the-earlier-preview). Same compiler as the candidate, different runtime and router. |
 | `"master-af62886741"` | The development changes modeled at [af62886741](https://github.com/aurelia/aurelia/commit/af62886741e5f4fbf6a7ca386565c163cd03e374). |
 | `"redesign-2595"` | The original router snapshot at [1f1641b78b](https://github.com/aurelia/aurelia/commit/1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423). |
 | `"redesign-2595-a46dfd2565"` | The router snapshot at [a46dfd2565](https://github.com/aurelia/aurelia/commit/a46dfd25650105672933a1769d71f0c33fce3a5c), which leaves `href` values alone when `useHref` is false. |
@@ -140,19 +140,20 @@ and earlier preview are full framework profiles, not router-only overrides.
 
 ## Sharing a configuration and rolling back
 
-**Check the profile name as well as the file version.** VS Code extension
-0.6.0 and MCP 0.4.0 accept version 2 but recognize neither
+**Check each tool, not just the file version.** The 0.7.0 extension
+and MCP 0.5.0 both recognize the two preview profiles. Updating one
+doesn't update the other. If VS Code shows the candidate but your
+agent still reports **Installed packages**, save the file, check which
+server the agent started and [confirm the effective settings](#check-what-took-effect).
+
+The 0.6.0 extension and MCP 0.4.0 accept version 2 but recognize neither
 `candidate-5e3888dfe6` nor `freeze-5ca34bb1f0`. They report an error and
-use `installed` while keeping valid exclusions and findings. Updating
-the extension doesn't update the MCP server your agent uses. Check each
-one separately. The [CLI check](#check-what-took-effect)
-can exit successfully with a `partial` configuration. Read the effective
-profile. If you're returning to these downloads, remove
-the unsupported field; the file can stay at version 2.
+use `installed` while keeping valid exclusions and findings. The CLI
+can exit successfully with a `partial` configuration. To return to those
+tools, remove the unsupported profile; the file can stay at version 2.
 
 **Version 1 is enough for exclusions and findings.** You can upgrade the
-tools without changing your project file. VS Code extension 0.6.0
-and MCP 0.4.0 also read version 2. Keep version 1 while anyone
+tools without changing your project file. Keep version 1 while anyone
 still uses extension 0.5.5 or MCP 0.3.4. They reject the **whole file**
 if it says version 2, even if you didn't set a profile. In the shop,
 `generated/api.ts` would reappear in the source list and the registration
@@ -197,13 +198,14 @@ and you lose both.
 | `partial` | Check the messages. Settings outside the faulty section or entry can still apply. |
 | `rejected` | None of the file's settings apply. The defaults are the same as for an absent file. |
 
-**In this checkout**, fallback settings let you keep reading the project.
-They don't give Aurelia permission to rename across templates and scripts
-or offer template Quick Fixes if it rejected the file or couldn't apply
-all the source exclusions. For instance, a generated file can turn up
-in **Find References** precisely because its exclusion failed. Correct
-the configuration and ask again. An invalid severity on its own doesn't
-block those edits.
+Fallback settings let you keep inspecting the project. If the file
+was rejected or an exclusion couldn't be applied, a generated file
+can turn up in **Find References** precisely because its exclusion
+failed.
+The extension and MCP can refuse a rename in that situation.
+The editor can also withhold template Quick Fixes. Correct the
+configuration and ask again. An invalid severity alone doesn't block
+those edits.
 
 - **Whole file:** unreadable or malformed JSONC, a non-object root, an
   unknown or repeated top-level field, an invalid `$schema` or a missing
@@ -228,13 +230,13 @@ Save the configuration before comparing a result in VS Code with MCP.
 The editor can see unsaved changes; MCP reads files on disk.
 
 **In VS Code**, open `aurelia.project.json` and check Problems for errors
-in the file. With extension 0.6.0, open each script and run
+in the file. Open each script and run
 **Aurelia: Check Active File**. In the shop,
 the command checks `src/price.ts` but reports **No Aurelia project owns
 this file** for `generated/api.ts`. That's the expected result for an
 excluded file.
 
-With [MCP 0.4.0 installed](../packages/mcp/README.md#install-the-published-release),
+With [MCP 0.5.0 installed](../packages/mcp/README.md#install-the-published-release),
 run the CLI from the shop directory. If you installed the tools elsewhere,
 substitute the absolute path to `au-query.js` in that installation.
 
@@ -255,7 +257,7 @@ use `aurelia_check` and `aurelia_map` with the app's absolute
 `configurationCall`, follow it to the configuration issue.
 
 For the exact settings in use, inspect the structured result of
-`aurelia_project_configurations` in MCP 0.4.0's `--expert` mode.
+`aurelia_project_configurations` in MCP 0.5.0's `--expert` mode.
 Look for `applicationState`, `appliedExcludedSourceRootDirs` and
 `effectiveFindingPolicies`. Use `view: "diagnostics"` for messages and
 locations. The default inventory lists existing files only.
@@ -270,4 +272,4 @@ rather than adding keys to the project file.
 | Turn off the extension for a workspace folder and its subtree | `aurelia.activationMode` set to `"off"`. A separately launched MCP server still has its own workspace settings. |
 | Show the binding mode of an implicit `.bind` | `aurelia.inlayHints.bindingMode` |
 | Suppress embedded CSS and JavaScript diagnostics in Aurelia templates | `aurelia.templateDiagnostics.suppressNative`. This also hides genuine errors. See [Diagnostics](../packages/vscode/README.md#diagnostics). |
-| Compare router behavior on hover in extension 0.6.0 | `aurelia.routerComparison` |
+| Compare router behavior on hover | `aurelia.routerComparison`. Choose a [router target](router-migration.md#which-router-am-i-comparing) without changing the app's active profile. |

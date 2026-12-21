@@ -6,6 +6,9 @@ app, use the [separate tools directory](../../README.md#if-the-app-uses-typescri
 If you [built from source](../../README.md#develop-from-source), use the
 absolute path to `packages/mcp/out/server.js` instead.
 
+Updating the Aurelia 2 extension doesn't update the MCP server used by
+your coding agent. Check the configured script after replacing the package.
+
 For an app opened as the workspace folder, merge this server into
 `.vscode/mcp.json`. The workspace file uses `servers`, not `mcpServers`.
 Check that the folder contains the expected installation before trusting
