@@ -4,6 +4,7 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import type { ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
+import { imperativeRegistrationProblem } from './imperative.js';
 import { collectGuardNavigation } from './imperative-guards.js';
 import { maybeImperativeNavigationTarget } from './imperative-selection.js';
 import { routerInterpretation } from './interpretation.js';
@@ -82,16 +83,21 @@ export function navigationContextAt(
   store: KernelStore, app: AureliaAppWorldProjectEmission, at: Location, signal?: AbortSignal,
 ): SemanticNavigationContext {
   signal?.throwIfAborted();
+  // A real script argument is not an embedded template. In particular,
+  // skip the template inventory on the normal script-to-router path.
+  const script = /\.(?:[cm]?[jt]s|[jt]sx)$/iu.test(at.filePath)
+    && app.project.sourceOwnership.admissionForHostPath(at.filePath) != null
+    && maybeImperativeNavigationTarget(at.filePath, app.project.inputGeneration.host.readFile(at.filePath) ?? '', at.offset);
+  if (script) return inspect(store, app, at, [], true, signal);
   const targets: TemplateTarget[] = [];
   for (const resource of [...app.templates.resources, ...app.templates.authoringResources]) {
     signal?.throwIfAborted();
+    const document = navigationSource(store, app, resource.compilation.html.document.sourceAddressHandle);
+    if (document && !contains(document, at)) continue;
     const target = templateTarget(store, app, resource, at);
     if (target) targets.push(target);
   }
-  const script = !targets.length && /\.(?:[cm]?[jt]s|[jt]sx)$/iu.test(at.filePath)
-    && app.project.sourceOwnership.admissionForHostPath(at.filePath) != null
-    && maybeImperativeNavigationTarget(at.filePath, app.project.inputGeneration.host.readFile(at.filePath) ?? '', at.offset);
-  return !targets.length && !script ? absent() : inspect(store, app, at, targets, script, signal);
+  return targets.length ? inspect(store, app, at, targets, false, signal) : absent();
 }
 
 function inspect(
@@ -167,8 +173,15 @@ function readPlacement(resolver: NavigationResolver, { input, explicitContext }:
     installedVersion: site.installedVersion, activeProfile: site.activeProfile, registration: site.registration,
     chain, receiver, explicitContext,
   };
-  const problem = navigationProviderProblem(index, input) ?? input.reason
-    ?? (input.excluded ? 'The router does not have confirmed control of this input.'
+  // Collection can stop on the value before it checks service provenance.
+  // A dynamic target needn't obscure its receiver, but must never promote
+  // a type-only contract or a replaced service into an active context.
+  const dynamic = input.call?.dynamicTargetOnly ? input.call : null;
+  const provider = navigationProviderProblem(index, input);
+  const problem = provider ?? (dynamic
+    ? imperativeRegistrationProblem(index.app, dynamic, input.options)
+    : input.reason)
+    ?? (input.excluded && !dynamic ? 'The router does not have confirmed control of this input.'
       : input.contract ? 'Verify which router the caller supplies.'
       : input.customReceiver ? 'Check the link rendered by the custom element.' : null);
   const rules = routerInterpretation(site.activeProfile);
