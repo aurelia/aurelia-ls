@@ -26,6 +26,7 @@ import type {
   SemanticMigrationRow,
   SemanticNativeProjectConfigurationRow,
   SemanticNavigationContext,
+  SemanticNavigationHookContrast,
   SemanticRouterEditTarget,
   SemanticRouterMigrationRequest,
   SemanticRouterMigrationResult,
@@ -655,6 +656,8 @@ type LocatedRead<T extends ReaderData["read"]> = Omit<LocatedNavigation<T>, "met
 export type NavigationParameterRead = LocatedRead<ReaderData["read"]>;
 export type NavigationParameterProjection = LocatedRead<ParameterData["reads"][number]>;
 export interface NavigationParameters extends Pick<ParameterData, "query" | "reason"> {
+  /** Optional presentation cue for this placement, not a second merge computation. */
+  readonly contrast?: SemanticNavigationHookContrast;
   readonly chain: readonly NavigationParameterLevel[];
   readonly reads: readonly NavigationParameterProjection[];
 }

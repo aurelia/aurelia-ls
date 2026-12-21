@@ -1,5 +1,5 @@
 import {
-  navigationLookupOpen, SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerSelection,
+  hookParameterContrast, navigationLookupOpen, SemanticRuntimeAnswerCoverage, SemanticRuntimeAnswerSelection,
   type SemanticNavigationContext, type SemanticNavigationLevel, type SemanticTemplateCursorInfoResult,
 } from "@aurelia-ls/semantic-runtime";
 import { ErrorCodes, ResponseError, type LocationLink, type Position } from "vscode-languageserver/node";
@@ -135,6 +135,7 @@ export async function handleNavigationContext(
     status: row.status, failureCode: row.failureCode, reason: row.reason, outcome: inventoryOutcome(row.outcome, locate),
     ...(row.parameters && { parameters: {
       query: row.parameters.query, reason: row.parameters.reason,
+      contrast: row.status === "planned" ? hookParameterContrast(row.parameters) ?? undefined : undefined,
       chain: row.parameters.chain.map(located), reads: row.parameters.reads.map(locatedRead),
     } }),
   });
