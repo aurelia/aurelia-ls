@@ -8,12 +8,27 @@ import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js
 import { serviceProviderContradicted } from '../framework/service-provider.js';
 import { expressionCreatesObservationRoot, parameterIsInjectedObservation } from '../observation/runtime-effect-materializer.js';
 import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
+import type { TypeSystemProject } from '../type-system/project.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { typeSystemSourcePathIndex } from '../type-system/source-path-index.js';
 import { memberDependencyOwner, visitDependencyExpression, visitDependencySelector, type DependencyOccurrence, type DependencyOwner } from './dependency-occurrence.js';
 import { sourceReferenceForProjectTsNode, sourceReferenceForProjectTypeScriptSpan, type SemanticSourceReference } from './source-reference.js';
 
 const locatorKeys = new Set(['getObserver', 'getAccessor', 'getComputedObserver']);
+
+/** An assertion does not change the object handed to the framework. Follow only unredirectable locals. */
+function origin(checker: ts.TypeChecker, expression: ts.Expression): ts.Expression {
+  const seen = new Set<ts.Node>();
+  let node = unwrapExpression(expression);
+  while (ts.isIdentifier(node) && !seen.has(node)) {
+    seen.add(node);
+    const declaration = checkerLocalSymbol(checker, node)?.valueDeclaration;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)
+      || !(declaration.parent.flags & ts.NodeFlags.Const) || !declaration.initializer) break;
+    node = unwrapExpression(declaration.initializer);
+  }
+  return node;
+}
 
 /**
  * Observation.watch delegates strings to the expression observer. In contrast getObserver(obj, 'a.b')
@@ -23,23 +38,23 @@ export function observationRename(
   emission: AureliaAppWorldProjectEmission, target: SemanticSourceReference,
   family: TypeSystemRelatedMemberFamily | null | undefined, oldName: string, newName: string | null,
 ): readonly DependencyOccurrence[] {
-  const { typeSystem: types, project } = emission;
-  const { checker } = types;
-  const owner = memberDependencyOwner(emission, target, family, oldName);
+  const { typeSystem, project } = emission;
+  const owns = memberDependencyOwner(emission, target, family, oldName);
   const rows: DependencyOccurrence[] = [];
   let paths: ReadonlyMap<string, string> | undefined;
   let dependencies: DiClassDependencyProjectView | undefined;
   const parser = new ExpressionParser();
 
   // Follow value initialization, not the name of the variable. A mutable service can be reassigned.
-  function service(expression: ts.Expression, token: 'IObservation' | 'IObserverLocator'): string | null | undefined {
+  function service(types: TypeSystemProject, expression: ts.Expression, token: 'IObservation' | 'IObserverLocator'): string | null | undefined {
+    const { checker } = types;
     const seen = new Set<ts.Node>();
     let node = unwrapExpression(expression);
     let open: string | null = null;
     while (!seen.has(node)) {
       seen.add(node);
       if (ts.isCallExpression(node) && expressionCreatesObservationRoot(node, types,
-        paths ??= typeSystemSourcePathIndex(project, types), token)) {
+        paths ??= typeSystemSourcePathIndex(project, typeSystem), token)) {
         const framework = emission.preTemplate.framework;
         return serviceProviderContradicted(node.expression, checker, framework, '@aurelia/kernel')
           || serviceProviderContradicted(node.arguments[0]!, checker, framework, '@aurelia/runtime')
@@ -51,7 +66,11 @@ export function observationRename(
       if (!declaration) break;
       if (ts.isParameter(declaration) && ts.isConstructorDeclaration(declaration.parent)
         && parameterIsInjectedObservation(declaration, types,
-          dependencies ??= new DiClassDependencyProjectView(emission.evaluation, types), token)) return open;
+          dependencies ??= new DiClassDependencyProjectView(emission.evaluation, typeSystem), token)) {
+        return ts.isParameterPropertyDeclaration(declaration, declaration.parent)
+          && !(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Readonly)
+          ? `Check that this mutable service still holds ${token} at the call.` : open;
+      }
       if ((!ts.isPropertyDeclaration(declaration) && !ts.isVariableDeclaration(declaration)) || !declaration.initializer) break;
       const stable = ts.isVariableDeclaration(declaration) ? !!(declaration.parent.flags & ts.NodeFlags.Const)
         : !!(ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Readonly);
@@ -76,13 +95,18 @@ export function observationRename(
     if (!model || !argument) return;
     const key = unwrapExpression(argument);
     const token = name === 'watch' ? 'IObservation' : 'IObserverLocator';
-    const problem = service(method.expression, token);
+    const types = typeSystem.forSourceFile(call.getSourceFile().fileName);
+    const { checker } = types;
+    const owner = (type: ts.Type) => owns(type, checker);
+    const problem = service(types, method.expression, token);
     if (problem === undefined) return;
-    const receiver = checker.getTypeAtLocation(model);
-    const root = owner(receiver);
-    const operand = unwrapExpression(model);
-    const hidden = operand !== model && owner(checker.getTypeAtLocation(operand)) === 'selected';
-    const rootOwner = hidden && root !== 'selected' ? 'ambiguous' : root;
+    const declared = checker.getTypeAtLocation(model);
+    const root = owner(declared);
+    const operand = origin(checker, model);
+    const actual = operand === model ? declared : checker.getTypeAtLocation(operand);
+    const observed = actual === declared ? root : owner(actual);
+    const receiver = root === 'unknown' ? actual : declared;
+    const rootOwner = root !== observed && (root === 'selected' || observed === 'selected') ? 'ambiguous' : root;
     const argumentSource = sourceReferenceForProjectTsNode(project, key);
     const label = `${token}.${name}`;
     const uncertain = (message: string, source = argumentSource) =>
@@ -91,8 +115,9 @@ export function observationRename(
     const keyType = checker.getTypeAtLocation(key);
     const text = direct ? key.text : keyType.isStringLiteral() ? keyType.value : null;
     const involved = rootOwner === 'selected' || rootOwner === 'ambiguous';
-    if (ts.isArrowFunction(key) || ts.isFunctionExpression(key)) {
-      visitDependencySelector(checker, key, owner, involved, family, oldName, newName, node =>
+    const selector = origin(checker, key);
+    if (ts.isArrowFunction(selector) || ts.isFunctionExpression(selector)) {
+      visitDependencySelector(checker, selector, owner, involved, family, oldName, newName, node =>
         uncertain('Type the selector receiver and use a direct property read before renaming.',
           sourceReferenceForProjectTsNode(project, node)),
       node => rows.push({ kind: 'observation', source: sourceReferenceForProjectTsNode(project, node), state: 'receiver' }));
@@ -137,6 +162,10 @@ export function observationRename(
     if (ts.isCallExpression(node)) inspect(node);
     ts.forEachChild(node, visit);
   }
-  for (const file of types.readProjectEditableProgramSourceFiles()) ts.forEachChild(file, visit);
+  for (const file of typeSystem.readProjectEditableProgramSourceFiles()) {
+    const program = typeSystem.forSourceFile(file.fileName);
+    const source = program.readProgramSourceFileByHostPath(file.fileName) ?? file;
+    ts.forEachChild(source, visit);
+  }
   return rows;
 }

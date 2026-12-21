@@ -3,7 +3,10 @@ import path from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import { observationRename } from '../src/api/observation-rename.js';
 import { sourceReferenceForProjectTypeScriptSpan } from '../src/api/source-reference.js';
-import { createSemanticRuntime, NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/index.js';
+import {
+  createSemanticRuntime, NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority,
+  type SemanticTemplateReferencesResult, type SemanticTemplateRenameResult,
+} from '../src/index.js';
 
 const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-minimal-app');
 const view = path.join(root, 'src/app.html');
@@ -29,20 +32,94 @@ async function fixture(fields: string, extra = '') {
     expect(index, text).toBeGreaterThanOrEqual(0);
     return index;
   }
+  function cursor(filePath: string) {
+    const text = files.get(filePath)!;
+    const offset = text.indexOf(filePath === script ? 'price = 7' : 'price}') + 1;
+    expect(offset).toBeGreaterThan(0);
+    const lines = text.slice(0, offset).split('\n');
+    return { filePath, offset, line: lines.length - 1, character: lines.at(-1)!.length };
+  }
   return {
     model, start,
     async change(text: string) { files.set(script, text); app = await open(); },
-    evidence(marker: string, destination: string | null = 'fare') {
+    async hideTemplateUse() { files.set(view, '<p>Quote</p>'); app = await open(); },
+    plan(file: string, newName?: string, retainDormantListeners?: true) {
+      return app.ask({ kind: file === script ? 'template-rename-from-typescript' : 'template-rename',
+        cursor: cursor(file), newName, retainDormantListeners }).value as SemanticTemplateRenameResult;
+    },
+    refs(file: string) {
+      const read = app.ask({ kind: 'template-references', cursor: cursor(file), page: { size: 100 } });
+      return { coverage: read.coverage, ...read.value as SemanticTemplateReferencesResult };
+    },
+    family(marker: string) {
+      const from = start(marker);
+      return app.emission.typeSystem.readProgramRelatedMemberFamilyByHostPath(script, from, from + 5).family;
+    },
+    evidence(marker: string, destination: string | null = 'fare', oldName = 'price') {
       const from = start(marker);
       const emission = app.emission;
-      const target = sourceReferenceForProjectTypeScriptSpan(emission.project, script, from, from + 'price'.length);
-      return observationRename(emission, target, null, 'price', destination).map(({ state, source, reason }) => {
+      const target = sourceReferenceForProjectTypeScriptSpan(emission.project, script, from, from + oldName.length);
+      const { family } = emission.typeSystem.readProgramRelatedMemberFamilyByHostPath(script, from, from + oldName.length);
+      return observationRename(emission, target, family, oldName, destination).map(({ state, source, reason }) => {
         expect(source.path).toBe('src/app.ts');
         return { state, reason, start: source.start, text: files.get(script)!.slice(source.start!, source.end!) };
       });
     },
   };
 }
+
+test('script and template rename keep only exact programmatic dependencies, even without interpolation', async () => {
+  const f = await fixture(`price = 7; peer = new Archived();
+  private readonly listener = resolve(IObservation);
+  binding() {
+    const host = this;
+    this.listener.watch<number>(host,'price', () => {}, { immediate:false });
+    resolve(IObserverLocator).getObserver(this, "price");
+    this.listener.watch(this.peer,'price', () => {});
+    this.listener.watch(this.peer,'fare', () => {});
+    this.price++;
+  }`);
+  const first = f.start("price', ()");
+  const second = f.start('price");');
+  for (const file of [view, script]) {
+    const refs = f.refs(file);
+    expect(refs.coverage).toBe('complete');
+    expect(refs.rows.filter(r => r.referenceKind === 'observation-dependency').map(r => r.source?.start))
+      .toEqual([first, second]);
+    const plan = f.plan(file, 'fare');
+    expect(plan.status, plan.displayText).toBe('available');
+    expect(plan.edits.map(e => [e.source?.path, e.source?.start, e.source?.end, e.oldText, e.newText])).toEqual([
+      ['src/app.html', 5, 10, 'price', 'fare'],
+      ...[f.start('price = 7'), first, second, f.start('price++')].map(pos => ['src/app.ts', pos, pos + 5, 'price', 'fare']),
+    ]);
+  }
+  await f.hideTemplateUse();
+  expect(f.plan(script)).toMatchObject({ status: 'available', templateReferenceCount: 0 });
+  expect(f.plan(script, 'fare').edits).toHaveLength(4);
+  await f.change(f.model.replace('readonly listener', 'listener'));
+  const blocked = f.plan(script, 'fare');
+  expect(blocked).toMatchObject({
+    status: 'not-available', reason: 'unresolved-candidates', editBlocker: 'observation-target-unverified', edits: [],
+    blockingSource: { path: 'src/app.ts', start: f.start("price', ()") },
+  });
+  expect(blocked.displayText).toMatch(/mutable.*IObservation/);
+  expect(f.refs(script).coverage).toBe('open');
+  await f.change(f.model);
+  expect(f.plan(script, 'fare').edits).toHaveLength(4);
+}, 60_000);
+
+test('a script-only dormant listener reserves editor preparation and rejects only a capturing destination', async () => {
+  const f = await fixture(`price = 7;
+  binding() { resolve(IObservation).watch(this,'fare', () => {}); }`);
+  await f.hideTemplateUse();
+  expect(f.plan(script).reason).toBe('no-aurelia-references');
+  expect(f.plan(script, undefined, true).status).toBe('available');
+  expect(f.plan(script, 'cost', true).edits).toHaveLength(1);
+  expect(f.plan(script, 'fare', true)).toMatchObject({
+    status: 'not-available', reason: 'name-conflict', edits: [],
+    blockingSource: { path: 'src/app.ts', start: f.start("fare',") },
+  });
+}, 60_000);
 
 test('watch follows the parsed receiver path; getObserver uses one whole property key', async () => {
   const f = await fixture(`price = 7; item = new Item(); peer = new Archived();
@@ -72,6 +149,9 @@ test('watch follows the parsed receiver path; getObserver uses one whole propert
     ['exact', f.start("item.price',") + 5, 'price'],
     ['exact', f.start("this.item,'price") + "this.item,'".length, 'price'],
     ['exact', f.start("getExpressionObserver(this,'item.price") + "getExpressionObserver(this,'item.".length, 'price'],
+  ]);
+  expect(f.evidence('item = new', 'record', 'item').filter(r => r.state === 'exact').map(r => r.start)).toEqual([
+    f.start("item.price',"), f.start("getExpressionObserver(this,'item.") + "getExpressionObserver(this,'".length,
   ]);
 }, 60_000);
 
@@ -123,4 +203,44 @@ test('same-named methods and shadowing bindings are not framework evidence', asy
   }`);
   expect(f.evidence('price = 7')).toEqual([]);
   expect(f.evidence('price = 7', null)).toEqual([]);
+}, 60_000);
+
+test('typed selectors stay in the checker family; weak aliases and destructuring retain a disputed site', async () => {
+  const f = await fixture(`price = 7; peer = new Archived();
+  binding() {
+    const watch = resolve(IObservation);
+    watch.watch(this, (value:App) => value?.price, () => {});
+    watch.watch(this, (value:App) => this.peer.price + value.price, () => {});
+    const select = (value:any) => { const alias = value; return alias.price; };
+    watch.watch(this, select, () => {});
+    watch.watch(this, ({price: cost}:any) => cost, () => {});
+    watch.watch(this, (value:any) => value.fare, () => {});
+  }`);
+  const references = f.family('price = 7')!.references.map(site => site.start);
+  expect(references).toContain(f.start('price, ()'));
+  expect(references).not.toContain(f.start('price +'));
+  expect(f.evidence('price = 7').filter(r => r.state !== 'receiver')).toMatchObject([
+    { state: 'uncertain', start: f.start('price; }'), text: 'price' },
+    { state: 'uncertain', start: f.start('price: cost'), text: 'price' },
+    { state: 'uncertain', start: f.start('fare, ()'), text: 'fare' },
+  ]);
+}, 60_000);
+
+test('renamed imports, namespace services, optional paths and asserted aliases preserve the owner distinction', async () => {
+  const f = await fixture(`price = 7; item = new Item();
+  binding() {
+    const service = request(au.IObservation);
+    service.watch(this, 'item?.price', () => {});
+    au.resolve(au.IObserverLocator).getObserver(this, 'price');
+    const hidden: any = this;
+    service.watch(hidden, 'price', () => {});
+    service.watch(this.item, 'price', () => {});
+  }`, "import * as au from 'aurelia'; import { resolve as request } from 'aurelia';");
+  expect(f.evidence('price = 7').filter(r => r.state !== 'receiver')).toMatchObject([
+    { state: 'exact', text: 'price' }, { state: 'uncertain', reason: expect.stringMatching(/receiver/), text: 'price' },
+  ]);
+  expect(f.evidence('price = 3').filter(r => r.state !== 'receiver')).toMatchObject([
+    { state: 'exact', text: 'price', start: f.start("item?.price") + 6 },
+    { state: 'exact', text: 'price', start: f.start("this.item, 'price") + "this.item, '".length },
+  ]);
 }, 60_000);
