@@ -12,29 +12,40 @@ const compilerPackages = new Set([
   '@aurelia/runtime', '@aurelia/runtime-html', '@aurelia/vite-plugin', '@aurelia/plugin-conventions',
 ]);
 
-// Negative evidence only. These are the freeze-5ca34bb1f0 JS entries that differ
-// from BOTH qualified graphs (SHA-256 base64url; CJS, CJS dev, ESM dev, ESM).
-// The umbrella, parser, kernel and tooling all share entries with at least one
-// of them. The adapter ships independently of the semantic provider.
-const frozenEntries = new Map<string, readonly string[]>([
-  ['@aurelia/runtime', [
-    '4vx710EiYh69w3qDfLQZxIE0VmFIyKdtn3YHyE4Bid8',
-    'I2FsuGfSSSTv9cBCPUjiMQsJwrUySR0T1A4l438lLMA',
-    'Q4689NYxh28LHVpi5aiA0Fu3lRP1KbAHD0KubQyqckg',
-    'HIX5HI578NkHj-txVb_ErvDrtVMJv03XjUhi1YkR36U',
-  ]],
-  ['@aurelia/runtime-html', [
-    'HiqnxpKzcwmrPZxf2kQnwVvdET94y0-fb-JEHCUVNlY',
-    'PmcF5tZb4Y4DIUivL5b66DwNFyRyrsJnKQx9Nn1v4cQ',
-    'alqEcF19oWKvSlD1bE4sprpdI7NHn_ZoVOWfDTd0M_w',
-    'S1Dmc_SUAeiyKgjaXK2Cd38rGAFgvphdOi5laVje8cU',
-  ]],
-  ['@aurelia/template-compiler', [
-    'kmSpd7ZiL3QlsmiuhVSUlP77b3OmYlIbgh-jFpmqh74',
-    'cSDPd8Y6zMmo8_UpbKeedMFbnmYgzbkQwLAEOZ2ad7Q',
-    '8M493XLkYMhxxUidyIMZgggC4Zm8pBZ7gnx7j7iiodc',
-    'y6Z0lw40ZFN0yT0DoclM7Y6YR94RbmDm87ImkIlFnJ8',
-  ]],
+// Negative evidence only: JS entries differing from both qualified AOT graphs
+// (SHA-256 base64url; CJS, CJS dev, ESM dev, ESM). The adapter ships independently
+// of the semantic provider. The two unsupported previews share compiler bytes
+// but either runtime can be substituted independently of that compiler.
+const freeze = 'freeze-5ca34bb1f0';
+const candidate = 'candidate-5e3888dfe6';
+const sharedCompiler = `${freeze} and ${candidate}`;
+const incompatibleEntries = new Map<string, ReadonlyMap<string, string>>([
+  ['@aurelia/runtime', new Map([
+    ['4vx710EiYh69w3qDfLQZxIE0VmFIyKdtn3YHyE4Bid8', freeze],
+    ['I2FsuGfSSSTv9cBCPUjiMQsJwrUySR0T1A4l438lLMA', freeze],
+    ['Q4689NYxh28LHVpi5aiA0Fu3lRP1KbAHD0KubQyqckg', freeze],
+    ['HIX5HI578NkHj-txVb_ErvDrtVMJv03XjUhi1YkR36U', freeze],
+    ['So1ZbLheHlQetZvy2S_5p74_mY1gYWk4sQEYuQtsoyw', candidate],
+    ['MHqdLu3TxKf_WltMRJy3zgLB66hyXeHjGiX1Yn72U40', candidate],
+    ['Ml5wzjKRN-jPPUpqQ5rYSy49k5IjwXgQMrI0CEZv87A', candidate],
+    ['Al0UDEs4mwRKWJR0RawdTfL61xF3KoJuC6X2SMEd2W8', candidate],
+  ])],
+  ['@aurelia/runtime-html', new Map([
+    ['HiqnxpKzcwmrPZxf2kQnwVvdET94y0-fb-JEHCUVNlY', freeze],
+    ['PmcF5tZb4Y4DIUivL5b66DwNFyRyrsJnKQx9Nn1v4cQ', freeze],
+    ['alqEcF19oWKvSlD1bE4sprpdI7NHn_ZoVOWfDTd0M_w', freeze],
+    ['S1Dmc_SUAeiyKgjaXK2Cd38rGAFgvphdOi5laVje8cU', freeze],
+    ['5JiOQPDUdJAJ593fKxgEsbGGm6fZDBaLsvHFGyTfISU', candidate],
+    ['5opqM-yW0KWaRmdQOTEpX2vkkC0ZjOxEwO-4Vd7WyBM', candidate],
+    ['tPSvv7sotWiis86OCSYaQ51FgGy4A2zcfMrXqOmIv5M', candidate],
+    ['XDCI2rkKzt-QJrrGCSYQu3aPKDNP2RGEEsAKmscKeBY', candidate],
+  ])],
+  ['@aurelia/template-compiler', new Map([
+    ['kmSpd7ZiL3QlsmiuhVSUlP77b3OmYlIbgh-jFpmqh74', sharedCompiler],
+    ['cSDPd8Y6zMmo8_UpbKeedMFbnmYgzbkQwLAEOZ2ad7Q', sharedCompiler],
+    ['8M493XLkYMhxxUidyIMZgggC4Zm8pBZ7gnx7j7iiodc', sharedCompiler],
+    ['y6Z0lw40ZFN0yT0DoclM7Y6YR94RbmDm87ImkIlFnJ8', sharedCompiler],
+  ])],
 ]);
 
 // index.ts imports the ESM plugin. Its CJS sibling can have a different
@@ -82,8 +93,8 @@ export function checkCompilerPackages(
     // Normalize only for package discovery. Vite can evaluate two spellings
     // of one physical file separately, so the instance key must remain id.
     const file = normalize(id.replace(/[?#].*$/u, ''));
-    const candidate = process.platform === 'win32' ? file.toLowerCase() : file;
-    if (!/[/\\]dist[/\\](?:esm|cjs)[/\\]index(?:\.dev)?\.[cm]js$/u.test(candidate)) continue;
+    const entryPath = process.platform === 'win32' ? file.toLowerCase() : file;
+    if (!/[/\\]dist[/\\](?:esm|cjs)[/\\]index(?:\.dev)?\.[cm]js$/u.test(entryPath)) continue;
     // A Vite asset proxy can emit the entire source as a string without
     // instantiating any of its exports. A query alone is not such evidence.
     if (delivery && /[?&](?:raw|url|worker|sharedworker)(?:[=&#]|$)/u.test(id)) {
@@ -106,14 +117,15 @@ export function checkCompilerPackages(
       manifests.set(manifest, entry);
     }
     if (!entry || id === plugin || id === conventionsEntry) continue;
-    const frozen = frozenEntries.get(entry.name);
-    if (frozen) {
+    const incompatible = incompatibleEntries.get(entry.name);
+    if (incompatible) {
       // A single manifest can serve different implementations. Use the actual
       // module supplied to Vite, or the resolved file for server preflight.
       const code = delivery?.read(id)?.code ?? (existsSync(file) ? readFileSync(file) : null);
-      if (code != null && frozen.includes(hash('sha256', code, 'base64url'))) {
+      const match = code == null ? undefined : incompatible.get(hash('sha256', code, 'base64url'));
+      if (match) {
         throw new AotViteError('AOT_VITE_UNSUPPORTED_BUILD',
-          `Resolved ${entry.name} at ${id} matches freeze-5ca34bb1f0, not AOT target '${target ?? 'rc2'}'. `
+          `Resolved ${entry.name} at ${id} matches ${match}, not AOT target '${target ?? 'rc2'}'. `
             + 'Install the matching compiler and runtime packages or use the official JIT plugin.', file);
       }
     }

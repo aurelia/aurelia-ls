@@ -12,9 +12,10 @@ vi.mock('node:crypto', () => ({
   },
 }));
 
-it('rejects only freeze-specific compiler entries across both targets and all export conditions', () => {
-  const { packages } = JSON.parse(readFileSync(new URL('../../../scripts/framework-freeze.json', import.meta.url), 'utf8')) as {
-    packages: Record<string, { version: string; files: Record<string, string> }>;
+it.each(['freeze', 'candidate'])('rejects incompatible %s entries individually across both targets and all export conditions', profile => {
+  const ledger = new URL(`../../../scripts/framework-${profile}.json`, import.meta.url);
+  const { label, packages } = JSON.parse(readFileSync(ledger, 'utf8')) as {
+    label: string; packages: Record<string, { version: string; files: Record<string, string> }>;
   };
   const exclusive = new Set(['@aurelia/runtime', '@aurelia/runtime-html', '@aurelia/template-compiler']);
   const shared = ['aurelia', '@aurelia/kernel', '@aurelia/expression-parser', '@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
@@ -33,28 +34,29 @@ it('rejects only freeze-specific compiler entries across both targets and all ex
         writeFileSync(id, digest);
         for (const target of ['rc2', 'post-rc2-preview'] as const) {
           const check = () => checkCompilerPackages([id], target);
-          if (exclusive.has(name)) expect(check).toThrow(/freeze-5ca34bb1f0/);
+          if (exclusive.has(name)) expect(check).toThrow(label);
           else expect(check).not.toThrow();
         }
       }
     }
 
     // A Vite alias can supply different code from the file at the selected ID.
-    const pkg = '@aurelia/template-compiler';
-    const file = 'dist/esm/index.mjs';
-    const id = join(root, pkg, file);
-    const delivery = {
-      bundle: {},
-      resourceSource: () => undefined,
-      read: () => ({ code: packages[pkg]!.files[file]!, exports: ['isInstruction'] }),
-    };
-    writeFileSync(id, '0'.repeat(64));
-    expect(() => checkCompilerPackages([id], undefined)).not.toThrow();
-    expect(() => checkCompilerPackages([id, join(root, pkg, 'dist/cjs/index.dev.cjs')], undefined)).toThrow(/freeze-5ca34bb1f0/);
-    expect(() => checkCompilerPackages([id], undefined, delivery)).toThrow(/freeze-5ca34bb1f0/);
-    expect(() => checkCompilerPackages([id + '?raw'], undefined, {
-      ...delivery, read: () => ({ ...delivery.read(), exports: ['default'] }),
-    })).not.toThrow();
+    for (const pkg of exclusive) {
+      const file = 'dist/esm/index.mjs';
+      const id = join(root, pkg, file);
+      const delivery = {
+        bundle: {},
+        resourceSource: () => undefined,
+        read: () => ({ code: packages[pkg]!.files[file]!, exports: ['named'] }),
+      };
+      writeFileSync(id, '0'.repeat(64));
+      expect(() => checkCompilerPackages([id], undefined)).not.toThrow();
+      expect(() => checkCompilerPackages([id, join(root, pkg, 'dist/cjs/index.dev.cjs')], undefined)).toThrow(label);
+      expect(() => checkCompilerPackages([id], undefined, delivery)).toThrow(label);
+      expect(() => checkCompilerPackages([id + '?raw'], undefined, {
+        ...delivery, read: () => ({ ...delivery.read(), exports: ['default'] }),
+      })).not.toThrow();
+    }
   } finally {
     rmSync(root, { force: true, recursive: true });
   }
