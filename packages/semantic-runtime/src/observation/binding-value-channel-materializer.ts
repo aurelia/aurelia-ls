@@ -5,7 +5,6 @@ import {
   EvidenceRole,
 } from '../kernel/evidence.js';
 import type {
-  AddressHandle,
   EvidenceHandle,
   ProductHandle,
   ProvenanceHandle,
@@ -39,9 +38,6 @@ import {
   KernelVocabulary,
 } from '../kernel/vocabulary.js';
 import {
-  type CheckerExpressionTypeEvaluator,
-} from '../type-system/expression-type-evaluator.js';
-import {
   type CheckerExpressionTypeWorld,
 } from '../type-system/expression-type-world.js';
 import { ObservationProductDetails } from './product-details.js';
@@ -59,9 +55,7 @@ import {
   RuntimeBindingValueChannel,
   RuntimeBindingValueChannelTargetMutationKind,
 } from './runtime-binding-observation.js';
-import {
-  RuntimeOperationReachability,
-} from '../runtime-expression/runtime-operation.js';
+import type { RuntimeOperationReachability } from '../runtime-expression/runtime-operation.js';
 import { runtimeBindingPrimitiveValueFromExpressionValue } from './runtime-binding-primitive-value.js';
 import type { RuntimeRenderingEmission } from '../template/runtime-rendering-materializer.js';
 import type { RuntimeExpressionResourcePlan } from '../template/runtime-expression-resource-plan.js';
@@ -413,7 +407,7 @@ export class RuntimeBindingValueChannelMaterializer {
         KernelVocabulary.Binding.ValueChannel.key,
         binding.identityHandle,
         binding.sourceAddressHandle,
-        `${valueChannel.channelKind}:${target.targetAccess?.targetProperty ?? binding.target}`,
+        `${valueChannel.channelKind}:${String(target.targetAccess?.targetProperty ?? binding.target)}`,
       ),
       new MaterializedProduct(
         valueChannel.productHandle,

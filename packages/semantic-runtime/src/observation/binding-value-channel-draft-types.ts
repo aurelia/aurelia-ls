@@ -12,7 +12,6 @@ import type {
 import type { RuntimeRenderingEmission } from '../template/runtime-rendering-materializer.js';
 import type { RuntimeControllerBindEmission } from '../template/runtime-controller-bind-materializer.js';
 import type { TypeSystemProject } from '../type-system/project.js';
-import type { RuntimeValueChannelBinding } from './runtime-binding-expression.js';
 import type { RuntimeInstructionScopeLookup } from './runtime-binding-expression.js';
 import type { RuntimeBindingSourceExpressionContextProjector } from './runtime-binding-source-expression-context.js';
 import type {

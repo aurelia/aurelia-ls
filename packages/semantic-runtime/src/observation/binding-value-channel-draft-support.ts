@@ -65,7 +65,6 @@ import {
 } from '../type-system/dom-node-type.js';
 import {
   CheckerTypeShapeAccess,
-  readCheckerTypeShape,
   type CheckerTypeShapeRuntimeObjectMemberAccess,
 } from '../type-system/checker-type-shape-access.js';
 import {
@@ -668,7 +667,7 @@ export class RuntimeBindingValueChannelDraftSupport {
       return { ...value, optionBinding: binding };
     }
     const attribute = this.attributesFor(option).find(attr =>
-      attr.rawName.toLowerCase() === nativeSelectValueBindingSemantics.optionValueTarget);
+      attr.rawName.toLowerCase() === String(nativeSelectValueBindingSemantics.optionValueTarget));
     if (attribute) return staticStringValue(attribute.value);
     if (bindings.some(binding => binding instanceof ContentBinding
       && option.children.some(child => child.productHandle === binding.node.productHandle))) return dynamicText();

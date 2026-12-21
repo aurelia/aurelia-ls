@@ -8,30 +8,25 @@ import {
   CheckerTypeMemberProjectionPolicy,
   type CheckerTypeProjector,
 } from './checker-projector.js';
-import {
-  CheckerTypeShapeAccess,
-  readCheckerTypeShape,
-} from './checker-type-shape-access.js';
+import type { CheckerTypeShapeAccess } from './checker-type-shape-access.js';
 import {
   CheckerExpressionType,
   type CheckerExpressionTypeEvaluation,
-  CheckerExpressionTypeEvaluationResultKind,
   CheckerExpressionTypeOpen,
   CheckerExpressionTypeOpenKind,
   CheckerExpressionTypeOpenSubject,
   type CheckerExpressionTypeOpenSubjectKind,
 } from './expression-type-evaluation.js';
 import {
-  CheckerExpressionTypeSynthesizer,
+  type CheckerExpressionTypeSynthesizer,
   commonTypeReference,
 } from './expression-type-synthesis.js';
-import { TypeSystemProductDetails } from './product-details.js';
 import { checkerTypeMemberSourceAddressHandle } from './checker-type-member-source.js';
 import {
   CheckerTypeProjectionOrigin,
   checkerTypeMemberReachableIdentityHandle,
   checkerTypeReferenceWithSource,
-  CheckerTypeReference,
+  type CheckerTypeReference,
   type CheckerTypeShape,
 } from './type-shape.js';
 import {

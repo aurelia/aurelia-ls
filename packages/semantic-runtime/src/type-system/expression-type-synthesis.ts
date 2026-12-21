@@ -10,11 +10,11 @@ import { checkerBackedUnionTypeForReferences } from './checker-type-union.js';
 import { TypeSystemProductDetails } from './product-details.js';
 import {
   CheckerIndexedAccessKeyKind,
-  CheckerTypeMember,
+  type CheckerTypeMember,
   CheckerTypeMemberKind,
   CheckerTypeProjectionOrigin,
-  CheckerTypeReference,
-  CheckerTypeShape,
+  type CheckerTypeReference,
+  type CheckerTypeShape,
   CheckerTypeShapeKind,
 } from './type-shape.js';
 

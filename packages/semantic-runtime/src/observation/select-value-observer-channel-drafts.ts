@@ -1,4 +1,3 @@
-import ts from 'typescript';
 import { uniqueStrings } from '../kernel/collections.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import { type HtmlElement, normalizeHtmlTagName } from '../template/html-ir.js';
