@@ -161,6 +161,59 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
   }
 }, 90_000);
 
+test('explain follows the checked binding, not the nearby model or another read of the property', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  const tools = aureliaTaskOperations(sessions);
+  const filePath = 'app.html';
+  const source = `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import template from './app.html';
+@customElement({ name: 'alerts-form', template })
+export class App {
+  area = 1;
+  selected = [2];
+  same(a: number, b: number) { return a === b; }
+}
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`;
+  const markup = '<input type="checkbox" model.bind="area" matcher.bind="same" checked.bind="selected">'
+    + '<p>${selected.length}</p>';
+  const explain = (offset: number) => ask(tools, 'aurelia_explain', { workspaceRoot: app.root, filePath, offset });
+  const at = (text: string) => markup.indexOf(text) + 1;
+  try {
+    app.save('app.ts', source);
+    app.save(filePath, markup);
+    const binding = await explain(at('checked'));
+    const member = await explain(at('selected'));
+    for (const result of [binding, member]) {
+      expect(result.answer.value).toMatchObject({
+        diagnosticCount: 0,
+        formWrite: {
+          control: 'checkbox', direction: 'two-way', effect: 'array-membership', setter: 'bypassed',
+          sourceName: 'selected', matcher: 'custom',
+          valueSource: { path: filePath, start: markup.indexOf('area') },
+          matcherSource: { path: filePath, start: markup.indexOf('same') },
+          declarationSource: { path: 'app.ts', start: source.indexOf('selected') },
+        },
+      });
+      expect(result.text).toMatch(/in place|membership/iu);
+      expect(result.text).toContain('Matcher: app.html@');
+      expect(result.text).toContain('Bound property: app.ts@');
+    }
+    for (const offset of [at('area'), at('same'), at('selected.length')]) {
+      expect((await explain(offset)).answer.value).not.toHaveProperty('formWrite');
+    }
+    app.save(filePath, markup.replace('checked.bind', 'checked.to-view'));
+    const display = await explain(at('checked'));
+    expect(display.answer.value).toMatchObject({ formWrite: { direction: 'source-to-target', effect: 'none' } });
+    expect(display.text).not.toMatch(/in place|membership/iu);
+    app.save(filePath, markup);
+    expect((await explain(at('checked'))).answer.value).toMatchObject({ formWrite: { effect: 'array-membership' } });
+  } finally {
+    await sessions.disposeAll();
+    app.dispose();
+  }
+}, 90_000);
+
 test('explaining one shared target does not pick the value context of a particular owner', async () => {
   const app = routerReviewApp();
   const sessions = new SemanticRuntimeSessionRegistry();

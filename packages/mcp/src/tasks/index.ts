@@ -99,7 +99,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         expectedText: z.string().min(1).optional().describe('With newName, require this exact spelling under the cursor. Recheck the plan before editing.') },
       run('aurelia_rename', renameTask, validateRename)),
     operation('aurelia_explain', 'Explain a template token or navigation',
-      'Inspect a saved template token, router call or route parameter read. Trace getRouteParameters fields and local canLoad or loading inputs without assuming a hook ran. Use view=bindables on a component name for its public attributes.' + atCursor,
+      'Inspect a saved template token, router call or route parameter read. On a form binding, distinguish collection changes from property writes. Trace getRouteParameters fields and local canLoad or loading inputs without assuming a hook ran. Use view=bindables on a component name for its public attributes.' + atCursor,
       { ...position, view: z.enum(['bindables', 'navigation']).optional()
         .describe('Bindables: public names, types and modes. Navigation: inspect active placements at this link or call, or saved examples at a parameter read.'),
         page: page.describe('Only for view=bindables or view=navigation. Follow nextCall; restart after edits.') },

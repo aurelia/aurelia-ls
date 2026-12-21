@@ -345,7 +345,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
   const bindablesCall = bindableTarget(answer) && {
     name: 'aurelia_explain', arguments: { ...input, projectKey, view: 'bindables' },
   };
-  const { displayText, activeSource, selectedDefinition, selectedBindable: candidate, selectedRouteTarget,
+  const { displayText, activeSource, selectedDefinition, selectedBindable: candidate, selectedRouteTarget, formWrite,
     selectedMember, missingInputs, sharedOwnerContexts, siteKind, uncertainty, diagnostics } = answer.value;
   const selectedBindable = candidate?.attributeOrigin === 'open' ? null : candidate;
   const owners = sharedOwnerContexts?.slice(0, 8).map(owner =>
@@ -356,6 +356,15 @@ export async function explainTask(context: Context, projectKey: string, input: E
     details.unshift(`Multiple template owners: ${sharedOwnerContexts.length}. The cursor preview is not a shared contract.`);
   }
   if (route) details.unshift(...route.lines);
+  if (formWrite) {
+    // The control may change a collection without assigning the source.
+    // Use the issuer's explanation, not a reconstruction from the mode.
+    details.push(formWrite.summary);
+    if (formWrite.detail) details.push(formWrite.detail);
+    if (formWrite.valueSource) details.push('Control value: ' + sourceLocation(formWrite.valueSource));
+    if (formWrite.matcherSource) details.push('Matcher: ' + sourceLocation(formWrite.matcherSource));
+    if (formWrite.declarationSource) details.push('Bound property: ' + sourceLocation(formWrite.declarationSource));
+  }
   if (activeSource) details.push('Source: ' + sourceLocation(activeSource));
   details.push(...review.lines);
   const attributeValueSource = adjacentAttributeValue(answer);
@@ -374,7 +383,10 @@ export async function explainTask(context: Context, projectKey: string, input: E
     if (binding.attributeSource) details.push('Attribute: ' + sourceLocation(binding.attributeSource));
     if (binding.propertySource) details.push('Property: ' + sourceLocation(binding.propertySource));
   }
-  if (selectedMember?.source) details.push('Member: ' + sourceLocation(selectedMember.source));
+  if (selectedMember?.source && (!formWrite?.declarationSource
+    || sourceLocation(selectedMember.source) !== sourceLocation(formWrite.declarationSource))) {
+    details.push('Member: ' + sourceLocation(selectedMember.source));
+  }
   if (selectedRouteTarget?.source) {
     details.push((route ? 'Template route declaration: ' : 'Route: ') + sourceLocation(selectedRouteTarget.source));
   }
@@ -387,6 +399,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
   if (route) details.push(...route.actions);
   return finishSourceTask('aurelia_explain', route ? selector : input, projectKey, route ? { ...answer, page: route.page } : answer, {
     ...route?.fields,
+    ...(formWrite && { formWrite }),
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
     ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
     ...(bindablesCall ? { bindablesCall } : {}),
