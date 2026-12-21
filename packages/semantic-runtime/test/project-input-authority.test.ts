@@ -537,6 +537,14 @@ describe('SemanticRuntimeProjectInputAuthority', () => {
     expect(aDiscovery.host.readFile(dependency)).toBe('old');
     expect(bProject.host.fileExists(dependency)).toBe(true);
     expect(b.hasCapturedRead(source.fileContentReadKey(dependency))).toBe(false);
+    // A caller inspecting the aggregate host can still filter by admitted roots.
+    // The discovery-only path and project match are independent authorities.
+    const scope = { semanticWorkspaceKey: 'other', projects: [project] };
+    expect(source.hasCapturedFileContent(dependency, scope)).toBe(true);
+    expect(source.hasCapturedFileContent(dependency, {
+      ...scope, projects: [{ ...project, rootDir: normalize('C:/workspace/unrelated') }],
+    })).toBe(false);
+    expect(source.hasCapturedFileContent(dependency, { semanticWorkspaceKey: 'app', projects: [] })).toBe(true);
     expect(bProject.revision).not.toBe(aProject.revision);
     expect(bDiscovery.revision).not.toBe(aDiscovery.revision);
 
@@ -555,6 +563,7 @@ describe('SemanticRuntimeProjectInputAuthority', () => {
     a.retain(null);
     expect(replacement.isCurrent()).toBe(false);
     expect(source.hasCapturedFileContent(dependency)).toBe(false);
+    expect(source.hasCapturedFileContent(dependency, scope)).toBe(false);
     expect(bProject.isCurrent()).toBe(true);
     expect(bDiscovery.isCurrent()).toBe(true);
 
