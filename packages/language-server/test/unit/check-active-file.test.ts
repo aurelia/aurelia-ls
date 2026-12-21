@@ -24,14 +24,42 @@ test.each([
   ["invalid", [], "unavailable"],
   ["invalid", [owner], "unavailable"],
 ] as const)("requires a successful, single-owner read before querying a file (%s %j)", async (result, owners, expected) => {
+  const configurations = vi.fn(() => ({ result: "answered", value: { rows: [] } }));
   const operation = createTestOperation({
     documents: { openDocument: () => document },
     authoredSourceOwnership: () => ({ result, value: { sourceFilePath, owners, templateOwned: true } }),
+    nativeProjectConfigurations: configurations,
   });
   const reply = await handleActiveFileCheck(ctx, params, operation);
   expect(reply.status).toBe(expected);
   expect(reply).not.toHaveProperty("count");
+  expect(configurations).toHaveBeenCalledTimes(expected === "unowned" ? 1 : 0);
+  if ("configuration" in reply) expect(reply.configuration).toBeUndefined();
   if (reply.status === "ambiguous") expect(reply.owners.map(row => row.projectKey)).toEqual(["a", "b"]);
+});
+
+test("an unowned file does not borrow a nearby or ambiguous exclusion", async () => {
+  const sub = path.join(root, "shop");
+  const file = path.join(sub, "generated/queue.html");
+  const uri = pathToFileURL(file).href;
+  const config = (project: string, exclude: string) => ({
+    projectKey: path.basename(project), projectRootDir: project, filePath: path.join(project, "aurelia.project.json"),
+    applicationState: "applied", unappliedSourceScope: false, appliedExcludedSourceRootDirs: [path.join(project, exclude)],
+    diagnosticCount: 0,
+  });
+  let rows = [config(root, "build"), config(sub, "generated")];
+  const operation = createTestOperation({
+    documents: { openDocument: () => TextDocument.create(uri, "html", 3, "<p>text</p>") },
+    authoredSourceOwnership: () => ({ result: "answered", value: { sourceFilePath: file, owners: [] } }),
+    nativeProjectConfigurations: () => ({ result: "answered", value: { rows } }),
+  });
+  const check = () => handleActiveFileCheck(ctx, { uri, documentVersion: 3 }, operation);
+  expect(await check()).toMatchObject({ status: "unowned", owners: [],
+    configuration: { projectKey: "shop", excludedRoot: "generated", source: null } });
+  rows = [config(root, "shop"), config(sub, "generated")];
+  expect(await check()).toMatchObject({ status: "unowned", configuration: undefined });
+  rows = [config(sub, "gen")];
+  expect(await check()).toMatchObject({ status: "unowned", configuration: undefined });
 });
 
 test("rejects foreign URI, decorated selector, and stale version without scanning", async () => {
@@ -49,6 +77,7 @@ test("does not promote a partial authoring-only check or reuse a result after th
   const operation = createTestOperation({
     documents: { openDocument: () => document },
     authoredSourceOwnership: () => ({ result: "answered", value: { sourceFilePath, owners: [owner] } }),
+    nativeProjectConfigurations: () => ({ result: "answered", value: { rows: [] } }),
     appDiagnostics: () => ({
       result: "answered", analysisBasis: { revision }, coverage: "truncated",
       diagnosticOmissions: ["authoring-template-limit"],
