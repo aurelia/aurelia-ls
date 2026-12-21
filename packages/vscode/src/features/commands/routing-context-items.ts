@@ -19,6 +19,7 @@ const chain = (row: Row) => row.chain.map(level).join(" › ") || row.placement 
 const profile = (row: Row) => row.activeProfile ?? "Router rules unknown";
 const join = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
 const table = (at: NavigationLevel) => join(level(at), at.label !== level(at) && at.label);
+const beside = (text?: string) => text && `(${text})`;
 
 function context(row: Row) {
   const basis = row.explicitContext ? "explicit context"
@@ -42,7 +43,7 @@ function lookup(row: Row) {
 
 function result(row: Row) {
   switch (row.status) {
-    case "native": return "Browser handles the link";
+    case "native": return "No router click";
     case "generated": return "Path generation only";
     case "unknown": return row.outcome?.destination
       ? `${entryDestination(row.outcome.destination)} (conditional)` : "Destination unresolved";
@@ -109,13 +110,13 @@ function placementChoices(ctx: ClientContext, review: NavigationContextReview, r
   const value = row.outcome;
   const items: ContextChoice[] = [
     { action: "details", label: brief(`${brief(review.text, 35)} → ${result(row)}`, 105),
-      description: join(match(row), notice(row)), detail: brief(`In ${chain(row)}`, 135) },
+      description: beside(join(match(row), notice(row))), detail: brief(`In ${chain(row)}`, 135) },
   ];
   if (row.start) {
-    items.push({ action: "details", label: `Lookup starts at ${level(row.start)}`, description: lookup(row),
+    items.push({ action: "details", label: `Lookup starts at ${level(row.start)}`, description: beside(lookup(row)),
       detail: brief(context(row), 135) });
   } else if (row.reason || value?.summary) {
-    items.push({ action: "details", label: brief(row.reason ?? value!.summary, 140), detail: row.receiver ?? undefined });
+    items.push({ action: "details", label: brief(row.reason ?? value!.summary, 140), detail: context(row) });
   }
   if (value?.href != null) {
     items.push({ action: "details", label: `Href  ${urlSample(value.href)}`,
@@ -126,6 +127,10 @@ function placementChoices(ctx: ClientContext, review: NavigationContextReview, r
       detail: `Reload → ${entryDestination(value.reload)}` });
   } else if (value?.address != null && row.status === "generated") {
     items.push({ action: "details", label: `Generated path  ${urlSample(value.address)}` });
+  }
+  if (review.rows.length > 1) {
+    // Keep the way back above the scroll fold, even with separate address and reload declarations.
+    items.push({ action: "back", label: "Back to all placements", alwaysShow: true });
   }
   const sources = new Set<string>();
   const open = (source: ReviewLocation | null | undefined, label: string) => {
@@ -153,20 +158,24 @@ export function contextChoices(
 ): ReviewChoices<ContextChoice> {
   const multiple = review.rows.length > 1;
   const project = projectLabel(ctx, { rootUri: review.projectRootUri, projectKey: review.projectKey });
-  const title = join(brief(project, 28), row && profile(row), multiple && (
+  const profiles = new Set(review.rows.map(profile));
+  const active = row ? profile(row) : profiles.size === 1 ? profile(review.rows[0]!) : undefined;
+  const interpretation = active && active !== "Router rules unknown"
+    ? "Active " + active.replace(/^2\.0\.0-rc\./u, "RC.") : active;
+  const title = join(brief(project, 28), interpretation, multiple && (
     row ? `Placement ${review.rows.indexOf(row) + 1} of ${review.rows.length}` : review.rows.length + " placements"),
     (review.coverage !== "complete" || row?.status === "unknown") && "Limited", unsaved && "Unsaved");
   const items: ContextChoice[] = [];
   if (row) {
     items.push(...placementChoices(ctx, review, row));
-    if (multiple) items.push({ action: "back", label: "Back to all placements" });
   } else if (multiple) {
     for (const candidate of review.rows) {
       const mount = candidate.placementSource ? location(ctx.vscode, candidate.placementSource) : null;
       items.push({
         action: "placement", row: candidate, label: brief(`${brief(chain(candidate), 45)} → ${result(candidate)}`, 100),
-        description: join(match(candidate), notice(candidate)),
-        detail: brief(join(candidate.placement, mount, candidate.reason ?? context(candidate), profile(candidate)), 150),
+        description: beside(join(match(candidate), notice(candidate))),
+        detail: brief(join(!active && profile(candidate), candidate.placement, mount, candidate.reason
+          ?? ((candidate.receiver !== "template" || candidate.explicitContext) && context(candidate))), 150),
       });
     }
   }

@@ -2,13 +2,12 @@ import { isDeepStrictEqual } from "node:util";
 import type { ActiveFileCheckConfiguration, ActiveFileCheckResponse, SourceOwnershipOwner } from "@aurelia-ls/language-server/protocol";
 import { DiagnosticSeverity } from "vscode-languageserver-protocol";
 import type { QuickPickItem, TextDocument } from "vscode";
-import { AureliaSemanticSessionState } from "../../client-core.js";
 import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "../../client-languages.js";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
-import { pickReview, projectLabel } from "./review-picker.js";
+import { explainInactiveReview, pickReview, projectLabel } from "./review-picker.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 
 interface Choice extends QuickPickItem {
@@ -150,15 +149,7 @@ export function createActiveFileCheck(ctx: ClientContext, own: OwnContribution) 
     while (!token.isCancellationRequested && vscode.window.activeTextEditor?.document === document) {
       const session = projectReviewSession(ctx, cancellation, "Checking this file with Aurelia");
       if (!session) {
-        const state = ctx.languageClient.semanticSessionStateForUri(document.uri);
-        const reason = state === AureliaSemanticSessionState.Transitioning ? "The Aurelia service is changing. Try again once it starts."
-          : state === AureliaSemanticSessionState.Unavailable ? "The Aurelia service is unavailable for this file."
-          : "No active Aurelia service for this file. Check the workspace folder and aurelia.activationMode.";
-        const output = "Open Aurelia Output";
-        const picked = await vscode.window.showInformationMessage(reason, output);
-        if (picked === output && !token.isCancellationRequested && vscode.window.activeTextEditor?.document === document) {
-          ctx.logger.show(true);
-        }
+        await explainInactiveReview(ctx, document, token);
         return false;
       }
       const { params } = session;

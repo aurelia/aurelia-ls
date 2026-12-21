@@ -1,5 +1,6 @@
 import path from "node:path";
 import type { CancellationToken, Disposable, QuickPickItem, TextDocument } from "vscode";
+import { AureliaSemanticSessionState } from "../../client-core.js";
 import type { ClientContext } from "../../core/context.js";
 import { workspaceFolderContainsUri } from "../../workspace-activation.js";
 import { resourceProjectRootScent } from "../resource-discovery/presentation.js";
@@ -69,4 +70,18 @@ export function pickReview<Choice extends QuickPickItem>(
     subs.push(watch.onDidChange(() => { if (!closed) show(withdrawn); }));
     picker.show();
   });
+}
+
+/** A palette can open before the workspace client is ready. Never hide the command on that snapshot. */
+export async function explainInactiveReview(ctx: ClientContext, document: TextDocument, token: CancellationToken) {
+  const { vscode } = ctx;
+  const state = ctx.languageClient.semanticSessionStateForUri(document.uri);
+  const reason = state === AureliaSemanticSessionState.Transitioning ? "The Aurelia service is changing. Try again once it starts."
+    : state === AureliaSemanticSessionState.Unavailable ? "The Aurelia service is unavailable for this file."
+    : "No active Aurelia service for this file. Check the workspace folder and aurelia.activationMode.";
+  const output = "Open Aurelia Output";
+  const picked = await vscode.window.showInformationMessage(reason, output);
+  if (picked === output && !token.isCancellationRequested && vscode.window.activeTextEditor?.document === document) {
+    ctx.logger.show(true);
+  }
 }

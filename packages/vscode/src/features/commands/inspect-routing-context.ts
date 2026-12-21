@@ -9,7 +9,7 @@ import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
-import { pickReview, type ReviewChoices } from "./review-picker.js";
+import { explainInactiveReview, pickReview, type ReviewChoices } from "./review-picker.js";
 import { showRouterDetails } from "./router-details.js";
 import { contextChoices, contextDetails, recheckRouting, type ContextChoice } from "./routing-context-items.js";
 
@@ -59,7 +59,7 @@ async function inspect(ctx: ClientContext, editor: TextEditor, cancellation: Can
   const { token } = cancellation;
   const session = projectReviewSession(ctx, cancellation, "Inspecting routing context");
   if (!session) {
-    await vscode.window.showInformationMessage("No active Aurelia service for this file. Check the workspace folder and aurelia.activationMode.");
+    await explainInactiveReview(ctx, document, token);
     return false;
   }
   const { line, character } = editor.selection.active;
@@ -76,6 +76,9 @@ async function inspect(ctx: ClientContext, editor: TextEditor, cancellation: Can
     || editor.selection.active.character !== character;
   watch.monitor(invalidate => vscode.window.onDidChangeTextEditorSelection(event => {
     if (event.textEditor === editor && moved()) invalidate();
+  }));
+  watch.monitor(invalidate => vscode.window.onDidChangeActiveTextEditor(active => {
+    if (active !== editor) invalidate();
   }));
   const ready = () => here() && session.current() && !moved() && !watch.revision && !hidden();
   const read = () => session.read(() => lsp.getNavigationContext(params, token));

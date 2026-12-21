@@ -98,8 +98,8 @@ test.each(["current", "new evidence", "changed location", "wrong project", "wron
     const { pick, items } = await h.picker();
     expect(pick.title).toContain("warehouse");
     expect(pick.title).toContain("freeze-5ca34bb1f0");
-    expect(items[0]).toMatchObject({ label: "../admins → Admins", description: "path in Users", detail: "In App › Users › Members" });
-    expect(items[1]).toMatchObject({ label: "Lookup starts at Users", description: "one parent up", detail: "From Members · template link" });
+    expect(items[0]).toMatchObject({ label: "../admins → Admins", description: "(path in Users)", detail: "In App › Users › Members" });
+    expect(items[1]).toMatchObject({ label: "Lookup starts at Users", description: "(one parent up)", detail: "From Members · template link" });
     if (mode === "new evidence") h.request.mockResolvedValueOnce({ ...review, evidenceKey: "changed" });
     if (mode === "changed location") h.request.mockResolvedValueOnce({ ...review, rows: [{ ...row, outcome: {
       ...outcome, destination: { ...destination, declaration: { ...route, range: null } },
@@ -137,6 +137,7 @@ test("the same input has two placements, not a single live route", async () => {
   const pending = h.run();
   const all = await h.picker();
   expect(all.pick.title).toContain("2 placements");
+  expect(all.pick.title).toContain("Active freeze-5ca34bb1f0");
   expect(all.items[0]?.label).toMatch(/Users.*Admins/);
   expect(all.items[1]?.label).toMatch(/South.*AUR3401/);
   expect(all.items.some(item => item.label.startsWith("Open"))).toBe(false);
@@ -160,7 +161,7 @@ test("separates the origin, the first lookup table, the ID match, the copied lin
     } }] });
   const pending = h.run();
   const { pick, items } = await h.picker();
-  expect(items[0]?.description).toBe("ID in Users · Reload differs");
+  expect(items[0]?.description).toBe("(ID in Users · Reload differs)");
   expect(items[1]).toMatchObject({ label: "Lookup starts at Members", detail: "From Members · explicit context · IRouter" });
   expect(items[2]?.detail).toContain("Reports");
   expect(items[3]?.detail).toContain("Account");
@@ -170,7 +171,7 @@ test("separates the origin, the first lookup table, the ID match, the copied lin
   expect(h.open).not.toHaveBeenCalled();
 });
 
-test.each(["cursor", "peer", "version", "watcher", "retired", "abandoned"])(
+test.each(["cursor", "split", "peer", "version", "watcher", "retired", "abandoned"])(
   "withdraws the old route on a changed %s without another automatic query", async mode => {
     const h = harness();
     const pending = h.run();
@@ -181,6 +182,7 @@ test.each(["cursor", "peer", "version", "watcher", "retired", "abandoned"])(
       h.recorded.fireDocumentChanged(doc);
     }
     if (mode === "cursor") { h.editor.selection.active.character++; h.cursor.fire({ textEditor: h.editor }); }
+    if (mode === "split") h.recorded.fireActiveTextEditorChanged({ document: h.doc });
     if (mode === "watcher") h.watcher.fireDelete(h.peer.uri);
     if (mode === "retired") { h.session.incarnation++; h.sessions.fire(); }
     if (mode === "abandoned") h.recorded.fireActiveTextEditorChanged({ document: h.peer });
@@ -220,7 +222,7 @@ test("declines unsynchronized peers and multi-cursor selections without resolvin
 test.each([
   ["dynamic", "unknown", null, "Destination unresolved"],
   ["guard", "unknown", { ...outcome, disposition: "conditional", address: null }, "Admins (conditional)"],
-  ["native", "native", { ...outcome, disposition: "native-literal", destination: null, address: null }, "Browser handles"],
+  ["native", "native", { ...outcome, disposition: "native-literal", destination: null, address: null }, "No router click"],
   ["generate", "generated", { ...outcome, disposition: "generated", href: null }, "Path generation only"],
   ["no link", "failure", { ...outcome, disposition: "no-href", href: null, destination: null }, "No generated href"],
 ] as const)("doesn't infer successful dispatch or a written address for %s", async (kind, status, value, label) => {

@@ -214,8 +214,7 @@ describe("VS Code product contract", () => {
     expect(manifest.contributes?.commands).toContainEqual({
       command: AureliaCommand.InspectRoutingContext, title: "Inspect Routing Context", category: "Aurelia",
     });
-    expect(palette?.find(row => row.command === AureliaCommand.InspectRoutingContext)?.when)
-      .toBe(`aurelia.active && ${check?.when}`);
+    expect(palette?.find(row => row.command === AureliaCommand.InspectRoutingContext)?.when).toBe(check?.when);
     expect(extensionText).toContain("Aurelia: Inspect Routing Context");
     expect(manifest.contributes?.commands).toContainEqual({
       command: AureliaCommand.ReviewFramework, title: "Review Framework Version", category: "Aurelia",
