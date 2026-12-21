@@ -794,3 +794,51 @@ test("a template use of a captured field traces only fresh calls and offers the 
   expect(h.show).toHaveBeenCalledWith(h.peer, { preview: true,
     selection: { start: method.range.start, end: method.range.start } });
 });
+
+test.each([
+  ["simple", '"42"', '"99"', "routeParams", true],
+  ["quotes", '"a\\"b"', '"qd"', null, true],
+  ["repeated", '"42"', '["a","b"]', "routeParams", true],
+  ["own optional", "undefined", '"99"', "routeParams", true],
+  ["oversized", '"42"', '"' + "b".repeat(90) + '"', null, false],
+  ["codicon", '"$(warning)"', '"99"', "routeParams", false],
+  ["bidi", '"42"', '"a\u202e"', "routeParams", false],
+] as const)("the inspection preview keeps the whole typed pair or neither value: %s", async (_name, own, fresh, label, visible) => {
+  const contrast = { key: "id", hook: "loading", channel: "params", own, fresh, label } as const;
+  const h = trace({ ...conflicting, contrast });
+  const pending = h.run();
+  const active = await h.picker();
+  const hint = active.items[2]!;
+  expect(hint.label).toBe("Inspect route parameters");
+  if (visible) {
+    expect(hint.description).toBe("If called");
+    expect(hint.detail).toBe("loading · params.id: " + own + " · fresh " + (label ?? "helper") + ": " + fresh);
+  } else {
+    expect(hint.description).toContain("Hook inputs");
+    expect(hint.detail).toBeUndefined();
+  }
+  active.pick.hide();
+  await pending;
+});
+
+test("even a matching key with two different sources cannot invent a contrast when none was admitted", async () => {
+  const h = trace(conflicting);
+  const pending = h.run();
+  const active = await h.picker();
+  expect(active.items[2]?.detail).toBeUndefined();
+  active.pick.hide();
+  await pending;
+});
+
+test("an unrelated reader gap keeps the supported pair conditional and the view limited", async () => {
+  const contrast = { key: "id", hook: "loading", channel: "params", own: '"D-52"', fresh: '"Q-99"', label: "current" } as const;
+  const h = trace({ ...conflicting, contrast, reason: "A separate option is unresolved." });
+  const pending = h.run();
+  const active = await h.picker();
+  expect(active.items[2]).toMatchObject({
+    label: "Inspect route parameters", description: "If called · Limited",
+    detail: 'loading · params.id: "D-52" · fresh current: "Q-99"',
+  });
+  active.pick.hide();
+  await pending;
+});

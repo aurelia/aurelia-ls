@@ -118,10 +118,29 @@ function queryOnly(read: NavigationParameterProjection, result: Result, data?: N
   return !result.ownUndefined && result.values?.length === 0 && excludedQuery(read, result, data);
 }
 
+/** Only show the semantic owner's complete pair. Never truncate a value into
+ * another record ID, interpret a codicon, or substitute the first two reads. */
+function contrastLine(data: NavigationParameters) {
+  const pair = data.contrast;
+  if (!pair || sensitiveRoutingParameterKey(pair.key)) return;
+  const { hook, key, channel, own, label, fresh } = pair;
+  const identifier = /^[$_\p{ID_Start}][$\p{ID_Continue}]*$/u;
+  if (!identifier.test(key) || (label != null && !identifier.test(label))) return;
+  const detail = `${hook} · ${channel}.${key}: ${own} · fresh ${label ?? "helper"}: ${fresh}`;
+  // Count potentially wide characters twice on the narrow native picker.
+  if (detail.length > 64 || plain(detail) !== detail || detail.replace(/[^\x20-\x7e·]/gu, "..").length > 64) return;
+  return detail;
+}
+
 export function inspectParameters(row: NavigationContextRow): ContextChoice | undefined {
   const data = row.parameters;
   if (!data || (!data.reads.length && !data.chain.some(level => level.path.length) && !data.query?.length && !data.reason)) return;
   const keys = new Set(data.chain.flatMap(level => level.path.map(field => field.key)));
+  const detail = row.status === "planned" && contrastLine(data);
+  if (detail) return {
+    action: "parameters", view: { kind: "supply", row, data }, label: "Inspect route parameters",
+    description: join("If called", data.reason && "Limited"), detail,
+  };
   const hooks = data.reads.some(read => read.hook);
   const count = data.reads.length;
   const supplied = [...keys].map(key => {
