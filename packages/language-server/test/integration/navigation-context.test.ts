@@ -108,6 +108,10 @@ test.each(["ts", "js"])("hover, definition and inspection use the same live rout
       ancestor: true, outcome: { destination: { component: "Admins" } } }]);
     const old = await hover(id);
     expect(decodeHover(old)).toMatch(/ID search starts in .Members.; ID found in .Users./u);
+    const missed = decodeHover(await hover(missing));
+    expect(missed).toContain("Path starts in `Members`");
+    expect(missed).toContain("Error `AUR3401`: No fallback here. A leading ../ starts lookup in Users.");
+    expect(missed).not.toContain("Check the starting context");
     expect(await definition(missing)).toBeNull();
     const [label, address] = ["../admins", "/users/admins"];
     const site = html.indexOf(label);

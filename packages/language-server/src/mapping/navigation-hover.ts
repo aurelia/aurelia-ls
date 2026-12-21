@@ -45,9 +45,10 @@ function result(row: Row, diagnosticCode?: string): string {
       return row.failureCode && row.failureCode !== diagnosticCode
         ? `${problem} · ${hoverCode(row.failureCode, 20)}` : problem;
     }
+    case "unknown":
     case "planned": {
       const component = row.outcome?.destination?.component;
-      if (component) return hoverCode(component, 54);
+      if (component) return hoverCode(component, 54) + (row.status === "unknown" ? " (conditional)" : "");
       break;
     }
   }
@@ -169,10 +170,26 @@ function contrast(review: SemanticRouterComparison | undefined, rows: readonly R
 
 interface NavigationPresentation {
   readonly status?: HoverCardStatus | null;
+  /** Confirmed by the selected template issue, not inferred from its wording. */
+  readonly noFallback?: boolean;
   readonly comparison?: SemanticRouterComparison;
   /** A lexical route declaration is useful even without runtime authority,
    * but must not be presented as the match used by active dispatch. */
   readonly declaration?: { readonly kind: string; readonly id: string | null };
+}
+
+/** For this specific miss, complement the editor's native problem with
+ * the parent lookup, never a promise that a different path would match. */
+function navigationStatus({ status, noFallback }: NavigationPresentation, row?: Row): HoverCardStatus | null {
+  const start = row?.start;
+  if (!noFallback || status?.kind !== "diagnostic" || status.code !== "AUR3401"
+    || row?.failureCode !== status.code || row.status !== "failure" || row.outcome?.disposition !== "no-match"
+    || row.receiver !== "template" || row.context !== "owner" || row.explicitContext
+    || row.prefix !== "relative" || row.mode !== "path" || !start || start.depth < 1
+    || row.origin?.depth !== start.depth || row.chain.at(-1)?.depth !== start.depth) return status ?? null;
+  const parent = row.chain.at(-2);
+  if (!parent?.component || parent.depth !== start.depth - 1 || !fitsContext(parent.component)) return status;
+  return { ...status, summary: `No fallback here. A leading ../ starts lookup in ${parent.component}.` };
 }
 
 function fits(lines: string[]) {
@@ -189,7 +206,7 @@ export function navigationHover(
 ): Hover & ActiveNavigationProjection {
   const { rows } = value;
   const row = rows[0];
-  const status = presentation.status ? renderHoverCard({ status: presentation.status }) : null;
+  const status = renderHoverCard({ status: navigationStatus(presentation, rows.length === 1 ? row : undefined) });
   const diagnosticCode = presentation.status?.kind === "diagnostic" ? presentation.status.code : undefined;
   const unknown = rows.filter(r => r.status === "unknown").length;
   const verdict = rows.length > 1 ? `${rows.length} placements${unknown ? " · " + unknown + " unknown" : ""}`
@@ -212,8 +229,8 @@ export function navigationHover(
       const configured = id && kind === "route-path" ? ` · configured ID ${hoverCode(id, 50)}` : "";
       details.push(`Declaration: ${kind === "route-id" ? "route ID" : "route path"}${configured}`);
     }
-    extra = row.status === "unknown" && row.reason
-      ? prose(row.reason) : addresses(row, value.kind === "template");
+    extra = row.status === "unknown" ? (row.reason ? prose(row.reason) : null)
+      : addresses(row, value.kind === "template");
   } else if (row) {
     const repeated = chain(rows[0]!) === chain(rows[1]!);
     for (const placement of rows.slice(0, 2)) {

@@ -886,7 +886,11 @@ export function mapSemanticRuntimeTemplateHover(
   // result merely because it occurs in an attribute used for navigation.
   const card = cardMapping.value;
   if (site && context && (!card?.locus || card.locus === "route-target")) {
+    const diagnostic = value.diagnosticPresentation?.kind === "presented"
+      ? value.diagnostics[value.diagnosticPresentation.group.primary.rowIndex] : null;
     const hover = navigationHover(context, site, {
+      noFallback: diagnostic?.diagnosticKind === "router-framework-error"
+        && diagnostic.frameworkErrorCode === "AUR3401" && diagnostic.missingInput === "router:instruction-no-fallback",
       // A precise, per-placement answer supersedes generic "dynamic"
       // or "ambiguous" cursor uncertainty, but never a real diagnostic.
       status: card?.status?.kind === "uncertainty" && value.uncertainty?.affectedDomain === "route"

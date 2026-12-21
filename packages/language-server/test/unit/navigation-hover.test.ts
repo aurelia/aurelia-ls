@@ -78,6 +78,41 @@ test("a failed click can still produce a useful copied link under the preview", 
   expect(result).not.toMatch(/5ca34bb1|freeze|→ `Shared`/u);
 });
 
+test("a conditional selection names its candidate without claiming a concrete address", () => {
+  const reason = "The parent parameter determines the written address.";
+  const candidate = { ...row, reason, status: "unknown" as const };
+  const display = (branch: SemanticNavigationContextRow) => markdown({ ...context, rows: [branch] });
+  expect(display(candidate)).toContain("→ `Shared` (conditional) · Active: RC.2");
+  expect(display(candidate)).toContain(reason);
+  expect(display(candidate)).not.toMatch(/\/current|\/reports/u);
+  expect(display({ ...candidate, reason: null })).not.toContain("/current");
+  const unavailable = display({ ...candidate, outcome: null });
+  expect(unavailable).toContain("destination unknown");
+  expect(unavailable).not.toContain("Shared");
+});
+
+test("offer only the known parent lookup, not a repair for an ID, an override or another issue", () => {
+  const leaf = { ...owner, depth: 1, component: "Profile" };
+  const miss: SemanticNavigationContextRow = {
+    ...row, status: "failure", mode: "path", failureCode: "AUR3401", receiver: "template",
+    context: "owner", start: leaf, origin: leaf, chain: [owner, leaf],
+    outcome: { ...row.outcome!, destination: null, address: null, disposition: "no-match" },
+  };
+  const display = (changes: Partial<SemanticNavigationContextRow>, noFallback = true) => {
+    const card = navigationHover({ ...context, kind: "template", rows: [{ ...miss, ...changes }] }, site(), {
+      noFallback, status: { kind: "diagnostic", code: "AUR3401", severity: "error", summary: "Original problem" },
+    });
+    return (card.contents as { value: string }).value;
+  };
+  expect(display({})).toContain("A leading ../ starts lookup in App.");
+  expect(display({}, false)).toContain("Original problem");
+  for (const other of [display({ explicitContext: true }), display({ mode: "id" }),
+    display({ chain: [leaf] }), display({ prefix: "parent" }), display({ failureCode: null })]) {
+    expect(other).toContain("Original problem");
+    expect(other).not.toContain("../");
+  }
+});
+
 test("unknown placements are counted even when neither of the first two is unknown", () => {
   const branch = (location: string) => ({ ...row, placement: location });
   const result = markdown({ ...context, rows: [branch("App /north"), branch("App /south"), {
