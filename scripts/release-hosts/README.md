@@ -93,10 +93,18 @@ node scripts/release-hosts/editor-input.mjs "$manifest" "$vsix" "$extensionDir" 
 node scripts/release-hosts/editor-input.mjs "$releaseManifest" "$releaseVsix" "$releaseDir" "$vscodeVersion" > "$out/release.json"
 node scripts/release-hosts/paired.mjs --release "$out/release.json" --candidate "$out/candidate.json" \
   --published "$publicTarball" --tarball "$tarball" --sha256 "$sha256" \
-  --typescript 5.9.3 --mixed --template-import --native --out "$out/paired.json"
+  --vsix-sha256 "$vsixSha256" --typescript 5.9.3 --mixed --template-import --native --out "$out/paired.json"
 node scripts/release-hosts/checker-editor.mjs "$out/candidate.json" "$out/separate.json"
 node scripts/release-hosts/checker-editor.mjs "$out/candidate.json" "$out/alias.json"
 ```
+
+Use the candidate archive digests from the independent packaging receipt.
+`--vsix-sha256` checks the candidate VSIX against that additional pin;
+without it the VSIX is checked against the supplied editor input. The probe
+re-reads the installations across the upgrade and before accepting the result.
+It checks the installed RC packages against the release census, not just
+against the lockfile. A scripted source transition must not overwrite
+unexpected file contents and hide a write by one of the hosts.
 
 Repeat with `6.0.3` and with current and minimum editor installations.
 The host labels and commit come from the supplied inputs; the probes
@@ -124,6 +132,16 @@ apps intentionally differ in registration and route IDs. A difference
 between apps does **not** by itself establish a release regression.
 
 ### Upgrade one host at a time
+
+The candidate **tool pair** reviews a proposed **framework** change.
+By default that review still uses the historical router target
+`redesign-2595-a46dfd2565`. For tools that support the full snapshots, run
+another pass with `--review-profile candidate-5e3888dfe6` or
+`--review-profile freeze-5ca34bb1f0` and a fresh output. The former is a
+local comparison input and the latter the older freeze, not npm versions.
+The installed frameworks stay on RC.1 / RC.2. The command checks the exact
+target revision as well as placements and proposed edits; a matching
+destination does not make these targets interchangeable.
 
 With `--mixed`, the two matching pairs are followed by `editorOnly`
 (candidate VSIX, published MCP), `mcpOnly` (published VSIX, candidate
@@ -166,7 +184,7 @@ a failed task connection never selects that fallback.
    client must reject calls; a new process must recover without treating
    the old baseline as valid.
 3. Both products upgraded only: [router migration](../../docs/router-migration.md)
-   against `redesign-2595-a46dfd2565` (historical), no active upgrade.
+   against the selected comparison target, no active upgrade.
    Check sibling scope, declarations, both placements and
    history across different page sizes, and the precise one-edit proposal.
    Follow the task's own site and proof calls. Compare historical link and

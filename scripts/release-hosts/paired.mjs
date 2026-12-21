@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, renameSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,22 +10,24 @@ import { parseArgs } from 'node:util';
 import { archive, connectMcp, fixtureInputs, inspect, install, write } from './install.mjs';
 import { connectEditor, inspectEditor, text, uri } from './lsp.mjs';
 import { checkBinding, stageBinding, witnessBinding } from './binding.mjs';
-import { baselines, verifyPairs } from './pairing.mjs';
-import { cross, offset, plan, review, stale, target } from './review.mjs';
-import { installApps, stage } from './stage.mjs';
+import { baselines, verifyPairs, writeTransition } from './pairing.mjs';
+import { cross, historicalProfile, offset, plan, review, reviewTarget, stale } from './review.mjs';
+import { inspectApps, installApps, stage } from './stage.mjs';
 
 const str = { type: 'string' };
 const { values } = parseArgs({ options: {
-  release: str, candidate: str, published: str, tarball: str, sha256: str,
+  release: str, candidate: str, published: str, tarball: str, sha256: str, 'vsix-sha256': str, 'review-profile': str,
   typescript: { ...str, default: '5.9.3' }, offline: { type: 'boolean' }, native: { type: 'boolean' }, out: str,
   'template-import': { type: 'boolean' }, mixed: { type: 'boolean' }, historical: { type: 'boolean' },
 } });
 assert.ok(values.out && !existsSync(values.out), 'Provide a fresh output path');
 const baseline = values.historical ? 'historical' : 'published';
+const comparison = reviewTarget(values['review-profile'] ?? historicalProfile);
 const shipped = baselines[baseline];
 const editors = { release: await inspectEditor(values.release), candidate: await inspectEditor(values.candidate) };
 assert.equal(editors.release.archive, shipped.archive);
 assert.notEqual(editors.candidate.archive, shipped.archive);
+if (values['vsix-sha256'] !== undefined) assert.equal(editors.candidate.archive, values['vsix-sha256']);
 assert.equal(editors.release.editor, editors.candidate.editor);
 const artifacts = {
   release: archive(values.published, shipped.tarball), candidate: archive(values.tarball, values.sha256),
@@ -35,7 +37,7 @@ const roots = stage(values.typescript, values['template-import']);
 const { root, alphaRoot, betaRoot, neighbor } = roots;
 const installed = installApps(roots, values.offline);
 const binding = values.historical ? null : stageBinding(roots);
-const result = { baseline, node: process.version, roots, installed, sources: fixtureInputs(root) };
+const result = { baseline, comparison, node: process.version, roots, installed, sources: fixtureInputs(root) };
 const record = () => write(values.out, result);
 const view = app => path.join(app, 'src/app.html');
 const app = view(betaRoot), alpha = view(alphaRoot);
@@ -154,8 +156,8 @@ async function bindingCycle(ctx, report) {
   const receipt = report.binding = {};
   receipt.implicit = (await observeBinding(ctx, report, 'implicit')).outcome;
   let held;
+  writeTransition(html, binding.implicit, binding.explicit);
   try {
-    writeFileSync(html, binding.explicit);
     await lsp.change(html, binding.explicit);
     await lsp.save(html);
     const { outcome, recheck } = await observeBinding(ctx, report, 'explicit');
@@ -166,7 +168,7 @@ async function bindingCycle(ctx, report) {
     assert.equal(value.status, 'available');
     assert.deepEqual(agentEdits(value), outcome.mcp.edits);
     assert.deepEqual(fixtureInputs(root), before);
-  } finally { writeFileSync(html, binding.implicit); }
+  } finally { writeTransition(html, binding.explicit, binding.implicit); }
   await lsp.change(html, binding.implicit);
   await lsp.save(html);
   receipt.restored = (await observeBinding(ctx, report, 'implicit')).outcome;
@@ -256,6 +258,7 @@ async function diagnosticCycle({ lsp, mcp, tasks }, receipt) {
     assert.deepEqual(agent, expectedAgent);
     phases[label] = { editor, agent };
   };
+  let saved = false;
   try {
     await compare('initial', disk, [], []);
     if (tasks) {
@@ -271,7 +274,8 @@ async function diagnosticCycle({ lsp, mcp, tasks }, receipt) {
     }
     await lsp.change(html, dirty);
     await compare('dirty', dirty, typo, []);
-    writeFileSync(html, dirty);
+    writeTransition(html, disk, dirty);
+    saved = true;
     await lsp.save(html);
     await compare('saved', dirty, typo, typo);
     if (tasks) {
@@ -288,7 +292,7 @@ async function diagnosticCycle({ lsp, mcp, tasks }, receipt) {
     assert.deepEqual(sibling.value.rows, []);
     await checkSaved('review-alpha', path.join(alphaRoot, 'src/voyage-card.html'), sibling);
     assert.deepEqual((await lsp.diagnostics(alpha)).items, []);
-  } finally { writeFileSync(html, disk); }
+  } finally { if (saved) writeTransition(html, dirty, disk); }
   await lsp.change(html, disk);
   await lsp.save(html);
   await compare('restored', disk, [], []);
@@ -302,10 +306,10 @@ async function diagnosticCycle({ lsp, mcp, tasks }, receipt) {
 }
 
 async function framework({ lsp, mcp, projectKey, app }, expected) {
-  const params = { ...lsp.params(view(app)), compareTo: target };
+  const params = { ...lsp.params(view(app)), compareTo: comparison.profile };
   const editor = await lsp.ask('aurelia/frameworkReport', params);
   const answer = await mcp.answer('aurelia_project_configurations', {
-    ...select(projectKey), view: 'framework', compareTo: target, page: { size: 100 },
+    ...select(projectKey), view: 'framework', compareTo: comparison.profile, page: { size: 100 },
   });
   assert.equal(editor.active.profile, 'installed');
   assert.equal(answer.value.active.profile, 'installed');
@@ -322,9 +326,10 @@ async function framework({ lsp, mcp, projectKey, app }, expected) {
   return selected;
 }
 
-async function migrate({ lsp, mcp, tasks }, report) {
-  const beta = { lsp, mcp, tasks, root, app: betaRoot, projectKey: 'review-beta' };
-  const sibling = { lsp, mcp, root, app: alphaRoot, projectKey: 'review-alpha' };
+async function migrate(ctx, report) {
+  const { lsp } = ctx;
+  const beta = { ...ctx, root, app: betaRoot, projectKey: 'review-beta' };
+  const sibling = { ...ctx, root, app: alphaRoot, projectKey: 'review-alpha' };
   report.graph = {
     alpha: await framework(sibling, '2.0.0-rc.1'),
     beta: await framework(beta, '2.0.0-rc.2'),
@@ -335,13 +340,15 @@ async function migrate({ lsp, mcp, tasks }, report) {
   report.crossed = await cross(beta, first);
   const preview = report.proposal = await plan(beta, first);
   const saved = text(router);
+  const updated = saved.replace("id: 'reports', path: 'archive'", "id: 'records', path: 'archive'");
+  assert.notEqual(updated, saved);
+  writeTransition(router, saved, updated);
   try {
-    writeFileSync(router, saved.replace("id: 'reports', path: 'archive'", "id: 'records', path: 'archive'"));
     report.routeChange = await stale(beta, first, preview);
     const fresh = await review(beta, 1);
     assert.notEqual(fresh.selection.revision, first.selection.revision);
     assert.deepEqual((await review(sibling, 1)).rows, other.rows);
-  } finally { writeFileSync(router, saved); }
+  } finally { writeTransition(router, updated, saved); }
   const restored = await review(beta, 4);
   assert.deepEqual(restored.rows, first.rows);
   const second = await plan(beta, restored);
@@ -384,10 +391,19 @@ function installTool(artifact) {
   return tool;
 }
 
+// Reusing the earlier JS object doesn't establish that those files are still
+// the ones a restarted server will load. Re-read the actual install instead.
+function checkTool(tool, artifact) {
+  assert.deepEqual(inspect(path.resolve(tool.pkg, '../../..'), artifact), tool);
+}
+
 async function paired(side, editorSide, mcpSide) {
   const editor = editors[editorSide], artifact = artifacts[mcpSide];
   // Reuse the same installations for crossed pairs, never a previous session.
   const tool = result[mcpSide]?.tool ?? installTool(artifact);
+  if (result[mcpSide]) checkTool(tool, artifact);
+  assert.deepEqual(await inspectEditor(values[editorSide]), editor);
+  assert.deepEqual(inspectApps(roots), installed);
   const report = result[side] = { editorSide, mcpSide, editor, artifact, tool };
   assert.deepEqual(fixtureInputs(root), result.sources);
   record();
@@ -397,34 +413,35 @@ async function paired(side, editorSide, mcpSide) {
     const hosts = await connectMcp(tool, root, artifact);
     report.menus = hosts.menus;
     const { expert: mcp, tasks } = hosts;
-    let comparison;
+    let compareCall;
     try {
       assert.equal(Boolean(tasks), mcpSide === 'candidate' || !values.historical);
-      const ctx = { lsp, mcp, tasks };
+      const ctx = { lsp, mcp, tasks, profile: comparison.profile };
       report.ownership = await ownership(ctx, report);
       report.rename = await rename(ctx);
       if (binding) await bindingCycle(ctx, report);
       record();
       const { phases, follow } = await diagnosticCycle(ctx, report);
       report.cycle = phases;
-      comparison = follow;
+      compareCall = follow;
       record();
       if (side === 'candidate') await migrate(ctx, report);
     } finally { await hosts.close(); }
     await assert.rejects(mcp.client.listTools(), /not connected/i);
     if (tasks) await assert.rejects(tasks.client.listTools(), /not connected/i);
     // Disconnect one host without restarting its peer.
+    checkTool(tool, artifact);
     const replacement = await connectMcp(tool, root, artifact);
     try {
       assert.deepEqual(replacement.menus, report.menus);
       assert.notEqual(replacement.expert.pid, mcp.pid);
       if (tasks) assert.notEqual(replacement.tasks.pid, tasks.pid);
-      const ctx = { lsp, mcp: replacement.expert, tasks: replacement.tasks };
+      const ctx = { lsp, mcp: replacement.expert, tasks: replacement.tasks, profile: comparison.profile };
       assert.deepEqual(await rename(ctx), report.rename);
       if (binding) report.binding.reconnected = (await observeBinding(ctx, report, 'implicit')).outcome;
       if (tasks) {
         // A successful restart must not silently compare against a new baseline.
-        const { value } = await ctx.tasks.task(comparison.name, comparison.arguments);
+        const { value } = await ctx.tasks.task(compareCall.name, compareCall.arguments);
         assert.equal(value.comparison, 'unavailable');
         assert.match(value.reason, /expired baseline/i);
         report.expiredBaseline = value.reason;
@@ -455,5 +472,10 @@ try {
     result.native.binding = await witnessBinding(roots, binding);
     assert.deepEqual(fixtureInputs(root), result.sources);
   }
+  for (const side of ['release', 'candidate']) {
+    assert.deepEqual(await inspectEditor(values[side]), editors[side]);
+    checkTool(result[side].tool, artifacts[side]);
+  }
+  assert.deepEqual(inspectApps(roots), installed);
   result.verified = true;
 } finally { record(); }

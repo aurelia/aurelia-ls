@@ -6,6 +6,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { stageRoutedReleaseWorkspace, versionPackages } from '../release-workspace.mjs';
+import { checkPublishedPackage } from '../release-versions-matrix.mjs';
+import { checkCensus } from '../release-versions-targets.mjs';
 import { install, read, sha, write } from './install.mjs';
 
 export function stage(typeScriptVersion, templateImport = false) {
@@ -22,8 +24,14 @@ export function stage(typeScriptVersion, templateImport = false) {
   return { root, ...roots, typeScriptVersion, templateImport };
 }
 
-export function installApps({ root, alphaRoot, betaRoot, libraryRoot, typeScriptVersion }, offline) {
-  install(root, offline);
+export function installApps(roots, offline) {
+  install(roots.root, offline);
+  return inspectApps(roots);
+}
+
+export function inspectApps({ root, alphaRoot, betaRoot, libraryRoot, typeScriptVersion }) {
+  const census = read(new URL('../release-census.json', import.meta.url));
+  checkCensus(census);
   const lock = path.join(root, 'package-lock.json');
   const entries = read(lock).packages;
   const packages = {};
@@ -41,8 +49,11 @@ export function installApps({ root, alphaRoot, betaRoot, libraryRoot, typeScript
       assert.equal(pkg.name, name);
       assert.equal(pkg.version, version);
       assert.equal(entries[key]?.version, version);
-      assert.ok(!entries[key].link && entries[key].resolved.startsWith('https://registry.npmjs.org/' + name + '/-/'));
-      selected[name] = { key, version, integrity: entries[key].integrity, esm: sha(path.join(folder, pkg.module)) };
+      assert.ok(!entries[key].link);
+      const { integrity, resolved } = entries[key];
+      const esm = sha(path.join(folder, pkg.module));
+      checkPublishedPackage(census, folder, { name, version, integrity, resolved, esmSha256: esm });
+      selected[name] = { key, version, integrity, esm };
     }
     for (const [owner, dependency] of [['router', 'route-recognizer'], ['router', 'runtime-html'],
       ['runtime-html', 'template-compiler'], ['vite-plugin', 'plugin-conventions']]) {

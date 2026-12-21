@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { legacyMcp } from './install.mjs';
 
 export const baselines = {
@@ -12,9 +13,16 @@ export const baselines = {
   },
 };
 
+// Never let a scripted save or restoration hide a host write to the same file.
+// On failure keep unexpected bytes in the disposable workspace for inspection.
+export function writeTransition(file, expected, next) {
+  assert.equal(readFileSync(file, 'utf8'), expected, 'Unexpected modification before writing ' + file);
+  writeFileSync(file, next);
+}
+
 // Archive and installed executable identities matter even if both products
 // have the same version, menus or diagnostic counts as their predecessors.
-export function verifyPairs({ baseline, roots, release, candidate, editorOnly, mcpOnly, rollback }, mixed) {
+export function verifyPairs({ baseline, comparison, roots, release, candidate, editorOnly, mcpOnly, rollback }, mixed) {
   const pin = baselines[baseline];
   assert.equal(release.editor.archive, pin.archive);
   assert.equal(release.tool.archive, pin.tarball);
@@ -22,6 +30,13 @@ export function verifyPairs({ baseline, roots, release, candidate, editorOnly, m
   assert.notEqual(candidate.tool.archive, pin.tarball);
   assert.notEqual(candidate.editor.sha256, release.editor.sha256);
   assert.notDeepEqual(candidate.tool.runtime, release.tool.runtime);
+  for (const app of [candidate.alpha, candidate.beta]) {
+    assert.equal(app.selection.target, comparison.profile);
+    assert.equal(app.resume.compareTo, comparison.profile);
+    assert.equal(app.targetRevision, comparison.revision);
+  }
+  assert.equal(candidate.proposal.replay.target, comparison.profile);
+  assert.equal(candidate.proposal.taskSite.arguments.compareTo, comparison.profile);
 
   if (baseline === 'historical') {
     assert.deepEqual(candidate.menus.expert, release.menus.published, 'The legacy tool names changed');

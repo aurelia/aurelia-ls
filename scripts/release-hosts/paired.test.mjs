@@ -4,8 +4,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { versionPackages } from '../release-workspace.mjs';
 import { checkBinding, stageBinding } from './binding.mjs';
-import { baselines, verifyPairs } from './pairing.mjs';
-import { offset } from './review.mjs';
+import { baselines, verifyPairs, writeTransition } from './pairing.mjs';
+import { historicalProfile, offset, reviewTarget } from './review.mjs';
 import { stage } from './stage.mjs';
 
 const hit = ['vendor/card-kit/src/index.js'];
@@ -36,7 +36,14 @@ function sample(baseline) {
     }
     return report;
   }
-  return { baseline, roots: { templateImport: true }, release: pair(false, false), candidate: pair(true, true),
+  const comparison = reviewTarget(historicalProfile);
+  const { profile: target, revision } = comparison;
+  const review = () => ({ selection: { target }, resume: { compareTo: target }, targetRevision: revision });
+  const candidate = {
+    ...pair(true, true), alpha: review(), beta: review(),
+    proposal: { replay: { target }, taskSite: { arguments: { compareTo: target } } },
+  };
+  return { baseline, comparison, roots: { templateImport: true }, release: pair(false, false), candidate,
     editorOnly: pair(true, false), mcpOnly: pair(false, true), rollback: pair(false, false) };
 }
 
@@ -79,6 +86,36 @@ test('one-host upgrades follow that host even with the same version, menus and l
     run => { run.rollback.reconnected = false; },
     run => { delete run.rollback; },
   ]);
+});
+
+test('do not transfer router evidence between profiles sharing the same route outcomes', () => {
+  const candidate = reviewTarget('candidate-5e3888dfe6');
+  const freeze = reviewTarget('freeze-5ca34bb1f0');
+  assert.equal(candidate.revision, '5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48');
+  assert.equal(freeze.revision, '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d');
+  assert.equal(reviewTarget(historicalProfile).profile, 'redesign-2595-a46dfd2565');
+  for (const profile of [undefined, 'master', '2.0.0-rc.2', 'candidate-5ca34bb1f0', '']) {
+    assert.throws(() => reviewTarget(profile), /Unknown review profile/);
+  }
+  mutations('published', [
+    run => { run.comparison = candidate; },
+    run => { run.candidate.alpha.targetRevision = candidate.revision; },
+    run => { run.candidate.beta.selection.target = freeze.profile; },
+    run => { run.candidate.alpha.resume.compareTo = freeze.profile; },
+    run => { run.candidate.proposal.replay.target = candidate.profile; },
+    run => { run.candidate.proposal.taskSite.arguments.compareTo = candidate.profile; },
+  ]);
+});
+
+test('a later fixture transition cannot erase a write to the file under test', t => {
+  const roots = stage('5.9.3');
+  t.after(() => rmSync(roots.root, { force: true, recursive: true }));
+  const { html, implicit, explicit } = stageBinding(roots);
+  writeTransition(html, implicit, explicit);
+  assert.throws(() => writeTransition(html, implicit, 'not reached'), /Unexpected modification/);
+  assert.equal(readFileSync(html, 'utf8'), explicit);
+  writeTransition(html, explicit, implicit);
+  assert.equal(readFileSync(html, 'utf8'), implicit);
 });
 
 test('check both the exact property target and how to keep it intact', t => {

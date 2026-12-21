@@ -1,11 +1,23 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { candidateProfile, candidateRevision, freezeProfile, freezeRevision } from '../release-versions-targets.mjs';
 import { sha } from './install.mjs';
 import { text } from './lsp.mjs';
 
-export const target = 'redesign-2595-a46dfd2565';
-const revision = 'a46dfd25650105672933a1769d71f0c33fce3a5c';
+export const historicalProfile = 'redesign-2595-a46dfd2565';
+const targets = new Map([
+  [historicalProfile, 'a46dfd25650105672933a1769d71f0c33fce3a5c'],
+  [freezeProfile, freezeRevision],
+  [candidateProfile, candidateRevision],
+]);
+
+// Don't ask the product being checked to decide which target it meant.
+export function reviewTarget(profile) {
+  const revision = targets.get(profile);
+  assert.ok(revision, 'Unknown review profile: ' + profile);
+  return { profile, revision };
+}
 const name = 'aurelia_project_configurations';
 const method = 'aurelia/routerMigration';
 
@@ -47,7 +59,7 @@ function comparable(row, app, lsp) {
   return result;
 }
 
-async function collect(initial, request) {
+async function collect(initial, request, revision) {
   const rows = [], pages = [];
   let input = initial;
   let first;
@@ -70,7 +82,8 @@ async function collect(initial, request) {
   return { first, rows, pages: pages.length };
 }
 
-export async function review({ lsp, mcp, root, app, projectKey }, changed) {
+export async function review({ lsp, mcp, root, app, projectKey, profile }, changed) {
+  const { profile: target, revision } = reviewTarget(profile);
   const document = lsp.params(path.join(app, 'src/app.html'));
   const initial = { ...document, target, page: { size: 2 } };
   const editor = await collect(initial, async input => {
@@ -81,7 +94,7 @@ export async function review({ lsp, mcp, root, app, projectKey }, changed) {
     const page = report.page;
     return { report, page, next: page.nextCursor &&
       { ...initial, reviewKey: report.reviewKey, page: { size: 2, cursor: page.nextCursor } } };
-  });
+  }, revision);
   const args = { workspaceRoot: root, projectKey, view: 'router-migration', compareTo: target, page: { size: 3 } };
   const agent = await collect(args, async input => {
     const answer = await mcp.answer(name, input);
@@ -91,10 +104,13 @@ export async function review({ lsp, mcp, root, app, projectKey }, changed) {
     assert.equal(report.projectRoot, app);
     if (page.nextCursor) {
       assert.equal(report.nextCall.name, name);
+      assert.equal(report.nextCall.arguments.compareTo, target);
+      assert.equal(report.nextCall.arguments.workspaceRoot, root);
+      assert.equal(report.nextCall.arguments.projectKey, projectKey);
       assert.equal(report.nextCall.arguments.page.cursor, page.nextCursor);
     }
     return { report, page, next: page.nextCursor && report.nextCall.arguments };
-  });
+  }, revision);
   const rows = editor.rows.map(row => comparable(row, app, lsp));
   assert.deepEqual(agent.rows.map(row => comparable(row, app)), rows);
   const totals = editor.first.totals;
@@ -124,12 +140,14 @@ export async function review({ lsp, mcp, root, app, projectKey }, changed) {
   const selection = { ...document, target, revision: first.revision, reviewKey: first.reviewKey, siteId: anchor.siteId };
   const matched = agent.rows.find(row => row.text === anchor.text && row.owner === anchor.owner);
   return {
-    rows, totals, pages: { lsp: editor.pages, mcp: agent.pages },
+    rows, totals, targetRevision: first.targetRevision, pages: { lsp: editor.pages, mcp: agent.pages },
     selection, resume: agent.first.nextCall.arguments, agentSite: matched.siteId,
   };
 }
 
-export async function plan({ lsp, tasks, root, projectKey }, { selection }) {
+export async function plan({ lsp, tasks, root, projectKey, profile }, { selection }) {
+  const { profile: target, revision } = reviewTarget(profile);
+  assert.equal(selection.target, target);
   const proposed = await lsp.ask('aurelia/routerMigrationEdit', selection);
   assert.equal(proposed.status, 'proposed');
   assert.ok(proposed.planKey);
@@ -158,13 +176,22 @@ export async function plan({ lsp, tasks, root, projectKey }, { selection }) {
   assert.ok(pin, 'The default menu did not offer the reviewed target');
   const tool = 'aurelia_migration';
   const filePath = path.relative(root, fileURLToPath(selection.uri)).split(path.sep).join('/');
-  const located = await tasks.task(tool, { ...scope, filePath, offset: offset(source, range.start), compareTo: pin.profile });
+  let args = { ...scope, compareTo: pin.profile };
+  if (target !== historicalProfile) {
+    // A full comparison opens the rule review, not the navigation inventory.
+    const { value } = await tasks.task(tool, { ...args, page: { size: 0 } });
+    assert.equal(value.target.revision, revision);
+    assert.deepEqual(value.navigationCall, { name: tool, arguments: { ...args, view: 'navigation' } });
+    args = value.navigationCall.arguments;
+  }
+  const located = await tasks.task(tool, { ...args, filePath, offset: offset(source, range.start) });
   assert.equal(located.value.targetRevision, revision);
   const site = located.value.siteCall;
   assert.equal(site.name, tool);
   assert.equal(site.arguments.projectKey, projectKey);
   assert.equal(site.arguments.workspaceRoot, root);
   assert.equal(site.arguments.compareTo, target);
+  if (target !== historicalProfile) assert.equal(site.arguments.view, 'navigation');
   assert.equal(site.arguments.siteId, located.value.sites[0].siteId);
   const { value: decision, text: message } = await tasks.task(site.name, site.arguments);
   assert.equal(decision.editReview.status, proposed.status);
