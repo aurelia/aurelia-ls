@@ -4673,6 +4673,11 @@ suite("extension-host product surface", () => {
         templatePosition: race.template.cursor,
       });
       assert.strictEqual(rightDocument.getText(), witness.removed.replacement);
+    } catch (error) {
+      // Restoring both declarations can itself fail an inventory invariant.
+      // Preserve the first failure even when cleanup throws a second one.
+      console.error("[aurelia-extension-host] availability restart failed before cleanup:", error);
+      throw error;
     } finally {
       if (rightDocument.getText() !== rightBaseline) await replaceAndSaveDocumentText(rightDocument, rightBaseline);
       if (templateDocument.getText() !== templateBaseline) {
@@ -6501,11 +6506,16 @@ async function runAvailabilityRestartRace({
     flow.start,
     (event) => event.source === "go-to-available-resource"
       && event.observationId === selected.observationId
-      && event.phase === "navigation-stale-retry"
-      && event.resourcePresence === expectedInventoryPresence,
+      && event.phase === "navigation-stale-retry",
     `${resourceIdentity} should carry authenticated F2 evidence into fresh reproof`,
     flow.settled,
     120_000,
+  );
+  // A contradictory response is a failure, not a missing event to wait for.
+  assert.strictEqual(
+    staleRetry.resourcePresence,
+    expectedInventoryPresence,
+    `${resourceIdentity}: expected F2 presence ${expectedInventoryPresence}, got ${staleRetry.resourcePresence}`,
   );
   const retiredScopeResponse = await waitForExtensionHostObservation(
     extensionHostObservations.indexOf(staleRetry) + 1,
