@@ -105,10 +105,11 @@ export function navigationAssignmentKeys(app: AureliaAppWorldProjectEmission, in
   return fields && [...fields.keys()];
 }
 
-class NavigationValueReader {
+/** Shared authored literals for navigation instructions and getRouteParameters options. */
+export class NavigationConstantReader {
   private remaining = DefaultStaticEvaluationGuardrails.maxStatements;
 
-  constructor(private readonly app: AureliaAppWorldProjectEmission) {}
+  constructor(private readonly typeSystem: TypeSystemProject) {}
 
   /** Stop cycles, including cycles through object fields and string concatenation trees. */
   expression(input: ts.Expression, depth: number): ts.Expression | null {
@@ -153,10 +154,10 @@ class NavigationValueReader {
   }
 
   private types(node: ts.Node): TypeSystemProject {
-    return this.app.typeSystem.forSourceFile(node.getSourceFile().fileName);
+    return this.typeSystem.forSourceFile(node.getSourceFile().fileName);
   }
 
-  private declaration(input: ts.Expression): ts.Declaration | null {
+  protected declaration(input: ts.Expression): ts.Declaration | null {
     const types = this.types(input);
     const node = types.readProgramExpression(input);
     if (node == null) return null;
@@ -308,6 +309,11 @@ class NavigationValueReader {
     }
     return fields;
   }
+
+}
+
+class NavigationValueReader extends NavigationConstantReader {
+  constructor(private readonly app: AureliaAppWorldProjectEmission) { super(app.typeSystem); }
 
   private component(node: ts.Expression): Component | null {
     // A const alias of CustomElement.define(...) has a converged carrier. Ask

@@ -2,6 +2,7 @@ import ts from 'typescript';
 
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import type { ImperativeReceiver } from './imperative-types.js';
+import { parameterCandidates } from './parameter-syntax.js';
 
 const routerMethods = new Set(['load', 'generatePath', 'isActive', 'createViewportInstructions']);
 const contextMethods = new Set(['generateRelativePath', 'generateRootedPath', 'createViewportInstructions']);
@@ -97,7 +98,10 @@ export function maybeImperativeNavigationTarget(filePath: string, text: string, 
   if (candidates?.filePath !== filePath || candidates.text !== text) {
     const spans: Span[] = [];
     // Escaped identifiers and bracketed string keys need the parser's decoded method name.
-    if (methodText.test(text) || text.includes('\\')) {
+    const escaped = text.includes('\\');
+    const navigation = methodText.test(text) || escaped;
+    const parameters = text.includes('getRouteParameters') || escaped;
+    if (navigation || parameters) {
       const file = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, false);
       const visit = (node: ts.Node): void => {
         if (ts.isCallExpression(node)) {
@@ -106,7 +110,10 @@ export function maybeImperativeNavigationTarget(filePath: string, text: string, 
         }
         ts.forEachChild(node, visit);
       };
-      if (!file.isDeclarationFile) visit(file);
+      if (!file.isDeclarationFile) {
+        if (navigation) visit(file);
+        if (parameters) parameterCandidates(file, (_node, key) => spans.push({ start: key.getStart(file), end: key.end }));
+      }
     }
     candidates = { filePath, text, spans };
     last = new WeakRef(candidates);

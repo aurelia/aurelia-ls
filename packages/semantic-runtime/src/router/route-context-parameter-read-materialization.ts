@@ -60,6 +60,10 @@ import {
   RouterIssuePhase,
   RouterIssueRelatedInformation,
 } from './model.js';
+import { imperativeSource } from './imperative-owners.js';
+import { completeCall } from './imperative-selection.js';
+import { NavigationConstantReader } from './imperative-values.js';
+import { parameterKeyToken, parameterMethod, type ParameterAccess } from './parameter-syntax.js';
 import { RouterProductDetails } from './product-details.js';
 import { routerIssueProductRecords } from './router-issue-publication.js';
 import { routerProductRecords } from './router-product-records.js';
@@ -86,6 +90,8 @@ interface RouteContextParameterReadSite {
   readonly sourceFileAddressHandle: AddressHandle;
   readonly sourceFile: ts.SourceFile;
   readonly call: ts.CallExpression;
+  readonly method: ts.Expression;
+  readonly runtimeOptionsProblem?: string;
   readonly start: number;
   readonly end: number;
   readonly enclosingClassName: string | null;
@@ -320,41 +326,33 @@ function recordRouteContextParameterReadSite(
   enclosingClass: ts.ClassDeclaration | null,
   enclosingMemberName: string | null,
 ): void {
-  if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(unwrapExpression(node.expression))) {
-    return;
-  }
-  const access = unwrapExpression(node.expression) as ts.PropertyAccessExpression;
-  if (
-    access.name.text !== 'getRouteParameters'
-    || !isAureliaRouteContextGetRouteParameters(typeSystem, access, sourcePathByFileName)
-  ) {
-    return;
-  }
-  const checker = typeSystem.checker;
+  if (!ts.isCallExpression(node)) return;
+  const access = parameterMethod(node);
+  if (!access || !isAureliaRouteContextGetRouteParameters(typeSystem, access, sourcePathByFileName)) return;
   const declared = declaredRouteParameterKeys(typeSystem, node);
   sites.push({
     ...sourceSiteForNode(context, node, {
       sourceFile: context.sourceFile,
       call: node,
+      method: parameterKeyToken(access),
       enclosingClassName,
       enclosingClass,
       enclosingMemberName,
       declaredKeys: declared.keys,
       declaredOpenKeySpace: declared.openKeySpace,
-      mergeStrategy: routeContextParameterMergeStrategy(node, context.sourceFile, typeSystem),
-      includeQueryParams: routeContextParameterIncludeQueryParams(node, context.sourceFile, checker),
+      ...routeParameterOptions(node, typeSystem),
     }),
   });
 }
 
 function isAureliaRouteContextGetRouteParameters(
   typeSystem: TypeSystemProject,
-  access: ts.PropertyAccessExpression,
+  access: ParameterAccess,
   sourcePathByFileName: ReadonlyMap<string, string>,
 ): boolean {
   const checker = typeSystem.checker;
   const receiverType = typeSystem.readProgramTypeAtLocation(access.expression);
-  const symbol = typeSystem.readProgramSymbolAtLocation(access.name)
+  const symbol = typeSystem.readProgramSymbolAtLocation(parameterKeyToken(access))
     ?? (receiverType == null ? null : checkerPropertySymbol(checker, receiverType, 'getRouteParameters'))
     ?? null;
   return symbolMatchesFrameworkDeclarationSource(
@@ -394,118 +392,42 @@ function declaredRouteParameterKeys(
   };
 }
 
-function routeContextParameterMergeStrategy(
+/** Only runtime operands choose aggregation. Type arguments describe a requested type, not a strategy.
+ * Share the instruction reader's guarded const, spread, alias and authored-source authority. */
+function routeParameterOptions(
   call: ts.CallExpression,
-  sourceFile: ts.SourceFile,
   typeSystem: TypeSystemProject,
-): RouteContextParameterMergeStrategy {
-  const optionStrategy = routeContextParameterStringOption(call, sourceFile, typeSystem, 'mergeStrategy');
-  if (isRouteContextParameterMergeStrategy(optionStrategy)) {
-    return optionStrategy;
+): Pick<RouteContextParameterReadSite, 'mergeStrategy' | 'includeQueryParams' | 'runtimeOptionsProblem'> {
+  const unknown = {
+    mergeStrategy: 'unknown', includeQueryParams: null,
+    runtimeOptionsProblem: 'Check the options passed to getRouteParameters. They may change how keys are merged or include query values.',
+  } as const;
+  if (call.arguments.length > 1 || !completeCall(call)) return unknown;
+  const reader = new NavigationConstantReader(typeSystem);
+  function nullish(node: ts.Expression | null) {
+    return node && (node.kind === ts.SyntaxKind.NullKeyword
+      || ts.isVoidExpression(node) && ts.isNumericLiteral(unwrapExpression(node.expression))
+      || ts.isIdentifier(node) && node.text === 'undefined'
+        && !typeSystem.forSourceFile(node.getSourceFile().fileName).readProgramSymbolAtLocation(node)?.declarations?.length);
   }
-  const typeStrategy = call.typeArguments?.[1] == null
-    ? null
-    : routeContextParameterStrategyFromTypeNode(typeSystem, call.typeArguments[1]!);
-  if (isRouteContextParameterMergeStrategy(typeStrategy)) {
-    return typeStrategy;
-  }
-  return optionStrategy == null && typeStrategy == null ? 'child-first' : 'unknown';
-}
-
-function routeContextParameterStrategyFromTypeNode(
-  typeSystem: TypeSystemProject,
-  typeNode: ts.TypeNode,
-): string | null {
-  if (ts.isLiteralTypeNode(typeNode) && ts.isStringLiteral(typeNode.literal)) {
-    return typeNode.literal.text;
-  }
-  const type = typeSystem.readProgramTypeFromTypeNode(typeNode);
-  if (type == null) {
-    return null;
-  }
-  return stringLiteralUnionValues(type).length === 1
-    ? stringLiteralUnionValues(type)[0]!
-    : null;
-}
-
-function routeContextParameterIncludeQueryParams(
-  call: ts.CallExpression,
-  sourceFile: ts.SourceFile,
-  checker: ts.TypeChecker,
-): RouteContextParameterReadIncludeQueryParams {
-  const option = routeContextParameterPropertyInitializer(call, 'includeQueryParams');
-  if (option == null) {
-    return null;
-  }
-  const current = unwrapExpression(option);
-  if (current.kind === ts.SyntaxKind.TrueKeyword) {
-    return true;
-  }
-  if (current.kind === ts.SyntaxKind.FalseKeyword) {
-    return false;
-  }
-  const constant = ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)
-    ? checker.getConstantValue(current)
-    : undefined;
-  if (typeof constant === 'boolean') {
-    return constant;
-  }
-  const text = current.getText(sourceFile);
-  return text === 'true' ? true : text === 'false' ? false : null;
-}
-
-function routeContextParameterStringOption(
-  call: ts.CallExpression,
-  sourceFile: ts.SourceFile,
-  typeSystem: TypeSystemProject,
-  propertyName: string,
-): string | null {
-  const checker = typeSystem.checker;
-  const option = routeContextParameterPropertyInitializer(call, propertyName);
-  if (option == null) {
-    const options = call.arguments[0];
-    if (options == null) return null;
-    const optionsType = typeSystem.readProgramTypeAtLocation(options);
-    if (optionsType == null) return 'unknown';
-    const symbol = checkerPropertySymbol(checker, optionsType, propertyName);
-    if (symbol == null) return optionsType.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown) ? 'unknown' : null;
-    const fieldType = checkerSymbolValueType(checker, symbol, options);
-    return fieldType?.isStringLiteral() ? fieldType.value : 'unknown';
-  }
-  const current = unwrapExpression(option);
-  if (ts.isStringLiteralLike(current)) {
-    return current.text;
-  }
-  const constant = ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)
-    ? checker.getConstantValue(current)
-    : undefined;
-  return typeof constant === 'string'
-    ? constant
-    : current.getText(sourceFile);
-}
-
-function routeContextParameterPropertyInitializer(
-  call: ts.CallExpression,
-  propertyName: string,
-): ts.Expression | null {
-  const options = call.arguments[0] == null ? null : unwrapExpression(call.arguments[0]);
-  if (options == null || !ts.isObjectLiteralExpression(options)) return null;
-  for (const property of options.properties) {
-    if (ts.isPropertyAssignment(property) && readPropertyName(property.name) === propertyName) {
-      return property.initializer;
-    }
-  }
-  return null;
-}
-
-function stringLiteralUnionValues(type: ts.Type): readonly string[] {
-  if (type.isStringLiteral()) {
-    return [type.value];
-  }
-  if (type.isUnion()) {
-    return type.types.flatMap((part) => part.isStringLiteral() ? [part.value] : []);
-  }
-  return [];
+  const argument = call.arguments[0];
+  const options = argument && reader.expression(argument, 0);
+  if (!argument || nullish(options ?? null)) return { mergeStrategy: 'child-first', includeQueryParams: null };
+  if (!options || !ts.isObjectLiteralExpression(options)) return unknown;
+  const fields = reader.fields(options, 0);
+  if (!fields) return unknown;
+  const strategy = fields.get('mergeStrategy');
+  const merge = !strategy || nullish(reader.expression(strategy, 0)) ? 'child-first' : reader.primitive(strategy, 0);
+  const query = fields.get('includeQueryParams');
+  const include = !query || nullish(reader.expression(query, 0)) ? undefined : reader.primitive(query, 0);
+  const mergeStrategy = typeof merge === 'string' && isRouteContextParameterMergeStrategy(merge) ? merge : 'unknown';
+  const includeQueryParams = typeof include === 'boolean' ? include : null;
+  return {
+    mergeStrategy, includeQueryParams,
+    runtimeOptionsProblem: mergeStrategy === 'unknown' ? 'Check the runtime mergeStrategy passed to getRouteParameters.'
+      : include !== undefined && includeQueryParams == null
+        ? 'Check includeQueryParams at runtime. The call may override the router default.' : undefined,
+  };
 }
 
 function isRouteContextParameterMergeStrategy(
@@ -646,6 +568,8 @@ function emitRouteContextParameterRead(
     declaredNonPathParameterNames,
     alignment,
     source.handle,
+    [], site.enclosingMemberName ?? undefined, site.runtimeOptionsProblem,
+    imperativeSource(site.call), imperativeSource(site.method),
   );
   return {
     records: routeContextParameterReadRecords(store, local, read, facts, source),

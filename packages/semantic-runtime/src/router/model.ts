@@ -907,6 +907,7 @@ export class RouteContextParameterReadModel {
     readonly runtimeOptionsProblem?: string,
     /** Exact Program site for receiver checks even when the caller selected an incoming link instead. */
     readonly call?: { readonly filePath: string; readonly start: number; readonly end: number },
+    readonly method?: { readonly filePath: string; readonly start: number; readonly end: number },
   ) {}
 
   toReference(): RouterReference {
