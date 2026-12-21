@@ -593,6 +593,10 @@ missed the difference.
 
 ### Check readers of route IDs, not just links
 
+If two paths capture the same parameter name, [trace the value to
+the call that reads it](routing-context.md#which-id-does-the-page-read).
+With `by-route`, also check the keys the router uses to group values.
+
 A parent named `booking-desk` mounts the bare class `Reports` with
 `routes: [Reports]`. Its element name is `rate-reports` and it declares
 no route settings. In that child, read the query by route using its

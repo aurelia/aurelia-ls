@@ -30,6 +30,9 @@ this inspection.
 Planning an upgrade? [Check whether VS Code can propose an edit](#can-vs-code-change-the-link-for-me)
 without leaving the link or call you’re inspecting.
 
+Arriving on the right page with the wrong record?
+[Trace a parameter from the link to the code that reads it](#which-id-does-the-page-read).
+
 For saved files, use [`aurelia_explain` or the `explain` CLI](../packages/mcp/docs/task-comparison.md#where-does-this-navigation-start-source-build)
 at the same position. Use `view: "navigation"` in MCP or
 `--view navigation` in the CLI to focus on placements. Neither tool
@@ -154,6 +157,120 @@ In the running app, try both the link and the button from each branch.
 Verify which report appears. A guard can redirect or cancel navigation.
 For the link, also open a copy in a fresh tab. Separately, reload the
 address you got after clicking. A method call has no link to copy.
+
+## Which `id` does the page read?
+
+You mark a request as reviewed, switch to a partner account and mark
+it again. Should there be two review marks? Both links open the same
+page. Start with the two paths:
+
+```text
+accounts/account-1/details/detail-1
+accounts/account-2/details/detail-1
+```
+
+In the [Account desk example](../scripts/application-histories/parameters.mjs),
+App registers `accounts/:id` with route ID `account`. AccountRoute
+registers `details/:id` with route ID `detail`. The two routes have
+different **route IDs** but capture the same **parameter key**, `id`.
+
+Here are the fields in DetailRoute that supply the record and the
+billing account:
+
+```ts
+current = resolve(IRouteContext).getRouteParameters<{ id: string }>();
+billing = resolve(IRouteContext).getRouteParameters<{ id: string }, 'parent-first'>({
+  mergeStrategy: 'parent-first',
+});
+
+record = this.current.id;
+account = this.billing.id;
+```
+
+Both calls start in DetailRoute. Neither includes query parameters in
+this app. For the default, `child-first`, the nearest path value wins.
+For `parent-first`, the **outermost** route supplying `id` wins, not
+necessarily the immediate parent.
+
+| Open this link | `current.id` from `details/:id` | `billing.id` from `accounts/:id` |
+| --- | --- | --- |
+| Inspect first request | `detail-1` | `account-1` |
+| View from partner account | `detail-1` | `account-2` |
+| Inspect next request | `detail-2` | `account-1` |
+
+### Try it from either end
+
+Use a [source build](development.md#build-from-source). From the root
+of the language tools checkout, create a temporary RC.2 project:
+
+```sh
+node --input-type=module -e "import { parameterFixture } from './scripts/application-histories/parameters.mjs'; console.log(parameterFixture({ challenge: true }).root)"
+```
+
+In the directory it prints, run `npm install --ignore-scripts`. Open
+that folder in the [Extension Development Host](development.md#try-an-edit-in-vs-code).
+You can inspect the code without starting the app.
+
+- **From a link:** In `src/app.html`, hover over `account-1` in the
+  first link. Put the cursor there and run **Aurelia: Inspect Routing Context**.
+  Choose **Inspect route parameters**. Compare `current.id` with
+  `billing.id`. Select `billing.id` and choose **Open parameter read**.
+- **From the page:** In `src/detail.ts`, hover over `getRouteParameters`
+  in the `billing` field or the last `id` in `this.billing.id`. Look
+  for `parent-first`. Put the cursor there and run the same command.
+  Under **Incoming examples**, choose the partner link on line 3 of
+  `app.html`. Check that the ID comes from `accounts/:id`. Choose
+  **Open incoming link** to see it.
+
+On saved files, [inspect the same read in MCP or the CLI](../packages/mcp/docs/task-comparison.md#which-record-does-this-read-source-build).
+An `ambiguous` selection here makes sense: the example also uses
+DetailRoute outside AccountRoute. Follow `incomingCall` to see what
+a **fresh call** would return for each example. The list can miss
+callers and doesn’t tell you which link someone clicked.
+
+### What did the button store?
+
+Look at `save()`. After checking that `record` is present, it does this:
+
+```ts
+this.saved = this.record;
+localStorage.setItem('record:' + this.record, this.saved);
+```
+
+We tried the three links in order on RC.0, RC.1, RC.2 and the
+[2.0 preview](freeze-upgrades.md). For each build we kept the browser
+storage between visits but started each visit on a fresh page.
+
+The first two clicks on **Mark reviewed** wrote **the same key and
+value**: `record:detail-1` → `detail-1`. Only the third added a second
+key. If each account needs its own mark per request, check that the
+key includes both IDs. Using just `billing.id` would give the first
+and third requests the same key instead.
+
+### Can the URL tell me what’s in a field?
+
+Not by itself. Try these contrasts:
+
+- **More than one value.** For the first link, `mergeStrategy: 'append'`
+  gives `id: ["account-1", "detail-1"]`. With `'by-route'`, read
+  `id.account` and `id.detail` instead. Those keys are [route IDs](router-migration.md#check-readers-of-route-ids-not-just-links).
+  If both routes used the same route ID, you wouldn’t get two keys.
+- **A third `id`.** The **Review import** link ends with
+  `?id=query-3&tag=b&tag=a`. Only `search` sets `includeQueryParams: true`.
+  Its `id` is `query-3` and its `tag` is `["b", "a"]`. The record
+  is still `detail-2`. Check the router’s `treatQueryAsParameters`
+  setting when a call omits this option.
+- **No `id`.** **Review unassigned request** reaches the same class
+  through `requests/:request`. Nothing supplies `id` there. The type
+  `{ id: string }` doesn’t create one. The button writes nothing.
+  An **unresolved** result is different: the tools couldn’t tell
+  what the route would supply.
+- **An earlier read.** In a separate test we changed only
+  `mode=compact` to `mode=wide`. The router reused the component.
+  A new call including the query returned `wide`, but the object
+  the component had stored still said `compact`. Check when your
+  app reads the parameters, then
+  [verify the saved result](router-migration.md#can-a-q3-note-turn-into-a-q4-note).
 
 ## Do I need to compare versions?
 

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Does `id` mean the account or the request?
+
+Put the cursor on `id` in `this.billing.id`. Run **Aurelia: Inspect Routing Context**
+to compare incoming links. In the [Account desk example](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#which-id-does-the-page-read),
+two links give `current.id` the same request ID but supply different
+account IDs to `billing.id`. Check when the page reads them: a field
+can still hold an earlier value.
+
 ### Where does `../reports` start?
 
 One Dispatch page serves two branches. Hover over `../reports` in

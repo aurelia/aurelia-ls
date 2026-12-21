@@ -619,6 +619,24 @@ for the earlier snapshot at `1f1641b78b`,
 or `"off"` to stop comparing. Completions, Problems and Go to Definition
 still use the active project rules.
 
+#### Which route supplies this parameter?
+
+Suppose `accounts/:id` contains `details/:id`. In the detail page,
+two fields can both say `id: string` but refer to different records.
+
+In the source build, hover over the last `id` in `this.billing.id`
+or over `getRouteParameters` where `billing` is initialized. Look for
+the merge strategy. Put the cursor there and run **Aurelia: Inspect Routing Context**.
+Choose an example from a link and use **Open incoming link** to see
+the source.
+
+Already at a link? Run the same command, choose a placement if needed,
+then select **Inspect route parameters**. Compare the reads and
+choose **Open parameter read** to go to the call.
+
+These are predictions for a fresh call. A field can still hold an
+earlier value. [Check what the button actually saves](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#which-id-does-the-page-read).
+
 ### Vite build profile
 
 **Aurelia: Review Build Profile** shows what your Vite configuration selects
@@ -699,7 +717,7 @@ the light bulb or the resource's context menu instead.
 | --- | --- |
 | Open Related File (`Alt+R`) | Switch between the template and its component. |
 | Check Active File | [Check a template or script](#did-i-fix-it) even when Problems is empty. |
-| Inspect Routing Context | [Trace a link or router call](#review-a-router-link) from the cursor. |
+| Inspect Routing Context | [Trace a link or call](#review-a-router-link) or [find the source of a route parameter](#which-route-supplies-this-parameter). |
 | Preview Rename | [Compare proposed edits](#rename) across files before applying them. |
 | Go to Resource... | Search across projects. |
 | Go to Resource Available to Active Template... | [Find what you can use](#resource-discovery) at the cursor. |

@@ -4,6 +4,18 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
+### Two accounts, one review mark
+
+We marked a request as reviewed in the [Account desk example](docs/routing-context.md#which-id-does-the-page-read),
+switched accounts and marked it again. The billing account changed.
+The request ID didn’t. Both clicks wrote the same entry in browser
+storage.
+
+The account and request routes both capture `id`. **Inspect Routing Context**
+in VS Code and `aurelia_explain` in MCP now show which route supplies
+each read for a given link. Follow the value into the button handler
+to check what gets saved.
+
 ### The copied link works. Why doesn’t the click?
 
 In our example on the unreleased 2.0 preview, two links on the same
