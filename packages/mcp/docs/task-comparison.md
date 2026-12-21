@@ -261,7 +261,7 @@ position:
 {"name":"aurelia_explain","arguments":{"workspaceRoot":"/work/store","filePath":"src/members.ts","line":12,"character":24}}
 ```
 
-Read `navigationContext` under the **active** rules. On the API freeze,
+Read `navigationContext` under the **active** rules. On the 2.0 preview,
 given an `IContextRouter` call in Members and an `admins` path registered
 by Users:
 
@@ -283,13 +283,13 @@ can leave the destination unknown even when the origin is clear.
 See [Routing context](../../../docs/routing-context.md) for a shared
 route and a layout whose child adds no URL segment.
 
-Use `view: "navigation"` for only
-this evidence. Follow `nextCall` as issued in one retained session. After
-a save, inspect the current position again without the old page.
+Use `view: "navigation"` for only this evidence. Follow each `nextCall`
+in the same session. After a save, inspect the current position again
+without the old page.
 
-This read doesn't require a framework comparison. It doesn't select the
-freeze or trace the live app. To ask **what changes** under another version,
-use [migration](#assess-migration) only if those tools are available.
+This inspection uses the app’s active rules. It doesn’t select the
+2.0 preview or trace the live app. To ask **what changes** under another
+version, use [migration](#assess-migration) if those tools are available.
 MCP 0.4.0 doesn't include this inspection.
 
 ## Explain and rename a token
@@ -478,11 +478,12 @@ to `migration`. In expert mode the equivalent detailed views remain on
   behaving differently. Inspect the requested and resolved packages, and
   read the [version-selection limits](../../../docs/framework-versions.md).
 
-### Compare the API freeze (source build)
+### Compare with the 2.0 preview (source build)
 
 Use the [source build](../README.md#develop-from-source), **not the
 published MCP 0.4.0 download**. Confirm that `aurelia_framework` lists
-`freeze-5ca34bb1f0` as a target. This pins the full framework at
+the Aurelia 2.0 preview as a target. The selector `freeze-5ca34bb1f0`
+pins the unreleased framework at
 `5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d`, not `master-af62886741`,
 a #2595 snapshot or a published release.
 
@@ -534,27 +535,27 @@ the migration effect. Compare **Saved · target** with **Edited · target**
 to see what the proposed spelling would change under the target router.
 Check both the old href and the written URL. No change has been applied.
 
-**Already using the freeze?** Check each importer with `framework
---view packages`. `build.matches` can include both RC.2 and the freeze;
-some files are identical. A freeze-only JS match conflicts with the
+**Already using the preview?** Check each importer with `framework
+--view packages`. `build.matches` can include both RC.2 and the preview;
+some files are identical. A JS match unique to the preview conflicts with the
 advertised release. Neither proves which code runs or that the whole
-install is frozen. Verify dependencies, aliases and actual build
+install matches the preview. Verify dependencies, aliases and actual build
 conditions. `build.variantFiles` lists checked alternatives relative
 to the package manifest's directory. `declarationIssues` names missing
 or differing type files there, even on a type-only edge. A JS match
 doesn't establish the declaration a TypeScript consumer sees. Those
-counts compare to **published** files. When the freeze is active or a
-freeze-only JS file was found, check `installed.differentFromFreeze`
+counts compare to **published** files. When the 2.0 preview is active or a
+JS file matches only the preview, check `installed.differentFromFreeze`
 and each affected importer's `freezeDifferences` too. Restoring one
 published file can reduce the first count and move the project *away*
-from the freeze. An empty list does not certify the install.
+from the preview. An empty list does not certify the install.
 
 To select that interpretation explicitly, set `"frameworkProfile":
 "freeze-5ca34bb1f0"` in the project's version 2 `aurelia.project.json`,
 preserving other settings. Save and confirm **Active** in `framework`.
 For reverse comparisons, use `--compareTo 2.0.0-rc.0`, `2.0.0-rc.1` or
 `2.0.0-rc.2`; narrow to `--area routing` for routing rules. A published
-target has no specialized navigation inventory. Comparing the freeze
+target has no specialized navigation inventory. Comparing the preview
 to itself tests agreement on observed facts, not compatibility. For
 automatic interpretation again, remove the override or set it to
 `"installed"`. After any change, restart without prior IDs or cursors.
@@ -621,7 +622,7 @@ package and rule views below.
   range can have separate rows with a `placement`. Keep the returned
   placement with its result. Don't pair rows by label. A reported
   `impact` summarizes a static comparison at that placement, not a
-  successful navigation. To inspect one link on the freeze target,
+  successful navigation. To inspect one link on the 2.0 preview,
   add its `source.filePath` as `filePath` and `source.start` as `offset`
   to the project `navigationCall` arguments. Review all matching placements.
 - **Before editing**, compare `selectedCounts` with the project `counts`.

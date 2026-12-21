@@ -204,7 +204,7 @@ test('one migration task distinguishes release rule sites from router proposals 
   } finally { await app.close(); }
 }, 90_000);
 
-test('a full freeze needs explicit navigation on every hop; project rules and site receipts are separate', async () => {
+test('the 2.0 preview needs explicit navigation on every hop; project rules and site receipts are separate', async () => {
   const app = setup();
   const compareTo = 'freeze-5ca34bb1f0';
   const revision = '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d';
@@ -238,7 +238,8 @@ test('a full freeze needs explicit navigation on every hop; project rules and si
     });
     expect(inventory.text.indexOf('Matched by path')).toBeLessThan(inventory.text.indexOf('Site call: '));
     expect(inventory.text).toContain('Saved · target');
-    expect(inventory.text).toContain('unreleased');
+    expect(inventory.text).toContain('Aurelia 2.0 preview (5ca34bb1f0, unreleased)');
+    expect(inventory.text).toContain('installed → 2.0 preview');
     expect(inventory.text).not.toContain('#2595');
     for (const call of [inventory.value.nextCall, inventory.value.siteCall]) {
       expect(inventory.text).toContain(JSON.stringify(call));

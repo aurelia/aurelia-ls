@@ -46,7 +46,7 @@ Use the relevant parts of this block if the client lists `aurelia_map`. See the 
 - For upgrades, inspect `aurelia_framework` first. Compare only the intended
   target with `aurelia_migration`. If navigationCall is offered, inspect
   both navigation sites and rule changes. Preserve view and compareTo.
-  Neither an RC.2 label nor a single matching file proves a frozen install.
+  Neither an RC.2 label nor one matching file proves the app uses the 2.0 preview.
   Check all placements before editing
   one shared site. Record current links and addresses before replacing them.
 - Use `aurelia_check` on saved files. Check the project after editing code

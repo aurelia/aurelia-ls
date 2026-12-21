@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FREEZE_PROFILE } from '@aurelia-ls/semantic-runtime';
+import { FREEZE_PROFILE, semanticFrameworkProfileLabel } from '@aurelia-ls/semantic-runtime';
 import {
   AURELIA_USER_DOCS_SNAPSHOT_ROOT,
   AURELIA_USER_DOCS_MANIFEST_FILE,
@@ -61,7 +61,7 @@ export function fetchMcpDocs(corpus: DocsCorpus, input: AureliaDocsFetchInput): 
   // the source excerpt intact and label the different rule explicitly.
   if (result.documentPath === 'router/navigating.md') {
     return { ...result, cautions: [
-      `Aurelia LS note for ${FREEZE_PROFILE}: href strings are paths, not route IDs. Check old examples against the selected router before adapting.`,
+      `Aurelia LS note for ${semanticFrameworkProfileLabel(FREEZE_PROFILE)}: href strings are paths, not route IDs. Check old examples against the selected router before adapting.`,
       ...result.cautions,
     ] };
   }

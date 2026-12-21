@@ -17,6 +17,7 @@ import {
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
 import { editReviewLines, oneLine, outcomeHeadline, outcomeLines, readRouterMigration, reviewSummary } from '../router-migration.js';
+import { profileName } from '../framework-review.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
 export interface RouterTaskInput extends TaskWorkspace {
@@ -168,7 +169,7 @@ export function routerTask(
       before, after, legacy, reason, alternatives, manualChecks, omissions } = row;
     lines.push(
       `  ${neighbor ? 'Related (outside page) ' : ''}[${status}] ${owner ?? '?'} · ${placement ?? '?'}`
-        + ` · advertised router=${installedVersion ?? '?'} active=${activeProfile ?? '?'} · rowId=${id}`,
+        + ` · advertised router=${installedVersion ?? '?'} active=${profileName(activeProfile ?? '?')} · rowId=${id}`,
       '  ' + reason,
     );
     if (full) {
@@ -294,7 +295,7 @@ export function routerTask(
   }
   const header = [
     scopeLabel,
-    `${projectKey} · ${activeProfile} → ${compareTo} · coverage=${answer.coverage}`,
+    `${projectKey} · ${profileName(activeProfile)} → ${profileName(compareTo)} · coverage=${answer.coverage}`,
     ...(totals.sites === 0 ? ['No navigation sites observed. Verify registration and check route rules separately.'] : []),
     counts('Project', totals),
     counts('Selected', selected) + ` Page: ${count(pageCounts.rows, 'placement')} / ${count(pageCounts.sites, 'site')}.`,

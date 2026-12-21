@@ -11,11 +11,12 @@ or run your app. Your coding agent may have other tools that do both.
 
 [Install the release](#install-the-published-release) · [Connect a client](docs/providers/README.md) · [Try the CLI](#try-the-cli) · [Using 0.3.4?](#using-the-query-tools)
 
-**Testing the Aurelia 2 API freeze?** The published 0.4.0 download predates
+**Trying the Aurelia 2.0 preview?** The published 0.4.0 download predates
 that target. [Build from source](#develop-from-source), confirm
 `aurelia_framework` lists `freeze-5ca34bb1f0`, then
-[compare the same saved project](docs/task-comparison.md#compare-the-api-freeze-source-build).
-The packages still advertise RC.2. That label does not select the freeze.
+[compare the same saved project](docs/task-comparison.md#compare-with-the-20-preview-source-build).
+The preview packages still advertise RC.2. That label alone doesn’t select
+the preview.
 
 ## Install the published release
 

@@ -119,12 +119,12 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         page },
       run('aurelia_framework', frameworkTask, validateFramework)),
     operation('aurelia_migration', 'Assess migration to a framework target',
-      `Compare current saved code with a target from aurelia_framework, not an earlier install. For ${FREEZE_PROFILE}, compare rules first and follow navigationCall for links, calls and old addresses. No writes.`,
+      `Compare current saved code with a target from aurelia_framework, not an earlier install. For the 2.0 preview, compare rules first and follow navigationCall for links, calls and old addresses. No writes.`,
       { ...project, compareTo: z.enum(['installed', ...SEMANTIC_FRAMEWORK_TARGETS])
-          .describe(`Exact target, not a range. ${FREEZE_PROFILE} is the unreleased full framework, not RC.2 or either historical #2595 overlay.`),
+          .describe(`Exact target, not a range. For the unreleased Aurelia 2.0 preview, use ${FREEZE_PROFILE}, not RC.2 or a historical #2595 overlay.`),
         area: z.enum(SEMANTIC_MIGRATION_AREAS).optional().describe('Omit for all assessed areas. Navigation and historical router snapshots cover routing only.'),
         view: z.enum(['rules', 'navigation']).optional()
-          .describe('Full targets default to rules. Use navigation explicitly for the freeze. Only the historical router snapshots default to navigation.'),
+          .describe('Full targets default to rules. Use navigation explicitly for the 2.0 preview. Only the historical router snapshots default to navigation.'),
         filePath: file.optional().describe('Workspace-relative or absolute. Select authored sites here, not the files that mount them.'),
         status: z.enum(SEMANTIC_ROUTER_MIGRATION_STATUSES).optional().describe('Rule site or placement outcome. not-ours requires navigation.'),
         rowId: z.string().min(1).max(128).optional().describe('Inspect one returned rule finding or placement. Drop other filters.'),

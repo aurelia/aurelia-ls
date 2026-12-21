@@ -22,7 +22,7 @@ import {
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { matchingObservation, placementText, renameNotice } from '../framework-review.js';
+import { matchingObservation, placementText, profileName, renameNotice } from '../framework-review.js';
 import { oneLine } from '../router-migration.js';
 import { packageCall } from './framework.js';
 import { routerTask, validateNavigation, type RouterTaskInput } from './router.js';
@@ -91,12 +91,12 @@ export function validateMigration(input: MigrationInput) {
   }
   if (navigation(input)) return validateNavigation(input);
   if (input.view === 'navigation') {
-    throw new TypeError(`The navigation inventory requires ${FREEZE_PROFILE} or a historical router proposal. For a release, use area=routing with view=rules instead.`);
+    throw new TypeError(`The navigation inventory requires the 2.0 preview (${FREEZE_PROFILE}) or a historical router proposal. For a release, use area=routing with view=rules instead.`);
   }
 
   if (input.offset != null && !filePath) throw new TypeError('An offset requires filePath.');
   if (input.kind || input.siteId || input.detail || status === 'not-ours') {
-    throw new TypeError(`kind, siteId, detail and not-ours require view=navigation with ${FREEZE_PROFILE} or a router-only snapshot. For rules, use area, status, filePath or a rule rowId.`);
+    throw new TypeError(`kind, siteId, detail and not-ours require view=navigation with the 2.0 preview (${FREEZE_PROFILE}) or a router-only snapshot. For rules, use area, status, filePath or a rule rowId.`);
   }
   if (rowId && (area || status || filePath || page)) {
     throw new TypeError('Keep projectKey, compareTo and view. Replace the filters and page with rowId.');
@@ -219,7 +219,7 @@ export function migrationTask(
   const summary = focused ? oneLine(`${selection} ${selectedTotals}${caution} Whole project: ${report.summary}`) : report.summary + caution;
   const overall = 'Project rule findings (including distinct placements): ' + totals(counts) + '.';
   const lines = [
-    `${projectKey} · ${active.profile} → ${target.profile} · ${report.coverage} for reported rule evidence`,
+    `${projectKey} · ${profileName(active.profile)} → ${profileName(target.profile)} · ${report.coverage} for reported rule evidence`,
     'Installed now: ' + report.installed.summary,
     ...limitations.slice(0, 1),
     matchingObservation,

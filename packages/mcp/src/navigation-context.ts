@@ -10,6 +10,7 @@ import {
   type SemanticRuntimePageInput,
   type SemanticRuntimeSourceCursorInput,
 } from '@aurelia-ls/semantic-runtime';
+import { profileName } from './framework-review.js';
 import { oneLine } from './router-migration.js';
 
 const policy = { maxSize: 6, maxRowsJsonBytes: 12 * 1024 };
@@ -65,7 +66,7 @@ function placement(row: Row, link: boolean, shared: boolean): string[] {
   const search = [why, mode].filter(Boolean).join(', ');
   const from = row.origin ? 'From ' + table(row.origin) + ' (' + origin + ')' : origin + ' · origin not established';
   const lines = [
-    'In ' + (chain.length ? chain.join(' → ') : 'not established') + declared + place + ' · active ' + label(row.activeProfile),
+    'In ' + (chain.length ? chain.join(' → ') : 'not established') + declared + place + ' · active ' + profileName(label(row.activeProfile)),
     '  ' + from + ' · Lookup ' + table(row.start) + (search ? ' (' + search + ')' : ''),
   ];
   const destination = outcome?.destination;

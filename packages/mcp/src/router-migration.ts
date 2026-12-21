@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { profileName } from './framework-review.js';
 import { nextPage } from './continuation.js';
 import {
   FREEZE_PROFILE,
@@ -297,7 +298,7 @@ function entryLines(row: SemanticRouterMigrationEntry, showOptions: boolean): st
     `rowId=${row.id} siteId=${row.siteId}`,
     `Owner: ${row.owner ?? 'unresolved'}${row.ownerSource == null ? '' : ' at ' + location(row.ownerSource)}; `
       + `placement: ${row.placement ?? 'unspecified'}${row.placementSource == null ? '' : ' at ' + location(row.placementSource)}.`,
-    `Registration: ${row.registration == null ? 'not established' : location(row.registration)}; advertised router: ${row.installedVersion ?? 'unresolved'}; active: ${row.activeProfile ?? 'unresolved'}.`,
+    `Registration: ${row.registration == null ? 'not established' : location(row.registration)}; advertised router: ${row.installedVersion ?? 'unresolved'}; active: ${profileName(row.activeProfile ?? 'unresolved')}.`,
     'Reason: ' + row.reason,
   ];
   if (row.before != null) lines.push(...outcomeLines('Saved · active', row.before));
@@ -325,8 +326,8 @@ export function routerMigrationText(report: AureliaMcpRouterMigration): string {
     return 'Restart this migration review without stale IDs or a page cursor.';
   }
   return [
-    `Saved project: ${report.projectRoot} (projectKey=${report.projectKey}). Active profile: ${report.activeProfile}.`,
-    `Navigation only: compareTo=${report.target} at ${report.targetRevision}. Inventory revision: ${report.revision}.`,
+    `Saved project: ${report.projectRoot} (projectKey=${report.projectKey}). Active profile: ${profileName(report.activeProfile)}.`,
+    `Navigation only: ${report.target === FREEZE_PROFILE ? '2.0 preview · ' : ''}compareTo=${report.target} at ${report.targetRevision}. Inventory revision: ${report.revision}.`,
     ...(report.rulesCall ? ['Project framework comparison (do not add counts): ' + JSON.stringify(report.rulesCall)] : []),
     counts('Project', report.totals),
     counts('Selected', report.selected),

@@ -88,6 +88,8 @@ test('explain inspects active links and calls, preserves ordinary tokens and fol
       activeProfile: 'freeze-5ca34bb1f0', outcome: { destination: { component: 'Report', match: 'path' } },
     }] } });
     expect(changed.text).not.toContain('Target Archive');
+    expect(changed.text).toContain('active 2.0 preview');
+    expect(changed.text).not.toContain('active freeze-');
     app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: 'installed' }));
     expect((await ask(markup)).value.navigationContext).toEqual(first.value.navigationContext);
     expect(readFileSync(path.join(app.root, 'app.html'), 'utf8')).toBe(html);

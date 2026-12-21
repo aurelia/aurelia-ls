@@ -18,7 +18,11 @@ test('every project task advertises the repeatable paths it accepts, without cha
       if ('page' in task.inputSchema.shape) expect(help).toContain('--jsonl');
       if (task.name === 'aurelia_check') expect(help).toMatch(/templateScope.*registration[\s\S]*Check Active File/u);
       if (task.name === 'aurelia_rename') expect(help).toContain('omit --newName, --expectedText');
-      if (task.name === 'aurelia_migration') expect(help).toContain('entire nextCall in the same process');
+      if (task.name === 'aurelia_migration') {
+        expect(help).toContain('entire nextCall in the same process');
+        expect(help).toContain('unreleased Aurelia 2.0 preview');
+        expect(help).toContain('freeze-5ca34bb1f0');
+      }
       const flags = Array.from(help.matchAll(/(--\w+) <path> \(repeatable\)/gu), match => match[1]!);
       expect(flags).toEqual(['--projectRootHint', '--excludedWorkspaceRoot']);
       expect(help).not.toMatch(/--(?:projectRootHints|excludedWorkspaceRoots)\b/u);

@@ -8,7 +8,7 @@ import type {
   SemanticRuntimeAnswer,
   SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
-import { entrySummary, freezeGuidance, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText, renameNotice, ruleExplanation } from '../framework-review.js';
+import { entrySummary, freezeGuidance, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText, profileName, renameNotice, ruleExplanation } from '../framework-review.js';
 import { pageCall } from '../continuation.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
@@ -104,7 +104,7 @@ export function frameworkTask(
   const site = (row: SemanticFrameworkObservation) =>
     `${relative(row.filePath)}@${row.start}..${row.end} [${row.rule}]` + placementText(row.placement, relative);
   const pin = (selection: SemanticFrameworkSelection) =>
-    selection.profile + (selection.revision == null ? '' : ' at ' + selection.revision);
+    profileName(selection.profile) + (selection.revision == null ? '' : ' at ' + selection.revision);
   const lines = [
     `Saved projectKey=${projectKey} · ${projectRoot} · reported evidence coverage=${answer.coverage}`,
     'Project installation (type-only edges count only for declarations): ' + value.installed.summary,

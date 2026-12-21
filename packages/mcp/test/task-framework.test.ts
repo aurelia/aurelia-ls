@@ -132,15 +132,15 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
     expect(report.answer.value).toMatchObject({
       active: { profile: 'installed' }, installed: { conflicts: 2, freezeEntries: 1, sharedEntries: 1, declarationIssues: 1 },
       totals: { runtimeEdges: 3, matchingEntries: 1 },
-      guidance: expect.stringContaining('File matches never select the freeze'),
+      guidance: expect.stringContaining('File matches never select the 2.0 preview'),
     });
     expect(report.text).toContain('Other JS checked (relative to package.json): dist/cjs/index.cjs');
     expect(report.text).toContain('JS entry evidence: Different build.');
     expect(report.text).not.toContain('Build vs published');
-    expect(report.text).toContain('Missing or different from ' + freeze + ' (relative to package.json): dist/types/index.d.ts');
+    expect(report.text).toContain('Missing or different from the 2.0 preview (relative to package.json): dist/types/index.d.ts');
     expect(report.text).toContain('dist/types/leaf.d.ts. Check the type selected at the importer, separately from JS.');
     expect(report.text).toContain('Type only; not a runtime selection.');
-    expect(report.text).toContain('Build: matched [2.0.0-rc.1, ' + freeze + ']');
+    expect(report.text).toContain('Build: matched [2.0.0-rc.1, 2.0 preview]');
     expect(report.text).toContain('frameworkProfile to "' + freeze + '"');
   }
   const firstDifference = frameworkTask(mixed, 'app', { ...install, page: { size: 1 } });

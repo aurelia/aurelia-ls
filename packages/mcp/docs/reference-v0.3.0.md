@@ -265,7 +265,7 @@ installs packages or writes source.
 
 ### Review router migration (0.4.0)
 
-**Source build:** for the [unreleased API freeze](task-comparison.md#compare-the-api-freeze-source-build),
+**Source build:** for the [Aurelia 2.0 preview](task-comparison.md#compare-with-the-20-preview-source-build),
 start with `aurelia_project_configurations`, `view: "framework"` and
 `compareTo: "freeze-5ca34bb1f0"`. Follow `navigationCall` for
 `view: "router-migration"` with the **same** target, or `rulesCall`
@@ -410,7 +410,7 @@ Check `structuredContent.value.value.editReview`:
   original source and the trial (`editedBefore`, `editedAfter`,
   `editedLegacy`: active RC.2, chosen target, target with legacy URL
   entry). The target is the corrected snapshot on published 0.4.0.
-  Source builds also support the freeze. These are static predictions,
+  Source builds also support the unreleased 2.0 preview. These are static predictions,
   not live navigation results.
 
 In the 0.4.0 example, `load="route: reports"` and `router.load({ component: 'reports' })`

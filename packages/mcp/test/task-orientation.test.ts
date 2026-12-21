@@ -139,13 +139,17 @@ test('migration asks for a target when none was requested and inspects active ru
   expect(review.first).toEqual({ name: 'aurelia_framework', arguments: { ...args, page: { size: 0 } } });
   expect(review.text).toContain(compareTo);
   expect(review.text).toContain('view="rules"');
+  expect(review.text).toContain('2.0 preview (freeze-5ca34bb1f0)');
   expect(review.text).toContain('Do not change permissions');
   expect(review.text).toContain('old bookmarks under each parent');
   const result = await client.callTool(review.first);
   expect(result.isError).not.toBe(true);
   expect(result.structuredContent).toMatchObject({
     value: { result: 'answered', value: {
-      projectKey, targets: expect.arrayContaining([expect.objectContaining({ profile: compareTo })]),
+      projectKey, targets: expect.arrayContaining([
+        expect.objectContaining({ profile: compareTo }),
+        expect.objectContaining({ profile: 'freeze-5ca34bb1f0', label: 'Aurelia 2.0 preview (5ca34bb1f0, unreleased)' }),
+      ]),
     } },
   });
 }, 60_000);

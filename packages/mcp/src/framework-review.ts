@@ -74,6 +74,11 @@ function viteHint(command: SemanticFrameworkPackage['viteRemap'], kind: 'remap' 
   return [`  ${message} Inspect ${views} with the same workspace scope and projectKey only.`];
 }
 
+/** Short reading label only. Selectors and structured evidence keep the exact profile ID. */
+export function profileName(profile: string) {
+  return profile === FREEZE_PROFILE ? '2.0 preview' : profile;
+}
+
 export function packageEvidence(row: SemanticFrameworkPackage, file: (path: string) => string = path => path) {
   const { build, runtimeFile, resolvedFile, manifest } = row;
   const alternates = build?.variantFiles?.filter(name => !build.variantIssues?.includes(name));
@@ -91,7 +96,7 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
       '  TypeScript resolution points to different JS than bare package lookup. Check the compiler mapping and which entry runs.',
     ] : []),
     ...(row.freezeDifferences?.length ? [
-      `  Missing or different from ${FREEZE_PROFILE} (relative to package.json): ` + row.freezeDifferences.join(', '),
+      `  Missing or different from the 2.0 preview (relative to package.json): ` + row.freezeDifferences.join(', '),
     ] : []),
     ...(row.declarationIssues?.length ? [
       '  Declarations missing or different from the advertised release (relative to package.json): '
@@ -102,7 +107,7 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
       ...viteHint(row.viteRemap, 'remap'),
       ...viteHint(row.viteAliasRisk, 'risk'),
       freezeOnly ? '  JS entry evidence: ' + build.reason
-        : build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.join(', ') + ']' : ''}. ${build.reason}`
+        : build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.map(profileName).join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
       ...(alternates?.length ? ['  Other JS checked (relative to package.json): ' + alternates.join(', ')] : []),
     ]),
@@ -118,8 +123,8 @@ function packageGuidance(totalRows: number) {
 export function freezeGuidance({ active, installed }: Pick<FrameworkReviewPage, 'active' | 'installed'>) {
   if (active.profile !== FREEZE_PROFILE && !installed.freezeEntries) return '';
   return active.profile === FREEZE_PROFILE
-    ? ' The freeze is explicit, not proof of the installed stack. Verify dependencies and build conditions separately.'
-    : ` File matches never select the freeze. Verify dependencies and build conditions before setting frameworkProfile to "${FREEZE_PROFILE}" in aurelia.project.json (version 2).`;
+    ? ' Selecting the 2.0 preview does not verify the installed packages. Verify dependencies and build conditions separately.'
+    : ` File matches never select the 2.0 preview. Verify dependencies and build conditions before setting frameworkProfile to "${FREEZE_PROFILE}" in aurelia.project.json (version 2).`;
 }
 
 export function entrySummary({ installed, totals: { runtimeEdges, matchingEntries } }: FrameworkReviewPage) {
@@ -276,12 +281,12 @@ export function frameworkReviewText(value: FrameworkReviewPage, revision: string
     `Selectors for this workspace: ${JSON.stringify(selectors)}`,
     'Project installation: ' + value.installed.summary,
     entrySummary(value),
-    `Active: ${active.profile}${active.revision == null ? '' : ' at ' + active.revision}.`
+    `Active: ${profileName(active.profile)}${active.revision == null ? '' : ' at ' + active.revision}.`
       + (proposed == null ? ' No comparison requested.' : ' ' + active.summary),
   ];
   if (proposed != null) {
     const revision = proposed.revision == null ? '' : ' at ' + proposed.revision;
-    lines.push(`Proposed only: ${proposed.profile}${revision}. ${proposed.summary}`, value.guidance);
+    lines.push(`Proposed only: ${profileName(proposed.profile)}${revision}. ${proposed.summary}`, value.guidance);
   }
   if (value.navigationCall) {
     lines.push('Project navigation sites (separate inventory; do not add counts): ' + JSON.stringify(value.navigationCall));
