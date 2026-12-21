@@ -1,0 +1,84 @@
+import path from 'node:path';
+import { expect, test } from 'vitest';
+import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
+import { SemanticAppQueryKind as Q, type SemanticTemplateCursorInfoResult } from '../src/api/contracts.js';
+import { createSemanticRuntime } from '../src/api/runtime.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+import { declarations, linkedRouterReviewApp, renamed } from './support/router-review-app.js';
+
+const kind = Q.NavigationContext;
+const prefix = '<p>📍</p>\r\n📁 <a load="';
+const markup = prefix + 'reports">reports</a>\r\n<au-viewport></au-viewport>';
+const cursor = { filePath: 'app.html', line: 1, character: prefix.split('\n')[1]!.length };
+const request = { kind, cursor, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app' } as const;
+
+test('a route cursor selects exactly the UTF-16 operand; absence is not invalid input or a comparison', async () => {
+  const { root, save, dispose } = linkedRouterReviewApp();
+  save('app.html', markup);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    expect((await runtime.answerAppQuery({ kind })).result).toBe('invalid');
+    for (const point of [{ offset: -1 }, { offset: markup.length + 1 }, { line: 9 }, { character: 900 }]) {
+      const result = await runtime.answerAppQuery({ ...request, cursor: { ...cursor, ...point } });
+      expect(result.result).toBe('invalid');
+    }
+    for (const extra of [{ routerComparison: 'redesign-2595' as const }, { page: { size: 2 } }]) {
+      expect((await runtime.answerAppQuery({ ...request, ...extra })).result).toBe('unsupported');
+    }
+    for (const offset of [prefix.length - 1, prefix.length + 7, markup.lastIndexOf('reports'), markup.length]) {
+      const point = { ...cursor, offset };
+      expect(await runtime.answerAppQuery({ ...request, cursor: point })).toMatchObject({
+        result: 'answered', selection: 'absent', value: { selection: null, rows: [] },
+      });
+      const hover = await runtime.answerAppQuery({ ...request, kind: Q.TemplateCursorInfo, cursor: point });
+      expect((hover.value as SemanticTemplateCursorInfoResult).navigationContext).toBeUndefined();
+    }
+    // RC.2 recognizes the colliding ID on entry through /reports too.
+    // The pinned preview resolves the path instead (next test).
+    const result = await runtime.answerAppQuery(request);
+    expect(result).toMatchObject({
+      result: 'answered', selection: 'exact', coverage: 'complete',
+      value: {
+        selection: { filePath: path.join(root, 'app.html'), start: prefix.length, end: prefix.length + 7 },
+        rows: [{ status: 'planned', outcome: {
+          destination: { component: 'Archive' }, href: '/reports', address: '/archive', copied: { component: 'Archive' },
+        } }],
+      },
+    });
+    const direct = await runtime.answerAppQuery({ ...request, cursor: {
+      ...cursor, filePath: path.join(root, 'app.html'), offset: prefix.length + 6,
+    } });
+    expect(direct.value).toEqual(result.value);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('a retained navigation and the ordinary hover follow route-only edits, without borrowing the comparison', async () => {
+  const { root, save, dispose } = linkedRouterReviewApp();
+  save('app.html', markup);
+  const overlay = new MutableProjectSourceOverlay();
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: root,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  try {
+    let previous: ReturnType<typeof receipt> | undefined;
+    for (const text of [declarations, renamed, declarations]) {
+      overlay.write(path.join(root, 'app.ts'), text);
+      if (previous) expect(previous.isCurrent()).toBe(false);
+      const direct = await runtime.answerAppQuery(request);
+      previous = receipt(direct);
+      const active = text === declarations ? 'Archive' : 'Report';
+      expect(direct.value).toMatchObject({ rows: [{ outcome: { destination: { component: active } } }] });
+      const hover = { ...request, kind: Q.TemplateCursorInfo };
+      const compared = await runtime.answerAppQuery({ ...hover, routerComparison: 'redesign-2595' });
+      expect(compared.value).toMatchObject({
+        routerComparison: { preview: { click: { component: 'Report' } } }, navigationContext: direct.value,
+      });
+      const plain = (await runtime.answerAppQuery(hover)).value as SemanticTemplateCursorInfoResult;
+      expect(plain.routerComparison).toBeUndefined();
+      expect(plain.navigationContext).toEqual(direct.value);
+      expect(receipt(direct)?.isCurrent()).toBe(true);
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);

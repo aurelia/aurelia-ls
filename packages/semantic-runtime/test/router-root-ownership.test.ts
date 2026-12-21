@@ -43,7 +43,12 @@ ${(reverse ? registrations.reverse() : registrations).join('\n')}
         kind: Q.TemplateCursorInfo, cursor: { filePath, line: 0, character: offset, offset },
         routerComparison: 'redesign-2595',
       });
-      return { coverage: answer.coverage, ...answer.value as SemanticTemplateCursorInfoResult };
+      const site = answer.value as SemanticTemplateCursorInfoResult;
+      const active = app.ask({ kind: Q.NavigationContext, cursor: { filePath, line: 0, character: offset } });
+      expect(active.result).toBe('answered');
+      expect(active.value).toMatchObject({ rows: site.navigationContext?.rows ?? [] });
+      expect(active.selection).toBe(shared ? 'ambiguous' : local && filePath === 'second.html' ? 'absent' : 'exact');
+      return { coverage: answer.coverage, ...site };
     };
     const controls = app.ask({ kind: Q.ControlUseInventory }).value as SemanticControlUseInventoryResult;
     const trees = app.ask({ kind: Q.ViewportInstructionTrees }).value as SemanticViewportInstructionTreesResult;
@@ -74,10 +79,17 @@ test('identical links in two app roots retain their own resource, route table an
       status: 'changed', installed: { click: { component: 'Archive' } },
       preview: { href: '/reports', click: { component: 'Report' } },
     });
+    expect(first.navigationContext?.rows).toMatchObject([{ owner: 'FirstApp', outcome: {
+      destination: { component: 'Archive' }, href: '/reports', address: '/archive',
+    } }]);
     if (local) {
+      expect(second?.navigationContext).toBeUndefined();
       expect(second?.selectedRouteTarget).toBeNull();
       expect(second?.routerComparison).toBeUndefined();
     } else {
+      expect(second?.navigationContext?.rows).toMatchObject([{ owner: 'SecondApp', outcome: {
+        destination: { component: 'Second' }, href: '/#/reports',
+      } }]);
       expect(second?.selectedRouteTarget).toMatchObject({ targetKind: 'route-path', routeConfigId: 'second-list' });
       expect(second?.routerComparison).toMatchObject({
         status: 'unchanged', installed: { click: { component: 'Second' } },
@@ -93,6 +105,8 @@ test('a shared source has no single destination, even when the first owner selec
       const { first } = await review(true, local, reverse);
       expect(first.sharedOwnerContexts?.map(owner => [owner.ownerName, owner.selectedRouteTarget?.routeConfigId ?? null]).sort())
         .toEqual([['FirstApp', 'reports'], ['SecondApp', local ? null : 'second-list']]);
+      expect(first.navigationContext?.rows.map(row => [row.owner, row.status, row.outcome?.destination?.component ?? null]).sort())
+        .toEqual([['FirstApp', 'planned', 'Archive'], ['SecondApp', local ? 'unknown' : 'planned', local ? null : 'Second']]);
       expect(first.coverage).toBe('open');
       expect(first.routerComparison).toMatchObject({
         status: 'unknown', owner: null, registration: null, installed: null, preview: null, alternatives: [],
