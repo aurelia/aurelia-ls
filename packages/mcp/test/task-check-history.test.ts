@@ -50,6 +50,11 @@ test('check finds an off-page member regression and distinguishes detachment fro
 
     // Only the import changes. The selected file still contains the bad read.
     app.save('app.ts', owner.replace('./app.html', './archive.html'));
+    const empty = await task.invoke({ workspaceRoot: app.root, filePath });
+    const text = empty.content.flatMap(item => item.type === 'text' ? [item.text] : []).join('\n');
+    expect(text).toContain('Saved');
+    expect(text).not.toContain('row coverage: complete');
+    expect(text).toMatch(/Template checking not established.*Returned 0/);
     const detached = await check({ since });
     expect(detached).toMatchObject({
       comparison: 'unavailable', templateScope: { request: 'template-file', representation: 'unrepresented' },

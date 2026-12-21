@@ -98,9 +98,10 @@ test('an ignored override is visible next to app findings and active rules, but 
       const result = await api.call(name, { page: { size: 0 } });
       const call = follow(result.text, 'Configuration');
       expect(result.answer).toMatchObject({ value: {
-        configuration: { applicationState: 'partial', diagnosticCount: 1, frameworkProfile: 'installed' },
+        configuration: { applicationState: 'partial', diagnosticCount: 1, frameworkProfile: 'installed', unappliedSourceScope: false },
         configurationCall: call,
       } });
+      expect(result.text).not.toContain('source scope did not fully apply');
       if (name === 'aurelia_check') expect(result.answer).toMatchObject({ page: { totalRows: 0 } });
       const details = await api.call(call.name, call.arguments);
       expect(details.answer).toMatchObject({ value: { rows: [{ message: expect.stringContaining(pin) }] } });

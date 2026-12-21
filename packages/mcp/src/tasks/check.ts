@@ -23,6 +23,8 @@ import { sourceLocation } from '../edit-text.js';
 import { oneLine } from '../router-migration.js';
 import { findingChanges, type CheckedFinding } from './finding-changes.js';
 import { invalidProjection } from '../continuation.js';
+import { selectedConfiguration, withConfigurationNotice } from './configuration.js';
+import type { SelectedSource } from './selection.js';
 import { finishSourceTask } from './result.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -134,7 +136,7 @@ export function validateCheck({ view, since, page }: CheckInput) {
 export function createCheckTask() {
   const baselines = new Map<string, string>();
 
-  return async (context: Context, projectKey: string, input: CheckInput) => {
+  return async (context: Context, projectKey: string, input: CheckInput, source?: SelectedSource) => {
     const { workspaceRoot, filePath, view, since, page } = input;
     const selector = { ...taskWorkspace(input), projectKey, filePath };
     const comparing = view === 'baseline' || since != null;
@@ -143,7 +145,7 @@ export function createCheckTask() {
       page: comparing ? { size: collection.maxSize } : { size: page?.size ?? 8, cursor: page?.cursor },
       pagePolicy: comparing ? collection : { maxSize: 20, maxRowsJsonBytes: 8 * 1024 },
     };
-    const scope = filePath ? path.relative(workspaceRoot, filePath).split(path.sep).join('/') + ' only, not consumers' : 'project';
+    const relative = (file: string) => path.relative(workspaceRoot, file).split(path.sep).join('/') || '.';
     // A check of the configuration file is still a source check. Do not
     // imply that Vite actually selected this file, command or provider.
     const profileCall = (view: 'build' | 'serve') => ({
@@ -151,7 +153,11 @@ export function createCheckTask() {
     });
     const profiles = filePath && isSemanticBuildConfigurationFile(filePath)
       ? { buildCall: profileCall('build'), serveCall: profileCall('serve') } : null;
-    const finish = (answer: SemanticRuntimeAnswer<unknown>, value: object = {}, lines: string[] = []) => {
+    const finish = (
+      answer: SemanticRuntimeAnswer<unknown>,
+      value: Record<string, unknown> & { templateScope?: SemanticAppDiagnosticsResult['templateScope'] } = {},
+      lines: string[] = [],
+    ) => {
       if (answer.result === Result.Invalid && answer.page?.cursorProblem?.kind === SemanticRuntimePageCursorProblemKind.Stale) {
         // A different retained analysis can retire a cursor even without a
         // save. Do not mix generations, silently retry or replace a baseline.
@@ -164,9 +170,21 @@ export function createCheckTask() {
           text: summary + '\nRestart call: ' + oneLine(JSON.stringify(restartCall)),
         };
       }
-      return finishSourceTask('aurelia_check', input, projectKey, answer, { ...value, ...profiles },
-        profiles ? ['Source diagnostics only. For the project’s saved Vite settings use aurelia_framework with view=build or serve.', ...lines] : lines,
-        answer.result === Result.Answered ? `${projectKey} · ${scope} · row coverage: ${answer.coverage}` : undefined);
+      if (answer.result !== Result.Answered) return finishSourceTask('aurelia_check', input, projectKey, answer);
+      const config = selectedConfiguration(context, projectKey);
+      const projectRoot = source?.owner.projectRootDir ?? config?.projectRootDir;
+      const scope = filePath ? relative(filePath) + ' only, not consumers'
+        : projectRoot ? 'project ' + relative(projectRoot) : 'project';
+      const template = value.templateScope;
+      const status = template?.request === 'template-file' && !template.representedFiles
+        ? 'Template checking not established. Verify its import and owner.'
+        : template?.request === 'template-file' && !template.appResources && template.authoringResources
+          ? 'Authoring only. Verify registration in the app.' : null;
+      const presented = status ? { ...answer, summary: status + ' ' + answer.summary } : answer;
+      const heading = `Saved · ${projectKey} · ${scope}` + (status ? '' : ` · row coverage: ${answer.coverage}`);
+      const notes = profiles ? ['Source diagnostics only. For the project’s saved Vite settings use aurelia_framework with view=build or serve.', ...lines] : lines;
+      return withConfigurationNotice(config, input, finishSourceTask('aurelia_check', input, projectKey,
+        presented, { ...value, ...profiles, ...(projectRoot ? { projectRoot } : {}) }, notes, heading));
     };
 
     if (view === 'summary') {
@@ -204,8 +222,9 @@ export function createCheckTask() {
       // A comparison that cannot be computed cannot validate an old
       // changes page either. Do not retry or silently take a new baseline.
       if (page?.cursor != null) return finish(invalidProjection(answer, summary, {}));
-      return finish({ ...answer, summary }, { ...evidence, comparison: 'unavailable', reason,
-        checkCall: { name: 'aurelia_check', arguments: selector } }, scopeLines(result));
+      const checkCall = { name: 'aurelia_check', arguments: selector };
+      return finish({ ...answer, summary }, { ...evidence, comparison: 'unavailable', reason, checkCall },
+        [...scopeLines(result), 'Check current sources separately: ' + JSON.stringify(checkCall)]);
     };
     const problem = cannotCompare(result);
     if (problem) return refuse(problem);

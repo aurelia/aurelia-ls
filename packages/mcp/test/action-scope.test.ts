@@ -10,7 +10,7 @@ import { routerReviewApp } from '../../semantic-runtime/test/support/router-revi
 import { cli, server } from './support/entries.js';
 
 type Call = { name: string; arguments: Record<string, unknown> };
-type Actions = { nextCall: Call; recheckCall: Call; configurationCall: Call };
+type Actions = { nextCall: Call; recheckCall: Call; configurationCall: Call; compareCall: Call };
 const filePath = 'generated/app.html';
 const config = 'aurelia.project.json';
 const script = `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
@@ -48,8 +48,10 @@ async function review(run: (api: {
 }
 
 test('replaying a page or plan after losing its owner is invalid, not a successful chooser', async () => {
-  await review(async ({ ask, save, plan }) => {
+  await review(async ({ ask, save, plan, scope }) => {
     save({ version: 2 });
+    const before = await ask({ name: 'aurelia_check', arguments: { ...scope, filePath, view: 'baseline' } });
+    expect(before.value).toMatchObject({ projectRoot: expect.any(String), count: 0 });
     const first = await ask(plan);
     expect(first).toMatchObject({ result: 'answered', value: { status: 'available', editCount: 2 } });
     const { nextCall, recheckCall } = first.value;
@@ -68,10 +70,25 @@ test('replaying a page or plan after losing its owner is invalid, not a successf
       expect(lost.value).not.toHaveProperty('recheckCall');
       expect(lost.text).toMatch(/restart/i);
     }
+    const missing = await ask(before.value.compareCall);
+    expect(missing).toMatchObject({
+      result: 'answered', selection: 'absent', coverage: 'not-applicable', value: {
+        comparison: 'unavailable', configuration: { appliedExcludedSourceRootDirs: [expect.stringContaining('generated')] },
+        configurationCall: { name: 'aurelia_check', arguments: {
+          ...scope, filePath: expect.stringContaining(config), projectKey: before.value.compareCall.arguments.projectKey,
+        } },
+      },
+    });
+    expect(missing.value).not.toHaveProperty('totals');
+    expect(missing.text).toContain('No comparison');
+    expect((await ask(missing.value.configurationCall)).value).toMatchObject({
+      view: 'configuration', diagnosticCount: 0, appliedExcludedSourceRootDirs: [expect.stringContaining('generated')],
+    });
     const fresh = await ask(plan);
     expect(fresh).toMatchObject({ selection: 'absent' });
     save({ version: 2 });
     expect((await ask(plan)).value).toMatchObject({ status: 'available', editCount: 2 });
+    expect((await ask(before.value.compareCall)).value).toMatchObject({ comparison: 'reported', before: 0, after: 0 });
   });
 }, 90_000);
 
@@ -86,11 +103,12 @@ test('file inquiries show rejected scope and a usable configuration call, withou
     ]) {
       const result = await ask(call);
       expect(result.value).toMatchObject({
-        configuration: { applicationState: 'rejected', appliedExcludedSourceRootDirs: [] },
+        configuration: { applicationState: 'rejected', appliedExcludedSourceRootDirs: [], unappliedSourceScope: true },
         configurationCall: { name: 'aurelia_check', arguments: {
           ...scope, projectKey: expect.any(String), filePath: expect.stringContaining(config),
         } },
       });
+      expect(result.text).toContain('source scope did not fully apply');
       expect(result.text).toContain(JSON.stringify(result.value.configurationCall));
       expect(result.text).toContain('rejected');
       if (call.name === 'aurelia_check') expect(result.page?.totalRows).toBe(0);

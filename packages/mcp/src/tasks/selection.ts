@@ -11,7 +11,7 @@ import {
 } from '@aurelia-ls/semantic-runtime';
 import { invalidProjection, pageCall } from '../continuation.js';
 import type { TaskResult } from './result.js';
-import { configurationCheck } from './configuration.js';
+import { configurationCheck, selectedConfiguration, withConfigurationNotice } from './configuration.js';
 import { oneLine } from '../router-migration.js';
 import { mapSelectorBudget, taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -136,11 +136,14 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   const projectsCall = filePath && !page.totalRows ? mapCall({ ...taskWorkspace(input), view: 'projects' }) : null;
   const nextCall = mapNext({ ...taskWorkspace(input), filePath, view: 'projects' }, page);
   const scope = filePath ? 'authored file owners' : 'workspace projects';
-  const summary = browse ? `Browsing ${scope}.`
+  const comparing = task === 'aurelia_check' && 'since' in input && input.since != null;
+  const choice = browse ? `Browsing ${scope}.`
     : missing ? filePath ? 'No matching authored source owner. Check the workspace-relative file and project key.'
       : page.totalRows ? 'No matching project key. Choose a current project.'
         : 'No projects found in this workspace.'
-    : 'Choose a project. Retry with projectKey or a workspace-relative filePath.';
+    : filePath ? 'Several projects own this file. Match the root and retry with its projectKey.'
+      : 'Choose a project. Retry with projectKey or a workspace-relative filePath.';
+  const summary = comparing ? 'No comparison. ' + choice : choice;
   const lines = [
     map ? summary : `${task} was not run. ${summary}`,
     `${page.returnedRows} of ${page.totalRows} ${scope} shown.`
@@ -150,11 +153,12 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
     ...items.map(row => 'Project: ' + JSON.stringify(row)),
     ...(choices.length ? [(choices.length === 1 ? 'Map call: ' : 'Example map call: ') + JSON.stringify(choices[0]!.mapCall)] : []),
     ...(projectsCall ? [
-      'To inspect a dependency, retry map with filePath and the consuming projectKey.',
+      ...(task === 'aurelia_check' ? ['Check the project root and authored-source exclusions before treating this as a repair.']
+        : ['To inspect a dependency, retry map with filePath and the consuming projectKey.']),
       'Projects call: ' + JSON.stringify(projectsCall),
     ] : []),
   ];
-  return {
+  const result = {
     answer: {
       schemaVersion: basis.schemaVersion, result: basis.result, analysisBasis: basis.analysisBasis,
       selection: browse ? Selection.NotApplicable : missing ? Selection.Absent : Selection.Ambiguous,
@@ -162,8 +166,13 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
       value: {
         view: 'projects', choices, filePath, appCandidates: projects?.value.appCandidates.length,
         more: nextCall != null, nextCall, projectsCall,
+        ...(comparing ? { comparison: 'unavailable', reason: choice } : {}),
       },
     },
     text: lines.map(oneLine).join('\n'),
   };
+  // Only an explicit, still-admitted project can explain its own settings.
+  // Never infer an owner or silently substitute a different project.
+  return task === 'aurelia_check' && admitted && projectKey && filePath && !page.totalRows
+    ? withConfigurationNotice(selectedConfiguration(context, projectKey), input, result, true) : result;
 }

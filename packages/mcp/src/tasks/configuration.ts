@@ -18,7 +18,7 @@ const inquiryProfile = 'mcp-orientation' as const;
 function state(row: SemanticNativeProjectConfigurationRow) {
   const { projectKey, projectRootDir, filePath, acceptedVersion, applicationState, frameworkProfile, diagnosticCount } = row;
   return { projectKey, projectRootDir, filePath, acceptedVersion, applicationState, frameworkProfile, diagnosticCount,
-    appliedExcludedSourceRootDirs: row.appliedExcludedSourceRootDirs };
+    appliedExcludedSourceRootDirs: row.appliedExcludedSourceRootDirs, unappliedSourceScope: row.unappliedSourceScope };
 }
 
 function status(row: SemanticNativeProjectConfigurationRow) {
@@ -84,21 +84,32 @@ export function configurationCheck(
   };
 }
 
+export function selectedConfiguration(context: Context, projectKey: string) {
+  return context.runtime.nativeProjectConfigurations({ inquiryProfile, projectKey, page: { size: 1 } }).value.rows[0];
+}
+
 /** A rejected setting can leave healthy app diagnostics and an unexpected
  * active profile. Keep the two authorities and their counts separate. */
 export function withConfigurationNotice<T extends TaskResult>(
-  context: Context, projectKey: string, input: ProjectInput, result: T,
+  owner: SemanticNativeProjectConfigurationRow | undefined, input: ProjectInput, result: T, unowned = false,
 ): T {
-  if (result.answer.result !== Result.Answered) return result;
-  const [owner] = context.runtime.nativeProjectConfigurations({ inquiryProfile, projectKey, page: { size: 1 } }).value.rows;
-  if (!owner?.diagnosticCount) return result;
+  if (!owner || result.answer.result !== Result.Answered) return result;
+  const { projectKey } = owner;
+  if (!owner.diagnosticCount && !(unowned && owner.appliedExcludedSourceRootDirs.length)) return result;
   const configurationCall = {
     name: 'aurelia_check', arguments: { ...taskWorkspace(input), projectKey, filePath: owner.filePath },
   };
   const summary = oneLine(`Separate ${AURELIA_PROJECT_CONFIGURATION_FILE_NAME}: ${status(owner)}.`);
+  const notice = [
+    summary,
+    ...(owner.unappliedSourceScope
+      ? ['The requested source scope did not fully apply. Check this file, correct the settings and save before retrying.']
+      : []),
+    oneLine('Configuration call: ' + JSON.stringify(configurationCall)),
+  ];
   return {
     ...result,
     answer: { ...result.answer, value: { ...result.answer.value as object, configuration: state(owner), configurationCall } },
-    text: [summary, oneLine('Configuration call: ' + JSON.stringify(configurationCall)), result.text].join('\n'),
+    text: (unowned ? [result.text, ...notice] : [...notice, result.text]).join('\n'),
   };
 }

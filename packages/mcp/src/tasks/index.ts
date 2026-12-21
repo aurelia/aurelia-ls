@@ -2,6 +2,7 @@ import path from 'node:path';
 import { z } from 'zod/v4';
 import {
   FREEZE_PROFILE,
+  SemanticRuntimeAnswerResult,
   SEMANTIC_FRAMEWORK_TARGETS,
   SEMANTIC_ROUTER_MIGRATION_KINDS,
   SEMANTIC_ROUTER_MIGRATION_STATUSES,
@@ -14,7 +15,7 @@ import { defineAureliaOperation as operation, projectAureliaMcpToolResult, type 
 import { createCheckTask, validateCheck } from './check.js';
 import { explainTask, renameTask, validateExplain, validateRename } from './source.js';
 import { taskWorkspace, selectedWorkspace } from './scope.js';
-import { withConfigurationNotice } from './configuration.js';
+import { selectedConfiguration, withConfigurationNotice } from './configuration.js';
 import { frameworkTask, validateFramework } from './framework.js';
 import { migrationTask, validateMigration } from './migration.js';
 import { guidanceTasks } from './guidance.js';
@@ -59,9 +60,11 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
           prepared = selected;
         } else {
           prepared = await task(context, selected.projectKey, scope, selected.source);
-          if (name === 'aurelia_migration' || name === 'aurelia_rename' || name === 'aurelia_check'
+          if (name === 'aurelia_migration' || name === 'aurelia_rename'
             || (name === 'aurelia_framework' && (!('view' in scope) || (scope.view !== 'build' && scope.view !== 'serve')))) {
-            prepared = withConfigurationNotice(context, selected.projectKey, scope, prepared);
+            if (prepared.answer.result === SemanticRuntimeAnswerResult.Answered) {
+              prepared = withConfigurationNotice(selectedConfiguration(context, selected.projectKey), scope, prepared);
+            }
           }
         }
         const { answer, text, validated } = prepared;
