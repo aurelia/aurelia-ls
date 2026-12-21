@@ -460,11 +460,14 @@ function nodeIsObservationTyped(
   });
 }
 
-/** A value-side Observation service request, not merely an IObservation annotation. */
+type ObservationService = 'IObservation' | 'IObserverLocator';
+
+/** A value-side service request, not merely a structural type or an annotation. */
 export function expressionCreatesObservationRoot(
   expression: ts.Expression | null,
   typeSystem: TypeSystemProject,
   sourcePathByFileName: ReadonlyMap<string, string>,
+  token: ObservationService = 'IObservation',
 ): boolean {
   if (expression == null) {
     return false;
@@ -474,7 +477,7 @@ export function expressionCreatesObservationRoot(
     return false;
   }
   const firstArgument = current.arguments[0] ?? null;
-  if (firstArgument == null || expressionReferencesObservationKey(firstArgument, typeSystem) !== true) {
+  if (firstArgument == null || !expressionReferencesObservationKey(firstArgument, typeSystem, token)) {
     return false;
   }
   const callee = unwrapExpression(current.expression);
@@ -504,15 +507,16 @@ function expressionIsObservationRoot(
   return expressionCreatesObservationRoot(current, typeSystem, sourcePathByFileName);
 }
 
-function expressionReferencesObservationKey(expression: ts.Expression, typeSystem: TypeSystemProject): boolean {
+function expressionReferencesObservationKey(expression: ts.Expression, typeSystem: TypeSystemProject, token: ObservationService): boolean {
   const programExpression = typeSystem.readProgramExpression(expression);
-  return programExpression != null && isImportedValue(programExpression, typeSystem, OBSERVATION_MODULES, 'IObservation');
+  return programExpression != null && isImportedValue(programExpression, typeSystem, OBSERVATION_MODULES, token);
 }
 
-function parameterIsInjectedObservation(
+export function parameterIsInjectedObservation(
   parameter: ts.ParameterDeclaration,
   typeSystem: TypeSystemProject,
   classDependencies: DiClassDependencyProjectView,
+  token: ObservationService = 'IObservation',
 ): boolean {
   if (!ts.isConstructorDeclaration(parameter.parent)) {
     return false;
@@ -532,7 +536,7 @@ function parameterIsInjectedObservation(
   }
   return dependency.lookupKeyExpression == null
     ? false
-    : expressionReferencesObservationKey(dependency.lookupKeyExpression, typeSystem);
+    : expressionReferencesObservationKey(dependency.lookupKeyExpression, typeSystem, token);
 }
 
 function propertyNameForInstanceMember(
