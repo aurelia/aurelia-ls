@@ -6,6 +6,7 @@ import { handleRouterProjects } from "../../src/handlers/router-projects.js";
 import { selectReviewProject } from "../../src/handlers/review-project.js";
 import { aureliaWorkspaceEditContentRevision } from "../../src/protocol.js";
 import { SourceDocument } from "../../src/runtime/source-document.js";
+import { languageIdForSource } from "../../src/utils/document-kind.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 import { createFixture, fileUri } from "../integration/helpers/lsp-harness.js";
 import { createTestOperation, testAnalysisGeneration } from "./test-request-guard.js";
@@ -27,13 +28,17 @@ function fixture(files: Record<string, string>) {
   const ctx = { documentUris, ownsDocument: (uri: string) => documentUris.ownsDocument(uri) } as ServerContext;
   const reads: string[] = [];
   const buffers = new Map<string, { version: number; text: string }>();
+  const openDocument = (uri: string) => {
+    const buffer = buffers.get(uri);
+    return buffer ? new SourceDocument({ uri, languageId: languageIdForSource(uri), ...buffer }) : null;
+  };
   const documents = {
+    openDocument,
     lookupReadableDocument(uri: string) {
       reads.push(uri);
-      const buffer = buffers.get(uri);
-      return new SourceDocument({
-        uri, languageId: "html", version: buffer?.version ?? null,
-        text: buffer?.text ?? readFileSync(documentUris.hostPath(uri)!, "utf8"),
+      return openDocument(uri) ?? new SourceDocument({
+        uri, languageId: languageIdForSource(uri), version: null,
+        text: readFileSync(documentUris.hostPath(uri)!, "utf8"),
       });
     },
   };
@@ -162,9 +167,10 @@ test("direct review and project selection agree on the workspace boundary, inclu
   const owner = { projectKey: "app", projectRootDir: rootDir };
   const config = f.uri("outer/app/aurelia.project.json");
   const draft = f.uri("outer/app/draft.html");
+  f.buffers.set(config, { version: 3, text: "{}" });
+  f.buffers.set(draft, { version: 3, text: "unsaved" });
   const operation = createTestOperation({
-    documents: { ...f.documents, openDocument: (uri: string) =>
-      uri === config || uri === draft ? { version: 3 } : null },
+    documents: f.documents,
     workspaceSummary: () => ({ result: "answered", value: {
       workspaceKey: "outer", nativeProjectConfigurationCount: 1, appCandidates: [{ projectKey: "app", rootDir }],
     } }),
@@ -184,9 +190,11 @@ test("direct review and project selection agree on the workspace boundary, inclu
 
   // The same spelling is valid when the user explicitly opened that project as the workspace.
   f.ctx.documentUris.configure(f.uri("outer/app"));
-  expect((await anchor())?.uri).toBe(config);
+  expect(await anchor()).toMatchObject({ uri: config, documentVersion: 3 });
   expect((await select(config)).status).toBe("ready");
   expect((await select(draft)).status).toBe("ready");
+  f.buffers.delete(draft);
+  expect((await select(draft)).status).toBe("stale");
 });
 
 test("a workspace junction supports a real authored script but retargeting invalidates an equal-byte anchor", async () => {
