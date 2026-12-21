@@ -299,3 +299,32 @@ test('unverified JS authority keeps the path, not its suffix, even with hash rou
     } finally { runtime.retireWorkspaceIncarnation(); }
   } finally { rmSync(root, {recursive:true, force:true}); }
 }, 90_000);
+
+test('RC load combines the authored literal id and params before writing a named viewport', async () => {
+  const { one, read, close } = await fixture(null, {
+    'app.ts': source
+      .replace("{ path: 'account', component: Account },", "{ id:'item-detail', path:'items/:itemId', component:Account, viewport:'main' },")
+      .replace('class App {}', 'class App { alternateContext!: unknown; selected = "item-1"; }')
+      .replace('StandardConfiguration,RouterConfiguration)', 'StandardConfiguration,RouterConfiguration.customize({useUrlFragmentHash:true}))'),
+    'app.html': `<a load="route.bind: 'item-detail'; params.bind: { itemId: 'item-1' }">Detail by id</a>
+      <a load="route: item-detail; context.bind: alternateContext; params.bind: { itemId: 'item-1' }">Open detail</a>
+      <a load="route: item-detail; params.bind: { itemId: selected }">Latest</a>
+      <au-viewport name="main"></au-viewport>`,
+  });
+  try {
+    expect(await one('app.html', "route.bind: 'item-detail'", 'item-detail')).toMatchObject({
+      status:'planned', origin:{component:'App'}, start:{component:'App'}, matched:{component:'App'},
+      outcome:{
+        destination:{component:'Account', match:'id', parameters:{itemId:'item-1'}, viewport:'main'},
+        href:'/#/items/item-1', address:'/#/items/item-1@main',
+      },
+    });
+    expect((await read('app.html', "itemId: 'item-1'", 'item-1')).selection).toBeNull();
+    expect(await one('app.html','route: item-detail; context','item-detail')).toMatchObject({
+      status:'unknown', explicitContext:true, origin:null, start:null, matched:null,
+    });
+    expect(await one('app.html','route: item-detail; params','item-detail')).toMatchObject({
+      status:'unknown', start:null, matched:null,
+    });
+  } finally { close(); }
+}, 90_000);

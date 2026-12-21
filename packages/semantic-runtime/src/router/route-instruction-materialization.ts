@@ -2865,6 +2865,14 @@ function paramsFromObjectLiteral(
       continue;
     }
     const parameterName = String(expression.keys[index]);
+    // The accepted params object supplies each literal directly, just as
+    // route.bind supplies a literal id. Reading a nested literal through
+    // the whole binding's live scope can turn it into a placeholder.
+    const literal = authoredExpressionStringValue(valueExpression, null);
+    if (literal != null) {
+      values.set(parameterName, { kind: 'closed', value: literal.value });
+      continue;
+    }
     const evaluated = evaluateRouterSourceExpression(site, bindingInstructionProductHandle, valueExpression, sourceValueEvaluator);
     const parameterValue = eagerRouteParameterValueFromEvaluation(evaluated, parameterName, dynamicPartIndex);
     dynamicPartIndex = parameterValue.nextDynamicPartIndex;
