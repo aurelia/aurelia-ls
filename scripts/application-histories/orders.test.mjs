@@ -8,7 +8,8 @@ function stage(t, options) {
   const app = ordersFixture(options);
   t.after(app.dispose);
   const { root, files, cases } = app;
-  assert.deepEqual(cases.map(row => row.id), ['select', 'repeat', 'option', 'detail', 'field']);
+  const repeat = options.options === 'fixed' ? [] : ['repeat'];
+  assert.deepEqual(cases.map(row => row.id), ['select', ...repeat, 'option', 'detail', 'field']);
   for (const { id, file, token, position, start, end } of cases) {
     const source = readFileSync(path.join(root, file), 'utf8');
     assert.equal(source, files[file]);
@@ -54,4 +55,14 @@ test('reuse the same anchor with a native, registered and disabled router', t =>
   assert.deepEqual(changed(enabled, disabled), ['src/main.ts']);
   assert.equal(disabled['src/main.ts'], enabled['src/main.ts'].replace(
     'RouterConfiguration).app', 'RouterConfiguration.customize({ useHref: false })).app'));
+});
+
+test('keep visible labels and script identical when changing a plain attribute to a binding', t => {
+  const bare = stage(t, { options: 'fixed', binding: 'bare' });
+  const model = stage(t, { options: 'fixed', binding: 'model' });
+  assert.deepEqual(changed(bare, model), ['src/app.html']);
+  assert.equal(model['src/app.html'], bare['src/app.html'].replaceAll(' model="', ' model.bind="'));
+  assert.match(bare['src/app.html'], /<option model="5">Five<\/option>/);
+  const wrapped = stage(t, { options: 'wrapped' });
+  assert.match(wrapped['src/app.html'], /<template repeat\.for="[^"]+"><option value\.bind="size">/);
 });

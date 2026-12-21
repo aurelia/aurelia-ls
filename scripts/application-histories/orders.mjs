@@ -6,8 +6,9 @@ import { routingApp } from './routing-app.mjs';
 export function ordersFixture({
   options = 'property', binding = 'value', count = 13, router = false, select = 'bind', ...rest
 } = {}) {
-  assert.ok(['property', 'literal', 'string', 'coerce'].includes(options));
-  assert.ok(['value', 'model'].includes(binding));
+  assert.ok(['property', 'literal', 'string', 'coerce', 'fixed', 'wrapped'].includes(options));
+  const fixed = options === 'fixed';
+  assert.ok(['value', 'model'].includes(binding) || (fixed && binding === 'bare'));
   assert.ok(['bind', 'to-view', 'converted'].includes(select));
   assert.ok([10, 13].includes(count));
   assert.ok([false, true, 'disabled'].includes(router));
@@ -16,7 +17,15 @@ export function ordersFixture({
     files[module('main')] = files[module('main')].replace('StandardConfiguration, RouterConfiguration)',
       'StandardConfiguration, RouterConfiguration.customize({ useHref: false }))');
   }
-  const list = options === 'literal' ? '[5, 10, 20]' : 'sizes';
+  const list = options === 'literal' || options === 'wrapped' ? '[5, 10, 20]' : 'sizes';
+  const attribute = binding === 'bare' ? 'model' : binding === 'model' ? 'model.bind' : 'value';
+  const option = fixed
+    ? `<option ${attribute}="5">Five</option>
+    <option ${attribute}="10">Ten</option>
+    <option ${attribute}="20">Twenty</option>`
+    : options === 'wrapped'
+      ? `<template repeat.for="size of ${list}"><option ${binding}.bind="size">\${size}</option></template>`
+      : `<option repeat.for="size of ${list}" ${binding}.bind="size">\${size}</option>`;
   const string = options === 'string' || options === 'coerce';
   const converted = select === 'converted';
   const preference = converted ? 'value.bind="pageSize | digits"' : `value.${select}="pageSize"`;
@@ -53,7 +62,7 @@ export class App {
   files[html('app')] = `<h1>Orders</h1>
 <label>Per page
   <select id="per-page" ${preference}>
-    <option repeat.for="size of ${list}" ${binding}.bind="size">\${size}</option>
+    ${option}
   </select>
 </label>
 <button id="next" click.trigger="page = page + 1">Next</button>
@@ -61,8 +70,12 @@ export class App {
 <a id="detail" href.bind="detailUrl">Review order</a>
 ${router ? '<au-viewport></au-viewport>\n' : ''}`;
   add('select', 'binding', html('app'), preference, 'pageSize', '#per-page');
-  add('repeat', 'source', html('app'), 'size of ' + list, list, '#per-page option');
-  add('option', 'binding', html('app'), binding + '.bind="size"', 'size', '#per-page option');
+  if (fixed) {
+    add('option', 'source', html('app'), attribute + '="5"', '5', '#per-page option');
+  } else {
+    add('repeat', 'source', html('app'), 'size of ' + list, list, '#per-page option');
+    add('option', 'binding', html('app'), binding + '.bind="size"', 'size', '#per-page option');
+  }
   add('detail', 'link', html('app'), 'href.bind="detailUrl"', 'detailUrl');
   add('field', 'member', module('app'), 'pageSize = ', 'pageSize', '#per-page');
   return stage();

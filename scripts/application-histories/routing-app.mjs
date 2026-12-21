@@ -38,7 +38,7 @@ await new Aurelia().register(StandardConfiguration${router ? ', RouterConfigurat
     const found = source.indexOf(marker);
     assert.ok(found >= 0 && found === source.lastIndexOf(marker) && marker.includes(token), id);
     const start = found + marker.lastIndexOf(token);
-    const prefix = source.slice(0, start + 1).split('\n');
+    const prefix = source.slice(0, start + (token.length > 1 ? 1 : 0)).split('\n');
     const position = { line: prefix.length - 1, character: prefix.at(-1).length };
     cases.push({ id, kind, file, token, start, end: start + token.length, position, selector });
   }
