@@ -17,6 +17,34 @@ framework's initial synthetic root `RouteTree` / `RouteNode` shape plus context-
 non-redirect recognized routes. Recognized route nodes can also materialize the first `ComponentAgent` plus
 `routed-custom-element` controller handoff without claiming guard or viewport activation.
 
+## Navigation at the cursor
+
+The [same link in two templates](../../../../docs/routing-context.md) can render the
+same URL and still behave differently on click. To explain a specific occurrence,
+ask `navigation-context` with a source cursor. For a template hover, `template-cursor-info`
+already carries this answer as `navigationContext`. Neither request needs a migration target.
+
+[Selection](navigation-context.ts) keeps the whole operation separate from the token
+under the pointer. The latter is a half-open UTF-16 range in the authored file, not
+an edit range. Use compiler-selected attributes and resolved receivers. The
+[script prefilter](imperative-selection.ts) can admit an unrelated `.load()`; it proves
+nothing about the service. In particular, [assignments](imperative-writes.ts) can
+defeat an apparent injection.
+
+Read [each placement](../api/navigation-context.ts) independently. In a component
+under Account, the injected root router can start in App, the contextual router in
+the component, and a parent-relative path in Account. The first table searched
+can also differ from the one that supplies an ID. These facts come from
+[resolving the instruction](migration-effect.ts), not from counting segments or
+looking at a declaration selected for F12. A missing child can be a known failure.
+A dynamic destination can leave the origin known. A known component doesn't prove
+its parameters, the written URL, a guard's decision or what a copied link opens.
+
+Use the [shared portal](../../../../scripts/application-histories/navigation.mjs)
+to check each surface. The [edit history](../../../../scripts/application-histories/navigation-hosts.mjs)
+exchanges route owners without changing the address. It deliberately expects different
+results in a dirty editor and a saved-file query, then agreement after save.
+
 ## Version-aware navigation
 
 `router-options` separates `installedRouterVersion` at the reached registration's import from
@@ -37,10 +65,10 @@ ordinary analysis. Use [the shared release cells](../framework/release-rules.ts)
 | Empty path parent with configured children | After local id attempts, RC.0/.1 take fallback on full residue; RC.2 can delegate the whole path to the parent layout's child table (#2418). Fallback strings search local ids, then recognized paths (including ancestor paths), before custom elements. |
 | Non-eager, path-backed child component factory | Master at `af62886741` registers parent metadata before invoking the factory (#2556). The factory is deferred until navigation or discovery; its resulting component and hooks may still be unknown. A direct `import()` promise isn't such a factory. |
 | Bare and explicit link strings | Historical master `af62886741` keeps the RC priority. The two #2595 overlays and the full `freeze-5ca34bb1f0` profile treat strings as paths and `route:` as identity. A literal id (including punctuation) wins before a deprecated prefix retry. An unresolved identity cannot retry as a path. |
-| Relative path on a page | With the freeze (#2596), a settled page without child routes or an outlet cannot show a fallback. A miss there cancels with AUR3401. Earlier versions can try an inherited fallback and fail to display it. Neither implicitly sends the path to a sibling. `../` climbs a routing context, not a URL directory. |
-| Eager and scoped navigation | The freeze separates traversal and lazy resolution. A parent-only match or cached chain is not a child (#2593). Keep the application’s actual aliases and lazy registration in the check. A per-call transition plan at a child applies to the requested navigation, not a previous one (#2589). |
-| Browser entry | Queries alone can retain the displayed page. Downloads and links targeting a new window can hand the click to the browser. Writing a caller's history state and keeping it across reload are separate capabilities: #2595 snapshots have the write but not the freeze's reload fix. |
-| Recovery | Compare [error delivery and queued loads](recovery-observations.ts) separately from a guard veto. In the freeze (#2605), synchronous error retries wait through recovery; a displaced queued request resolves false without a cancellation event. |
+| Relative path on a page | With the 2.0 preview (#2596), a settled page without child routes or an outlet cannot show a fallback. A miss there cancels with AUR3401. Earlier versions can try an inherited fallback and fail to display it. Neither implicitly sends the path to a sibling. `../` climbs a routing context, not a URL directory. |
+| Eager and scoped navigation | The 2.0 preview separates traversal and lazy resolution. A parent-only match or cached chain is not a child (#2593). Keep the application’s actual aliases and lazy registration in the check. A per-call transition plan at a child applies to the requested navigation, not a previous one (#2589). |
+| Browser entry | Queries alone can retain the displayed page. Downloads and links targeting a new window can hand the click to the browser. Writing a caller's history state and keeping it across reload are separate capabilities: #2595 snapshots have the write but not the 2.0 preview's reload fix. |
+| Recovery | Compare [error delivery and queued loads](recovery-observations.ts) separately from a guard veto. In the 2.0 preview (#2605), synchronous error retries wait through recovery; a displaced queued request resolves false without a cancellation event. |
 
 Each side of the [release review](navigation-observations.ts) uses its own materialized tables
 and the same placement and dispatch machinery as the inventory. Where the source chain is
@@ -50,7 +78,7 @@ when the route labels coincide. A different physical runtime-html instance, an i
 recognizer or conflicting entry evidence prevents automatic predictions for that registration.
 Prefer explicit uncertainty for a live receiver, guard, dynamic input, alias-dependent address,
 or a layout the graph cannot close. The report is not a deployment or bookmark validity check.
-The historical overlays interpret literal slots without changing the compiler. The full freeze
+The historical overlays interpret literal slots without changing the compiler. The 2.0 preview
 also changes the selected built-in `load` definition: `path` is primary and `route` remains
 explicit. For example, an unrecognized `path:` segment can stop RC template compilation
 with AUR0707 before a link exists. Live values, unresolved inputs and unsupported instruction
@@ -79,7 +107,7 @@ a concrete saved-address reading. Neither pin runs a second cursor-specific reso
   host prevents a complete placement claim; runtime-generated markup and arbitrary
   external constructors are not scanned. An optional `impact` line summarizes just one
   known, uniquely paired change; never use that line as a key or as edit authority.
-  With a published router or the explicit freeze, a scalar string `load` may include an explicit
+  With a published router or the 2.0 preview, a scalar string `load` may include an explicit
   `queryParams` object of literal strings. The router appends these to any existing query
   (including repeated keys) before the fragment. This is URL evidence, not substitution
   for a route parameter. Dynamic bags, mixed history or fragment options, instruction
@@ -487,7 +515,7 @@ the precise diff, and revalidate the proposal and its dependencies before a user
   order without executing arbitrary metadata callbacks. Root-container registration visibility, imported view resources,
   inline templates, and `resolveCustomElementDefinition(...)` guards such as `AUR3551` and `AUR3553` stay unclaimed until
   semantic-runtime has a fuller scope-specific routeable resolver product.
-- Emulating imperative router path-generation API calls such as `generateRootedPath(...)` /
+- Emulating arbitrary runtime inputs to path-generation calls such as `generateRootedPath(...)` /
   `generateRelativePath(...)`; `createEagerInstructions(...)` / `AUR3404` belongs to that public API surface, while
   router-resource object values are modeled through `RouteConfigContext._generateViewportInstruction(...)`.
 - Exposing arbitrary `TypedNavigationInstruction.toUrlComponent(...)` calls. `instrInvalidUrlComponentOperation` /

@@ -182,13 +182,13 @@ doesn't establish whether a user's task sequence would have tripped the previous
 | Public type scope | `isInstruction` lost an internal annotation at `24c50ef00b`, but was already present in all three packages' runtime and declarations. No new availability finding. Check custom connectables and testing mocks implementing `observeExpression` after #2382. Check overloads, custom decorators, legacy emit and wrappers with the actual application compiler. |
 | Mixed and dynamic apps | Manually verify duplicate DI keys, independent virtual-repeat plugin/runtime installations, inherited defaults, dynamic mode selection, computed names, wrappers, and registration or configuration that cannot be established statically. Recovery semantics or zero observed sites are not evidence of compatibility. |
 
-### RCs ↔ the API freeze
+### RCs ↔ the Aurelia 2.0 preview
 
 The [frozen inputs](../../scripts/framework-freeze.json) identify 31 archives and 157 internal
 edges from `5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d`. They still advertise RC.2.
 Nine packages, including `aurelia`, share their production ESM entry with RC.2.
 `@aurelia/state` is one of the nine but its declarations differ. Check the actual owner of
-each operation. Selecting the freeze explicitly changes interpretation, not the installed code.
+each operation. Selecting `freeze-5ca34bb1f0` changes the interpretation, not the installed code.
 
 Of **85** first-parent commits after RC.2, **59** touch the source of a public workspace.
 Include a 60th in the behavior audit: #2618 changes production validation with build
@@ -229,7 +229,7 @@ fields and the unparsed result. This concerns validation ASTs, not the detached 
 For #2563, browser rendering alone can pass on every release. Preserve the server
 markers, serialize, parse as HTML again and hydrate with matching packages. In the
 native textarea/title controls, the RC marker inside the element became literal text
-on reparse and hydration failed. The freeze targets the element instead. A textarea
+on reparse and hydration failed. The 2.0 preview targets the element instead. A textarea
 was reused: changing the model updated its default value without overwriting dirty
 input; resetting its form showed the new default. Ordinary text and SVG title worked
 on both sides. Test **nested targets** separately: #2613 changes which view owns a
@@ -281,7 +281,7 @@ These checks do not certify an SSR stack.
 | Events and local elements | #2616 changes fallback handling of modifier lists. Verify the selected command, key aliases including space and tab (#2614), custom registrations and real dispatch. Check local bindables for duplicate public attribute names (AUR0712, #2621); plugin instruction recognition (#2619) is not a guarantee of renderer support. |
 | Inheritance and lifetime | Declare siblings in both orders. Check inherited bindables, children/slotted callbacks (#2612), inherited watches (#2577), per-instance observable field initializers (#2548) and the actual decorator overload (#2457). Retiring an uncached view is not permission to dispose a borrowed resolver (#2557). |
 | Reads and updates | Check `object[key]()` and listener callbacks separately from free functions (#2472), computed options and nullable dependencies (#2456, #2476), null-prototype and special own keys (#2470, #2608), proxy-observed array method arguments (#2611), batch boundaries and index writes **through Aurelia** (#2541, #2558). Do not assume arbitrary JS assignments are observed. |
-| Reopened editors | For #2610, hide an editor for row 0, prepend B while hidden, reopen and remove B. RCs can show B while a keystroke changes A. The freeze fixes the single-listener case. **Another live listener plus a new one opened on an interim B inside a nested batch can still show B and write A.** Check submitted records, not just displayed text. |
+| Reopened editors | For #2610, hide an editor for row 0, prepend B while hidden, reopen and remove B. RCs can show B while a keystroke changes A. The 2.0 preview fixes the single-listener case. **Another live listener plus a new one opened on an interim B inside a nested batch can still show B and write A.** Check submitted records, not just displayed text. |
 | Views | Exercise uncached disposal (#2464), repeated rows and `with` reattachment (#2570, #2603), late promise settlement (#2572), virtual row detach (#2573) and hydration start/stop (#2561). Check overlapping lifecycles (#2461), class/style removal (#2564), serialized Portal moves and callback targets (#2569, #2623) in the real host. No inferred user interaction or scheduling. |
 | Services | Test whole-form validation of two rows sharing a rule, first-event triggers (#2602) and protected fallback keys in a **production** custom rule (#2618). Check a descendant's cancel event in a standard dialog (#2579), aborted and non-idempotent request retries (#2554), and form body content types under JSON defaults (#2555). Do not infer server outcomes. |
 | Consumers | #2620 includes compiler result types, virtual-repeat consistency, compatibility listener exports, state and translation renderer declarations. Check declaration emission in the actual consumer: this is not a package-wide type guarantee. A renderer may have been available in JS despite a missing declaration. Fewer compatibility warnings (#2623) do not reverse deprecation. |
