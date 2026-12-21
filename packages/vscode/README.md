@@ -8,7 +8,7 @@ on a property name and press **F1** for the Command Palette.
 - **Aurelia: Preview Rename** lets you review edits across scripts and
   templates before applying them.
 
-[Rename](#rename) · [Diagnostics](#diagnostics) · [Aurelia Resources](#resource-discovery) · [Upgrades](#review-the-framework-version) · [Project file](#sharing-project-settings) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
+[Rename](#rename) · [Diagnostics](#diagnostics) · [Form bindings](#what-changes-when-i-check-the-box) · [Aurelia Resources](#resource-discovery) · [Upgrades](#review-the-framework-version) · [Project file](#sharing-project-settings) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
 
 ## Getting started
 
@@ -443,6 +443,47 @@ can't settle a question that affects the answer, the card can include
 a short explanation. For the full list of bindables and origins, open
 **Aurelia Resources**.
 
+### What changes when I check the box?
+
+**In this source build, after 0.6.0:** put the text cursor on
+`checked.bind` or on `selected` inside the quotes. Press **F1** and run
+**Aurelia: Inspect Binding**. Press Enter on the first row for the full
+explanation, or choose a source to visit it.
+
+```html
+<label repeat.for="area of areas">
+  <input type="checkbox" model.bind="area" matcher.bind="sameArea" checked.bind="selected"> ${area.name}
+</label>
+```
+
+In the [delivery alerts example](https://github.com/aurelia/aurelia-ls/blob/main/scripts/application-histories/alerts.mjs),
+North is already checked. Check South too. The form still says **Up to
+date**, but Save now lists both areas. Why didn't this setter run?
+
+```ts
+get selected() { return this._selected; }
+set selected(value: Area[]) {
+  this._selected = value;
+  this.dirty = true;
+}
+```
+
+The checkbox adds South to the array the getter returned. It never has
+to assign a replacement array to `selected`. Compare the **Email alerts**
+checkbox: its binding assigns a boolean, which can reach the setter.
+
+Follow the matcher, too. Here `sameArea` compares IDs. Uncheck North and
+check it again. The saved North and the North in the list of available
+areas have the same ID, but they're different objects. The checkbox
+removes the first and adds the second. Restoring the checkmark doesn't
+necessarily restore the original selection.
+
+Inspect the binding that handles the change, not just another use of
+the property. A getter or converter can return a copy. Check which
+array the form saves before concluding that a change reaches storage.
+For a select that's writing text instead of numbers, see
+[the orders example](#five-orders-per-page-eight-on-page-two).
+
 ### Completions
 
 Type `<` to look for an element, or ask for completions inside its opening
@@ -797,7 +838,7 @@ the light bulb or the resource's context menu instead.
 | --- | --- |
 | Open Related File (`Alt+R`) | Switch between the template and its component. |
 | Check Active File | [Check a template or script](#did-i-fix-it) even when Problems is empty. |
-| Inspect Binding | At a form binding or its bound property, see what a change writes and jump to the available sources. |
+| Inspect Binding | [Trace a form change](#what-changes-when-i-check-the-box) from a control to the property, matcher or converter. |
 | Inspect Routing Context | [Trace a link or call](#review-a-router-link) or [find the source of a route parameter](#which-route-supplies-this-parameter). |
 | Preview Rename | [Compare proposed edits](#rename) across files before applying them. |
 | Go to Resource... | Search across projects. |

@@ -1,5 +1,17 @@
 # Aurelia MCP and CLI · Unreleased
 
+## Does checking a box call the setter?
+
+Call `aurelia_explain` on `checked.bind` or the property it binds to in
+the saved template. The optional `formWrite` answer distinguishes changing
+membership in an existing array from assigning a new value. The difference
+matters if the setter marks the form dirty.
+
+Use the source locations to check what the getter returns and which item
+the matcher selects. If a converter supplies a copy, the control can change
+that copy without calling `fromView`. The answer describes the binding,
+not whether the user clicked Save.
+
 ## Where a form writes the wrong type
 
 An option can take a number and turn it into text. That's valid HTML.

@@ -4,6 +4,17 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
+### Up to date, with an unsaved change
+
+We checked South in [Delivery alerts](scripts/application-histories/README.md#did-changing-the-selection-call-the-setter).
+The list changed, but the setter that marks the form dirty never ran.
+The checkbox added South to the existing array.
+
+**Aurelia: Inspect Binding** in VS Code and `aurelia_explain` in MCP and
+the CLI now distinguish a change to the collection from a write to the
+property. [Follow the binding](packages/vscode/README.md#what-changes-when-i-check-the-box)
+to see which object the form is changing.
+
 ### Five orders per page, eight on page two
 
 With ten orders, our pager looked right. With thirteen, the third page

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### The list changed. Why didn’t the setter run?
+
+Hover `checked.bind` on a checkbox. When the binding changes an existing
+array, the hover can now tell you that it skips the setter. Put the text
+cursor there and run **Aurelia: Inspect Binding** to follow the getter,
+supplied item or matcher.
+
+The same command can help with radio buttons, selects and text inputs.
+For a write of the wrong type, the hover can show the type the property
+receives instead of repeating the repair advice from **Problems**.
+
 ### Which binding should change?
 
 A warning under `pageSize` can mean the fix belongs on the option.
