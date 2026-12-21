@@ -334,12 +334,16 @@ export function createRouterServiceReader(
       return open(read(node.whenTrue) ?? read(node.whenFalse), 'The receiver depends on a runtime branch.');
     }
     if (ts.isCallExpression(node)) return callReceiver(node);
-    if (ts.isPropertyAccessExpression(node) && (node.name.text === 'root' || node.name.text === 'parent')) {
-      const base = read(node.expression);
-      if (base?.receiver === 'IRouteContext') {
-        return node.name.text === 'parent' && base.context != null
-          ? open(base, 'Multiple routing levels must be checked at the actual placement.')
-          : { ...base, context: node.name.text };
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const property = ts.isPropertyAccessExpression(node) ? node.name.text
+        : ts.isStringLiteralLike(node.argumentExpression) ? node.argumentExpression.text : null;
+      if (property === 'root' || property === 'parent') {
+        const base = read(node.expression);
+        if (base?.receiver === 'IRouteContext') {
+          return property === 'parent' && base.context != null
+            ? open(base, 'Multiple routing levels must be checked at the actual placement.')
+            : { ...base, context: property };
+        }
       }
     }
     if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return null;

@@ -5,7 +5,7 @@ import { DefaultStaticEvaluationGuardrails } from '../evaluation/policy.js';
 import { hasStaticModifier, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { ImperativeNavigationInput, ImperativeOwner, ImperativeReceiver } from './imperative-types.js';
-import { completeCall, isOptionAssignment } from './imperative-selection.js';
+import { completeCall, isNavigationDataField, isOptionAssignment } from './imperative-selection.js';
 import { constantExpression } from './imperative-values.js';
 
 export { completeCall } from './imperative-selection.js';
@@ -53,8 +53,7 @@ export function navigationContext(
   // An authored override is independent of whether the rest of the call is understood. It is
   // not proof of the final context: a spread, a duplicate field or a dynamic value can change it.
   const hasContextField = options && ts.isObjectLiteralExpression(options)
-    && options.properties.some(field => (isOptionAssignment(field) || ts.isShorthandPropertyAssignment(field))
-      && readPropertyName(field.name) === 'context');
+    && options.properties.some(field => isNavigationDataField(field) && readPropertyName(field.name) === 'context');
   const explicitContext = second && !ts.isSpreadElement(argumentsList[0]!) && !ts.isSpreadElement(second)
     && (bag ? hasContextField : !local) ? true : undefined;
   const needsHydratedContext = local && !receiver.deferred ? true : undefined;
@@ -83,7 +82,7 @@ export function navigationContext(
     let explicit: ts.Expression | null = null;
     let queryParams: ImperativeNavigationInput['queryParams'];
     for (const property of options.properties) {
-      if (isOptionAssignment(property) || ts.isShorthandPropertyAssignment(property)) {
+      if (isNavigationDataField(property)) {
         const name = readPropertyName(property.name);
         // A separate call-contract read has already validated these fields.
         // It must not turn them into a supported URL, click or edit proof.
@@ -120,8 +119,8 @@ export function navigationContext(
       return owner.ownerIdentity != null && hasLexicalComponentThis(source)
         ? known('owner') : unknown('This callback or service does not establish a component routing context.');
     }
-    const proof = readRouteContext(source, readReceiver);
-    if (proof == null || proof.reason != null || proof.contract) {
+    const proof = readReceiver(source);
+    if (proof?.receiver !== 'IRouteContext' || proof.reason != null || proof.contract) {
       return unknown(proof?.reason ?? 'The supplied context could not be tied to a route placement.');
     }
     if (proof.routerManifest == null || receiver.routerManifest == null
@@ -137,15 +136,6 @@ export function navigationContext(
       kernelManifest: proof.kernelManifest ?? receiver.kernelManifest,
     };
   }
-}
-
-function readRouteContext(source: ts.Expression, readReceiver: ReadReceiver): ImperativeReceiver | null {
-  const direct = readReceiver(source);
-  if (direct?.receiver === 'IRouteContext') return direct;
-  if (!ts.isPropertyAccessExpression(source) || (source.name.text !== 'root' && source.name.text !== 'parent')) return null;
-  const parent = readReceiver(source.expression);
-  if (parent?.receiver !== 'IRouteContext' || (source.name.text === 'parent' && parent.context != null)) return null;
-  return { ...parent, context: source.name.text };
 }
 
 function isNullish(app: AureliaAppWorldProjectEmission, expression: ts.Expression, value = constantExpression(app, expression)): boolean {

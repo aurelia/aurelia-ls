@@ -5,7 +5,8 @@ import type { ImperativeReceiver } from './imperative-types.js';
 
 const routerMethods = new Set(['load', 'generatePath', 'isActive', 'createViewportInstructions']);
 const contextMethods = new Set(['generateRelativePath', 'generateRootedPath', 'createViewportInstructions']);
-const methods = [...routerMethods, ...contextMethods];
+const methodText = new RegExp('\\b(?:' + [...routerMethods, ...contextMethods].join('|') + ')\\b');
+
 export function isNavigationMethod(name: string, receiver?: ImperativeReceiver['receiver']): boolean {
   if (receiver == null) return routerMethods.has(name) || contextMethods.has(name);
   return (receiver === 'IRouteContext' ? contextMethods : routerMethods).has(name);
@@ -21,12 +22,19 @@ export function completeCall(call: ts.CallExpression, source = call.getSourceFil
   return !file.parseDiagnostics.some(error => error.start >= start && error.start <= call.end);
 }
 
-/** TS may recover an invalid optional property as a PropertyAssignment without reporting a parse diagnostic. */
-export function isOptionAssignment(field: ts.ObjectLiteralElementLike): field is ts.PropertyAssignment {
-  return ts.isPropertyAssignment(field)
+/** TS can recover invalid optional properties and destructuring defaults as ordinary object fields
+ * without a parse diagnostic. Do not select or interpret those as instruction or context evidence. */
+export function isNavigationDataField(
+  field: ts.ObjectLiteralElementLike,
+): field is ts.PropertyAssignment | ts.ShorthandPropertyAssignment {
+  return (ts.isPropertyAssignment(field) || ts.isShorthandPropertyAssignment(field) && !field.objectAssignmentInitializer)
     && !('questionToken' in field && field.questionToken != null)
     && !('exclamationToken' in field && field.exclamationToken != null)
     && !('modifiers' in field && field.modifiers != null);
+}
+
+export function isOptionAssignment(field: ts.ObjectLiteralElementLike): field is ts.PropertyAssignment {
+  return ts.isPropertyAssignment(field) && isNavigationDataField(field);
 }
 
 type Span = { readonly start: number; readonly end: number };
@@ -36,7 +44,7 @@ type Span = { readonly start: number; readonly end: number };
 function instructionTarget(object: ts.ObjectLiteralExpression): ts.Expression | null {
   let target: ts.Expression | null = null;
   for (const field of object.properties) {
-    if (!isOptionAssignment(field) && !ts.isShorthandPropertyAssignment(field)) return null;
+    if (!isNavigationDataField(field)) return null;
     const key = ts.isComputedPropertyName(field.name) && ts.isStringLiteralLike(field.name.expression)
       ? field.name.expression.text : readPropertyName(field.name);
     if (key == null || key === '__proto__') return null;
@@ -88,7 +96,8 @@ export function maybeImperativeNavigationTarget(filePath: string, text: string, 
   let candidates = last?.deref();
   if (candidates?.filePath !== filePath || candidates.text !== text) {
     const spans: Span[] = [];
-    if (methods.some(method => text.includes(method)) || /\\[ux]/.test(text)) {
+    // Escaped identifiers and bracketed string keys need the parser's decoded method name.
+    if (methodText.test(text) || text.includes('\\')) {
       const file = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, false);
       const visit = (node: ts.Node): void => {
         if (ts.isCallExpression(node)) {

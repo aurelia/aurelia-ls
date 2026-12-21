@@ -11,6 +11,7 @@ import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 import { isDefaultLibrarySourceFile, normalizeTypeSystemPath } from '../type-system/source-file-path.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { imperativeOwner } from './imperative-owners.js';
+import { isNavigationDataField, isOptionAssignment } from './imperative-selection.js';
 import type { ImperativeNavigationValue } from './imperative-types.js';
 
 type Primitive = string | number | boolean;
@@ -71,7 +72,7 @@ export function readDispatchValue(
   if (!node.properties.length) return { kind: 'invalid', fault: 'neither' };
   const names = new Map<string, string>();
   for (const property of node.properties) {
-    if (!ts.isPropertyAssignment(property) || ts.isComputedPropertyName(property.name)) return ordinary;
+    if (!isOptionAssignment(property) || ts.isComputedPropertyName(property.name)) return ordinary;
     const name = readPropertyName(property.name);
     const value = unwrapExpression(property.initializer);
     if (!name || names.has(name)) return ordinary;
@@ -290,7 +291,7 @@ class NavigationValueReader {
         for (const [key, value] of nested) fields.set(key, value);
         continue;
       }
-      if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return null;
+      if (!isNavigationDataField(property)) return null;
       const name = ts.isComputedPropertyName(property.name)
         ? this.primitive(property.name.expression, depth + 1) : readPropertyName(property.name);
       if (name == null || name === '__proto__') return null;
