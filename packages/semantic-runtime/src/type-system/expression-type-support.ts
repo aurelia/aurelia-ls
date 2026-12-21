@@ -40,7 +40,6 @@ import {
   type CheckerPrimitiveName,
 } from './checker-primitive-types.js';
 import { checkerPropertySymbol, checkerSymbolValueType } from './checker-node-helpers.js';
-import { checkerBackedUnionTypeForReferences } from './checker-type-union.js';
 
 export type CheckerLookupCarrier = {
   readonly checker: ts.TypeChecker;
@@ -225,25 +224,8 @@ export class CheckerExpressionTypeSupport {
       return alternatives[0]!;
     }
 
-    const checkerBackedUnion = checkerBackedUnionTypeForReferences(this.projector.publication, references);
-    if (checkerBackedUnion != null) {
-      const typeShape = this.projector.ensureProjection({
-        localKey: `${localKey}:checker-union`,
-        checker: checkerBackedUnion.checker,
-        type: checkerBackedUnion.type,
-        origin: CheckerTypeProjectionOrigin.TypeChecker,
-        sourceAddressHandle,
-        display: checkerBackedUnion.checker.typeToString(checkerBackedUnion.type),
-        memberProjection: CheckerTypeMemberProjectionPolicy.Lazy,
-      } satisfies CheckerTypeProjectionRequest);
-      return this.type(typeShape, summary, sourceAddressHandle);
-    }
-
-    const typeShape = this.synthesis.unionType(
-      alternatives.map((alternative) => alternative.typeShape),
-      localKey,
-      sourceAddressHandle,
-    );
+    const typeShape = this.synthesis.checkerUnionType(references, localKey, sourceAddressHandle)
+      ?? this.synthesis.unionType(alternatives.map(alternative => alternative.typeShape), localKey, sourceAddressHandle);
     return this.type(typeShape, summary, sourceAddressHandle);
   }
 

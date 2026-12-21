@@ -1,0 +1,115 @@
+import path from 'node:path';
+import { expect, test } from 'vitest';
+import {
+  createSemanticRuntime, NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority,
+} from '../src/index.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
+
+const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-convention-minimal-app');
+const filePath = 'src/my-app.html';
+const select = (source: string, items: string, binding = 'value', field = 'size', extra = '') =>
+  `<select value.bind="${source}">${extra}<option repeat.for="size of ${items}" ${binding}.bind="${field}">\${size}</option></select>`;
+
+async function fixture(fields: string, html: string) {
+  const overlay = new MutableProjectSourceOverlay();
+  const writeModel = (body: string) => overlay.write(path.join(root, 'src/my-app.ts'), `
+    import { customElement } from 'aurelia';
+    import template from './my-app.html';
+    @customElement({ name: 'my-app', template })
+    export class MyApp { ${body} }`);
+  const writeView = (view: string) => overlay.write(path.join(root, filePath), view);
+  writeModel(fields);
+  writeView(html);
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: root,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay)),
+  });
+  return {
+    runtime, writeModel, writeView,
+    async read() {
+      const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+      const flows = app.bindingDataFlows({ size: 256 }).value.rows;
+      const diagnostics = app.appDiagnostics({ kind: 'app-diagnostics', sourceFile: { filePath }, page: { size: 100 } }).value.rows;
+      return {
+        app, flows, diagnostics,
+        selectFlow(name: string) {
+          const matches = flows.filter(row => row.sourceName === name && row.valueChannelKind === 'select-single-option-value');
+          expect(matches, name).toHaveLength(1);
+          return matches[0]!;
+        },
+      };
+    },
+  };
+}
+
+test('a writable select reports string writeback through either repeat source, including edits and undo', async () => {
+  const fields = 'pageSize = 5; sizes = [5, 10, 20];';
+  const literal = select('pageSize', '[5, 10, 20]');
+  const property = select('pageSize', 'sizes');
+  const f = await fixture(fields, literal);
+  try {
+    for (const html of [literal, property, literal]) {
+      f.writeView(html);
+      const { app, diagnostics, selectFlow } = await f.read();
+      expect(selectFlow('pageSize')).toMatchObject({
+        sourceType: 'number', sourceToTargetAssignable: true,
+        targetToSourceValueType: 'string', targetToSourceAssignable: false,
+        sourceAssignmentReasonKinds: ['target-to-source-type-mismatch'],
+      });
+      const writes = diagnostics.filter(d => d.diagnosticKind === 'binding-source-assignment-strictness');
+      expect(writes).toMatchObject([{
+        severity: 'warning',
+        source: { path: filePath, start: html.indexOf('pageSize'), end: html.indexOf('pageSize') + 8 },
+      }]);
+      const at = await f.runtime.templateCursorInfo({ cursor: { filePath, line: 0, character: html.indexOf('pageSize') + 2 } });
+      expect(at.value.diagnostics.map(d => d.diagnosticKind)).toContain('binding-source-assignment-strictness');
+      f.writeView(html.replace('value.bind="size"', 'model.bind="size"'));
+      const repair = await f.read();
+      expect(app.isCurrent()).toBe(false);
+      expect(repair.selectFlow('pageSize')).toMatchObject({ targetToSourceAssignable: true, sourceAssignmentReasonKinds: [] });
+      expect(repair.diagnostics).toEqual([]);
+    }
+    f.writeView(literal);
+    f.writeModel("pageSize = '5'; sizes = [5, 10, 20];");
+    const text = await f.read();
+    expect(text.selectFlow('pageSize').targetToSourceAssignable).toBe(true);
+    f.writeModel(fields);
+    const restored = await f.read();
+    expect(text.app.isCurrent()).toBe(false);
+    expect(restored.selectFlow('pageSize').targetToSourceAssignable).toBe(false);
+  } finally { f.runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('repeated models use the whole literal union, including projected fields, not just its display or first item', async () => {
+  const html = [
+    select('fits', '[5, 10]', 'model'),
+    select('extra', '[5, 10, 20]', 'model'),
+    select('strings', "['5', '10']"),
+    select('textExtra', "['5', '10', '20']"),
+    select('mixed', "[5, '10']", 'model'),
+    select('mixedWrong', "[5, '10']", 'model'),
+    select('placeholder', '[5, 10]', 'model', 'size', '<option value="">All</option>'),
+    select('nullable', '[5, 10]', 'model', 'size', '<option model.bind="null">All</option>'),
+    select('record', '[{id:5},{id:10}]', 'model', 'size.id'),
+    select('wrongField', '[{id:5},{id:10}]', 'model', 'size.id'),
+    select('open', '[5, notHere]', 'model'),
+    select('empty', '[]'),
+  ].join('\n');
+  const f = await fixture(`
+    fits: 5 | 10 = 5; extra: 5 | 10 = 5; strings: '5' | '10' = '5'; textExtra: '5' | '10' = '5';
+    mixed: number | string = 5; mixedWrong = 5; placeholder = 5; nullable: number | null = null;
+    record = 5; wrongField = ''; open = ''; empty = 5;`, html);
+  try {
+    const { diagnostics, selectFlow } = await f.read();
+    const incompatible = ['extra', 'textExtra', 'mixedWrong', 'placeholder', 'wrongField'];
+    for (const name of incompatible) expect(selectFlow(name).targetToSourceAssignable, name).toBe(false);
+    for (const name of ['fits', 'strings', 'mixed', 'nullable', 'record']) {
+      expect(selectFlow(name).targetToSourceAssignable, name).toBe(true);
+    }
+    for (const name of ['open', 'empty']) expect(selectFlow(name).targetToSourceAssignable, name).toBeNull();
+    const writes = diagnostics.filter(d => d.diagnosticKind === 'binding-source-assignment-strictness');
+    expect(writes.map(row => html.slice(row.source!.start!, row.source!.end!)).sort()).toEqual(incompatible.sort());
+    expect(diagnostics.some(d => d.diagnosticKind === 'missing-expression-member'
+      && html.slice(d.source!.start!, d.source!.end!) === 'notHere')).toBe(true);
+  } finally { f.runtime.retireWorkspaceIncarnation(); }
+}, 30_000);

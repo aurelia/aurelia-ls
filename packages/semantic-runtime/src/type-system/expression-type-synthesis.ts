@@ -2,9 +2,11 @@ import type { ArrowFunction } from '../expression/ast.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import { localKeyPart } from '../kernel/local-key.js';
 import {
+  CheckerTypeMemberProjectionPolicy,
   type CheckerSyntheticTypeMemberRequest,
   type CheckerTypeProjector,
 } from './checker-projector.js';
+import { checkerBackedUnionTypeForReferences } from './checker-type-union.js';
 import { TypeSystemProductDetails } from './product-details.js';
 import {
   CheckerIndexedAccessKeyKind,
@@ -87,6 +89,27 @@ export class CheckerExpressionTypeSynthesizer {
       members,
       origin: CheckerTypeProjectionOrigin.SyntheticExpressionType,
       sourceAddressHandle,
+    });
+  }
+
+  /** Preserve a real union for assignment and member checks when every
+   * alternative is available in one checker. The surrounding array or
+   * object literal need not itself have a TypeScript carrier. */
+  checkerUnionType(
+    references: readonly CheckerTypeReference[],
+    localKey: string,
+    sourceAddressHandle: AddressHandle | null,
+  ): CheckerTypeShape | null {
+    const union = checkerBackedUnionTypeForReferences(this.projector.publication, references);
+    if (!union) return null;
+    return this.projector.ensureProjection({
+      localKey: `${localKey}:checker-union`,
+      checker: union.checker,
+      type: union.type,
+      origin: CheckerTypeProjectionOrigin.TypeChecker,
+      sourceAddressHandle,
+      display: union.checker.typeToString(union.type),
+      memberProjection: CheckerTypeMemberProjectionPolicy.Lazy,
     });
   }
 
@@ -315,8 +338,10 @@ export class CheckerExpressionTypeSynthesizer {
     if (shapes.length !== expectedCount || shapes.length === 0) {
       return null;
     }
-    const common = commonTypeReference(shapes.map((shape) => shape.toReference()), expectedCount);
-    return common ?? this.unionType(shapes, localKey, sourceAddressHandle).toReference();
+    const references = shapes.map(shape => shape.toReference());
+    return commonTypeReference(references, expectedCount)
+      ?? this.checkerUnionType(references, localKey, sourceAddressHandle)?.toReference()
+      ?? this.unionType(shapes, localKey, sourceAddressHandle).toReference();
   }
 
   private readTypeShape(reference: CheckerTypeReference): CheckerTypeShape | null {
