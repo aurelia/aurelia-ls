@@ -45,7 +45,8 @@ function backingField(store: KernelStore, resource: Resource, access: Resolution
   if (!handle || handle !== access.targetLinks[0]!.targetTypeMemberHandle) return null;
   const member = store.readHotDetail(TypeSystemHotDetails.TypeMember, handle);
   const declarations = member?.carrier?.declarations;
-  return declarations?.length === 1 && ts.isPropertyDeclaration(declarations[0]!) ? declarations[0]! : null;
+  const field = declarations?.length === 1 ? declarations[0] : null;
+  return field && ts.isPropertyDeclaration(field) ? field : null;
 }
 
 /** A computed assignment to the VM may select a different checker member
@@ -87,7 +88,10 @@ const byEmission = new WeakMap<App, Map<IdentityHandle, Map<Resource, TemplateSi
  * owners of a shared HTML file, even when they declare identical field names. */
 function forOwner(store: KernelStore, app: App, owner: IdentityHandle) {
   let index = byEmission.get(app);
-  if (!index) byEmission.set(app, index = new Map());
+  if (!index) {
+    index = new Map<IdentityHandle, Map<Resource, TemplateSites>>();
+    byEmission.set(app, index);
+  }
   let entries = index.get(owner);
   if (entries) return entries;
   entries = new Map<Resource, TemplateSites>();

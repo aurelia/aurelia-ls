@@ -26,6 +26,8 @@ function at<T extends ts.Node>(
 export function routeParameterKey(
   app: App, source: SemanticSourceReference, family: TypeSystemRelatedMemberFamily | null, name: string,
 ): boolean {
+  const reads = app.routeContextParameterReads.readRouteContextParameterReads();
+  if (!reads.length && !app.routerOptions.readRouterOptions().length) return false;
   const owns = memberDependencyOwner(app, source, family, name);
   function matches(type: ts.Type | null | undefined, checker: ts.TypeChecker): boolean {
     if (!type) return false;
@@ -33,7 +35,7 @@ export function routeParameterKey(
     return owner === 'selected' || owner === 'ambiguous';
   }
 
-  for (const { call } of app.routeContextParameterReads.readRouteContextParameterReads()) {
+  for (const { call } of reads) {
     if (!call) continue;
     const types = app.typeSystem.forSourceFile(call.filePath);
     const file = types.readProgramSourceFileByHostPath(call.filePath);
