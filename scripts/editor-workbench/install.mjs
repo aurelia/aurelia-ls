@@ -2,15 +2,27 @@ import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
-import { inspectVsixBuffer } from "../../packages/vscode/scripts/vsix-artifact.mjs";
+import { expectedArchiveEntries, inspectVsixBuffer } from "../../packages/vscode/scripts/vsix-artifact.mjs";
 import {
   archivedInventoryVerifier, buildInstallInvocation, discoverInstalledProduct, installedPackageManifestProfile,
   runChildProcess, verifyInstalledInventory,
 } from "../../packages/vscode/scripts/verify-installed-vsix.mjs";
 
+function inspectLocalBuild(bytes, extensionRoot) {
+  if (!extensionRoot) return inspectVsixBuffer(bytes);
+  // --extension-root may belong to a different worktree. Check the bundled
+  // TypeScript against that checkout, not the one running the UI driver.
+  const repoRoot = path.resolve(extensionRoot, "../..");
+  assert.notEqual(repoRoot, path.parse(repoRoot).root, "Expected a checkout, not a drive root");
+  assert.equal(extensionRoot, path.join(repoRoot, "packages", "vscode"),
+    "Pass the building checkout's packages/vscode directory");
+  const expectedEntries = expectedArchiveEntries(extensionRoot, { repoRoot });
+  return inspectVsixBuffer(bytes, { extensionRoot, repoRoot, expectedEntries });
+}
+
 export async function installWorkbench({ vscodeExecutablePath, outputRoot, artifactPath, extensionRoot, reference }) {
   const bytes = readFileSync(artifactPath);
-  const inspection = reference ?? await inspectVsixBuffer(bytes, { extensionRoot });
+  const inspection = reference ?? await inspectLocalBuild(bytes, extensionRoot);
   const check = reference
     ? await archivedInventoryVerifier(reference, bytes)
     : (...args) => verifyInstalledInventory(inspection, ...args);
