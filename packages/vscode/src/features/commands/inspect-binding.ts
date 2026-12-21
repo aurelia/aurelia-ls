@@ -29,9 +29,27 @@ function named(label: string, name: string | undefined) {
   return `${label} · ${name}`;
 }
 
-function typeLine(label: string, type: string | null) {
-  if (!type || type.length > 120 || /["'`\p{Cc}\p{Bidi_Control}]/u.test(type)) return null;
-  return `${label}: ${type}`;
+function explanation(review: BindingInspection) {
+  const rows = [review.summary, review.detail, "", `${review.control} · ${directions[review.direction]}`];
+  const type = (label: string, value: string | null | undefined) => {
+    if (value) rows.push(`${label}: ${value}`);
+  };
+  if (review.supplier) type("Supplied by", review.valueName);
+  if (review.matcher) type("Matcher", review.matcherName);
+  const control = review.controlText ? "text" : review.valueType;
+  if (review.effect === "assignment") {
+    type("From control", control);
+    if (review.converters.length) {
+      type("Converters as written", review.converters.join(" | "));
+      type("After conversion", review.textWrite ? "text" : review.writeType);
+    }
+    type(review.sourceName ? `Destination · ${review.sourceName}` : "Destination type", review.destinationType);
+  } else {
+    if (review.converters.length) type("Converters as written", review.converters.join(" | "));
+    if (review.direction !== "target-to-source") type("Type reaching the control", review.sourceType);
+    type(review.effect === "map-entry" ? "Key type" : "Item type", control);
+  }
+  return rows.filter(line => line != null).join("\n");
 }
 
 function choices(ctx: ClientContext, review: BindingInspection, unsaved: boolean) {
@@ -42,29 +60,24 @@ function choices(ctx: ClientContext, review: BindingInspection, unsaved: boolean
   const items: Choice[] = [{
     action: "read", label: review.summary, detail: review.detail ?? undefined, description: direction,
   }];
-  const jump = (label: string, source: ReviewLocation | null) => {
+  const jump = (label: string, source: ReviewLocation | null | undefined) => {
     if (!source?.range) return;
     const { line, character } = source.range.start;
     const file = vscode.workspace.asRelativePath(vscode.Uri.parse(source.uri), false);
     items.push({ action: "open", label, description: `${file}:${line + 1}:${character + 1}`, source });
   };
+  // Lead with the code that decides whether the mutated object is the
+  // one the app saves. A setter declaration alone cannot answer this.
+  const converter = review.converters.length === 1 ? review.converters[0] : undefined;
+  if (review.fromView && review.effect === "assignment") jump(named("Go to fromView", converter), review.fromView);
+  else jump(named("Go to converter", converter), review.converter);
+  if (review.getter && review.direction !== "target-to-source") jump("Go to getter", review.getter);
+  if (review.effect !== "none") jump("Go to setter", review.setter);
+  if (!review.getter && !review.setter) jump("Go to declaration", review.declaration);
   jump(named("Go to supplied value", review.valueName), review.supplier);
   jump(named("Go to matcher", review.matcherName), review.matcher);
-  jump("Go to declaration", review.declaration);
-  jump("Go to bound expression", review.expression);
-  jump("Go to control binding", review.binding);
   items.push(recheck);
-  const valueLabel = review.effect === "map-entry" ? "Key type" : review.effect === "assignment" ? "Control value type" : "Item type";
-  const text = [
-    review.summary, review.detail, "",
-    `${review.control} · ${direction}`,
-    review.converters.length ? `Converters as written: ${review.converters.join(" | ")}` : null,
-    review.supplier && review.valueName ? `Supplied by: ${review.valueName}` : null,
-    review.matcher && review.matcherName ? `Matcher: ${review.matcherName}` : null,
-    review.direction !== "target-to-source" ? typeLine("Type reaching the control", review.sourceType) : null,
-    typeLine(valueLabel, review.valueType),
-  ].filter(line => line != null).join("\n");
-  return { title, placeholder: "Enter for the full explanation or choose a source", items, text };
+  return { title, placeholder: "Enter for the full explanation or choose a source", items, text: explanation(review) };
 }
 
 /** No arguments from commands, deep links or stale answers can pick an origin or destination. */
@@ -123,7 +136,8 @@ async function inspect(ctx: ClientContext, editor: TextEditor, cancellation: Can
     if (!review.evidenceKey || !sameDocumentUri(vscode, review.uri, document.uri)
       || !sameDocumentUri(vscode, review.binding.uri, document.uri) || review.documentVersion !== params.documentVersion
       || review.position.line !== params.position.line || review.position.character !== params.position.character) return await stale();
-    const guard = session.guard(review, [review.binding, review.expression, review.supplier, review.declaration, review.matcher]);
+    const guard = session.guard(review, [review.binding, review.expression, review.supplier, review.declaration, review.matcher,
+      review.getter, review.setter, review.converter, review.fromView]);
     if (!guard?.ready()) return await stale();
     const fresh = cursor.recheck(review, guard, read);
     const model = choices(ctx, review, guard.unsaved);

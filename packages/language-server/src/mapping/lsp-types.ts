@@ -948,7 +948,13 @@ export function mapSemanticRuntimeTemplateHover(
     if (form.target
       ? form.binding.start <= start && start <= form.offset && form.offset < end && end <= form.binding.end
       : binding && rangesEqual(form.range, effectiveRange)) {
-      const enriched = formHover(form, { card, markdown: content, range: effectiveRange });
+      // The command identity already says "(binding command) bind".
+      // Keep aliases and source-backed implementation details, not a second generic label.
+      const bareCommand = card.locus === "selected-resource" && value.selectedDefinition?.resourceKind === "binding-command"
+        && card.context?.length === 1 && !card.context[0]?.value && !card.context[0]?.tertiary;
+      const enriched = formHover(form, {
+        card: bareCommand ? { ...card, context: [] } : card, markdown: content, range: effectiveRange,
+      });
       if (enriched) return { value: enriched, failures: [] };
     }
   }

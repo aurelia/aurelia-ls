@@ -49,6 +49,8 @@ test("the selected occurrence explains a form write, with live control, declarat
       summary: expect.stringMatching(/array.*setter/iu),
       binding: { uri, range: span(html, "checked.bind"), documentVersion: 1 },
       declaration: { uri: ts, range: span(script, "selected", "set selected"), documentVersion: null },
+      getter: { uri: ts, range: span(script, "selected", "get selected"), documentVersion: null },
+      setter: { uri: ts, range: span(script, "selected", "set selected"), documentVersion: null },
       expression: { uri, range: selected },
       supplier: { uri, range: span(html, "item") }, matcher: { uri, range: span(html, "same") },
       valueName: "item", matcherName: "same",
@@ -60,13 +62,19 @@ test("the selected occurrence explains a form write, with live control, declarat
     const member = await hover(selected.start);
     expect(member?.range).toEqual(selected);
     expect(decodeHover(member)).toMatch(/selected: number\[\].*array.*Inspect Binding/isu);
+    expect(decodeHover(member)).toContain("  \nWith the text cursor here: F1");
     expect(await connection.sendRequest(DefinitionRequest.type, {
       textDocument: { uri }, position: selected.start,
     })).not.toBeNull();
     for (const token of ["checked", "bind"]) {
       const position = span(html, token).start;
       expect(await inspect(position)).toMatchObject(expected);
-      expect(decodeHover(await hover(position))).toMatch(/array.*Inspect Binding/isu);
+      const card = decodeHover(await hover(position));
+      expect(card).toMatch(/array.*Inspect Binding/isu);
+      if (token === "bind") {
+        expect(card).toContain("(binding command) bind");
+        expect(card).not.toContain("Aurelia binding command.");
+      }
     }
     for (const position of [span(html, "item").start, span(html, "same").start,
       selected.end, span(html, "selected", "<output>").start]) {
@@ -133,6 +141,72 @@ test("the explicit inspection respects inline template offsets but not the same 
     });
     expect(await inspect("const example")).not.toMatchObject({ status: "review" });
     expect(await inspect("class AppRoot")).not.toMatchObject({ status: "review" });
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(app, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("the active form explanation never hides a mismatch, labels a literal or follows a nested passenger", async () => {
+  const markup = [
+    '<select value.bind="lead"><option repeat.for="n of [5,10]" value.bind="n">Delay</option></select>',
+    '<select value.bind="lead | minutes"><option value="5">Five</option></select>',
+    '<input type="radio" value="local-only-token" checked.bind="code">',
+    '<input type="checkbox" checked.bind="account.live">',
+    '<input type="checkbox" checked.bind="missing">',
+  ].join("\n");
+  const source = `import {customElement, valueConverter} from 'aurelia';
+import template from './app.html';
+@valueConverter('minutes') class Minutes {
+  toView(n: number) { return String(n); }
+  fromView(v: string) { return Number(v); }
+}
+@customElement({ name: 'app-root', dependencies: [Minutes], template })
+export class AppRoot { lead = 5; code = ''; account = { live: true }; }`;
+  const app = createAureliaAppFixture({ "src/app.ts": source, "src/app.html": markup });
+  const uri = fileUri(app, "src/app.html");
+  const { connection, child, pullDiagnostics, dispose, getStderr } = startServer(app);
+  const inspect = (token: string, after = "") => connection.sendRequest<BindingInspectionResponse>(
+    AureliaProtocolRequest.InspectBinding, { uri, position: span(markup, token, after).start, documentVersion: 1 },
+  );
+  try {
+    await initialize(connection, child, getStderr, app);
+    openDocument(connection, uri, "html", markup);
+    const diagnostics = await pullDiagnostics(uri, 10_000);
+    const lead = span(markup, "lead");
+    expect(diagnostics).toContainEqual(expect.objectContaining({
+      range: lead, code: "binding-source-assignment-strictness",
+    }));
+    for (const range of [lead, span(markup, "missing")]) {
+      const card = decodeHover(await connection.sendRequest(HoverRequest.type, { textDocument: { uri }, position: range.start }));
+      expect(card).toMatch(/warning|error/iu);
+      expect(card).not.toContain("Inspect Binding");
+    }
+    expect(await inspect("lead")).toMatchObject({ status: "review", control: "select" });
+    const converted = await inspect("lead", "</select>");
+    expect(converted).toMatchObject({ status: "review", converters: ["minutes"], sourceName: "lead" });
+    // A repeat in this minimal app leaves lifecycle reachability open. Remove
+    // only the repeat and check the same converter when activation is closed.
+    const direct = markup.replace('repeat.for="n of [5,10]" value.bind="n"', 'value="5"');
+    expect(converted).not.toHaveProperty("textWrite");
+    expect(await inspect("minutes")).toEqual({ status: "not-at-binding" });
+    expect(await inspect("account")).toEqual({ status: "not-at-binding" });
+    expect(await inspect("live")).toMatchObject({ status: "review", sourceName: "account.live" });
+    const literal = await inspect("code");
+    expect(literal).toMatchObject({ status: "review", control: "radio" });
+    expect(literal).not.toHaveProperty("valueName");
+    expect(JSON.stringify(literal)).not.toContain("local-only-token");
+    changeDocument(connection, uri, direct, 2);
+    const confirmed = await connection.sendRequest<BindingInspectionResponse>(
+      AureliaProtocolRequest.InspectBinding, { uri, position: span(direct, "lead", "</select>").start, documentVersion: 2 },
+    );
+    expect(confirmed).toMatchObject({
+      status: "review", converters: ["minutes"], sourceName: "lead",
+      controlText: true, writeType: "number", destinationType: "number",
+      fromView: { uri: fileUri(app, "src/app.ts"), range: span(source, "fromView") },
+    });
   } finally {
     dispose();
     child.kill("SIGKILL");

@@ -137,3 +137,40 @@ test("service retirement cancels the visible inspection, without a new picker or
   expect(h.open).not.toHaveBeenCalled();
   expect(h.write).not.toHaveBeenCalled();
 });
+
+test("the inspected collection leads to its getter, not just the skipped setter or a duplicate source", async () => {
+  const getter = { ...review.declaration!, range: { start: pos(1), end: pos(9) } };
+  const h = harness({ ...review, getter, setter: review.declaration, matcher: location("item"), matcherName: "same" });
+  const pending = h.run();
+  const { pick, items } = await h.picker();
+  expect(items.map(row => row.label)).toEqual([
+    review.summary, "Go to getter", "Go to setter", "Go to supplied value · item", "Go to matcher · same", "Recheck Binding",
+  ]);
+  pick.accept(1);
+  await pending;
+  expect(h.show).toHaveBeenCalledWith(h.peer, { preview: true, selection: getter.range });
+});
+
+test("distinguishes an assigned converter result from mutation of a converted collection", async () => {
+  const converted: BindingInspection = {
+    ...review, sourceName: "lead", control: "select", attribute: "value.bind", effect: "assignment",
+    converters: ["minutes"], converter: review.declaration, controlText: true,
+    destinationType: "number", writeType: "number", fromView: review.declaration, supplier: null,
+    summary: "Selection updates lead through minutes.", detail: null,
+  };
+  const h = harness(converted);
+  const pending = h.run();
+  const { pick, items } = await h.picker();
+  expect(items[1]?.label).toBe("Go to fromView · minutes");
+  pick.accept(0);
+  await pending;
+  expect(h.message.mock.calls.at(-1)?.[1]?.detail).toContain(
+    "From control: text\nConverters as written: minutes\nAfter conversion: number\nDestination · lead: number");
+  const detached = harness({ ...review, converters: ["copy"], converter: review.declaration });
+  const other = detached.run();
+  const copy = await detached.picker();
+  expect(copy.items[1]?.label).toBe("Go to converter · copy");
+  expect(copy.items.some(item => item.label.includes("fromView"))).toBe(false);
+  copy.pick.hide();
+  await other;
+});

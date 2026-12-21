@@ -49,11 +49,13 @@ export function formHover(
   // deprecation before considering optional docs or the command cue.
   const important = context.filter(line => line.priority !== "tertiary");
   if (important.length >= 2) return null;
+  const cue = { prefix: "With the text cursor here: F1 ·", value: "Aurelia: Inspect Binding" };
   const value = renderHoverCard({
     identity: identity ?? { language: "html", authored: site.attribute },
-    context: [
+    separateContextLines: true,
+    context: !context.length ? [{ prefix: site.write.summary }, { ...cue, priority: "tertiary" }] : [
       ...important,
-      { prefix: site.write.summary, tertiary: { prefix: "F1 ·", value: "Aurelia: Inspect Binding" } },
+      { prefix: site.write.summary, tertiary: cue },
       ...context.filter(line => line.priority === "tertiary"),
     ],
   });

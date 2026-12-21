@@ -59,6 +59,8 @@ export type HoverCardStatus = HoverCardDiagnosticStatus | HoverCardUncertaintySt
 export interface HoverCard {
   readonly identity?: HoverCardIdentity | null;
   readonly context?: readonly HoverCardContextLine[];
+  /** Keep a keyboard hint separate from its explanation in Markdown clients. */
+  readonly separateContextLines?: boolean;
   readonly status?: HoverCardStatus | null;
 }
 
@@ -84,6 +86,7 @@ interface PreparedContextClause {
 interface RenderState {
   readonly identity: PreparedIdentity | null;
   readonly context: readonly PreparedContextLine[];
+  readonly separateContextLines: boolean;
   readonly status: HoverCardStatus | null;
   readonly includedContext: readonly boolean[];
   readonly includedTertiaryContext: readonly boolean[];
@@ -113,6 +116,7 @@ export function renderHoverCard(card: HoverCard): string | null {
   const initial: RenderState = {
     identity,
     context,
+    separateContextLines: card.separateContextLines === true,
     status,
     includedContext: context.map(() => true),
     includedTertiaryContext: context.map((line) => line.tertiary != null),
@@ -283,7 +287,7 @@ function renderState(state: RenderState): string | null {
       : []
   ).filter((line) => line.length > 0);
   if (contextLines.length > 0) {
-    sections.push(contextLines.join("\n"));
+    sections.push(contextLines.join(state.separateContextLines ? "  \n" : "\n"));
     logicalLines += contextLines.length;
   }
 
