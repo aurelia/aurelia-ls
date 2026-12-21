@@ -33,7 +33,6 @@ import { KernelStoreBatch } from '../src/kernel/store.js';
 import {
   QueryClaimGraph,
   type QueryClaimAnswerDisposalCollector,
-  type QueryClaimAnswerLease,
   type QueryClaimProvisionalAnswerHandle,
 } from '../src/inquiry/query-claim-graph.js';
 
@@ -85,7 +84,6 @@ describe('semantic answer receipts', () => {
         'project-compiler-options-environment:shared-read-key',
       ],
     });
-    runtime.releaseAnalysisReceiptBuilder(builder);
   });
 
   test('reports the exact stale portable semantic fact from a sealed receipt', async () => {
@@ -136,7 +134,6 @@ describe('semantic answer receipts', () => {
       ],
     });
     receipt.dispose();
-    runtime.releaseAnalysisReceiptBuilder(builder);
   });
 
   test('validates one aggregate receipt for fresh runtime-to-app nesting', async () => {
@@ -301,7 +298,7 @@ describe('semantic answer receipts', () => {
       ): unknown;
       composeRetainedAnalysisReceipt(
         owner: SemanticRuntimeAnalysisReceiptBuilder,
-        lease: QueryClaimAnswerLease,
+        lease: SemanticRuntimeAnalysisReceipt,
       ): SemanticRuntimeAnalysisReceipt;
     }
     const internals = runtime as unknown as RuntimeInternalsForTest;
@@ -323,7 +320,7 @@ describe('semantic answer receipts', () => {
     const historicalReceipts: SemanticRuntimeAnalysisReceipt[] = [];
     const composedReceipts: SemanticRuntimeAnalysisReceipt[] = [];
     vi.spyOn(internals, 'composeRetainedAnalysisReceipt').mockImplementation((owner, lease) => {
-      historicalReceipts.push(lease as SemanticRuntimeAnalysisReceipt);
+      historicalReceipts.push(lease);
       const composed = composeRetained(owner, lease);
       composedReceipts.push(composed);
       return composed;
@@ -375,7 +372,7 @@ describe('semantic answer receipts', () => {
       projects: [{ projectKey: 'app', rootDir: workspaceRoot }],
     });
     const transaction = new SemanticAnswerTransaction();
-    const builder = runtime.createAnalysisReceiptBuilder(transaction);
+    const builder = runtime.createAnalysisReceiptBuilder();
     const boundary = transaction.boundaryFor(builder);
     const groupsSettled: string[] = [];
     let releaseObservation: { readonly settled: readonly string[]; readonly rollbackError: string | null } | null = null;
@@ -420,7 +417,6 @@ describe('semantic answer receipts', () => {
       rollbackError: expect.stringMatching(/committed semantic answer transaction/i),
     });
     rootReceipt.dispose();
-    runtime.releaseAnalysisReceiptBuilder(builder);
   });
 
   test('reports root-proof mutation after validation as nominal answer currentness', async () => {
@@ -431,7 +427,7 @@ describe('semantic answer receipts', () => {
       projects: [{ projectKey: 'app', rootDir: workspaceRoot }],
     });
     const transaction = new SemanticAnswerTransaction();
-    const builder = runtime.createAnalysisReceiptBuilder(transaction);
+    const builder = runtime.createAnalysisReceiptBuilder();
     const receipt = builder.seal();
     transaction.boundaryFor(builder).didValidateAnswerLease(receipt);
     builder.readSourceText(path.join(workspaceRoot, 'src/main.ts'));
@@ -446,7 +442,6 @@ describe('semantic answer receipts', () => {
     expect(failure).toBeInstanceOf(SemanticRuntimeAnalysisCurrentnessError);
     expect(isSemanticRuntimeAnalysisCurrentnessError(failure) && failure.reason).toBe('answer-proof-changed');
     receipt.dispose();
-    runtime.releaseAnalysisReceiptBuilder(builder);
   });
 
   test('reports runtime-lifetime revocation after validation as nominal analysis currentness', async () => {
@@ -457,7 +452,7 @@ describe('semantic answer receipts', () => {
       projects: [{ projectKey: 'app', rootDir: workspaceRoot }],
     });
     const transaction = new SemanticAnswerTransaction();
-    const builder = runtime.createAnalysisReceiptBuilder(transaction);
+    const builder = runtime.createAnalysisReceiptBuilder();
     const receipt = builder.seal();
     transaction.boundaryFor(builder).didValidateAnswerLease(receipt);
     runtime.clearAnalysisCache({ typeSystemDependencyCacheClearPolicy: 'preserve' });
@@ -475,7 +470,6 @@ describe('semantic answer receipts', () => {
       invalidGenerationKeys: ['semantic-runtime-analysis-lifetime'],
     });
     receipt.dispose();
-    runtime.releaseAnalysisReceiptBuilder(builder);
   });
 
   test('does not classify answer-transaction phase invariants as semantic currentness', () => {
@@ -850,17 +844,17 @@ describe('semantic answer receipts', () => {
     );
     const readSummary = app.summary.bind(app);
     const readSourceFiles = app.sourceFiles.bind(app);
-    let nestedAnswer: ReturnType<typeof app.ask> | null = null;
+    const nestedAnswers: ReturnType<typeof app.ask>[] = [];
     vi.spyOn(app, 'sourceFiles').mockImplementation((page, detail) => {
       store.commit(new KernelStoreBatch([nestedRecord], 'nested retained-owner answer'));
       return readSourceFiles(page, detail);
     });
     vi.spyOn(app, 'summary').mockImplementation(() => {
       store.commit(new KernelStoreBatch([outerRecord], 'outer discard-after-answer answer'));
-      nestedAnswer = app.ask({
+      nestedAnswers.push(app.ask({
         kind: SemanticAppQueryKind.SourceFiles,
         inquiryProfile: 'mcp-authoring',
-      });
+      }));
       return readSummary();
     });
 
@@ -868,7 +862,8 @@ describe('semantic answer receipts', () => {
 
     expect(store.read(outerRecord.handle)).toBeNull();
     expect(store.read(nestedRecord.handle)).toBe(nestedRecord);
-    expect(semanticRuntimeAnalysisReceiptFor(nestedAnswer)?.isCurrent()).toBe(true);
+    expect(nestedAnswers).toHaveLength(1);
+    expect(semanticRuntimeAnalysisReceiptFor(nestedAnswers[0]!)?.isCurrent()).toBe(true);
     expect(app.cacheSummary(8, true).queryClaimProfiles.find(
       (candidate) => candidate.inquiryProfile === 'mcp-authoring',
     )?.queryClaims).toMatchObject({
@@ -1034,10 +1029,12 @@ describe('semantic answer receipts', () => {
       projects: [{ projectKey: 'app', rootDir: workspaceRoot }],
       projectInputAuthority: authority,
     });
-    const observeReceipt = runtime.observeAnalysisReceipt.bind(runtime);
+    const observeReceipt = SemanticAnswerTransaction.prototype.observeReceipt;
     let mutationInjected = false;
-    const observeReceiptSpy = vi.spyOn(runtime, 'observeAnalysisReceipt').mockImplementation((owner, lease) => {
-      const receipt = observeReceipt(owner, lease);
+    const observeReceiptSpy = vi.spyOn(SemanticAnswerTransaction.prototype, 'observeReceipt').mockImplementation(function (
+      this: SemanticAnswerTransaction, owner, lease,
+    ) {
+      const receipt = observeReceipt.call(this, owner, lease);
       if (!mutationInjected) {
         mutationInjected = true;
         overlay.write(sourceFile, `${sourceText}\nexport const changedBeforeRootProof = true;\n`);
@@ -1098,7 +1095,7 @@ describe('semantic answer receipts', () => {
     });
     const failureOnlyRead = authority.captureExactFileContentRead(failureOnlyFile);
     const sealReceipt = runtime.sealAnalysisReceipt.bind(runtime);
-    const observeReceipt = runtime.observeAnalysisReceipt.bind(runtime);
+    const observeReceipt = SemanticAnswerTransaction.prototype.observeReceipt;
     const ask = app.ask.bind(app);
     let insideFailingChild = false;
     let caughtNestedFailure = false;
@@ -1110,8 +1107,10 @@ describe('semantic answer receipts', () => {
         insideFailingChild ? [...additionalReads, failureOnlyRead] : additionalReads,
       )
     );
-    vi.spyOn(runtime, 'observeAnalysisReceipt').mockImplementation((owner, lease) => {
-      const receipt = observeReceipt(owner, lease);
+    vi.spyOn(SemanticAnswerTransaction.prototype, 'observeReceipt').mockImplementation(function (
+      this: SemanticAnswerTransaction, owner, lease,
+    ) {
+      const receipt = observeReceipt.call(this, owner, lease);
       if (insideFailingChild) {
         throw new Error('caught nested observation failure');
       }
@@ -1164,11 +1163,13 @@ describe('semantic answer receipts', () => {
       storeKey: 'analysis-receipt:post-publication-hook-rollback',
       projects: [{ projectKey: 'app', rootDir: workspaceRoot }],
     });
-    const observeReceipt = runtime.observeAnalysisReceipt.bind(runtime);
+    const observeReceipt = SemanticAnswerTransaction.prototype.observeReceipt;
     const observedLeases: SemanticRuntimeAnalysisReceipt[] = [];
-    vi.spyOn(runtime, 'observeAnalysisReceipt').mockImplementation((owner, lease) => {
-      observedLeases.push(lease as SemanticRuntimeAnalysisReceipt);
-      return observeReceipt(owner, lease);
+    vi.spyOn(SemanticAnswerTransaction.prototype, 'observeReceipt').mockImplementation(function (
+      this: SemanticAnswerTransaction, owner, lease,
+    ) {
+      observedLeases.push(lease);
+      return observeReceipt.call(this, owner, lease);
     });
     const disposalHost = runtime as unknown as {
       disposeRoutedAppAnswerSideEffects(): never;

@@ -33,11 +33,7 @@ import {
   sameTypeSystemSourcePath,
 } from '../type-system/source-file-path.js';
 import { normalizeSemanticRuntimeOptions } from './workspace-descriptor.js';
-import {
-  KernelStore,
-  type KernelStoreDisposalSummary,
-  type KernelStoreLifetimeMarker,
-} from '../kernel/store.js';
+import type { KernelStore, KernelStoreDisposalSummary, KernelStoreLifetimeMarker } from '../kernel/store.js';
 import {
   computationCommitCurrentnessError,
   ComputationCommitState,
@@ -45,7 +41,6 @@ import {
   ComputationReadValidationScope,
   type ComputationGenerationReference,
 } from '../kernel/computation-lifecycle.js';
-import { isSemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-currentness.js';
 import { frameworkBuildReview, frameworkEntryInspector } from '../framework/build-identity.js';
 import { FrameworkSupportAuthority } from '../framework/framework-support-authority.js';
 import {
@@ -78,7 +73,7 @@ import {
 } from '../resources/resource-convention-transform-admission.js';
 import { projectViteBuildProfile } from '../resources/vite-build-profile.js';
 import type { SemanticBuildProfile, SemanticBuildProfileRequest } from './build-profile.js';
-import { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   AureliaAppWorldProjectComputationService,
   type AureliaAppWorldProjectGeneration,
@@ -226,10 +221,7 @@ import {
 } from './app-query-policy.js';
 import {
   QueryClaimGraph,
-  type QueryClaimAnswerDisposalCollector,
   type QueryClaimAnswerDisposalSummary,
-  type QueryClaimAnswerLease,
-  type QueryClaimProvisionalAnswerHandle,
 } from '../inquiry/query-claim-graph.js';
 import {
   InquiryContinuationKind,
@@ -520,14 +512,13 @@ import {
   type SemanticTypeScriptDiagnosticSummaryResult,
 } from './contracts.js';
 import {
-  SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND,
   SemanticRuntimeAnalysisLifetimeAuthority,
-  SemanticRuntimeAnalysisReceipt,
+  type SemanticRuntimeAnalysisReceipt,
   SemanticRuntimeAnalysisReceiptBuilder,
   semanticRuntimeAnalysisReceiptFor,
-  withSemanticRuntimeAnalysisReceipt,
 } from './analysis-receipt.js';
-import { SemanticAnswerTransaction } from './analysis-answer-transaction.js';
+import type { SemanticAnswerTransaction } from './analysis-answer-transaction.js';
+import { answerAnalysisClaim, failureWithEvidence, type AnalysisClaimInputs } from './analysis-claim.js';
 import type {
   ApplicationFileRole,
 } from '../application/topology.js';
@@ -594,9 +585,8 @@ interface SemanticAppCachePreflight {
   readonly usingWiderGraph: boolean;
 }
 
-interface SemanticRuntimeQueryClaimInput {
+interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
-  readonly signal?: AbortSignal;
   /** This query borrows temporary app generations, not an epoch owned by the live runtime. */
   readonly isolatedAppEpoch?: boolean;
   readonly queryKind: string;
@@ -605,12 +595,7 @@ interface SemanticRuntimeQueryClaimInput {
   readonly locusKey?: string;
   readonly epochKeys?: readonly string[];
   readonly materializationPolicy: SemanticQueryMaterializationPolicy;
-  readonly projectInputGenerations?: readonly SemanticRuntimeProjectInputGeneration[];
-  readonly planningReads?: readonly SemanticRuntimeProjectInputRead[];
-  readonly readComputationGenerations?: () => readonly ComputationGenerationReference[];
   readonly kernelBoundary?: 'dispose-answer-local' | 'observe-only';
-  readonly shouldReuseRetainedAnswer?: () => boolean;
-  readonly disposeAnswerSideEffects?: (transaction: SemanticAnswerTransaction) => QueryClaimAnswerDisposalSummary | null;
 }
 
 interface SemanticRuntimeStaticCatalogRequest {
@@ -681,11 +666,9 @@ export class SemanticRuntime {
   private readonly projectShapesByGenerationKey = new Map<string, SemanticProjectShapeCacheEntry>();
   private readonly queryClaimsByProfile = new Map<SemanticRuntimeInquiryProfile, QueryClaimGraph>();
   private readonly analysisLifetime = new SemanticRuntimeAnalysisLifetimeAuthority();
-  private readonly analysisTransactionsByBuilder = new WeakMap<
-    SemanticRuntimeAnalysisReceiptBuilder,
-    SemanticAnswerTransaction
-  >();
-  private readonly activeAnalysisTransactions: SemanticAnswerTransaction[] = [];
+  // A transaction may own many nested claims. The transaction owns their stack of builders;
+  // the runtime needs just one registration per token for planning reads and re-entrant calls.
+  private readonly activeAnalysisTransactions = new Map<object, SemanticAnswerTransaction>();
   private readonly activePlanningReadCollectors: Map<string, SemanticRuntimeProjectInputRead>[] = [];
   private nextAnalysisReadScopeOrdinal = 1;
   private workspaceFrame: WorkspaceBootFrame;
@@ -1592,7 +1575,7 @@ export class SemanticRuntime {
 
   /** @internal Only the idle managed host may retire apps independently of caller-owned lifetimes. */
   trimIdleAppEpochs(limit: number): void {
-    if (!Number.isSafeInteger(limit) || limit < 1 || this.activeAnalysisTransactions.length > 0) {
+    if (!Number.isSafeInteger(limit) || limit < 1 || this.activeAnalysisTransactions.size > 0) {
       throw new Error('Trimming app epochs requires a positive limit and an idle runtime.');
     }
     while (this.appsByCacheKey.size > limit) {
@@ -2395,9 +2378,6 @@ export class SemanticRuntime {
     ) => SemanticRuntimeAnswer<TValue>,
     enclosingTransaction: SemanticAnswerTransaction | null = null,
   ): SemanticRuntimeAnswer<TValue> {
-    const transaction = enclosingTransaction ?? new SemanticAnswerTransaction();
-    const ownsTransaction = enclosingTransaction == null;
-    const savepoint = transaction.savepoint();
     // App-epoch profiles retain unbounded claim metadata until the owner retires. A comparison's
     // private epoch retires inside this transaction, so its graph must not outlive the operation.
     // Session profiles keep the usual bounded retention and exact retained-answer validation.
@@ -2405,115 +2385,25 @@ export class SemanticRuntime {
       && queryClaimRetentionPolicyForProfile(input.inquiryProfile).retentionKind === QueryClaimRetentionKind.RetainForAppEpoch
       ? new QueryClaimGraph(input.inquiryProfile)
       : this.runtimeQueryClaimsForProfile(input.inquiryProfile);
-    const receiptBuilder = this.createAnalysisReceiptBuilder(transaction);
-    receiptBuilder.observeProjectInputReads(input.planningReads ?? []);
-    let observedReceipt: SemanticRuntimeAnalysisReceipt | null = null;
-    const kernelBoundary = input.kernelBoundary ?? 'dispose-answer-local';
-    const answerTransaction = transaction.boundaryFor(receiptBuilder);
-    const disposeAnswerSideEffects = input.disposeAnswerSideEffects == null
-      ? undefined
-      : () => input.disposeAnswerSideEffects?.(transaction) ?? null;
-    const boundary = kernelBoundary === 'observe-only'
-      ? {
-        shouldReuseRetainedAnswer: input.shouldReuseRetainedAnswer,
-        requiredAnswerLeaseKind: SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND,
-        answerTransaction,
-        composeRetainedAnswerLease: (lease: QueryClaimAnswerLease) =>
-          this.composeRetainedAnalysisReceipt(receiptBuilder, lease),
-        sealAnswerLease: () => this.sealAnalysisReceipt(
-          receiptBuilder,
-          input.readComputationGenerations?.() ?? [],
-        ),
-        observeAnswerLease: (lease: QueryClaimAnswerLease) => {
-          observedReceipt = this.observeAnalysisReceipt(receiptBuilder, lease);
-        },
-        readKernelSnapshot: () => this.workspace.store.readTelemetrySnapshot(),
-        disposeAnswerSideEffects,
-      }
-      : {
-        shouldReuseRetainedAnswer: input.shouldReuseRetainedAnswer,
-        requiredAnswerLeaseKind: SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND,
-        answerTransaction,
-        composeRetainedAnswerLease: (lease: QueryClaimAnswerLease) =>
-          this.composeRetainedAnalysisReceipt(receiptBuilder, lease),
-        sealAnswerLease: () => this.sealAnalysisReceipt(
-          receiptBuilder,
-          input.readComputationGenerations?.() ?? [],
-        ),
-        observeAnswerLease: (lease: QueryClaimAnswerLease) => {
-          observedReceipt = this.observeAnalysisReceipt(receiptBuilder, lease);
-        },
-        readKernelMarker: () => this.workspace.store.markLifetime(),
-        readKernelSnapshot: () => this.workspace.store.readTelemetrySnapshot(),
-        disposeKernelSince: (marker: KernelStoreLifetimeMarker) => this.workspace.store.disposeSince(marker),
-        disposeAnswerSideEffects,
-      };
-    try {
-      const claimed = queryClaims.answer({
+    return answerAnalysisClaim(this, {
+      ...input,
+      graph: queryClaims,
+      parent: enclosingTransaction,
+      kernel: input.kernelBoundary ?? 'dispose-answer-local',
+      request: {
         queryKind: input.queryKind,
         queryKey: input.queryKey,
         responsePolicyKey: input.responsePolicyKey,
         locusKey: input.locusKey ?? semanticRuntimeWorkspaceLocusKey(this.workspace.workspaceKey),
         epochKeys: input.epochKeys ?? [semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey)],
         materializationPolicy: input.materializationPolicy,
-      }, () => this.materializeAnalysisAnswer(
-        transaction,
-        receiptBuilder,
-        input.projectInputGenerations ?? [],
-        () => materialize(transaction, receiptBuilder),
-      ), boundary);
-      if (observedReceipt == null) {
-        throw new Error(`Semantic runtime query '${input.queryKind}' returned without an exact analysis receipt.`);
-      }
-      // Includes cancellation during the final host validation of a retained answer.
-      input.signal?.throwIfAborted();
-      const projected = withSemanticRuntimeAnalysisReceipt(claimed, observedReceipt, input.queryKind);
-      if (ownsTransaction) {
-        transaction.commit();
-      }
-      return projected;
-    } catch (error) {
-      let failure: unknown = error;
-      try {
-        const failureReceipt = this.sealAnalysisReceipt(
-          receiptBuilder,
-          input.readComputationGenerations?.() ?? [],
-        );
-        failureReceipt.dispose();
-        transaction.tryObserveFailedBuilder(receiptBuilder);
-      } catch (receiptError) {
-        if (!isSemanticRuntimeAnalysisCurrentnessError(error)) {
-          failure = new AggregateError(
-            [error, receiptError],
-            `Semantic runtime query '${input.queryKind}' failed and its exact failure-path proof could not be composed.`,
-          );
-        }
-      }
-      transaction.rollbackTo(savepoint);
-      if (ownsTransaction) {
-        transaction.rollback();
-      }
-      throw failure;
-    } finally {
-      (observedReceipt as SemanticRuntimeAnalysisReceipt | null)?.dispose();
-      this.releaseAnalysisReceiptBuilder(receiptBuilder);
-    }
+      },
+    }, materialize);
   }
 
   /** @internal Create one exact answer-basis builder rooted in this runtime's resolved source world. */
-  createAnalysisReceiptBuilder(
-    transaction: SemanticAnswerTransaction | null = null,
-  ): SemanticRuntimeAnalysisReceiptBuilder {
-    const builder = new SemanticRuntimeAnalysisReceiptBuilder(this.workspace.sourceWorld, this.analysisLifetime);
-    if (transaction != null) {
-      this.analysisTransactionsByBuilder.set(builder, transaction);
-    }
-    return builder;
-  }
-
-  /** @internal Release the explicit owner association after one answer frame closes. */
-  releaseAnalysisReceiptBuilder(builder: SemanticRuntimeAnalysisReceiptBuilder): void {
-    this.analysisTransactionsByBuilder.delete(builder);
+  createAnalysisReceiptBuilder(): SemanticRuntimeAnalysisReceiptBuilder {
+    return new SemanticRuntimeAnalysisReceiptBuilder(this.workspace.sourceWorld, this.analysisLifetime);
   }
 
   /** @internal Capture synchronous lazy host reads while one answer is materialized. */
@@ -2530,31 +2420,45 @@ export class SemanticRuntime {
         `semantic-answer:${this.nextAnalysisReadScopeOrdinal++}`,
       ),
     }));
-    transaction.enterBuilder(builder);
-    this.activeAnalysisTransactions.push(transaction);
-    try {
-      const run = (index: number): TValue => {
-        const entry = scopes[index];
-        return entry == null
-          ? materialize()
-          : entry.generation.withReadScope(entry.scope, () => run(index + 1));
-      };
-      return run(0);
-    } finally {
+    const observeReads = () => {
       for (const { scope } of scopes) {
         builder.observeProjectInputReads(scope.readRegisteredInputs());
       }
-      const activeTransaction = this.activeAnalysisTransactions.pop();
-      if (activeTransaction !== transaction) {
-        throw new Error('Semantic runtime answer transactions closed out of order.');
+    };
+    const run = (index: number): TValue => {
+      const entry = scopes[index];
+      return entry == null
+        ? materialize()
+        : entry.generation.withReadScope(entry.scope, () => run(index + 1));
+    };
+    transaction.enterBuilder(builder);
+    const outermost = !this.activeAnalysisTransactions.has(transaction.token);
+    if (outermost) this.activeAnalysisTransactions.set(transaction.token, transaction);
+    try {
+      let result: TValue;
+      try {
+        result = run(0);
+      } catch (error) {
+        try {
+          observeReads();
+        } catch (readError) {
+          throw failureWithEvidence(error, readError, 'Failed to capture lazy reads from a failed semantic answer.');
+        }
+        throw error;
       }
+      observeReads();
+      return result;
+    } finally {
+      // Late reads can themselves fail (two revisions of one input). Never leave that
+      // answer on the active path of a subsequent unrelated request.
+      if (outermost) this.activeAnalysisTransactions.delete(transaction.token);
       transaction.leaveBuilder(builder);
     }
   }
 
   /** @internal Whether an opaque graph token belongs to a currently materializing answer in this runtime. */
   isAnalysisTransactionTokenActive(token: object): boolean {
-    return this.activeAnalysisTransactions.some((transaction) => transaction.token === token);
+    return this.activeAnalysisTransactions.has(token);
   }
 
   /** @internal Seal committed computation leaves only while their owning answer is still admitted. */
@@ -2570,33 +2474,11 @@ export class SemanticRuntime {
     return builder.seal();
   }
 
-  /** @internal Fork a graph-owned lease and compose it into every enclosing runtime answer. */
-  observeAnalysisReceipt(
-    owner: SemanticRuntimeAnalysisReceiptBuilder,
-    lease: QueryClaimAnswerLease,
-  ): SemanticRuntimeAnalysisReceipt {
-    if (!(lease instanceof SemanticRuntimeAnalysisReceipt)) {
-      throw new Error(
-        `Semantic answer lease '${lease.kind}' is not a semantic-runtime analysis receipt.`,
-      );
-    }
-    const transaction = this.analysisTransactionsByBuilder.get(owner);
-    if (transaction == null) {
-      throw new Error('Semantic analysis receipt owner is not registered with an answer transaction.');
-    }
-    return transaction.observeReceipt(owner, lease);
-  }
-
   /** @internal Compose a retained historical proof with this invocation's reads without mutating the live owner. */
   composeRetainedAnalysisReceipt(
     owner: SemanticRuntimeAnalysisReceiptBuilder,
-    lease: QueryClaimAnswerLease,
+    lease: SemanticRuntimeAnalysisReceipt,
   ): SemanticRuntimeAnalysisReceipt {
-    if (!(lease instanceof SemanticRuntimeAnalysisReceipt)) {
-      throw new Error(
-        `Semantic answer lease '${lease.kind}' is not a semantic-runtime analysis receipt.`,
-      );
-    }
     const aggregate = this.createAnalysisReceiptBuilder();
     aggregate.observeBuilder(owner);
     aggregate.observeReceipt(lease);
@@ -3274,7 +3156,7 @@ export class SemanticRuntime {
         collector.set(read.readKey, read);
       }
     }
-    for (const transaction of new Set(this.activeAnalysisTransactions)) {
+    for (const transaction of this.activeAnalysisTransactions.values()) {
       transaction.observeProjectInputReads(reads);
     }
   }
@@ -4322,47 +4204,11 @@ function semanticRuntimeAppWorldFreeProfileSummary(
   };
 }
 
-type SemanticAppKernelAnswerFrameState = 'staged' | 'published' | 'settled' | 'rolled-back';
-
-/** Provisional exact kernel ownership enlisted beside query claims in the same answer transaction. */
-class SemanticAppKernelAnswerFrame implements QueryClaimProvisionalAnswerHandle {
-  readonly commitGroup = this;
-  readonly owner = {};
-  private state: SemanticAppKernelAnswerFrameState = 'staged';
-
-  constructor(
-    private readonly store: KernelStore,
-    private readonly appOwner: object,
-  ) {}
-
-  publish(): void {
-    if (this.state === 'staged') {
-      this.state = 'published';
-    }
-  }
-
-  rollback(deferDisposal?: QueryClaimAnswerDisposalCollector): void {
-    if (this.state === 'rolled-back' || this.state === 'settled') {
-      return;
-    }
-    this.state = 'rolled-back';
-    const dispose = (): void => {
-      this.store.disposeAnswerLocalOwner(this.owner);
-    };
-    if (deferDisposal == null) {
-      dispose();
-    } else {
-      deferDisposal(dispose);
-    }
-  }
-
-  settleCommit(): void {
-    if (this.state !== 'published') {
-      return;
-    }
-    this.store.transferAnswerLocalOwner(this.owner, this.appOwner);
-    this.state = 'settled';
-  }
+/** One dynamic scope per app materialization. A nested call inherits all three values together. */
+interface ActiveAppQuery {
+  readonly inquiryProfile: SemanticRuntimeInquiryProfile;
+  readonly pagePolicy: SemanticRuntimePagePolicy | null;
+  readonly transaction: SemanticAnswerTransaction;
 }
 
 /** Open app facade. It owns one project-level semantic app-world emission and compact query entrypoints. */
@@ -4371,9 +4217,7 @@ export class SemanticApp {
   private readonly routeQueries: SemanticAppRouteQueries;
   private readonly defaultQueryClaims: QueryClaimGraph;
   private readonly queryClaimsByProfile = new Map<SemanticRuntimeInquiryProfile, QueryClaimGraph>();
-  private readonly activeInquiryProfileStack: SemanticRuntimeInquiryProfile[] = [];
-  private readonly activePagePolicyStack: (SemanticRuntimePagePolicy | null)[] = [];
-  private readonly activeAnswerTransactionStack: SemanticAnswerTransaction[] = [];
+  private activeQuery: ActiveAppQuery | null = null;
   private nextSourcePathReadScopeOrdinal = 1;
   private applicationFileRolesByPathCache: ReadonlyMap<string, readonly ApplicationFileRole[]> | null = null;
   private staticEvaluationOriginsByPathCache: ReadonlyMap<string, SemanticOpenSeamSiteRow['staticEvaluationOrigins']> | null = null;
@@ -4410,7 +4254,7 @@ export class SemanticApp {
 
   /** Complete app fan-in guarded by the exact app-analysis generation that produced it. */
   get emission(): AureliaAppWorldProjectEmission {
-    return this.activeAnswerTransactionStack.length === 0
+    return this.activeQuery == null
       ? this.readCurrentEmission()
       : this.appGeneration.readCommittedEmission();
   }
@@ -4437,7 +4281,7 @@ export class SemanticApp {
    * seals and validates its exact generation proof before any answer or claim becomes externally visible.
    */
   private requireTemplateQueryGenerationCurrent(): void {
-    if (this.activeAnswerTransactionStack.length > 0) {
+    if (this.activeQuery != null) {
       this.appGeneration.readCommittedEmission();
       return;
     }
@@ -4629,7 +4473,7 @@ export class SemanticApp {
 
   ask(
     query: SemanticAppQuery,
-    pagePolicy: SemanticRuntimePagePolicy | null = this.activePagePolicyStack[this.activePagePolicyStack.length - 1] ?? null,
+    pagePolicy: SemanticRuntimePagePolicy | null = this.activeQuery?.pagePolicy ?? null,
   ): SemanticRuntimeAnswer<unknown> {
     // An already-open app consumes the workspace-domain source spellings it returns. Unknown project-relative aliases
     // remain available only as a fallback; the runtime facade is the ambiguity-preserving entry for unbound aliases.
@@ -4645,7 +4489,7 @@ export class SemanticApp {
       this.answerRoutedQueryWithSourcePathReads(
         canonicalQuery,
         pagePolicy,
-        this.activeAnswerTransactionStack[this.activeAnswerTransactionStack.length - 1] ?? null,
+        this.activeQuery?.transaction ?? null,
         sourcePathReadScope.readRegisteredInputs(),
       ),
     );
@@ -4657,9 +4501,8 @@ export class SemanticApp {
    */
   answerRoutedQuery(
     query: SemanticAppQuery,
-    pagePolicy: SemanticRuntimePagePolicy | null = this.activePagePolicyStack[this.activePagePolicyStack.length - 1] ?? null,
-    transaction: SemanticAnswerTransaction | null =
-      this.activeAnswerTransactionStack[this.activeAnswerTransactionStack.length - 1] ?? null,
+    pagePolicy: SemanticRuntimePagePolicy | null = this.activeQuery?.pagePolicy ?? null,
+    transaction: SemanticAnswerTransaction | null = this.activeQuery?.transaction ?? null,
   ): SemanticRuntimeAnswer<unknown> {
     return this.answerRoutedQueryWithSourcePathReads(query, pagePolicy, transaction, []);
   }
@@ -4973,126 +4816,47 @@ export class SemanticApp {
     enclosingTransaction: SemanticAnswerTransaction | null = null,
     sourcePathReads: readonly SemanticRuntimeProjectInputRead[] = [],
   ): SemanticRuntimeAnswer<TValue> {
-    const transaction = enclosingTransaction ?? new SemanticAnswerTransaction();
-    const ownsTransaction = enclosingTransaction == null;
-    const savepoint = transaction.savepoint();
-    const catalogRow = semanticAppQueryCatalogRow(query.kind as SemanticAppQueryKind);
+    const catalogRow = semanticAppQueryCatalogRow(query.kind);
     const inquiryProfile = this.inquiryProfileForQuery(query);
-    const queryClaims = this.queryClaimsForProfile(inquiryProfile);
-    const retainNavigableHandles = query.detail === SemanticRuntimeDetail.Handles;
-    const receiptBuilder = this.runtime.createAnalysisReceiptBuilder(transaction);
-    receiptBuilder.observeProjectInputReads(sourcePathReads);
-    const answerTransaction = transaction.boundaryFor(receiptBuilder);
-    const kernelAnswerFrame = new SemanticAppKernelAnswerFrame(
-      this.runtime.workspace.store,
-      this.answerLocalKernelOwner,
-    );
-    let observedReceipt: SemanticRuntimeAnalysisReceipt | null = null;
-    const additionalReads = () => appAnswerInputs(this.project, this.committedEmission);
-    try {
-      answerTransaction.enlistProvisionalAnswer(kernelAnswerFrame);
-      const claimed = this.runtime.workspace.store.withAnswerLocalOwner(
-        kernelAnswerFrame.owner,
-        () => queryClaims.answer({
+    return answerAnalysisClaim(this.runtime, {
+      graph: this.queryClaimsForProfile(inquiryProfile),
+      parent: enclosingTransaction,
+      request: {
         queryKind: query.kind,
         queryKey,
-        responsePolicyKey: semanticRuntimePagePolicyReuseKey(
-          catalogRow.supportsPaging ? pagePolicy : null,
-        ),
+        responsePolicyKey: semanticRuntimePagePolicyReuseKey(catalogRow.supportsPaging ? pagePolicy : null),
         locusKey: semanticAppQueryLocusKey(this.project.projectKey, query),
-        epochKeys: semanticAppQueryEpochKeys(
-          this.project.projectKey,
-          this.project.inputGeneration.revision,
-          query,
-        ),
+        epochKeys: semanticAppQueryEpochKeys(this.project.projectKey, this.project.inputGeneration.revision, query),
         materializationPolicy: semanticAppQueryMaterializationPolicy(query, catalogRow.materializationPolicy),
-      }, () => this.runtime.materializeAnalysisAnswer(
-        transaction,
-        receiptBuilder,
-        [this.project.inputGeneration],
-        () => {
-          this.activeAnswerTransactionStack.push(transaction);
-          this.activeInquiryProfileStack.push(inquiryProfile);
-          this.activePagePolicyStack.push(pagePolicy);
-          try {
-            return materialize();
-          } finally {
-            this.activePagePolicyStack.pop();
-            this.activeInquiryProfileStack.pop();
-            const activeTransaction = this.activeAnswerTransactionStack.pop();
-            if (activeTransaction !== transaction) {
-              throw new Error('Semantic app answer transactions closed out of order.');
-            }
-          }
-        },
-      ), {
-        requiredAnswerLeaseKind: SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND,
-        answerTransaction,
-        composeRetainedAnswerLease: (lease) =>
-          this.runtime.composeRetainedAnalysisReceipt(receiptBuilder, lease),
-        sealAnswerLease: () => this.runtime.sealAnalysisReceipt(
-          receiptBuilder,
-          [this.appGeneration],
-          additionalReads(),
-        ),
-        observeAnswerLease: (lease) => {
-          observedReceipt = this.runtime.observeAnalysisReceipt(receiptBuilder, lease);
-        },
-        readKernelMarker: () => this.runtime.workspace.store.markLifetime(),
-        readKernelSnapshot: () => this.runtime.workspace.store.readTelemetrySnapshot(),
-        // Handle-detail answers promise exact in-process follow-up navigation, so any lazily projected targets must
-        // survive with the app epoch instead of becoming dead handles before the caller receives the answer.
-        disposeKernelSince: retainNavigableHandles
-          ? undefined
-          : () => this.runtime.workspace.store.disposeAnswerLocalOwner(kernelAnswerFrame.owner),
-        }),
-      );
-      if (observedReceipt == null) {
-        throw new Error(`Semantic app query '${query.kind}' returned without an exact analysis receipt.`);
-      }
-      const projected = withAnswerAppAnalysisShape(
-        withSemanticRuntimeAnalysisReceipt(claimed, observedReceipt, query.kind),
-        this.cacheRequest.analysisDepth,
-        this.cacheRequest.applicationEntrypointPolicy,
-        this.cacheRequest.templateAnalysisBreadth,
-      );
-      if (ownsTransaction) {
-        transaction.commit();
-      }
-      return projected;
-    } catch (error) {
-      let failure: unknown = error;
+      },
+      planningReads: sourcePathReads,
+      projectInputGenerations: [this.project.inputGeneration],
+      readComputationGenerations: () => [this.appGeneration],
+      additionalReads: () => appAnswerInputs(this.project, this.committedEmission),
+      kernel: {
+        appOwner: this.answerLocalKernelOwner,
+        retainNavigableHandles: query.detail === SemanticRuntimeDetail.Handles,
+      },
+    }, transaction => {
+      const parent = this.activeQuery;
+      this.activeQuery = { transaction, inquiryProfile, pagePolicy };
       try {
-        const failureReceipt = this.runtime.sealAnalysisReceipt(
-          receiptBuilder,
-          [this.appGeneration],
-          additionalReads(),
-        );
-        failureReceipt.dispose();
-        transaction.tryObserveFailedBuilder(receiptBuilder);
-      } catch (receiptError) {
-        if (!isSemanticRuntimeAnalysisCurrentnessError(error)) {
-          failure = new AggregateError(
-            [error, receiptError],
-            `Semantic app query '${query.kind}' failed and its exact failure-path proof could not be composed.`,
-          );
-        }
+        return materialize();
+      } finally {
+        this.activeQuery = parent;
       }
-      transaction.rollbackTo(savepoint);
-      if (ownsTransaction) {
-        transaction.rollback();
-      }
-      throw failure;
-    } finally {
-      (observedReceipt as SemanticRuntimeAnalysisReceipt | null)?.dispose();
-      this.runtime.releaseAnalysisReceiptBuilder(receiptBuilder);
-    }
+    }, answer => withAnswerAppAnalysisShape(
+      answer,
+      this.cacheRequest.analysisDepth,
+      this.cacheRequest.applicationEntrypointPolicy,
+      this.cacheRequest.templateAnalysisBreadth,
+    ));
   }
 
   private answerPublicQueryIfNeeded<TValue>(
     query: SemanticAppQuery,
   ): SemanticRuntimeAnswer<TValue> | null {
-    if (this.activeInquiryProfileStack.length > 0) {
+    if (this.activeQuery != null) {
       return null;
     }
     return this.ask(query) as SemanticRuntimeAnswer<TValue>;
@@ -5101,7 +4865,7 @@ export class SemanticApp {
   private inquiryProfileForQuery(query: SemanticAppQuery): SemanticRuntimeInquiryProfile {
     return normalizeSemanticRuntimeInquiryProfile(
       query.inquiryProfile
-        ?? this.activeInquiryProfileStack[this.activeInquiryProfileStack.length - 1]
+        ?? this.activeQuery?.inquiryProfile
         ?? this.committedEmission.profile.inquiryProfile,
     );
   }

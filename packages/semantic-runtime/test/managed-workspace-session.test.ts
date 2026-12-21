@@ -259,14 +259,10 @@ describe('managed semantic workspace session', () => {
     const observeReceipt = SemanticRuntimeAnalysisReceiptBuilder.prototype.observeReceipt;
     let operationBuilder: SemanticRuntimeAnalysisReceiptBuilder | null = null;
     let operationReceiptObservations = 0;
-    vi.spyOn(SemanticRuntime.prototype, 'createAnalysisReceiptBuilder').mockImplementation(function (
-      this: SemanticRuntime,
-      transaction = null,
-    ) {
-      const builder = createReceiptBuilder.call(this, transaction);
-      if (transaction == null && operationBuilder == null) {
-        operationBuilder = builder;
-      }
+    vi.spyOn(SemanticRuntime.prototype, 'createAnalysisReceiptBuilder').mockImplementation(function (this: SemanticRuntime) {
+      const builder = createReceiptBuilder.call(this);
+      // The session opens the operation builder before admitting any individual query.
+      operationBuilder ??= builder;
       return builder;
     });
     vi.spyOn(SemanticRuntimeAnalysisReceiptBuilder.prototype, 'observeReceipt').mockImplementation(function (
