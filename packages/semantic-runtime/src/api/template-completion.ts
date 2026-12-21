@@ -485,6 +485,7 @@ export function readSemanticTemplateCursorInfo(
     return { answer: missingTemplateCursorInfo(readContext), uncertain: null };
   }
   const includeHandles = detail === SemanticRuntimeDetail.Handles;
+  const uncertain = uncertainBindingAtCursor(store, readContext.selections.map(s => s.resource), readContext.locus.cursor);
   const read = readTemplateCursorInfoValue(
     store,
     workspaceRootDir,
@@ -493,21 +494,13 @@ export function readSemanticTemplateCursorInfo(
     readContext,
     includeHandles,
     diagnosticProjection,
+    uncertain,
     routerComparison,
   );
-  const uncertain = uncertainBindingAtCursor(store, readContext.selections.map(s => s.resource), readContext.locus.cursor);
   if (uncertain) {
-    const { summary, source, editBlocker, coverage } = uncertain;
-    // Keep the conditional reading, not a declaration destination. In a
-    // bindable expression a null member alone would fall through to the
-    // attribute or element definition, which doesn't own this token either.
+    const { summary, coverage } = uncertain;
     const answer = publicAnswer<SemanticTemplateCursorInfoResult>(SemanticRuntimeAnswerResult.Answered, summary, {
-      ...read.value, displayText: summary, activeSource: source,
-      selectedMember: null, selectedMemberName: null, selectedCall: null, selectedExpression: null,
-      selectedDefinition: null, selectedBindable: null, selectedRouteTarget: null, memberOwnerType: null,
-      uncertainty: { category: editBlocker, affectedDomain: 'member', affectedLocus: 'selected-member' },
-      missingInputs: [...read.missingInputs,
-        editBlocker === 'let-target-unverified' ? 'let-target:unverified' : 'listener-target:unverified'],
+      ...read.value, displayText: summary,
     }, { selection: SemanticRuntimeAnswerSelection.Ambiguous, coverage });
     return { answer, uncertain };
   }
@@ -595,6 +588,7 @@ function readTemplateCursorInfoValue(
   readContext: TemplateCompletionReadContext,
   includeHandles: boolean,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined,
+  uncertain: ReturnType<typeof uncertainBindingAtCursor>,
   routerComparison?: SemanticRouterMigrationTarget,
 ): {
   readonly value: SemanticTemplateCursorInfoResult;
@@ -606,7 +600,7 @@ function readTemplateCursorInfoValue(
     readContext.selection.resource,
     cursorContext,
   );
-  const selectedCall = templateSelectedCallSignature(
+  const selectedCall = uncertain ? null : templateSelectedCallSignature(
     store,
     cursorContext,
     () => {
@@ -630,6 +624,7 @@ function readTemplateCursorInfoValue(
     ...bindableUsageModeMissingInputs(selectedBindableUsageMode),
     ...(selectedCall?.openReason == null ? [] : ['selected-call-signature:open']),
     ...templateResourceRegistrationMissingInputs(emission, readContext.selection, cursorContext),
+    ...(uncertain ? [uncertain.editBlocker === 'let-target-unverified' ? 'let-target:unverified' : 'listener-target:unverified'] : []),
   ])];
   const cursorOffset = readContext.locus.cursor.offset;
   const comparison = routerComparison == null ? null : readContext.selections.map(selection =>
@@ -646,6 +641,7 @@ function readTemplateCursorInfoValue(
     selectedBindableUsageMode,
     true,
     selectedCall,
+    uncertain,
   );
   const diagnostics = cursorOffset == null
     ? []
@@ -4021,13 +4017,19 @@ function templateCursorInfoResult(
   selectedBindableUsageMode: SemanticTemplateCursorBindableUsageModeFields,
   includePresentationMetadata: boolean,
   selectedCall: SemanticTemplateCursorInfoResult['selectedCall'],
+  uncertain: ReturnType<typeof uncertainBindingAtCursor> = null,
 ): SemanticTemplateCursorInfoResult {
   const query = cursorContext.query;
   const html = cursorHtmlRow(store, cursorContext, includeHandles);
   const valueSite = cursorValueSiteRow(store, cursorContext, includeHandles);
-  const { activeSource, selectedMember, selectedDefinition, selectedBindable, selectedRouteTarget } =
-    cursorDeclarationFields(store, selection, cursorContext, valueSite, selectedBindableUsageMode, includeHandles, includePresentationMetadata);
-  const memberOwnerType = cursorMemberOwnerTypeRow(
+  // Select the final token before both handle authentication and diagnostic
+  // presentation. An uncertain listener's name may be narrower than the plain
+  // attribute value; neither its enclosing bindable nor its host owns that name.
+  const { activeSource, selectedMember, selectedDefinition, selectedBindable, selectedRouteTarget } = uncertain
+    ? { activeSource: uncertain.source, selectedMember: null, selectedDefinition: null, selectedBindable: null, selectedRouteTarget: null }
+    : cursorDeclarationFields(store, selection, cursorContext, valueSite, selectedBindableUsageMode, includeHandles, includePresentationMetadata);
+  const selectedMemberName = uncertain ? null : cursorContext.selectedMemberName;
+  const memberOwnerType = uncertain ? null : cursorMemberOwnerTypeRow(
     store,
     query.memberOwnerTypeProductHandle,
     cursorContext.memberOwnerTypeSourceAddressHandle,
@@ -4039,7 +4041,7 @@ function templateCursorInfoResult(
     query.locus.kind === InquiryLocusKind.SourceCursor ? query.locus.cursor.offset : null,
     valueSite?.siteKind ?? null,
   );
-  const selectedExpression = cursorSelectedExpressionRow(
+  const selectedExpression = uncertain ? null : cursorSelectedExpressionRow(
     store,
     cursorContext,
     activeSource,
@@ -4064,11 +4066,13 @@ function templateCursorInfoResult(
     selectedDefinition,
     selectedBindable,
     selectedRouteTarget,
-    selectedMemberName: cursorContext.selectedMemberName,
+    selectedMemberName,
     selectedMember,
     selectedCall,
     selectedExpression,
-    uncertainty: cursorUncertainty(
+    uncertainty: uncertain ? {
+      category: uncertain.editBlocker, affectedDomain: 'member', affectedLocus: 'selected-member',
+    } : cursorUncertainty(
       store,
       selection.resource,
       cursorContext,
@@ -4082,7 +4086,7 @@ function templateCursorInfoResult(
       store,
       query.siteKind,
       missingInputs,
-      cursorContext.selectedMemberName,
+      selectedMemberName,
       selectedMember,
       cursorContext.selectedScopeSlot != null,
       memberOwnerType,

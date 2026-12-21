@@ -1,7 +1,10 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { SemanticAppQueryKind, type SemanticTemplateReferencesResult, type SemanticTemplateRenameResult } from '../src/api/contracts.js';
+import { describeAddress, semanticExactSourceReference } from '../src/api/source-reference.js';
+import {
+  SemanticAppQueryKind, type SemanticTemplateCursorInfoResult, type SemanticTemplateReferencesResult, type SemanticTemplateRenameResult,
+} from '../src/api/contracts.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { frameworkTargetRule } from '../src/framework/release-rules.js';
 import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
@@ -219,7 +222,8 @@ test.each(['installed', FREEZE_PROFILE])('a possible listener prevents a partial
 test('one disputed listener has an exact spelling, not a proven binding or an editable family', async () => {
   const html = '<!-- 📦 -->\r\n<button click.trigger:left.stop.prevent="hold()"></button>'
     + '<button click.trigger:left+stop+prevent="hold()"></button>'
-    + '<button click.trigger="archive()"></button>';
+    + '<button click.trigger="archive()"></button>'
+    + '<button click.trigger:left.stop.prevent="spare"></button>';
   const runtime = await open(html, '', 'installed', '', undefined, script);
   try {
     const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
@@ -237,6 +241,30 @@ test('one disputed listener has an exact spelling, not a proven binding or an ed
       value: { editBlocker, selectedMemberName: 'hold', targetSource: null, rows: [], candidateRows: [] },
     });
     const info = app.ask({ kind: 'template-cursor-info', cursor: disputed });
+    expect(info.value).not.toHaveProperty('handles');
+    const inspect = (offset: number) => {
+      const read = app.ask({ kind: 'template-cursor-info', cursor: cursor(offset), detail: 'handles' });
+      const value = read.value as SemanticTemplateCursorInfoResult;
+      const handle = value.handles!.activeSourceAddressHandle;
+      const stored = semanticExactSourceReference(describeAddress(runtime.workspace.store, handle));
+      return { selection: read.selection, active: value.activeSource, handle, stored };
+    };
+    // The stored plain value covers hold(), not hold. A handle for the
+    // wider span must not survive the choice of a more specific token.
+    expect(inspect(start + 1)).toMatchObject({ selection: 'ambiguous', active: site, handle: null });
+    const confirmed = html.lastIndexOf('hold');
+    expect(inspect(confirmed + 1)).toMatchObject({
+      selection: 'exact', active: { start: confirmed, end: confirmed + 4 }, handle: null,
+    });
+    // A plain candidate whose entire value is the token still has an
+    // authentic address. Don't discard handles solely because a call is uncertain.
+    for (const [at, text, selection] of [
+      [html.indexOf('spare'), 'spare', 'ambiguous'],
+      [html.indexOf('click.trigger="archive'), 'click', 'exact'],
+    ] as const) {
+      const span = { path: expect.stringMatching(/app\.html$/), start: at, end: at + text.length };
+      expect(inspect(at + 1)).toMatchObject({ selection, active: span, stored: span });
+    }
     expect.soft(info).toMatchObject({
       selection: 'ambiguous', coverage: 'open', summary: references.summary,
       value: { activeSource: site, selectedDefinition: null, selectedMember: null, selectedCall: null,
