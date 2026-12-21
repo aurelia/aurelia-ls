@@ -68,8 +68,7 @@ North and still see “Route to: West desk”. The HTML `id` should stay
 Select a replacement to see the whole file in a read-only diff.
 Close the diff to return, then choose
 **Continue to Confirmation** → **Apply Rename**, or press Escape to cancel.
-Aurelia checks the plan again before submitting one workspace edit. One Undo
-reverses it, keeping changes you made before the rename.
+Aurelia checks the plan again and sends the edits to VS Code together.
 
 That last check can matter even if neither file changed. For example, if
 `watch` comes through a JavaScript module and you change what the module
@@ -80,6 +79,27 @@ VS Code's **Refactor Preview** works differently. Once the extension hands
 the edits to VS Code, it can't check them again when you click Apply or
 prevent you from deselecting individual edits. If you expect to leave a
 preview open while you work, use the Aurelia command.
+
+### Why is the new name still on disk after Undo?
+
+Say you renamed `title.bind` to `card-title.bind`. The caller, the card's
+class and its template all changed. You pressed **Undo** in the caller and
+immediately chose **Save All**. The caller says `title.bind` again, but
+your build still sees `cardTitle` in the class.
+
+Check the card's tabs **before pressing Undo again**. VS Code can restore
+the text before it opens the other files. An early **Save All** can miss
+them. If the class and template already say `title`, review the unsaved
+changes and save those files. Another Undo could remove an earlier edit.
+
+If you're working on a draft, there's a difference between the two commands:
+
+- **F2** can save a multi-file rename along with earlier edits in the
+  affected files, even with **Auto Save** off. VS Code controls this
+  separately with `files.refactoring.autoSave`. Undoing the rename won't
+  take those earlier edits off disk.
+- **Aurelia: Preview Rename** doesn't request a save. With **Auto Save**
+  off, you can review the result before saving.
 
 ### When the template only shows the total
 
@@ -122,6 +142,10 @@ and check their uses.
 ### When a rename stops
 
 An F2 name box can still appear after Aurelia has refused the edit.
+Press Escape to close it. If you already submitted a name, VS Code can
+announce both “Successfully renamed” and “Made no edits”. Check the name
+in Aurelia's warning. If it refused that attempt, there's nothing to undo.
+
 In this source build, the warning can offer **Show Location**. Choose it
 to select the disputed use, which may be in another file. **Details**
 explains the refusal. If the file has changed, start a fresh preview

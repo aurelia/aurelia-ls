@@ -61,8 +61,11 @@ and restart the server after you rebuild it.
 ## Where to make a change
 
 Take the card rename. If both tools want to edit the caller, look at how
-the analyzer connects a bindable to its public name. If both propose the
-right changes but Undo restores just the class, start in the extension.
+the analyzer connects a bindable to its public name. If the edits were right
+but only the class looks restored after Undo, compare each open document
+with its file on disk. A restored template can still be waiting for a save.
+The [workbench checks](../scripts/editor-workbench/README.md) reproduce this
+with `--only closed` (F2) and `--only preview-draft` (Preview Rename).
 
 | Question | Where to look |
 | --- | --- |

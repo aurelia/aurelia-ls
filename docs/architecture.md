@@ -294,9 +294,15 @@ language server maps them, and VS Code selects and presents the native provider.
 Rename has the strongest host-specific boundary. Semantic-runtime produces one
 whole-operation plan or refuses it. The language server maps that plan and
 reports unresolved candidates. VS Code F2 additionally validates document
-version, content digest, URI identity, and real path before applying one
-`WorkspaceEdit`, which gives the user one undo unit. Generic LSP clients do not
-automatically receive those VS Code transaction guarantees.
+version, content digest, URI identity, and real path before handing VS Code
+one `WorkspaceEdit`. Generic LSP clients do not automatically receive those
+checks.
+
+VS Code groups the text changes for Undo. Saving is separate. Native F2
+can save affected files under `files.refactoring.autoSave`, including edits
+that predate the rename. **Aurelia: Preview Rename** calls `workspace.applyEdit`
+without requesting that save. In either case check the restored buffers
+separately from the [files on disk](../packages/vscode/README.md#why-is-the-new-name-still-on-disk-after-undo).
 
 Two open buffers can name the same file. The latest one can answer a read,
 but it cannot prove the other buffer has no references. The server checks
