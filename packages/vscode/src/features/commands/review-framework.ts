@@ -1,4 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import type {
+  NavigationContextReview,
   FrameworkMigrationReview, FrameworkReportParams, FrameworkReportResponse, FrameworkReview, RouterMigrationSiteReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { CancellationTokenSource } from "vscode";
@@ -184,13 +186,39 @@ export async function reviewRouterRules(
     || review.projectRootUri !== inventory.projectRootUri || review.active.profile !== inventory.activeProfile
     || review.proposed.profile !== inventory.target || review.proposed.revision !== inventory.targetRevision) return "changed";
   if (full && !await fresh()) return "changed";
-  const outcome = await showReview(ctx, cancellation, session, inputs, request, review, {}, true);
+  const outcome = await showReview(ctx, cancellation, session, inputs, request, review, {}, "router");
   return outcome === "recheck" ? "changed" : outcome;
+}
+
+/** A routing inspection asks only about this app's existing rules and package
+ * imports. Don't run project discovery, choose a comparison or infer a build. */
+export async function inspectRouterPackages(
+  ctx: ClientContext, cancellation: CancellationTokenSource, session: Session, origin: Inputs,
+  active: NavigationContextReview, fresh: () => Promise<boolean>,
+) {
+  const owner = ctx.languageClient.sessionForUri(session.params.uri);
+  if (!owner || origin.revision) return "changed" as const;
+  const inputs = session.watchProject();
+  try {
+    inputs.monitor(invalidate => origin.onDidChange(invalidate));
+    const review = await readReport(ctx, session, inputs, session.params, cancellation);
+    if (!review || review.status === "unavailable") return "unavailable" as const;
+    if (review.status !== "review" || review.proposed || !review.evidenceKey || !review.activeKey
+      || review.projectRootUri !== active.projectRootUri || review.projectKey !== active.projectKey
+      || review.documentVersion !== active.documentVersion || !isDeepStrictEqual(review.configuration, active.configuration)
+      // Installed is a selection policy, not the release at each registration.
+      || active.rows.some(row => row.activeProfile != null && row.activeProfile !== review.active.profile
+        && !(review.active.profile === "installed" && row.activeProfile === row.installedVersion))) return "changed" as const;
+    inputs.monitor(invalidate => watchReviewEntries(ctx, owner, frameworkEntryFiles(review.active.packages), invalidate));
+    if (!await fresh() || inputs.revision) return "changed" as const;
+    return await showReview(ctx, cancellation, session, inputs, session.params, review, { view: "packages" }, "context");
+  } finally { inputs.dispose(); }
 }
 
 async function showReview(
   ctx: ClientContext, cancellation: CancellationTokenSource, session: Session, inputs: Inputs,
-  request: FrameworkReportParams, review: FrameworkReview | FrameworkMigrationReview, intent: Request = {}, fromNavigation = false,
+  request: FrameworkReportParams, review: FrameworkReview | FrameworkMigrationReview, intent: Request = {},
+  origin?: "router" | "context",
 ): Promise<"changed" | "done" | "navigation" | "recheck"> {
   const { vscode } = ctx;
   const { token } = cancellation;
@@ -198,7 +226,7 @@ async function showReview(
   if (!guard?.ready()) return "changed";
   const subject = [review.active.label, review.proposed?.label].filter(Boolean).join(" → ");
   const rules = review.status === "assessment" && review.scope === "router-only";
-  const items = frameworkReviewItems(vscode, review, guard.unsaved, session.params.uri, fromNavigation);
+  const items = frameworkReviewItems(vscode, review, guard.unsaved, session.params.uri, origin);
   let view: FrameworkView = intent.view ?? "all";
   if (!items[view].length) view = "all";
   const observed = inputs.revision;
@@ -213,7 +241,7 @@ async function showReview(
   while (ready() && !unsynchronizedReviewInput(ctx, session.params.uri)) {
     const focus = { all: "App", packages: "Package imports", file: "Active file", uncertain: "Unresolved and gaps" }[view];
     const title = rules ? `${review.projectKey} · Router rules · ${review.proposed.label} · read-only`
-      : `${review.projectKey} · ${focus} · ${subject}${fromNavigation ? " · read-only" : ""}`;
+      : `${review.projectKey} · ${focus} · ${subject}${origin ? " · read-only" : ""}`;
     const placeholder = view === "packages" ? "Search by package, importer or issue · paths do not prove execution" : review.status === "assessment"
       ? "Search current source · unchanged means the two readings agree here"
       : "Select a row for details and source";
@@ -225,7 +253,7 @@ async function showReview(
       delete intent.view;
       return "recheck";
     }
-    if (item.show === "navigation") return fromNavigation || await revalidate() ? "navigation" : "changed";
+    if (item.show === "navigation") return origin === "router" || await revalidate() ? "navigation" : "changed";
     if (!await revalidate()) return "changed";
     if (item.show) {
       intent.view = view = item.show;

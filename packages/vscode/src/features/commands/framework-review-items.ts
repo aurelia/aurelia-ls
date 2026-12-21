@@ -87,7 +87,9 @@ function counts({ changed, unknown, unchanged, gap }: FrameworkMigrationReview["
   return `${label} · ${gap} rule gap${gap === 1 ? "" : "s"}`;
 }
 
-export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved: boolean, origin: string, fromNavigation = false) {
+export function frameworkReviewItems(
+  vscode: VscodeApi, review: Review, unsaved: boolean, origin: string, fromNavigation?: "router" | "context",
+) {
   const { active, proposed, configuration } = review;
   const items: ReviewItem[] = [];
   const uncertain: ReviewItem[] = [];
@@ -259,20 +261,24 @@ export function frameworkReviewItems(vscode: VscodeApi, review: Review, unsaved:
       });
     }
   }
+  const fromContext = fromNavigation === "context";
   packages.push({
-    label: "Back to whole app", description: advertised(review.installed),
+    label: fromContext ? "Back to Routing Context" : "Back to whole app", description: advertised(review.installed),
     detail: active.packages.length ? importWarnings(review.installed, active.packages) || "Entries are not proof of runtime execution."
       : "No importer records available. Check which app is active.",
-    show: "all",
+    show: fromContext ? "navigation" : "all",
   });
-  const edges = active.packages.map(edge => ({ edge, item: packageItem(edge, active.label) }));
+  const edges = active.packages.map(edge => ({ edge, item: packageItem(edge, active.label, fromContext) }));
   // A published RC.2 declaration can agree with the manifest yet differ
   // from the chosen freeze. Put that independent comparison first.
   edges.sort((a, b) => Number(!!b.edge.freezeDifferences?.length) - Number(!!a.edge.freezeDifferences?.length));
+  const router = ({ edge }: typeof edges[number]) => edge.name === "@aurelia/router" && edge.kind !== "type";
+  const other = fromContext ? edges.filter(row => !router(row)) : edges;
   for (const [label, rows] of [
-    ["Check these imports", edges.filter(({ edge }) => needsReview(edge))],
-    ["Matched entries", edges.filter(({ edge }) => !needsReview(edge) && edge.kind !== "type")],
-    ["Type-only imports", edges.filter(({ edge }) => edge.kind === "type" && !needsReview(edge))],
+    ["Router imports", fromContext ? edges.filter(router) : []],
+    ["Check these imports", other.filter(({ edge }) => needsReview(edge))],
+    ["Matched entries", other.filter(({ edge }) => !needsReview(edge) && edge.kind !== "type")],
+    ["Type-only imports", other.filter(({ edge }) => edge.kind === "type" && !needsReview(edge))],
   ] as const) {
     if (rows.length) packages.push(separator(label), ...rows.map(({ item }) => item));
   }

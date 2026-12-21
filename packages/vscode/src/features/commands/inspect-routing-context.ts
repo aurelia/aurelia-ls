@@ -9,6 +9,7 @@ import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
+import { inspectRouterPackages } from "./review-framework.js";
 import { explainInactiveReview, pickReview, type ReviewChoices } from "./review-picker.js";
 import { showRouterDetails } from "./router-details.js";
 import { contextChoices, contextDetails, recheckRouting, type ContextChoice } from "./routing-context-items.js";
@@ -120,6 +121,19 @@ async function inspect(
       switch (choice.action) {
         case "placement": row = choice.row; break;
         case "back": row = undefined; break;
+        case "packages": {
+          const result = await inspectRouterPackages(ctx, cancellation, session, watch, review, fresh);
+          if (!here() || result === "done") return false;
+          if (result === "recheck") return "recheck";
+          if (result === "changed" || !await fresh()) return await stale();
+          if (result === "unavailable") {
+            await vscode.window.showInformationMessage(
+              "Package evidence for this app is unavailable. Run Aurelia: Review Framework Version and inspect packages by importer.",
+            );
+            return false;
+          }
+          break;
+        }
         case "compare": {
           const result = await compareSite(cancellation, session, review, fresh);
           if (result === "opened" || result === "applied") return true;

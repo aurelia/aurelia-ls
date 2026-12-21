@@ -2,6 +2,7 @@ import type { CancellationToken, Disposable, QuickPickItem } from "vscode";
 import { expect, test, vi } from "vitest";
 import {
   aureliaWorkspaceEditContentRevision as revision,
+  type FrameworkReportParams, type FrameworkReportResponse, type FrameworkReview,
   type NavigationContextParams, type NavigationContextResponse, type NavigationContextReview,
   type NavigationContextRow, type ReviewLocation, type RouterMigrationDestination,
 } from "@aurelia-ls/language-server/protocol";
@@ -59,9 +60,12 @@ function harness(answer: NavigationContextResponse = review) {
   const watcher = vscode.workspace.createFileSystemWatcher("**/*");
   const sessions = new vscode.EventEmitter<void>();
   const cursor = new vscode.EventEmitter<{ textEditor: typeof editor }>();
-  const session = { workspace: { key: "work" }, client: {}, incarnation: 1, fileEvents: [watcher] };
+  const session = { workspace: { key: "work" }, folder: { uri: vscode.Uri.parse("file:///repo") },
+    client: {}, incarnation: 1, fileEvents: [watcher] };
   const sessionForUri = (uri: unknown) => String(uri).startsWith("file:///repo/") ? session : undefined;
   const request = vi.fn(async (_params: NavigationContextParams, _token: CancellationToken) => answer);
+  const framework = vi.fn(async (_params: FrameworkReportParams, _token: CancellationToken): Promise<FrameworkReportResponse> =>
+    ({ status: "unavailable" }));
   const progress = new vscode.CancellationTokenSource();
   const open = vi.fn(async () => peer);
   const show = vi.spyOn(vscode.window, "showTextDocument");
@@ -78,7 +82,7 @@ function harness(answer: NavigationContextResponse = review) {
   UserCommandsFeature.activate({
     vscode: api, extension: stubExtensionContext(vscode), errors, logger,
     languageClient: { sessions: [], sessionForUri, onDidChangeSessions: sessions.event },
-    lsp: { getNavigationContext: request, onAnalysisChanged: () => ({ dispose() {} }) },
+    lsp: { getNavigationContext: request, getFrameworkReport: framework, onAnalysisChanged: () => ({ dispose() {} }) },
   } as never, contribution => { contributions.push(contribution); return contribution; });
   const run = () => recorded.commandHandlers.get(AureliaCommand.InspectRoutingContext)!({
     uri: "file:///elsewhere/input.ts", target: "redesign-2595", position: { line: 5, character: 0 },
@@ -88,8 +92,91 @@ function harness(answer: NavigationContextResponse = review) {
     const pick = recorded.quickPicks[n]!;
     return { pick, items: pick.items as readonly QuickPickItem[] };
   };
-  return { request, run, picker, open, show, write, message, doc, peer, watcher, sessions, session, cursor, editor, recorded };
+  return { request, framework, run, picker, open, show, write, message, doc, peer, watcher, sessions, session, cursor, editor, recorded };
 }
+
+const preview = "freeze-5ca34bb1f0";
+const release = "2.0.0-rc.2";
+const edge = {
+  importer: "src/branches.ts", specifier: "@aurelia/router", name: "@aurelia/router",
+  linked: false, requested: release, role: "router", mode: "import", kind: "value", status: "resolved", version: release,
+  manifest: "node_modules/@aurelia/router/package.json", runtimeFile: "node_modules/@aurelia/router/index.js",
+  resolvedFile: "node_modules/@aurelia/router/index.d.ts",
+  build: { state: "conflict", matches: [preview], reason: "Not published RC.2" },
+} as const;
+const packages: FrameworkReview = {
+  status: "review", projectKey: review.projectKey, projectRootUri, documentVersion: 3, configuration: null,
+  activeKey: "active", evidenceKey: "entries", summary: "review", coverage: "open",
+  active: { profile: preview, label: "Aurelia 2.0 preview (5ca34bb1f0, unreleased)", revision: null, summary: "Active",
+    packages: [{ ...edge, name: "@aurelia/kernel", specifier: "@aurelia/kernel", role: "other" }, edge,
+      { ...edge, kind: "type", build: undefined }],
+    rules: [], observations: [] },
+  proposed: null, targets: [{ profile: release, label: "RC.2" }], changes: [], unchanged: [],
+  installed: { versions: [release], linked: false, unresolved: 0, unverified: 0, conflicts: 1,
+    multipleCopies: [], preview: false, summary: "Manifest reports RC.2" },
+};
+
+test.each(["preview", "installed"])("why these rules keeps the %s importer review read-only and returns to this placement", async mode => {
+  const current = mode === "installed" ? { ...row, activeProfile: release } as const : row;
+  const h = harness({ ...review, rows: [current, { ...current, chain: [app, members] }] });
+  h.framework.mockResolvedValue(mode === "installed" ? {
+    ...packages, active: { ...packages.active, profile: "installed", label: "Installed packages" },
+  } : packages);
+  const pending = h.run();
+  (await h.picker()).pick.accept(1);
+  const detail = await h.picker(1);
+  const why = detail.items.findIndex(item => item.label === "Why these rules?");
+  expect(why).toBeGreaterThan(0);
+  expect(detail.items[why]?.description).toContain("Router manifest: 2.0.0-rc.2");
+  if (mode === "installed") expect(detail.items[why - 1]?.label).toBe("Review for Aurelia 2.0");
+  detail.pick.accept(why);
+  const imports = await h.picker(2);
+  expect(imports.pick.title).toContain("read-only");
+  expect(imports.items[0]?.label).toBe("Back to Routing Context");
+  expect(imports.items[1]?.label).toBe("Router imports");
+  expect(imports.items[2]?.label).toContain("@aurelia/router");
+  expect(imports.items[2]?.description).toMatch(/^from src\/branches\.ts ·/u);
+  expect(imports.items[2]?.detail).toContain("2.0 preview");
+  expect(imports.items.some(item => /Compare with|Choose App/u.test(item.label))).toBe(false);
+  imports.pick.accept(0);
+  const back = await h.picker(3);
+  expect(back.pick.title).toContain("Placement 2 of 2");
+  expect(h.framework.mock.calls.map(([p]) => p)).toEqual([{ uri, documentVersion: 3 }, { uri, documentVersion: 3 }]);
+  back.pick.hide();
+  await pending;
+  expect(h.write).not.toHaveBeenCalled();
+});
+
+test.each(["other root", "other profile", "other key", "new package", "cursor"])(
+  "withdraws rather than substituting a framework reading after a changed %s", async mode => {
+    const h = harness();
+    h.framework.mockResolvedValue({
+      ...packages,
+      ...(mode === "other root" && { projectRootUri: "file:///repo/audit" }),
+      ...(mode === "other key" && { projectKey: "audit" }),
+      ...(mode === "other profile" && { active: { ...packages.active, profile: "installed" as const } }),
+    });
+    const pending = h.run();
+    const detail = await h.picker();
+    detail.pick.accept(detail.items.findIndex(item => item.label === "Why these rules?"));
+    const next = await h.picker(1);
+    if (mode === "new package") {
+      h.framework.mockResolvedValueOnce({ ...packages, evidenceKey: "new" });
+      next.pick.accept(2);
+      const stale = await h.picker(2);
+      expect(stale.pick.title).toContain("inputs changed");
+      stale.pick.hide();
+    } else {
+      if (mode === "cursor") { h.editor.selection.active.character++; h.cursor.fire({ textEditor: h.editor }); }
+      expect(next.pick.title).toContain("inputs changed");
+      expect(next.pick.items).toMatchObject([{ label: expect.stringMatching(/^Recheck/u) }]);
+      next.pick.hide();
+    }
+    await pending;
+    expect(h.open).not.toHaveBeenCalled();
+    expect(h.message).not.toHaveBeenCalled();
+  },
+);
 
 test.each(["current", "new evidence", "changed location", "wrong project", "wrong bytes"])(
   "an inspection rechecks its cursor and exact route declaration before navigating: %s", async mode => {

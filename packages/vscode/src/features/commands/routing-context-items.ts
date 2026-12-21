@@ -11,7 +11,7 @@ import { location } from "./router-migration-items.js";
 import { brief, entryDestination, urlSample } from "./router-url-entries.js";
 
 export type ContextChoice = QuickPickItem & (
-  | { action: "recheck" | "back" | "details" | "compare" }
+  | { action: "recheck" | "back" | "details" | "compare" | "packages" }
   | { action: "placement"; row: NavigationContextRow }
   | { action: "open"; source: ReviewLocation }
 );
@@ -207,14 +207,20 @@ export function contextChoices(
       detail: review.reason ?? "Check the app's router registration and the active route." });
   }
   const release = comparableRelease(review);
+  const firstJump = items.findIndex(item => item.action === "open");
+  const actions: ContextChoice[] = [];
   if (release) {
-    const firstJump = items.findIndex(item => item.action === "open");
-    items.splice(firstJump < 0 ? items.length : firstJump, 0, {
+    actions.push({
       action: "compare", label: "Review for Aurelia 2.0", description: multiple ? "All placements" : undefined,
       detail: release === "2.0.0-rc.2" ? `Unreleased preview · ${previewRevision} · no install. Review a change where supported.`
         : `Unreleased preview · ${previewRevision} · no install. Compare only; edits require RC.2.`,
     });
   }
+  const versions = new Set((row ? [row] : review.rows).map(entry => entry.installedVersion));
+  const [version] = versions;
+  const manifest = versions.size > 1 ? "Multiple registration readings" : version ? `Router manifest: ${version}` : "Router version unknown";
+  actions.push({ action: "packages", label: "Why these rules?", description: `${manifest} · Packages by importer` });
+  items.splice(firstJump < 0 ? items.length : firstJump, 0, ...actions);
   if (review.configuration?.diagnosticCount && review.configuration.source) {
     items.push({ action: "open", source: review.configuration.source,
       label: "Check aurelia.project.json", description: `Configuration ${review.configuration.applicationState}` });

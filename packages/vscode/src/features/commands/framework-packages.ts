@@ -60,7 +60,7 @@ function implementation({ kind, build }: Edge): string {
 
 /** Show individual probes, including distinct conditional entries for one importer.
  * Neither a path supplied by a package nor its manifest is a navigation authority. */
-export function packageItem(edge: Edge, active: string): ReviewItem {
+export function packageItem(edge: Edge, active: string, leadWithImporter = false): ReviewItem {
   const request = edge.previewRequest ? "PR build (URL withheld)" : edge.requested ?? "Not specified or withheld";
   const declared = edge.version ?? "version unavailable";
   const label = edge.name ?? edge.specifier;
@@ -86,6 +86,7 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
     edge.linked && "linked", edge.mode, edge.role, edge.kind,
   ].filter(Boolean).join(" · ");
   const lines = [
+    leadWithImporter && `From ${from} · Active: ${active}`,
     different?.length && `Missing or different from the 2.0 preview: ${different.join(", ")}. Verify the files used by this app.`,
     redirect && `${redirect}: check aliases, deduplication and preserveSymlinks against the file Vite actually loads.`,
     ts && "TypeScript and bare JavaScript resolution disagree. Check your path mappings against the module your app loads.",
@@ -102,15 +103,15 @@ export function packageItem(edge: Edge, active: string): ReviewItem {
     edge.manifest && `Manifest file: ${edge.manifest}`,
     edge.resolvedFile && `Resolved file: ${edge.resolvedFile}`,
     edge.runtimeFile && `JavaScript candidate: ${edge.runtimeFile}`,
-    `Active interpretation: ${active}`,
+    !leadWithImporter && `Active interpretation: ${active}`,
     "A match concerns this entry, not the whole package or the code your build runs.",
   ];
   return {
-    label: `${label} · ${declared}`, description: qualifiers,
+    label: `${label} · ${declared}`, description: leadWithImporter ? `from ${from} · ${qualifiers}` : qualifiers,
     detail: [different?.length && `vs 2.0 preview: ${different.join(", ")}`,
       (redirect || possible) && "Check Vite resolution", ts && "Check TypeScript paths",
       basis, variants?.length && `Check ${variants.join(", ")}`,
-      checkTypes, `from ${from}`]
+      checkTypes, !leadWithImporter && `from ${from}`]
       .filter(Boolean).join(" · "),
     explanation: lines.filter(Boolean).join("\n\n"),
   };
