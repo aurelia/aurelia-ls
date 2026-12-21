@@ -38,7 +38,9 @@ dependency requests (which can include credentials) are not display strings.
 
 An evidence-only second resolution hides declarations so an ancestor's types cannot mask a nested JavaScript
 candidate. A different owner leaves a `runtime-owner-mismatch` opening rather than lending its JS to the selected
-declaration. No candidate means the JS target is unproved; even a matching one proves neither registration nor
+declaration. TS can also substitute a JS sibling for a `types` condition even if its declaration is absent.
+If an explicit ES import target names another file, report `runtime-unavailable` rather than claiming either.
+No candidate means the JS target is unproved; even a matching one proves neither registration nor
 execution. This probe does not alter evaluator admission or run project code.
 
 For dependencies of a shipped implementation, `readImplementationPackageEdge` keeps the importing package's

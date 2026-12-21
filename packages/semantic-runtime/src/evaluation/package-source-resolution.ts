@@ -5,7 +5,7 @@ import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { SourceFileRole } from '../kernel/address.js';
 import type { AuthoredSourceBoundary } from '../boot/source-boundary.js';
-import { isHostPathWithin } from '../boot/host-files.js';
+import { isHostPathWithin, sameHostPath } from '../boot/host-files.js';
 import {
   type ProjectModuleResolution,
   type ProjectModuleResolver,
@@ -108,7 +108,7 @@ export class EvaluationPackageSourceResolver {
     const selection = expectsPackageIdentity ? this.projectModules.packageSelection(resolution, fromAbsolute) : null;
     if (selection?.instance === null) return packageBoundaryEvaluationModuleSourceResolution();
     const packageInstance = selection?.instance
-      ?? inheritedOrigin(fromPackageOrigin, moduleSpecifier, logicalFile, physicalFileName)?.packageInstance ?? null;
+      ?? this.inheritedOrigin(fromPackageOrigin, moduleSpecifier, logicalFile, physicalFileName)?.packageInstance ?? null;
     const packageSourceScope = packageInstance == null
       ? null
       : this.packageSourceScope(external, packageInstance, fromPackageOrigin);
@@ -185,6 +185,10 @@ export class EvaluationPackageSourceResolver {
         : packageBoundaryEvaluationModuleSourceResolution();
     }
 
+    if (packageInstance && this.projectModules.contradictsImportTarget(resolved, moduleSpecifier, resolutionMode)) {
+      return packageBoundaryEvaluationModuleSourceResolution();
+    }
+
     // The checkout folder may be linked under the old package name. Verify
     // the actual ES entry first; a TS path, subpath or declaration alone
     // cannot substitute the new name for the old import.
@@ -238,7 +242,7 @@ export class EvaluationPackageSourceResolver {
       }
       const physicalFileName = this.fileSystem.realpath(candidate);
       // An asset path probe can stay within a known package, not establish a new package edge.
-      const origin = inheritedOrigin(fromPackageOrigin, moduleSpecifier, candidate, physicalFileName);
+      const origin = this.inheritedOrigin(fromPackageOrigin, moduleSpecifier, candidate, physicalFileName);
       if (origin == null && (externalPackageRootForPath(candidate) != null
         || externalPackageRootForPath(physicalFileName) != null)) continue;
       if (!this.shouldAdmitResolvedSource(
@@ -269,6 +273,27 @@ export class EvaluationPackageSourceResolver {
 
   snapshotProfile(): EvaluationPackageSourceResolverProfile {
     return this.sourceLayout.snapshotProfile();
+  }
+
+  /** Files without their own TS packageId may inherit a confined import. The project itself
+   * can be open through a link: its visible node_modules root need not be the physical root. */
+  private inheritedOrigin(
+    from: ResolvedEvaluationModuleOrigin | null,
+    specifier: string,
+    logicalFile: string,
+    physicalFile: string,
+  ): ResolvedEvaluationModuleOrigin | null {
+    const instance = from?.packageInstance;
+    if (!instance || !isHostPathWithin(physicalFile, instance.physicalRootDir)) return null;
+    const physicalPackage = externalPackageRootForPath(physicalFile);
+    if (physicalPackage != null && !sameHostPath(physicalPackage, instance.physicalRootDir)) return null;
+    const locator = externalPackageRootForPath(logicalFile);
+    if (locator != null && !sameHostPath(locator, instance.physicalRootDir)) {
+      const visible = instance.locatorRootDir ?? this.projectModules.moduleIdentityPath(instance.physicalRootDir);
+      if (!sameHostPath(locator, visible)) return null;
+    }
+    return isPackageConfinedPathSpecifier(specifier) || specifier.startsWith('#')
+      || isPackageSelfReferenceSpecifier(specifier, instance.name) ? from : null;
   }
 
   private packageSourceScope(
@@ -440,36 +465,6 @@ function packageBoundaryEvaluationModuleSourceResolution(): EvaluationModuleSour
 
 function unresolvedEvaluationModuleSourceResolution(): EvaluationModuleSourceResolution {
   return { kind: EvaluationModuleSourceResolutionKind.Unresolved, sourcePath: null };
-}
-
-/** A relative file need not have its own TS packageId. Inherit only a confined package import,
- * never infer another owner from a local TS path or a raw asset under nested node_modules. */
-function inheritedOrigin(
-  from: ResolvedEvaluationModuleOrigin | null,
-  specifier: string,
-  logicalFile: string,
-  physicalFile: string,
-): ResolvedEvaluationModuleOrigin | null {
-  const instance = from?.packageInstance;
-  if (!instance || !isHostPathWithin(physicalFile, instance.physicalRootDir)
-    || !moduleLocatorPathBelongsToPackageInstance(logicalFile, instance)
-    || !moduleLocatorPathBelongsToPackageInstance(physicalFile, instance)) return null;
-  return isPackageConfinedPathSpecifier(specifier) || specifier.startsWith('#')
-    || isPackageSelfReferenceSpecifier(specifier, instance.name) ? from : null;
-}
-
-function moduleLocatorPathBelongsToPackageInstance(
-  locatorFileName: string,
-  packageInstance: ResolvedPackageInstance,
-): boolean {
-  const selectedLocatorRoot = externalPackageRootForPath(locatorFileName);
-  if (selectedLocatorRoot == null) {
-    return true;
-  }
-  const selectedLocatorKey = evaluationModuleHostPathKey(selectedLocatorRoot);
-  return [packageInstance.locatorRootDir, packageInstance.physicalRootDir].some((candidateRoot) =>
-    candidateRoot != null && evaluationModuleHostPathKey(candidateRoot) === selectedLocatorKey
-  );
 }
 
 function isPackageConfinedPathSpecifier(moduleSpecifier: string): boolean {

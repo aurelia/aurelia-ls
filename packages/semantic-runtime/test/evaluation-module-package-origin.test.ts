@@ -309,14 +309,13 @@ describe('evaluation module package origin', () => {
     ['@acme/cards', ''], ['@acme/cards', '/entry'],
     ['@acme/decks', ''], ['@other/card-library', ''], ['@other/card-library', '/entry'],
   ] as const)(
-    'a declaration sibling cannot resurrect an implementation excluded by the current ES export through %s%s',
+    'a types condition cannot resurrect an implementation excluded by the current ES export through %s%s',
     (requested, subpath) => {
       const root = temporaryRoot();
       const pkg = path.join(root, 'node_modules', requested);
       const specifier = requested + subpath;
       const owner = path.join(root, 'src/app.ts');
       writeText(owner, `import * as kit from '${specifier}';`);
-      writeText(path.join(pkg, 'src/index.d.ts'), 'export declare class Card {}');
       writeText(path.join(pkg, 'src/index.js'), 'export class Card {}');
       writeText(path.join(pkg, 'src/other.js'), 'export class Other {}');
       writeText(path.join(pkg, 'dist/other.js'), 'export class Other {}');
@@ -330,6 +329,10 @@ describe('evaluation module package origin', () => {
       };
       const direct = publish('./src/index.js');
       expect(direct).not.toBeNull();
+      expect(publish('./src/other.js')).toBeNull();
+      expect(publish('./src/index.js')).toBe(direct);
+      writeText(path.join(pkg, 'src/index.d.ts'), 'export declare class Card {}');
+      expect(publish('./src/index.js')).toBe(direct);
       const { host } = evaluationHost(root);
       expect(host.resolveRuntimePackageSource(owner, specifier)).toBe(requested === '@acme/cards' ? direct : null);
       expect(publish({ default: './src/other.js' })).toBeNull();
@@ -777,6 +780,36 @@ describe('evaluation module package origin', () => {
         resolvedOuter!,
         '../node_modules/@acme/shared-config/src/query.ts?raw',
       );
+    },
+  );
+
+  test.each([false, true])(
+    'a project opened through a link retains the installed view in its own package (preserveSymlinks=%s)',
+    preserveSymlinks => {
+      const fixture = temporaryRoot();
+      const physical = path.join(fixture, 'app');
+      const project = path.join(fixture, 'alias');
+      const name = '@acme/cards';
+      const pkg = path.join(physical, 'node_modules', name);
+      writeText(path.join(physical, 'app.mjs'), "import '@acme/cards';");
+      writeJson(path.join(pkg, 'package.json'), {
+        name, version: '1.0.0', type: 'module', exports: './src/index.js', dependencies: { aurelia: '2.0.0' },
+      });
+      writeText(path.join(pkg, 'src/index.js'), "import html from './view.html?raw';");
+      writeText(path.join(pkg, 'src/view.html'), '<p>Installed view</p>');
+      linkDirectory(physical, project);
+      const { host } = evaluationHost(project, { preserveSymlinks });
+      const entry = host.resolveModuleSpecifier(path.join(project, 'app.mjs'), name, ts.ModuleKind.ESNext)!;
+      const view = host.resolveModuleSpecifier(entry, './view.html?raw');
+      expect(view).not.toBeNull();
+      expectModuleIdentity(project, view!, path.join(project, 'node_modules', name, 'src/view.html'));
+      expect(host.readPackageOrigin(view!)).toMatchObject({
+        sourceScope: ResolvedEvaluationModuleSourceScope.ExternalDependency,
+        packageInstance: {
+          instanceKey: host.readPackageOrigin(entry)!.packageInstance.instanceKey,
+          physicalRootDir: pkg,
+        },
+      });
     },
   );
 

@@ -124,6 +124,38 @@ describe('importer-scoped package edges', () => {
     });
   });
 
+  test.each([compiler, 'compiler-alias'])(
+    'an explicit ES export vetoes a JS fallback under types without guessing a replacement (%s)',
+    specifier => {
+      const root = temporaryRoot();
+      const pkg = path.join(root, 'node_modules', specifier);
+      const file = path.join(root, 'app.mjs');
+      const target = path.join(pkg, 'index.js');
+      const types = path.join(pkg, 'index.d.ts');
+      write(target, 'export const original = true;');
+      write(path.join(pkg, 'other.js'), 'export const other = true;');
+      const select = (entry: string) => {
+        write(path.join(pkg, 'package.json'), {
+          name: compiler, version: rc2, type: 'module',
+          exports: { '.': { types: './index.d.ts', import: entry } },
+        });
+        const { resolver, generation } = capture(root);
+        const edge = resolver.resolvePackageEdge(file, specifier, ts.ModuleKind.ESNext);
+        return { generation, edge };
+      };
+      const before = select('./index.js');
+      expect(before.edge).toMatchObject({ name: compiler, resolvedFile: target, runtimeFile: target, opening: null });
+      const moved = select('./other.js');
+      expect(before.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+      const veto = { name: compiler, runtimeFile: null, logicalRuntimeFile: null, opening: 'runtime-unavailable' };
+      expect(moved.edge).toMatchObject({ ...veto, resolvedFile: target });
+      write(types, 'export declare const original: true;');
+      expect(moved.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+      expect(select('./other.js').edge).toMatchObject({ ...veto, resolvedFile: types });
+      expect(select('./index.js').edge).toMatchObject({ resolvedFile: types, runtimeFile: target, opening: null });
+    },
+  );
+
   test('preserves npm alias, subpath and concrete usage conditions without reading JavaScript', () => {
     const root = temporaryRoot();
     const owner = path.join(root, 'node_modules', 'my-compiler');

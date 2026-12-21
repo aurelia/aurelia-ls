@@ -339,6 +339,7 @@ export class ProjectModuleResolver {
     const mode = edge.mode === 'require' ? ts.ModuleKind.CommonJS : edge.mode === 'import' ? ts.ModuleKind.ESNext : undefined;
     const bare = this.implementationResolver(options).runtimeCandidate(edge.specifier, edge.importer, mode);
     if (!bare || !edge.runtimeFile) return !!bare || !!edge.runtimeFile;
+    if (this.contradictsImportTarget(bare, edge.specifier, mode)) return true;
     const identity = (file: string) => options.preserveSymlinks ? file : this.inputHost.realpath(file);
     return !sameHostPath(identity(bare.resolvedFileName), identity(edge.runtimeFile));
   }
@@ -372,6 +373,24 @@ export class ProjectModuleResolver {
     return root != null && sameHostPath(root, locator);
   }
 
+  /**
+   * TS can select index.js for a "types": "./index.d.ts" condition even if there is no
+   * declaration on disk. A second TS lookup with declarations hidden repeats that choice.
+   * An explicit different ES target vetoes that witness; it does not select a replacement.
+   * Do not reinterpret local TS mappings or guess what custom conditions will do.
+   */
+  contradictsImportTarget(candidate: ts.ResolvedModuleFull, specifier: string, mode: ts.ResolutionMode): boolean {
+    if (mode !== ts.ModuleKind.ESNext || !candidate.isExternalLibraryImport || !isRuntimeJavaScriptResolution(candidate)) {
+      return false;
+    }
+    const entry = resolvedModuleLocatorPath(candidate);
+    const locator = externalPackageRootForPath(entry);
+    if (locator == null) return false;
+    const manifest = readPackageManifest(this.inputHost, this.inputHost.realpath(locator));
+    const target = manifest && simplePackageImportTarget(manifest, specifier);
+    return !!target?.startsWith('./') && /\.[cm]?js$/u.test(target) && !sameHostPath(path.resolve(locator, target), entry);
+  }
+
   /** Resolve from this importer, including non-syntax probes such as a package's own dependencies. */
   resolvePackageEdge(
     containingFile: string,
@@ -385,8 +404,10 @@ export class ProjectModuleResolver {
     const resolved = resolution.resolvedModule;
     const options = this.optionsForFile(importer);
     const { locator, linked, instance } = this.packageSelection(resolution, importer);
-    const runtime = instance == null ? null : this.runtimeCandidate(specifier, importer, resolutionMode);
-    const runtimeMismatch = runtime != null && instance != null && !this.matchesPackage(runtime, instance, options);
+    const candidate = instance == null ? null : this.runtimeCandidate(specifier, importer, resolutionMode);
+    const runtimeMismatch = candidate != null && instance != null && !this.matchesPackage(candidate, instance, options);
+    const runtime = candidate != null && !runtimeMismatch && !this.contradictsImportTarget(candidate, specifier, resolutionMode)
+      ? candidate : null;
     return {
       importer,
       specifier,
@@ -398,10 +419,11 @@ export class ProjectModuleResolver {
       opening: resolved == null ? resolution.opening?.openingKind ?? null
         : locator == null ? 'manifest-unavailable'
         : instance == null ? ProjectModuleResolutionOpeningKind.ManifestIdentityMismatch
-        : runtimeMismatch ? 'runtime-owner-mismatch' : null,
+        : runtimeMismatch ? 'runtime-owner-mismatch'
+        : candidate && !runtime ? 'runtime-unavailable' : null,
       resolvedFile: resolved == null ? null : path.resolve(resolved.resolvedFileName),
-      runtimeFile: runtime == null || runtimeMismatch ? null : path.resolve(runtime.resolvedFileName),
-      logicalRuntimeFile: runtime == null || runtimeMismatch ? null : resolvedModuleLocatorPath(runtime),
+      runtimeFile: runtime == null ? null : path.resolve(runtime.resolvedFileName),
+      logicalRuntimeFile: runtime == null ? null : resolvedModuleLocatorPath(runtime),
       locator,
       linked,
       manifest: instance == null ? null : path.join(instance.physicalRootDir, 'package.json'),
@@ -468,7 +490,8 @@ export class ProjectModuleResolver {
     const roots = [instance.physicalRootDir];
     if (locator != null && !sameHostPath(locator, instance.physicalRootDir)) roots.push(locator);
     const resolved = this.runtimeCandidate(moduleSpecifier, containingFile, resolutionMode, roots);
-    return resolved != null && this.matchesPackage(resolved, instance, this.optionsForFile(containingFile)) ? resolved : null;
+    return resolved != null && this.matchesPackage(resolved, instance, this.optionsForFile(containingFile))
+      && !this.contradictsImportTarget(resolved, moduleSpecifier, resolutionMode) ? resolved : null;
   }
 
   /**
