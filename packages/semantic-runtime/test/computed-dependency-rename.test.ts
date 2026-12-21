@@ -231,6 +231,42 @@ test('a string index into a dictionary still selects the dependency on the value
   } finally { q.dispose(); }
 }, 60_000);
 
+test('a quoted dependency selects only its key; an indirect lookup or call needs a new review', async () => {
+  const q = await quote(`
+    line = new Line(); key = 'price'; choose() { return this.line; }
+    @calc("line['price']") get total() { return this.line.price * 2; }
+  `, '<p>${line.price} ${total}</p>', 'class Line { price = 7; }');
+  try {
+    const start = q.model.indexOf("['price']") + 2;
+    const origins = [[view, 'price}'], [script, 'price = 7']] as const;
+    const exact = () => {
+      for (const [file, marker] of origins) {
+        const plan = q.plan(file, marker, 'fare');
+        expect(plan.status, plan.displayText).toBe('available');
+        expect(plan.edits.filter(edit => edit.editKind === 'computed-dependency')).toMatchObject([
+          { source: { start, end: start + 5 }, oldText: 'price', newText: 'fare' },
+        ]);
+        // The same text initializing key isn't itself a dependency.
+        expect(plan.edits.some(edit => edit.source?.start === q.model.indexOf("'price'") + 1)).toBe(false);
+      }
+    };
+    exact();
+    for (const access of ['line[key]', 'choose().price']) {
+      const current = q.model.replace("line['price']", access);
+      await q.change(script, current);
+      for (const [file, marker] of origins) {
+        const plan = q.plan(file, marker, 'fare');
+        expect.soft(plan, access + ': ' + plan.displayText).toMatchObject({
+          status: 'not-available', coverage: 'open', editBlocker: 'observation-target-unverified', edits: [],
+          blockingSource: { path: 'src/app.ts' },
+        });
+      }
+    }
+    await q.change(script, q.model);
+    exact();
+  } finally { q.dispose(); }
+}, 60_000);
+
 test('a branching expression must agree on the owner of the property after the branch', async () => {
   const q = await quote(`
     active = true; line = new Line(); peer = new Peer(); other = new Peer(); second = new Line();
