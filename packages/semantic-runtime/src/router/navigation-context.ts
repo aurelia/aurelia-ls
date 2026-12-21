@@ -129,7 +129,7 @@ export function templateNavigationContextAt(
 }
 
 export function navigationContextAt(
-  store: KernelStore, app: AureliaAppWorldProjectEmission, at: Location, signal?: AbortSignal,
+  store: KernelStore, app: AureliaAppWorldProjectEmission, at: Location, signal?: AbortSignal, _incoming = false,
 ): SemanticNavigationContext {
   signal?.throwIfAborted();
   // A real script argument is not an embedded template. In particular,

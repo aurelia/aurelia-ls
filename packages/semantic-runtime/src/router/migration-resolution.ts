@@ -9,7 +9,19 @@ import { EagerRouteComponentKind, isLazyRoute, unresolvedRouteId } from './route
 import { migrateRedirectPath } from './route-redirect-migration.js';
 import { joinRoutePath, type MigrationContexts, type Placement } from './migration-context.js';
 
+/** A recognizer-selected local endpoint, before nesting flattens the
+ * visible address. Only parameter inspection retains this evidence. */
+export interface NavigationEndpoint {
+  readonly scope: Placement;
+  readonly config: RouteConfigModel;
+  readonly placement: Placement | null;
+  readonly pattern: string;
+  readonly id: string | null;
+  readonly parameters: Readonly<Record<string, string>>;
+}
+
 export interface Match {
+  readonly endpoints?: readonly NavigationEndpoint[];
   readonly kind: 'match';
   readonly scope: Placement;
   readonly selected: Placement;
@@ -28,6 +40,10 @@ export interface Match {
   readonly redirected?: boolean;
   /** An encoded parameter crossed a parent recognizer before final dispatch. */
   readonly encodedResidue?: boolean;
+}
+
+export function joinedEndpoints(parent: Match, child: Match) {
+  return parent.endpoints && child.endpoints ? { endpoints: [...parent.endpoints, ...child.endpoints] } : {};
 }
 
 export interface Miss {
@@ -54,7 +70,7 @@ function hasWrittenId(route: RouteConfigModel): boolean {
   return route.idOrigin === 'mount-id' || route.idOrigin === 'component-id';
 }
 
-function previewId(config: RouteConfigModel): string | null {
+export function previewId(config: RouteConfigModel): string | null {
   return hasWrittenId(config) ? config.id : config.paths[0] ?? null;
 }
 
@@ -74,7 +90,7 @@ export class NavigationResolver {
   private readonly children = new Map<Placement, Map<RouteConfigModel, Placement[]>>();
   private readonly agentViewports = new Map<IdentityHandle, Set<IdentityHandle | null>>();
 
-  constructor(readonly index: MigrationContexts) {
+  constructor(readonly index: MigrationContexts, private readonly keepEndpoints = false) {
     for (const agent of index.app.routeRuntimeTopology.readViewportAgents()) {
       const ids = this.agentViewports.get(agent.identityHandle) ?? new Set<IdentityHandle | null>();
       ids.add(agent.viewport.identityHandle);
@@ -161,7 +177,9 @@ export class NavigationResolver {
         viewport: actual.name, declaration: this.index.source(declaration) },
     };
     const child = this.child(pick);
-    return this.registration(scope) ?? (child && this.registration(child)) ?? pick;
+    const problem = this.registration(scope) ?? (child && this.registration(child));
+    if (problem || !this.keepEndpoints) return problem ?? pick;
+    return { ...pick, endpoints: [{ scope, config, placement: child, pattern, id: pick.destination.id, parameters }] };
   }
 
   /** A default viewport supplies '' even when no default attribute was
@@ -183,7 +201,7 @@ export class NavigationResolver {
       return open('Check the empty route id selected by the default viewport and any child parameters.');
     }
     return this.finish({
-      ...implicit, scope: pick.scope, implicit: pick.implicit ?? pick.destination.component,
+      ...implicit, ...joinedEndpoints(pick, implicit), scope: pick.scope, implicit: pick.implicit ?? pick.destination.component,
       path: joinRoutePath(pick.path, implicit.path), legacyPath: joinRoutePath(pick.legacyPath, implicit.legacyPath),
       guarded: this.guarded(pick) || this.guarded(implicit),
     }, preview, depth + 1);
@@ -371,6 +389,7 @@ export class NavigationResolver {
     if (!chain?.length || root.parent) return open('Check the eager recognizer and fallback at runtime.');
     let scope = root;
     let guarded = false;
+    const endpoints: NavigationEndpoint[] = [];
     for (const part of chain) {
       const config = this.index.configs.get(part.config);
       if (!scope.closed || !config || !scope.children.includes(config) || part.residue
@@ -382,6 +401,7 @@ export class NavigationResolver {
       const pick = this.select(scope, config, 'path', part.endpoint.path, part.path, params, null, false);
       if (pick.kind !== 'match') return pick;
       guarded ||= this.guarded(pick);
+      if (pick.endpoints) endpoints.push(...pick.endpoints);
       if (part === chain.at(-1)) {
         const child = this.child(pick);
         const rules = routerInterpretation(root.options.activeProfile);
@@ -389,7 +409,7 @@ export class NavigationResolver {
           && child.viewports.some(view => view.defaultComponent == null)) {
           return open('With eager loading, this router can throw a TypeError looking for a default below the cached parent. Check direct entry and an explicit child path.');
         }
-        return { ...pick, guarded, scope: root, path: text };
+        return { ...pick, guarded, scope: root, path: text, ...(this.keepEndpoints && { endpoints }) };
       }
       const nested = this.child(pick);
       if (!nested) return open('The eager match has no single child context.');
@@ -406,7 +426,7 @@ export class NavigationResolver {
     if (child == null) return open('Nested routing needs a known child viewport and route context.');
     const result = this.path(child, rest, viewport, preview, oldGrammar, allowFallback, depth + 1);
     return result.kind === 'match'
-      ? { ...result, scope: parent.scope, guarded: this.guarded(parent) || this.guarded(result),
+      ? { ...result, ...joinedEndpoints(parent, result), scope: parent.scope, guarded: this.guarded(parent) || this.guarded(result),
         path: joinRoutePath(parent.path, result.path), legacyPath: joinRoutePath(parent.legacyPath, result.legacyPath) } : result;
   }
 

@@ -4,7 +4,7 @@ import { routerInterpretation } from './interpretation.js';
 import { FREEZE_PROFILE, publishedFrameworkTarget } from '../framework/versions.js';
 import { joinRoutePath, rootOf, type Placement } from './migration-context.js';
 import type { MigrationInput } from './migration-input.js';
-import { type NavigationResolver, legacyPath, open, type Attempt, type Match } from './migration-resolution.js';
+import { type NavigationResolver, joinedEndpoints, legacyPath, open, type Attempt, type Match } from './migration-resolution.js';
 import { parseRouteExpression, RouteExpressionParseFailure } from './route-expression-parser.js';
 import {
   deploymentPrefix, normalizeBrowserPath, normalizeRouterStringNavigationInstructionPrefix, routerLocationInput, RouterStringNavigationInstructionPrefixKind,
@@ -46,6 +46,8 @@ export interface Effect {
   readonly attempt: Attempt;
   readonly uncertain: string | null;
   readonly mutatesArray?: boolean;
+  /** The resolved instruction's query; not parsed from an href or browser address. */
+  readonly query?: string;
   /** Reopen a URL under this exact interpretation, independently of dispatch.
    * Only a navigation can supply URL evidence, never a generator or native link. */
   readonly enter?: (address: string | null) => Match | null;
@@ -273,7 +275,7 @@ function structured(
     } else nested = open('The child target shape is not static.');
     if (nested.kind !== 'match') return failed(scope, generator(input) && !preview
       ? open('A child could not be generated eagerly. Check the original promise rejection before comparing the proposed throw.') : nested);
-    attempt = { ...nested, scope: attempt.scope, guarded: resolver.guarded(attempt) || resolver.guarded(nested), path: joinRoutePath(attempt.path, nested.path),
+    attempt = { ...nested, ...joinedEndpoints(attempt, nested), scope: attempt.scope, guarded: resolver.guarded(attempt) || resolver.guarded(nested), path: joinRoutePath(attempt.path, nested.path),
       legacyPath: joinRoutePath(attempt.legacyPath, nested.legacyPath),
       // In an RC contextual load the child's unused values are merged
       // into a different instruction tree (#2589). A query supplied on
@@ -795,7 +797,10 @@ export function evaluate(
   try {
     if (!entry) return generate(resolver, input, scope, reading, observe);
     const plan = resolveInput(resolver, input, scope, reading, observe);
-    const result = { ...navigation(resolver, input, scope, reading, entry.enter, plan), ...entry };
+    const result = {
+      ...navigation(resolver, input, scope, reading, entry.enter, plan), ...entry,
+      ...(observe && { query: plan.suffix.startsWith('?') ? plan.suffix.slice(1).split('#', 1)[0]! : '' }),
+    };
     if (syntax.late && reading === 'proposal' && options.activeProfile === FREEZE_PROFILE) {
       result.outcome = { ...result.outcome, summary: result.outcome.summary + ' LegacyUrlSyntax was registered after app() created the router.' };
     }

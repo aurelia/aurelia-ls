@@ -35,6 +35,8 @@ export interface SemanticNavigationParameterResult {
 /** One getRouteParameters call in source. A generic does not create any values. */
 export interface SemanticNavigationParameterRead {
   readonly source: Source;
+  /** Exact method token when available for a follow-up inspection. */
+  readonly method?: Source;
   readonly owner: string | null;
   readonly label: string | null;
   readonly ownership: 'direct' | 'inherited' | 'unmatched';
@@ -71,6 +73,8 @@ export interface SemanticNavigationParameterOwner {
 
 export interface SemanticNavigationParameterIncoming {
   readonly source: Source;
+  /** Exact operand if separately selectable. Never assume source.start is a cursor. */
+  readonly selection?: Source;
   readonly text: string;
   readonly kind: SemanticRouterMigrationKind;
   readonly operation: string;
