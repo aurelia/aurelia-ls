@@ -39,16 +39,16 @@ const projectKeySchema = z.string().nullable().optional()
   .describe('Key from aurelia_workspace_overview; omit for default app.');
 
 const sourceFilePathSchema = z.string().nullable().optional()
-  .describe('File selector; queries that cannot scope by file return result=unsupported.');
+  .describe('File scope. If unsupported, returns result=unsupported.');
 
 const analysisDepthSchema = z.enum(SEMANTIC_APP_ANALYSIS_DEPTHS).nullable().optional()
   .describe('Omit for automatic depth.');
 
 const applicationEntrypointPolicySchema = z.enum(SEMANTIC_APPLICATION_ENTRYPOINT_POLICIES).nullable().optional()
-  .describe('Aggregate only to analyze independent entrypoints together.');
+  .describe('Aggregate to combine independent entrypoints.');
 
 const includeAuthoringTemplatesSchema = z.boolean().nullable().optional()
-  .describe('Include standalone resource-library templates; omit normally.');
+  .describe('Include standalone library templates if needed.');
 
 const authoringTemplateSourceFilesSchema = z.array(z.string()).nullable().optional()
   .describe('Files for standalone template compilation.');
@@ -66,7 +66,7 @@ const detailSchema = z.enum(SEMANTIC_RUNTIME_DETAIL_VALUES).nullable().optional(
   .describe('Compact by default; use handles for kernel handles.');
 
 const diagnosticProjectionSchema = z.enum(SEMANTIC_DIAGNOSTIC_PROJECTION_POLICIES).nullable().optional()
-  .describe('Diagnostic projection; use type-projection when TypeChecker cost is wanted.');
+  .describe('Use type-projection for TypeScript checks at extra cost.');
 
 const frameworkCapabilitySchema = z.string()
   .refine(isFrameworkRegistrationCapability, 'Unknown Aurelia framework capability.')
@@ -80,12 +80,12 @@ const sourceFileSchema = z.object({
 
 const cursorSchema = sourceFileSchema.extend({
   line: z.number().int().nonnegative()
-    .describe('Zero-based source line at the selected token.'),
+    .describe('Zero-based line.'),
   character: z.number().int().nonnegative()
-    .describe('Zero-based character; use member token for member-owner type answers.'),
+    .describe('Zero-based UTF-16 column. Target a member for its owner type.'),
   offset: z.number().int().nonnegative().nullable().optional()
     .describe('Zero-based offset, if known.'),
-}).strict().describe('Source cursor for navigation-context, template cursor or completion queries.');
+}).strict().describe('Cursor for navigation, template inspection or completions.');
 
 const observedDependencyLocusSchema = z.discriminatedUnion('kind', [
   z.object({
