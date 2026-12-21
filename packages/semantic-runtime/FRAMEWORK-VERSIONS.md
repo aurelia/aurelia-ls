@@ -303,31 +303,80 @@ node scripts/run-vitest.mjs packages/semantic-runtime/test/framework-freeze- pac
 The history commands require the corresponding refs, not a checkout switch. To independently
 audit the public registry, run `node scripts/release-census.mjs` with Node, Git, tar and
 network access. It checks SHA-512 before reading archive contents, writes no packages, and
-does not execute their code. It records SHA-256 for the distributed JavaScript and the main
-declaration entry, **not every re-exported type**. Use `--details <file>` for release dates,
+does not execute their code. It records SHA-256 for distributed JavaScript, the exported
+declaration entries and selected leaves, **not every re-exported type**. Use `--details <file>` for release dates,
 channels and archive SHA-256. Use `--organization` to cross-check the public npm organization
 for candidates outside the tagged workspaces. For example, neither `@aurelia/router-lite` nor
 `@aurelia/http-server` published one of these RCs. Investigate extra names before assigning
 framework support; this is not a discovery mechanism for arbitrary third-party plugins.
 
-The audit also looks for stable 2.x packages. Discovery alone doesn't add a target.
-For another RC or the stable release:
+### Inspect a handoff without changing the supported versions
 
-1. Make its tag available locally. Review new public workspaces, redirects, missing versions,
-   git heads and conditions. Generate a candidate with `--write` and review the diff. A missing
-   tag, changed old digest or incomplete tuple needs investigation, not automatic promotion.
-2. Compare the actual emitted signatures and native behavior to both the preceding RC and the
-   oldest supported control. Check relevant build modes, the negative case and rollback.
-3. Regenerate the [entry catalog](../../scripts/framework-build-catalog.mjs) with
-   `node scripts/framework-build-catalog.mjs --write`, then repeat without `--write`.
-4. Match the published profiles to the census, including exact revisions. Update the rule owners
-   and the explicit [native expectations](../../scripts/release-versions-matrix.mjs). Run
-   `node --test scripts/release-versions.test.mjs` and the [profile and entry checks](test/framework-build-identity.test.ts).
-   The offline checks include packages outside the browser fixture. A package that appears or
-   disappears, or an in-family dependency on another release, needs a reviewed exception.
-5. [Run the browser matrix and compare the analyzer](../../fixtures/release-versions/README.md#compare-the-analyzer-to-a-completed-native-run).
-   Include the new build tools, not just the app. Verify every new direction, self comparison and
-   mixed installation in the editor and saved-file tools. Keep existing snapshot meanings.
+Run `node scripts/release-versions-intake.mjs` from the repository root to verify the two
+checked-in ledgers offline. A zero exit here means **consistent evidence**, not that a new
+release passed. The [admission table](../../scripts/release-versions-targets.mjs) records
+the native label, version and SHA-256 of each reviewed public record. The digest includes
+the tag commit, package names, tarball integrity and ordered export conditions. A new
+tag or registry response cannot silently replace an earlier record.
+
+For a **local full-stack successor**, get the packet directory and the manifest SHA-256
+independently from the packager. Keep the directory intact. Use Node and tar:
+
+```sh
+node scripts/release-versions-intake.mjs --packet "$PACKET" --manifest-sha256 "$EXPECTED_SHA256"
+```
+
+The [reader](../../scripts/release-versions-intake.mjs) accepts the freeze handoff layout:
+`manifest.json`, `preview.json`, `source.json`, `graph.json`, `resolution.json`,
+`app/package.json`, `app/package-lock.json` and `packs/*.tgz`. It uses the relative
+archives, not the sender's absolute paths. Compare the reported revision, tree and lock
+blob with the source handoff. Inspect the package changes and shared ESM entries.
+An identical entry is not an identical archive. Each member digest, conditional entry,
+declaration inventory, local package lock, importer edge and recorded Node resolution
+must agree. A changed package count can be legitimate. A missing edge paid for by a
+duplicate cannot.
+
+This checks the supplied evidence; it does not rebuild source, certify external peer
+ranges, rerun TypeScript or observe a browser. Replay a clean install in another
+directory, including the third-party lock and peer choices. If a changed topology or
+export form is rejected, inspect it and add a real control before extending the reader.
+Keep the historical freeze, the older router snapshots and published packages distinct.
+Do not pass another tree to `--freeze`, even when both manifests advertise RC.2.
+
+### Admit another RC or the stable release
+
+1. **Discover separately.** With the tag present and network access, run
+   `node scripts/release-census.mjs --candidate <new-file> --details <details-file>`.
+   The first file is a review copy, not the live ledger. Inspect it offline with
+   `node scripts/release-versions-intake.mjs --census <new-file>`. Check each published
+   package against the retained release archives and tag commit, including the tooling
+   subpaths and declaration wrappers. Resolve missing `gitHead` evidence against the
+   release commit, tag and artifact integrity before admission. Missing heads remain
+   visible for review and block promotion. A conflicting head is never an exception.
+2. **Demonstrate the change.** Compare native behavior, public JS and declarations
+   against each RC, not just the preceding one. Use the actual build tools and both
+   Vite commands. Include unchanged neighbors, refusals, mixed installations and a
+   restored lock, source and configuration. Rerunning the reverse comparison alone
+   is not rollback. Keep the earlier freeze controls separate.
+3. **Record an identity once.** After reviewing those bytes, add the new native
+   label, version and reported `receipt` to the admission table. In the same change,
+   put the reviewed candidate at [release-census.json](../../scripts/release-census.json).
+   Alternatively `node scripts/release-census.mjs --write` rechecks the registry
+   against the reviewed records before replacing the ledger. A changed package set
+   needs an explicit decision. Run `node scripts/framework-build-catalog.mjs --write`
+   and repeat without `--write`. It generates both the runtime entry fingerprints and
+   [lightweight target identities](src/framework/target-identities.ts); don't hand-edit
+   them. New releases are comparison targets, not a way to override the active installation.
+4. **Review semantics independently.** Add explicit [release behavior](src/framework/release-rules.ts)
+   and [native expectations](../../scripts/release-versions-browser.mjs); neither follows
+   from the receipt. Run `node --test scripts/release-versions.test.mjs` and the
+   [profile and entry checks](test/framework-build-identity.test.ts). Check the public
+   setting schemas, editor and CLI/SDK validators, examples and supported TS lanes.
+5. [Run and compare the complete native matrix](../../fixtures/release-versions/README.md#compare-the-analyzer-to-a-completed-native-run).
+   Three published RCs give nine directed controls; another endpoint adds three in,
+   three out and one self comparison. Behavioral agreement on local packs is not
+   qualification of the eventual registry install. Repeat the affected comparisons
+   on published bytes and exercise the installed editor and saved-file tools.
 
 The [installer regression](test/framework-versions-install.test.ts) uses packages that would throw
 if executed. It checks warm and cold resolution, withdrawal and restoration. The

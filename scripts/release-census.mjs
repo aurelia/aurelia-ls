@@ -2,12 +2,11 @@
 // packages or execute lifecycle scripts. This file is not a runtime dependency.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { checkCensus, entryPath, exportFiles, isRelease } from './release-versions-targets.mjs';
-import { declarationFiles } from './framework-declarations.mjs';
+import { checkCensus, isRelease, sha256 } from './release-versions-targets.mjs';
+import { inspectArchive } from './release-versions-archive.mjs';
 
 const root = fileURLToPath(new URL('../aurelia/', import.meta.url));
 const ledger = new URL('./release-census.json', import.meta.url);
@@ -17,7 +16,6 @@ const { values } = parseArgs({ options: {
 assert.ok(!values.write || !values.candidate, 'Choose --write or --candidate, not both');
 const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
 const read = (ref, file) => JSON.parse(git('show', ref + ':' + file));
-const sha = data => createHash('sha256').update(data).digest('hex');
 const byName = (a, b) => a.localeCompare(b, 'en');
 const ordered = map => Object.fromEntries(Object.entries(map).sort(([a], [b]) => byName(a, b)));
 
@@ -26,32 +24,6 @@ async function fetchData(url) {
   const response = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(60000) });
   assert.ok(response.ok, url + ': ' + response.status);
   return response;
-}
-
-function inspect(bytes, packageName, version, dist) {
-  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64');
-  assert.equal(integrity, dist.integrity);
-  // Stream to stdout, never extract untrusted archive paths to the filesystem.
-  const tar = (...args) => execFileSync('tar', args, { input: bytes, maxBuffer: 64 << 20 });
-  const members = tar('-tzf', '-').toString().trim().split(/\r?\n/);
-  assert.equal(new Set(members).size, members.length);
-  const files = {};
-  const contents = file => tar('-xOzf', '-', file);
-  const manifest = JSON.parse(contents('package/package.json'));
-  assert.equal(manifest.name, packageName);
-  assert.equal(manifest.version, version);
-  const leaves = [...declarationFiles(packageName), ...exportFiles(manifest.exports).map(entry => entry.file)];
-  const entry = manifest.types?.replace(/^\.\//, '');
-  for (const file of members.sort()) {
-    if (!file.startsWith('package/')) continue;
-    const relative = file.slice('package/'.length);
-    if (!/^dist\/.*\.[cm]?js$/.test(relative) && relative !== entry && !leaves.includes(relative)) continue;
-    assert.match(relative, entryPath);
-    files[relative] = sha(contents(file));
-  }
-  assert.ok(Object.keys(files).some(file => /\.[cm]?js$/.test(file)), packageName + ': no dist JS');
-  const { main, module, types, browser, exports, engines, dependencies, peerDependencies, optionalDependencies } = manifest;
-  return { files, manifest: { main, module, types, browser, exports, engines, dependencies, peerDependencies, optionalDependencies } };
 }
 
 // Use the union of public workspaces at all tagged endpoints. Query *each*
@@ -90,10 +62,10 @@ for (const name of [...names].sort(byName)) {
   for (const version of versions) {
     const { dist, gitHead, deprecated } = meta.versions[version];
     const bytes = Buffer.from(await (await fetchData(dist.tarball)).arrayBuffer());
-    const { files, manifest } = inspect(bytes, name, version, dist);
+    const { files, manifest } = inspectArchive(bytes, { name, version, integrity: dist.integrity });
     const release = releases[version] ??= { revision: null, packages: {} };
     release.packages[name] = { version, integrity: dist.integrity, tarball: dist.tarball, gitHead, files, manifest };
-    packages[version] = { published: meta.time?.[version], deprecated, manifest, sha256: sha(bytes) };
+    packages[version] = { published: meta.time?.[version], deprecated, manifest, sha256: sha256(bytes) };
   }
   details[name] = { tags: meta['dist-tags'], packages };
   console.log(name, versions.join(', '));

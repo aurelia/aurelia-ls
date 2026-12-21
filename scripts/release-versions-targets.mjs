@@ -90,13 +90,15 @@ export function checkCensus(census, { discovery = false } = {}) {
   assert.equal(new Set(versions).size, versions.length, 'Duplicate reviewed version');
   if (!discovery) assert.deepEqual(Object.keys(releases).sort(), [...versions].sort(),
     'RC census and native fixtures differ. Review missing versions and all incoming and outgoing comparisons.');
-  // A package can be absent from another historical tuple only after a
-  // deliberate rollout/retirement decision, not a census truncation.
-  const historical = new Set(versions.flatMap(version => Object.keys(releases[version]?.packages ?? {})));
   for (const { version, receipt: pin } of Object.values(accepted)) {
     assert.ok(Object.hasOwn(releases, version), 'Missing historical release: ' + version);
-    for (const name of historical) assert.ok(Object.hasOwn(releases[version].packages, name),
-      'Missing package in release census: ' + name + '@' + version);
+    // A changed inventory deserves a useful diagnosis. Never require
+    // old releases to contain packages first added by a reviewed successor.
+    if (receipt(releases[version]) !== pin) {
+      const historical = new Set(versions.flatMap(id => Object.keys(releases[id]?.packages ?? {})));
+      for (const name of historical) assert.ok(Object.hasOwn(releases[version].packages, name),
+        'Missing package in release census: ' + name + '@' + version);
+    }
     const review = publication(version, releases[version]);
     assert.deepEqual(review.missingGitHead, [], 'Unresolved public gitHead evidence for ' + version);
     assert.equal(review.receipt, pin, 'Changed public release record: ' + version);

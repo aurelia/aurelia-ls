@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
+import { checkConsumer, inspectPacket } from './release-versions-intake.mjs';
 import { checkCensus, checkEntries, checkFreeze, published } from './release-versions-targets.mjs';
 import { checkFrozenPackage, freezeOverrides, freezeProfile, freezeReference, readFreeze } from './release-versions-freeze.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
@@ -14,7 +15,7 @@ import { checkComparison, checkDirections, checkMutableWatch, checkOwners } from
 const versions = Object.values(published);
 const digest = value => createHash('sha256').update(value).digest('hex');
 const owner = '@aurelia/plugin-conventions';
-const files = ['dist/cjs/index.cjs', 'dist/esm/index.mjs', 'dist/esm/index.dev.mjs', 'dist/types/index.d.ts'];
+const files = ['dist/cjs/index.cjs', 'dist/esm/index.mjs', 'dist/esm/index.dev.mjs', 'dist/types/index.d.ts', 'index.d.mts'];
 
 const census = () => JSON.parse(readFileSync(new URL('./release-census.json', import.meta.url), 'utf8'));
 
@@ -60,7 +61,7 @@ test('changing every apparent witness does not rewrite a reviewed publication or
   assert.throws(() => checkCensus(retagged, { discovery: true }), /Changed public release record/);
   const drift = census();
   const row = drift.releases[versions[0]].packages.aurelia;
-  row.manifest.exports = Object.fromEntries(Object.entries(row.manifest.exports).reverse());
+  row.manifest.exports['.'] = Object.fromEntries(Object.entries(row.manifest.exports['.']).reverse());
   assert.throws(() => nativePlan(drift), /Changed public release record/);
   const preview = freezeReference();
   preview.packages[owner].files['dist/esm/index.mjs'] = digest('modified');
@@ -90,6 +91,68 @@ test('a root declaration wrapper and a tooling subpath are both part of release 
     delete files[file];
     assert.throws(() => checkEntries(name, manifest, files), /missing/);
   }
+});
+
+test('an offline handoff must agree on every importer, peer and condition, not just totals', () => {
+  const version = versions[2];
+  const app = { dependencies: {} };
+  const manifest = { packages: {} };
+  const source = { inventory: {}, changed: [] };
+  const lock = { packages: { '': app, 'node_modules/vite': { version: '7.3.8' } } };
+  const graph = { packages: {}, edges: [], versions: { vite: '7.3.8' } };
+  const resolution = { resolutions: { production: {}, development: {} } };
+  const root = 'node_modules/aurelia';
+  const kernel = '@aurelia/kernel';
+  const dependency = 'node_modules/' + kernel;
+  for (const name of ['aurelia', kernel]) {
+    const id = 'node_modules/' + name;
+    const relativeFile = 'packs/' + name.split('/').at(-1) + '.tgz';
+    const resolved = app.dependencies[name] = 'file:../' + relativeFile;
+    const integrity = 'sender-' + name;
+    const esmSha256 = digest(name);
+    const dir = 'packages/' + name.split('/').at(-1);
+    source.inventory[name] = { dir, version };
+    manifest.packages[name] = { name, version, relativeFile, integrity, esmSha256, source: dir,
+      exports: { types: './dist/types/index.d.ts', development: { import: './dist/esm/index.dev.mjs' },
+        import: './dist/esm/index.mjs', require: './dist/cjs/index.cjs' } };
+    lock.packages[id] = { version, integrity, resolved };
+    graph.packages[id] = { name, version, integrity, resolved, esmSha256, dependencies: {} };
+    const production = { import: id + '/dist/esm/index.mjs', require: id + '/dist/cjs/index.cjs' };
+    resolution.resolutions.production[name] = production;
+    resolution.resolutions.development[name] = { ...production, import: id + '/dist/esm/index.dev.mjs' };
+  }
+  lock.packages[root].dependencies = manifest.packages.aurelia.dependencies = { [kernel]: version };
+  lock.packages[root].peerDependencies = manifest.packages.aurelia.peerDependencies = { vite: '^7' };
+  graph.packages[root].dependencies[kernel] = dependency;
+  graph.edges.push({ from: root, request: kernel, range: version, to: dependency, version, internal: true, peer: false },
+    { from: root, request: 'vite', range: '^7', to: 'node_modules/vite', version: '7.3.8', internal: false, peer: true });
+  const control = { manifest, source, app, lock, graph, resolution };
+  assert.deepEqual(checkConsumer(control), {
+    packages: 2, requests: 2, internalEdges: 1, externalEdges: 1, peers: [graph.edges[1]],
+  });
+  const altered = change => () => {
+    const variant = structuredClone(control);
+    change(variant);
+    checkConsumer(variant);
+  };
+  assert.throws(altered(({ graph }) => graph.edges[1] = graph.edges[0]), /Duplicate importer/);
+  assert.throws(altered(({ graph }) => graph.edges[1].version = '8.0.0'), /Importer edges/);
+  assert.throws(altered(({ graph }) => graph.edges[0].to = root), /Importer edges/);
+  assert.throws(altered(({ lock }) => lock.packages[root + '/' + dependency] = lock.packages[dependency]), /instance/);
+  assert.throws(altered(({ lock }) => lock.packages[dependency].integrity = 'other'), /integrity/);
+  assert.throws(altered(({ resolution }) => resolution.resolutions.development = resolution.resolutions.production),
+    /ordered exports/);
+});
+
+test('the packet needs an independent digest before any path in it can be used', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'version-handoff-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(path.join(dir, 'manifest.json'), 'not even JSON');
+  assert.throws(() => inspectPacket(dir, digest('different')), /independent manifest/);
+  const pin = freezeReference();
+  const renamed = JSON.stringify({ ...pin, kind: 'local-unreleased-framework-preview', rev: '5'.repeat(40) });
+  writeFileSync(path.join(dir, 'manifest.json'), renamed);
+  assert.throws(() => inspectPacket(dir, digest(renamed)), /reuse the freeze/);
 });
 
 test('a shared entry is not authority for an entire frozen archive or its alternate conditions', t => {
@@ -138,7 +201,8 @@ test('same manifest and lock, but changed or partial files cannot qualify', t =>
   // Synthetic bytes, real package edge. Distinguish declaration, development,
   // build and production file changes without fetching or executing packages.
   pin.files = Object.fromEntries(files.map(file => [file, digest(file)]));
-  pin.manifest.exports = { import: './dist/esm/index.mjs', default: './dist/cjs/index.cjs' };
+  const imported = { types: './index.d.mts', default: './dist/esm/index.mjs' };
+  pin.manifest.exports = { import: imported, default: './dist/cjs/index.cjs' };
   const pkg = { name: owner, version: pin.version, resolved: pin.tarball, integrity: pin.integrity,
     esmSha256: pin.files['dist/esm/index.mjs'] };
   const manifest = { name: pkg.name, version: pkg.version, ...pin.manifest };
@@ -157,7 +221,7 @@ test('same manifest and lock, but changed or partial files cannot qualify', t =>
     check();
   }
   assert.throws(() => checkPublishedPackage(c, dir, { ...pkg, integrity: 'sha512-else' }), /Archive integrity/);
-  write('package.json', JSON.stringify({ ...manifest, exports: { default: './dist/cjs/index.cjs', import: './dist/esm/index.mjs' } }));
+  write('package.json', JSON.stringify({ ...manifest, exports: { default: './dist/cjs/index.cjs', import: imported } }));
   assert.throws(check, /Changed exports/);
   write('package.json', JSON.stringify({ ...manifest, browser: './other.mjs' }));
   assert.throws(check, /Changed browser/);
@@ -240,9 +304,9 @@ test('a linked JS edit can be isolated from the row fix, and both can be undone'
     template: readFileSync(path.join(dispatch.root, 'node_modules/@dispatch/shift/shift.html'), 'utf8'),
   });
   const before = read();
-  assert.match(before.script, /\/\*\* @readonly \*\/\r?\n  observation = resolve\(IObservation\);/);
+  assert.match(before.script, /\/\*\* @readonly \*\/\r?\n {2}observation = resolve\(IObservation\);/);
   dispatch.save('mutable');
-  assert.deepEqual(read(), { ...before, script: before.script.replace(/  \/\*\* @readonly \*\/\r?\n/, '') });
+  assert.deepEqual(read(), { ...before, script: before.script.replace(/ {2}\/\*\* @readonly \*\/\r?\n/, '') });
   dispatch.save('original');
   assert.deepEqual(read(), before);
   dispatch.save('tracking');
