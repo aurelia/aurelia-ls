@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -8,6 +8,55 @@ import { SemanticAotArtifactProvider } from '../src/index.js';
 const options = { mode: 'development', environmentName: 'client', sourcemap: true };
 
 describe('repeated semantic AOT builds', () => {
+  it('keeps installed compiler operands in the watch and reuse boundary, not the whole package', async () => {
+    const root = await mkdtemp(path.join(tmpdir(), 'aot-installed-'));
+    const kit = path.join(root, 'node_modules/@release/card-kit');
+    const entry = path.join(kit, 'src/index.js');
+    const view = path.join(root, 'src/my-app.html');
+    const provider = new SemanticAotArtifactProvider();
+    const observed: string[] = [];
+    const open = () => provider.openBuild({ ...options, root, onWatchFile: file => observed.push(path.normalize(file)) });
+    try {
+      await cp(path.resolve(import.meta.dirname, '../../../fixtures/release-workspace/vendor/card-kit'), kit, { recursive: true });
+      await mkdir(path.dirname(view));
+      const framework = path.resolve(import.meta.dirname, '../../../aurelia/packages');
+      await writeFile(path.join(root, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022',
+          paths: { aurelia: [path.join(framework, 'aurelia')] } }, include: ['src'],
+      }));
+      await writeFile(path.join(root, 'src/main.ts'), [
+        "import Aurelia, { customElement } from 'aurelia';",
+        "import { ReleaseCard } from '@release/card-kit';",
+        "import template from './my-app.html';",
+        "@customElement({ name: 'my-app', template, dependencies: [ReleaseCard] }) class App {}",
+        "Aurelia.app(App).start();",
+      ].join('\n'));
+      await writeFile(view, '<release-card></release-card>');
+      const before = await readFile(entry, 'utf8');
+      const first = await open();
+      expect(first.ownsSource({ sourcePath: entry })).toBe(true);
+      expect(first.isCurrent()).toBe(true);
+      await writeFile(path.join(kit, 'src/unused.js'), 'export const ignored = 1;');
+      expect(first.isCurrent()).toBe(true);
+      const after = before.replace('Package card', 'Another card');
+      expect(after).not.toBe(before);
+      await writeFile(entry, after);
+      expect(path.normalize(first.staleCompilerInput()!)).toBe(entry);
+      expect(first.isCurrent()).toBe(false);
+      expect(first.watchFiles.map(file => path.normalize(file))).toContain(entry);
+      expect(observed).toEqual(first.watchFiles.map(file => path.normalize(file)));
+      const second = await open();
+      expect(second.sameInputsExceptTextOf(first, { sourcePath: view })).toBe(false);
+      expect(second.isCurrent()).toBe(true);
+      await writeFile(entry, before);
+      expect(first.isCurrent()).toBe(true);
+      expect(second.isCurrent()).toBe(false);
+      expect((await open()).sameInputsExceptTextOf(first, { sourcePath: view })).toBe(true);
+    } finally {
+      await rm(root, { force: true, recursive: true });
+    }
+  }, 45_000);
+
   it('does not watch a previous output as source but still follows an explicit import into that directory', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'aot-output-'));
     const output = path.join(root, 'src', 'generated');

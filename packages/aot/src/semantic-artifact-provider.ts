@@ -6,15 +6,13 @@ import {
   isExactRuntimeTemplatePath,
   FrameworkCapabilityConfigurationState,
   FrameworkDiEffectCoverageState,
-  NodeSemanticRuntimeProjectInputHost,
-  matchesSemanticProjectInput,
-  SemanticRuntimeProjectInputReadKind,
-  type SemanticRuntimeProjectInputReadDescriptor,
+  canonicalTypeSystemPath as canonicalPath,
   type SemanticApp,
   type SemanticAppNominatedEntry,
   type ResourceConventionTransformAdmissionInput,
   type OpenSemanticAppOptions,
 } from '@aurelia-ls/semantic-runtime';
+import { BuildInputs, selectBuildInputs } from './build-inputs.js';
 import {
   materializeSemanticAppTemplateCompilerHandoffs,
   materializeSemanticAppStandardConfigurationSourceAttachments,
@@ -284,91 +282,6 @@ interface RuntimeConfigurationBuildPlan {
   readonly evidence: SemanticAotRuntimeConfigurationEvidence;
 }
 
-export interface WatchedInput {
-  readonly fileName: string;
-  text?: string | undefined;
-  exists?: boolean;
-}
-
-/** Project input reads own their paths and values. Do not retain their live generation or validation callbacks. */
-function watchedInputs(project: SemanticApp['project'], reads = project.inputGeneration.readRegisteredInputs()): readonly WatchedInput[] {
-  const authored = new Set(project.sourceFiles.map(source => canonicalPath(path.resolve(project.rootDir, source.path))));
-  const configuration = new Set(project.compilerOptions.readRegisteredInputs().map(read => read.readKey));
-  const files = new Map<string, WatchedInput>();
-  for (const { descriptor, readKey, value } of reads) {
-    if (descriptor.kind !== SemanticRuntimeProjectInputReadKind.FileContent
-      && descriptor.kind !== SemanticRuntimeProjectInputReadKind.FileExistence) continue;
-    const fileName = descriptor.fileName;
-    const key = canonicalPath(fileName);
-    // Keep actual workspace dependencies (including shared declarations and extended configs), not
-    // the checker's package search up to the filesystem root or every installed TypeScript library.
-    if (!configuration.has(readKey)) {
-      if (key.includes('/node_modules/')) continue;
-      if (descriptor.kind === SemanticRuntimeProjectInputReadKind.FileExistence) {
-        // Discovery probes every directory entry. Only admitted files or negative lookups matter here.
-        if (value === true ? !authored.has(key) : !project.authoredSources.contains(fileName)) continue;
-      } else if (value == null && !project.authoredSources.contains(fileName)) continue;
-    }
-    const input = files.get(key) ?? { fileName };
-    if (typeof value === 'boolean') input.exists = value;
-    else if (typeof value === 'string' || value === undefined) input.text = value;
-    files.set(key, input);
-  }
-  return [...files.values()].sort((a, b) => a.fileName.localeCompare(b.fileName));
-}
-
-interface PackageResolutionRead {
-  readonly descriptor: Extract<SemanticRuntimeProjectInputReadDescriptor, { kind:
-    SemanticRuntimeProjectInputReadKind.Realpath | SemanticRuntimeProjectInputReadKind.DirectoryExistence
-    | SemanticRuntimeProjectInputReadKind.FileContent | SemanticRuntimeProjectInputReadKind.FileExistence }>;
-  readonly observedRevision: string;
-}
-
-/** Recheck consumed package boundaries, not all of node_modules. In particular,
- * a new nested installation can supersede an entry without touching a watched
- * source or the previously selected manifest. Never watch whole directories. */
-function packageResolutionInputs(
-  reads: ReturnType<SemanticApp['project']['inputGeneration']['readRegisteredInputs']>,
-  admittedSources?: ReadonlyMap<string, string>,
-) {
-  const inputs: PackageResolutionRead[] = [];
-  const linkedSources: string[] = [];
-  const resolved = createHash('sha256');
-  for (const { descriptor, readKey, observedRevision, value } of reads) {
-    switch (descriptor.kind) {
-      case SemanticRuntimeProjectInputReadKind.Realpath:
-        // The physical module remains valid when a package link is retargeted.
-        // Keep the corresponding logical file as a second watch input, only
-        // when this resolution actually supplied a selected compiler operand.
-        if (typeof value === 'string' && admittedSources?.has(canonicalPath(value))
-          && canonicalPath(descriptor.fileName) !== canonicalPath(value)
-          && canonicalPath(descriptor.fileName).includes('/node_modules/')) {
-          linkedSources.push(descriptor.fileName);
-        }
-        break;
-      case SemanticRuntimeProjectInputReadKind.DirectoryExistence:
-        if (value !== false || !canonicalPath(descriptor.directoryName).split('/').includes('node_modules')) continue;
-        break;
-      case SemanticRuntimeProjectInputReadKind.FileContent:
-      case SemanticRuntimeProjectInputReadKind.FileExistence: {
-        const file = canonicalPath(descriptor.fileName);
-        if (!file.endsWith('/package.json') && !(descriptor.kind === SemanticRuntimeProjectInputReadKind.FileExistence
-          && file.includes('/node_modules/') && /\.[cm]?js$/u.test(file))) continue;
-        break;
-      }
-      default:
-        // A build can create its own cache and output entries.
-        continue;
-    }
-    inputs.push({ descriptor, observedRevision });
-    // Missing paths must invalidate a held session. Across two completed
-    // resolutions, however, an absent node_modules and absent children under
-    // a newly created Vite cache can denote the same package selection.
-    if (value === true || typeof value === 'string') resolved.update(JSON.stringify([readKey, observedRevision]));
-  }
-  return { inputs, linkedSources, revision: resolved.digest('hex') };
-}
-
 /** One publication slot per invocation, never reused by a later or overlapping build. */
 interface BuildPublication {
   session: SemanticAotBuildSession | null;
@@ -377,9 +290,7 @@ interface BuildPublication {
 type CompilerResourceImport = ReturnType<typeof materializeSemanticAppTemplateCompilerHandoffs>['compilerResourceImports'][number];
 
 export class SemanticAotBuildSession {
-  readonly #resolution: ReturnType<typeof packageResolutionInputs>;
-  readonly #inputs: readonly WatchedInput[];
-  readonly #watchFiles: readonly string[];
+  readonly #inputs: BuildInputs;
   readonly #packageImports = new Map<string, CompilerResourceImport[]>();
   readonly #publication: BuildPublication;
   readonly #runtimeTemplates: readonly string[];
@@ -407,7 +318,7 @@ export class SemanticAotBuildSession {
     pending: readonly PendingResourceArtifact[],
     runtimeConfiguration: RuntimeConfigurationBuildPlan,
     analysisEvidence: SemanticAotAnalysisEvidence,
-    private readonly admittedSources: ReadonlyMap<string, string>,
+    inputs: BuildInputs,
     frameworkLinkAdmission: AotFrameworkLinkSessionAdmission = {
       state: 'c0-fallback',
       reasonKind: 'framework-link-session-unadmitted',
@@ -416,14 +327,10 @@ export class SemanticAotBuildSession {
     compilation: SemanticAotCompilationEvidence = { mode: 'strict', fallbackScope: 'none', preserved: [] },
     private readonly analysisCount = 1,
     readonly advisories: readonly SemanticAotBuildAdvisory[] = [],
-    inputs: readonly WatchedInput[] = [],
     publication: BuildPublication = { session: null },
     scriptImports: readonly CompilerResourceImport[] = [],
-    resolution = packageResolutionInputs([]),
   ) {
-    this.#resolution = resolution;
     this.#inputs = inputs;
-    this.#watchFiles = Object.freeze([...inputs.map(input => input.fileName), ...resolution.linkedSources]);
     this.#publication = publication;
     if (compilation.fallbackScope === 'application'
       && (pending.length > 0 || runtimeConfiguration.replacements.length > 0 || runtimeConfiguration.artifacts.size > 0)) {
@@ -491,7 +398,7 @@ export class SemanticAotBuildSession {
     const key = canonicalPath(request.sourcePath);
     const imports = this.#packageImports.get(key);
     if (imports == null) return null;
-    const source = this.admittedSources.get(key);
+    const source = this.#inputs.source(request.sourcePath);
     const specifiers = new Set(imports.flatMap(edge => edge.specifier == null ? [] : [edge.specifier]));
     return {
       imports: Object.freeze(imports),
@@ -508,42 +415,23 @@ export class SemanticAotBuildSession {
 
   /** Absolute host paths, including missing files. For watcher registration, not browser delivery. */
   public get watchFiles(): readonly string[] {
-    return this.#watchFiles;
+    return this.#inputs.watchFiles;
   }
 
   /** Explicit build-boundary check, not an implicit live read during artifact consumption. */
   public isCurrent(): boolean {
-    const host = new NodeSemanticRuntimeProjectInputHost();
-    return this.#inputs.every(input => {
-      if (input.exists === false) return !host.fileExists(input.fileName);
-      if ('text' in input && host.readFile(input.fileName) !== input.text) return false;
-      return input.text != null || input.exists == null || host.fileExists(input.fileName);
-    }) && this.#resolution.inputs.every(input => matchesSemanticProjectInput(host, input));
+    return this.#inputs.changed('project') == null;
   }
 
   /** One-shot publication checks selected compiler operands, not unrelated script values. */
   public staleCompilerInput(): string | undefined {
-    const host = new NodeSemanticRuntimeProjectInputHost();
-    for (const [file, text] of this.admittedSources) {
-      if (host.readFile(file) !== text) return file;
-    }
-    const changed = this.#resolution.inputs.find(input => !matchesSemanticProjectInput(host, input))?.descriptor;
-    if (changed == null) return undefined;
-    return 'fileName' in changed ? changed.fileName : changed.directoryName;
+    return this.#inputs.changed('compiler');
   }
 
-  /** Compare the captured, sorted inputs even after the earlier session closed.
-   * Rereading disk cannot tell which changes the new generation consumed. */
+  /** The previous session may be closed and the file already restored on disk. */
   public sameInputsExceptTextOf(previous: unknown, request: SemanticAotTemplateRequest): boolean {
-    if (!(previous instanceof SemanticAotBuildSession) || previous.#inputs.length !== this.#inputs.length
-      || previous.#resolution.revision !== this.#resolution.revision) return false;
-    const changed = canonicalPath(request.sourcePath);
-    return this.#inputs.every((input, i) => {
-      const old = previous.#inputs[i]!;
-      return input.fileName === old.fileName && input.exists === old.exists
-        && ('text' in input) === ('text' in old)
-        && (input.text === old.text || (input.text != null && old.text != null && canonicalPath(input.fileName) === changed));
-    });
+    return previous instanceof SemanticAotBuildSession
+      && previous.#inputs.revisionExceptTextOf(request.sourcePath) === this.#inputs.revisionExceptTextOf(request.sourcePath);
   }
 
   /** Release the provider's evidence reference without revoking another session or an in-flight reader. */
@@ -559,7 +447,7 @@ export class SemanticAotBuildSession {
 
   /** Direct compiler inputs only. An imported helper can still affect an owner through the module graph. */
   public ownsSource(request: SemanticAotTemplateRequest): boolean {
-    return this.admittedSources.has(canonicalPath(request.sourcePath));
+    return this.#inputs.source(request.sourcePath) != null;
   }
 
   public prepareFrameworkLinks(
@@ -661,7 +549,7 @@ export class SemanticAotBuildSession {
   /** Verify the original JIT input before the official loader spends a local runtime selection. */
   public runtimeTemplateSourceFor(request: SemanticAotTemplateRequest): string | undefined {
     const key = canonicalPath(request.sourcePath);
-    return this.#runtimeTemplateKeys.has(key) ? this.admittedSources.get(key) : undefined;
+    return this.#runtimeTemplateKeys.has(key) ? this.#inputs.source(request.sourcePath) : undefined;
   }
 
   // eslint-disable-next-line @typescript-eslint/require-await -- The build port rejects on synchronous source errors.
@@ -669,7 +557,7 @@ export class SemanticAotBuildSession {
     request: SemanticAotSourceTransformRequest,
   ): Promise<SemanticAotSourceTransformArtifact | null> {
     const key = canonicalPath(request.sourcePath);
-    const admitted = this.admittedSources.get(key);
+    const admitted = this.#inputs.source(request.sourcePath);
     // Validate before the no-patch return: selected resource scripts need not own a template or any edit.
     if (admitted != null && request.code !== admitted) {
       throw new AotSourceTransformError(
@@ -890,16 +778,6 @@ export class SemanticAotArtifactProvider {
         app = await runtime.openApp({ ...appOptions, analysisDepth: analysis.depth });
         analysisCount += 1;
       }
-      if (request.onWatchFile != null) {
-        watchRegistered = true;
-        // A missing explicit selector may have no file read: the compiler checks cohort membership.
-        const selectors = new Map(runtimeTemplates?.files);
-        for (const { fileName } of watchedInputs(app.project)) {
-          selectors.delete(canonicalPath(fileName));
-          request.onWatchFile(fileName);
-        }
-        for (const file of selectors.values()) request.onWatchFile(file.replaceAll('\\', '/'));
-      }
       const batch = materializeSemanticAppTemplateCompilerHandoffs({
         app,
         includeAuthoringResources: false,
@@ -969,20 +847,8 @@ export class SemanticAotArtifactProvider {
             .map((occurrence) => occurrence.operationProductHandle),
         )),
       });
-      // Detach only strings from the generation's immutable input table. Once the runtime retires,
-      // neither module traversal order nor a later disk edit may change an emitted source or digest.
-      const admittedSources = new Map<string, string>();
-      const captureSource = (file: string): string => {
-        const key = canonicalPath(file);
-        const captured = admittedSources.get(key);
-        if (captured != null) return captured;
-        const text = app.project.inputGeneration.host.readFile(file);
-        if (text == null) {
-          throw new AotSourceTransformError('AOT_SOURCE_STALE', `Cannot capture AOT build input '${file}'.`, file);
-        }
-        admittedSources.set(key, text);
-        return text;
-      };
+      const selection = selectBuildInputs(app.project);
+      const captureSource = selection.capture;
       if (compilation.fallbackScope !== 'application') {
         for (const file of batch.compilerResourceSourcePaths) captureSource(file);
       }
@@ -1027,14 +893,16 @@ export class SemanticAotArtifactProvider {
           handoff: resource.value,
         };
       });
-      const reads = app.project.inputGeneration.readRegisteredInputs();
-      const watch = watchedInputs(app.project, reads);
-      const resolution = packageResolutionInputs(reads, admittedSources);
+      const buildInputs = selection.detach();
+      if (request.onWatchFile) {
+        watchRegistered = true;
+        for (const file of buildInputs.watchFiles) request.onWatchFile(file);
+      }
       if (request.development && pending.length === 1 && compilation.fallbackScope === 'none'
         && request.frameworkLinks == null && request.nominatedEntry == null) {
         const resource = pending[0]!;
         const proof = hotTemplate(app, templateEmissionRequest(resource), batch.runtimeRegistrationRequirements,
-          runtimeConfiguration.evidence, watch, resolution.revision);
+          runtimeConfiguration.evidence, buildInputs);
         if (proof != null) pending[0] = { ...resource, hotTemplate: proof };
       }
       app.requireCurrent();
@@ -1045,7 +913,7 @@ export class SemanticAotArtifactProvider {
         pending,
         runtimeConfiguration,
         analysis,
-        admittedSources,
+        buildInputs,
         frameworkLinkAdmission,
         {
           mode: compilationMode,
@@ -1064,17 +932,19 @@ export class SemanticAotArtifactProvider {
         },
         analysisCount,
         advisories,
-        watch,
         publication,
         batch.compilerResourceImports,
-        resolution,
       );
     } catch (error) {
       // Earlier entrypoint refusals still have boot admissions and configuration reads to watch for repair.
       if (!watchRegistered && request.onWatchFile != null) {
+        const recovery = new Set<string>();
         for (const project of runtime.workspace.projects) {
-          for (const { fileName } of watchedInputs(project)) request.onWatchFile(fileName);
+          for (const file of new BuildInputs(project).watchFiles) recovery.add(file);
         }
+        // A missing explicit selector may have no read: the compiler checks cohort membership.
+        for (const file of runtimeTemplates?.files.values() ?? []) recovery.add(file.replaceAll('\\', '/'));
+        for (const file of recovery) request.onWatchFile(file);
       }
       throw error;
     } finally {
@@ -1746,11 +1616,6 @@ function unavailableRuntimeConfigurationError(
     primary.id ?? inputs.root,
     primary,
   );
-}
-
-function canonicalPath(value: string): string {
-  const resolved = path.resolve(value).replaceAll('\\', '/');
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 function compilerVariantKeyFor(handoff: TemplateCompilerCompiledHandoffValue): string {

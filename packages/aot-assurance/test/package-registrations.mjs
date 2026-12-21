@@ -133,6 +133,46 @@ async function read(browser, root, directory = resolve(root, 'dist')) {
   }
 }
 
+test('a late edit to an installed compiler operand withdraws the watch build until recovery', async t => {
+  const app = await stage(t, false);
+  await app.author('named');
+  const provider = new SemanticAotArtifactProvider();
+  const receipts = [];
+  const replacement = app.original.replace('Package card', 'Another card');
+  assert.notEqual(replacement, app.original);
+  let edited = false;
+  const watcher = await deliver(app, 'strict', {
+    provider, watch: { buildDelay: 100 }, onReceipt: receipt => receipts.push(receipt),
+    plugin: {
+      name: 'edit-installed-operand-after-transform',
+      async renderStart() {
+        if (edited) return;
+        edited = true;
+        await writeFile(app.entry, replacement);
+      },
+    },
+  });
+  try {
+    const refused = await nextBuild(watcher, 'edit during rendering');
+    assert.equal(refused.code, 'ERROR');
+    assert.match(refused.error.message, /AOT input changed during compilation/);
+    assert.equal(provider.evidence(), null);
+    assert.equal(receipts.length, 0);
+    await assert.rejects(readFile(resolve(app.root, 'dist', AOT_RECEIPT_FILE)), { code: 'ENOENT' });
+    const retry = nextBuild(watcher, 'repaired package');
+    await writeFile(app.entry, replacement.replace('Another card', 'Revised card'));
+    const built = await retry;
+    if (built.code === 'ERROR') throw built.error;
+    assert.equal(receipts.length, 1);
+    assert.deepEqual(JSON.parse(await readFile(resolve(app.root, 'dist', AOT_RECEIPT_FILE), 'utf8')), receipts[0]);
+    const browser = await chromium.launch();
+    t.after(() => browser.close());
+    assert.deepEqual(await read(browser, app.root), { owner: ['Revised card'], peer: [''], compilations: 0 });
+  } finally {
+    await watcher.close();
+  }
+});
+
 test('a linked resource can move and recover without a source edit on the old package', async t => {
   const browser = await chromium.launch();
   t.after(() => browser.close());

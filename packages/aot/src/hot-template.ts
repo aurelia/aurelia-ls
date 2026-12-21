@@ -11,7 +11,8 @@ import {
   type TemplateCompilerCompiledHandoffInstructionValue,
 } from '@aurelia-ls/semantic-runtime/browser-template';
 import { AotCompilerPatchModuleEmitter } from './compiler-patch-module-emitter.js';
-import type { SemanticAotRuntimeConfigurationEvidence, WatchedInput } from './semantic-artifact-provider.js';
+import type { BuildInputs } from './build-inputs.js';
+import type { SemanticAotRuntimeConfigurationEvidence } from './semantic-artifact-provider.js';
 import { AotTemplateModuleEmitter, type AotTemplateModuleEmissionRequest } from './template-module-emitter.js';
 
 /** Development-only proof for replacing ordinary text nodes without rerunning the component. */
@@ -43,8 +44,7 @@ export function hotTemplate(
   request: AotTemplateModuleEmissionRequest,
   requirements: SemanticAppRuntimeRegistrationRequirements,
   configuration: SemanticAotRuntimeConfigurationEvidence,
-  inputs: readonly WatchedInput[],
-  packageResolutionRevision: string,
+  inputs: BuildInputs,
 ): AotHotTemplate | undefined {
   const { handoff, sourceText, sourcePath } = request;
   const { sourceAttachment: attachment, definitionProductHandle } = handoff.address;
@@ -136,11 +136,9 @@ export function hotTemplate(
     sourcePath, attachment.carrier.sourceFilePath, attachment.templateModuleRole, handoff.resourceName,
   ])).digest('hex');
   const hash = createHash('sha256').update(JSON.stringify([
-    key, handoff.schemaVersion, handoff.compilerTarget, requirements, configuration, packageResolutionRevision, unchanged, [...writes], code,
+    key, handoff.schemaVersion, handoff.compilerTarget, requirements, configuration,
+    inputs.revisionExceptTextOf(sourcePath), unchanged, [...writes], code,
   ]));
-  for (const input of inputs) {
-    if (path.resolve(input.fileName) !== path.resolve(sourcePath)) hash.update(JSON.stringify(input));
-  }
   return Object.freeze({
     key, signature: hash.digest('hex'), revision: createHash('sha256').update(sourceText).digest('hex'),
     fields: Object.freeze(fields),
