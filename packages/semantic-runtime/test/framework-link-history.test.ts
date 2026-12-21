@@ -214,6 +214,42 @@ test.each([false, true])('a link-only installer change reaches its Vite command,
     } finally { runtime.retireWorkspaceIncarnation(); }
   }, 100_000);
 
+test('an unresolved Vite setting matters only when it can change the compiler for that command', async () => {
+  const fixture = workspace(false, 'nested');
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: fixture.root, projects: [{ rootDir: 'invoices' }, { rootDir: 'requests' }],
+  });
+  const selected = (projectKey = 'invoices') => {
+    const report = runtime.frameworkReport({ projectKey });
+    const edge = report.value.active.packages.find(row =>
+      row.role === 'compiler' && row.name === compiler && row.kind === 'dependency');
+    expect(edge?.runtimeFile).toBeTruthy();
+    return { remap: edge?.viteRemap, proof: semanticRuntimeAnalysisReceiptFor(report)! };
+  };
+  try {
+    const peer = selected('requests');
+    const config = [
+      "({command}) => ({resolve:{preserveSymlinks:true,dedupe:command==='serve'?['unrelated',process.env.PACKAGE]:[]}})",
+      "({command}) => ({resolve:{preserveSymlinks:command==='build'?process.env.LINKS==='keep':false,dedupe:['@aurelia/runtime-html']}})",
+    ];
+    // When the two possible lookups agree there is no compiler discrepancy to report.
+    for (const setting of config) {
+      fixture.config(setting);
+      expect(selected().remap).toBeUndefined();
+    }
+    const clean = selected();
+    fixture.swap('patch');
+    expect(clean.proof.isCurrent()).toBe(false);
+    expect(selected().remap).toBe('build');
+    fixture.config(config[0]!);
+    expect(selected().remap).toBe('serve');
+    fixture.swap('vendor');
+    expect(selected().remap).toBeUndefined();
+    expect(peer.proof.isCurrent()).toBe(true);
+    expect(selected('requests').remap).toBeUndefined();
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
 test('deduping an intermediate link changes the compiler behind identical runtime files', async () => {
   const fixture = workspace(false, 'nested');
   const rootOnly = "{resolve:{preserveSymlinks:true,dedupe:['@aurelia/runtime-html']}}";
