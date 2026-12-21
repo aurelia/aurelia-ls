@@ -150,9 +150,13 @@ export function parameterChoices(
   const open = (source: ReviewLocation | null, label: string) => {
     if (source) items.push({ action: "open", source, label: short(label), description: sourceName(ctx, source) });
   };
-  const levels = (chain: readonly NavigationParameterLevel[]) => {
+  const levels = (chain: readonly NavigationParameterLevel[], reads: readonly NavigationParameterProjection[]) => {
     for (const level of chain) {
-      if (!level.path.length || !level.source) continue;
+      if (!level.source) continue;
+      // An omitted optional segment supplies no path value. It still has
+      // a matched declaration when the hook owns an undefined property.
+      if (!level.path.length && !reads.some(read => read.hook && read.depth === level.depth
+        && read.results.some(result => result.ownUndefined))) continue;
       open(level.source, `Open route · ${name(level)}`);
     }
   };
@@ -228,7 +232,7 @@ export function parameterChoices(
       const fields = queryInputs(data);
       explain("Query inputs", fields.join(" · "), fields.join("\n") + "\nA read can exclude query parameters.");
     }
-    levels(data.chain);
+    levels(data.chain, data.reads);
   } else {
     const example = view.kind === "example" ? view.example : null;
     const source = example?.source ?? review.source;
@@ -271,7 +275,7 @@ export function parameterChoices(
     const kind = example?.kind ?? review.kind;
     open(cursor(example ? example.selection : review.selection, source),
       kind === "imperative" ? "Open incoming call" : kind === "guard" ? "Open guard return" : "Open incoming link");
-    levels(chain);
+    levels(chain, [read]);
   }
   if (back) {
     const primary = items.findIndex(item => item.action === "open" || (view.kind === "supply" && item.action === "explain"));

@@ -716,7 +716,8 @@ test("used hook keys come before unrelated type fields, even when the used key i
 });
 
 test.each([billed, matched])("an omitted optional segment keeps an own undefined property in $channel", async read => {
-  const h = trace({ ...conflicting, reads: [{ ...read, results: [
+  const optional = { ...first.chain[1]!, path: [], pattern: "details/:id?", source: route };
+  const h = trace({ ...conflicting, chain: [first.chain[0]!, optional], reads: [{ ...read, results: [
     { key: "id", values: [], reason: null, ownUndefined: true },
     { key: "ref", values: [], reason: null },
   ] }] });
@@ -724,13 +725,16 @@ test.each([billed, matched])("an omitted optional segment keeps an own undefined
   const list = await readParameters(h);
   expect(list.items[0]?.label).toContain("id → undefined");
   expect(list.items[0]?.detail).toContain("key present");
+  expect(list.items.some(item => item.label === "Open route · details/:id?")).toBe(true);
   list.pick.accept(0);
   const detail = await h.picker(2);
   expect(detail.items[0]?.label).toBe("id → undefined");
   expect(detail.items[0]?.detail).toContain(read.includesQuery ? "Path wins over query" : "Query id excluded");
   expect(detail.items[1]?.label).toBe(read.includesQuery ? "ref → absent" : "ref · excluded by this read");
-  detail.pick.hide();
+  expect(detail.items.some(item => item.label === "Open route · accounts/:id")).toBe(false);
+  detail.pick.accept(detail.items.findIndex(item => item.label === "Open route · details/:id?"));
   await pending;
+  expect(h.show).toHaveBeenCalledWith(h.peer, { preview: true, selection: range });
 });
 
 test.each(["params", "next.params"] as const)("a reverse %s example keeps its exact hook, navigation and source", async channel => {
