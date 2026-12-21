@@ -56,7 +56,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Attribute \"load\" uses Aurelia router default resources, but that framework capability is not registered in this app world.",
+      "message": "Attribute \"load\" needs the Aurelia router's default resources, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 21,
@@ -106,7 +106,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Element \"au-viewport\" uses Aurelia router default resources, but that framework capability is not registered in this app world.",
+      "message": "Element \"au-viewport\" needs the Aurelia router's default resources, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 27,
@@ -156,7 +156,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Attribute \"virtual-repeat.for\" uses Aurelia UI virtualization default resources, but that framework capability is not registered in this app world.",
+      "message": "Attribute \"virtual-repeat.for\" needs Aurelia UI virtualization default resources, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 40,
@@ -206,7 +206,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Element \"validation-container\" uses Aurelia validation-html default resources, but that framework capability is not registered in this app world.",
+      "message": "Element \"validation-container\" needs Aurelia validation-html default resources, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 23,
@@ -256,7 +256,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Attribute \"validation-errors.bind\" uses Aurelia validation-html default resources, but that framework capability is not registered in this app world.",
+      "message": "Attribute \"validation-errors.bind\" needs Aurelia validation-html default resources, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 38,
@@ -377,7 +377,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Value converter \"t\" uses Aurelia i18n default resources, but that framework capability is not registered in this app world.",
+      "message": "Value converter \"t\" needs Aurelia i18n default resources, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 17,
@@ -475,7 +475,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding behavior \"validate\" uses Aurelia validation-html default resources, but that framework capability is not registered in this app world.",
+      "message": "Binding behavior \"validate\" needs Aurelia validation-html default resources, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 41,
@@ -573,7 +573,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Binding behavior \"state\" uses Aurelia state default resources, but that framework capability is not registered in this app world.",
+      "message": "Binding behavior \"state\" needs Aurelia state default resources, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 49,

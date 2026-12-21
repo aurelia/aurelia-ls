@@ -56,7 +56,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Attribute \"t\" uses Aurelia i18n translation syntax, but that framework capability is not registered in this app world.",
+      "message": "Attribute \"t\" needs Aurelia i18n translation syntax, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 23,
@@ -106,7 +106,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Attribute \"t.bind\" uses Aurelia i18n translation syntax, but that framework capability is not registered in this app world.",
+      "message": "Attribute \"t.bind\" needs Aurelia i18n translation syntax, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 20,
@@ -186,7 +186,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Attribute \"click.dispatch:main\" uses Aurelia state binding syntax, but that framework capability is not registered in this app world.",
+      "message": "Attribute \"click.dispatch:main\" needs Aurelia state binding syntax, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 40,

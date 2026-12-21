@@ -874,7 +874,7 @@ export function frameworkCapabilityDemandDiagnostic(
     diagnosticAuthority: 'semantic-authoring-policy',
     frameworkErrorCode: null,
     severity: 'error',
-    summary: `${frameworkCapabilityDemandSiteLabel(demand)} "${demand.authoredName}" uses ${capabilityLabel}, but that framework capability is not registered in this app world.`,
+    summary: `${frameworkCapabilityDemandSiteLabel(demand)} "${demand.authoredName}" needs ${capabilityLabel}, which this app hasn't registered.`,
     missingInput: demand.requiredCapability,
     missingInputs: [demand.requiredCapability],
     source,
@@ -2099,7 +2099,7 @@ function frameworkCapabilityDemandLabel(demand: FrameworkCapabilityDemand): stri
     case FrameworkCapabilityDemandKind.ValidationServiceResolvers:
       return 'Aurelia validation service resolvers';
     case FrameworkCapabilityDemandKind.RouterDefaultResources:
-      return 'Aurelia router default resources';
+      return "the Aurelia router's default resources";
     case FrameworkCapabilityDemandKind.UiVirtualizationDefaultResources:
       return 'Aurelia UI virtualization default resources';
     case FrameworkCapabilityDemandKind.StateDefaultResources:

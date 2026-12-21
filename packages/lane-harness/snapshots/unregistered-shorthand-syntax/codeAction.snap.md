@@ -104,7 +104,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
         "subject": null,
         "typeScriptDiagnosticCode": null
       },
-      "message": "Attribute \":value\" uses Aurelia shorthand binding syntax, but that framework capability is not registered in this app world.",
+      "message": "Attribute \":value\" needs Aurelia shorthand binding syntax, which this app hasn't registered.",
       "range": {
         "end": {
           "character": 21,
