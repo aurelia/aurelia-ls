@@ -97,7 +97,9 @@ export async function probeGuidance(client, docs, launch) {
   assert(item?.sectionAnchor, 'Expected a usable docs search result');
   const doc = await read({ documentPath: item.documentPath, sectionAnchor: item.sectionAnchor, maxChars: 4000 });
   assert.equal(doc.documentPath, item.documentPath);
-  assert(doc.sections.length > 0);
+  assert.equal(doc.sections[0]?.sectionAnchor, item.sectionAnchor, 'Search result did not reopen its section');
+  assert.equal(doc.officialUrl, item.officialUrl, 'Search and read disagree on the docs link');
+  assert.deepEqual(doc.source, result.source, 'Search and read used different guide revisions');
   const pattern = (await find('conditional')).patterns.find(p => p.patternId === 'template.conditional-rendering');
   assert(pattern, 'Expected a usable pattern search result');
   const example = await read({ patternId: pattern.patternId });
@@ -108,7 +110,10 @@ export async function probeGuidance(client, docs, launch) {
 
   if (!docs?.sample) return;
   const { documentPath, sectionAnchor, contains } = docs.sample;
-  const page = await read({ documentPath, sectionAnchor, maxChars: 4000 });
+  const { text, answer: page } = await invoke(client, 'aurelia_read_guidance', {
+    documentPath, sectionAnchor, maxChars: 4000,
+  });
+  assert(text.includes(docs.revision) && text.includes(contains), 'Reviewed guide sample or source missing in server text');
   assert.deepEqual(page.source, { kind: 'bundled', revision: docs.revision });
   assert.equal(page.documentPath, documentPath);
   const section = page.sections.find(row => row.sectionAnchor === sectionAnchor);

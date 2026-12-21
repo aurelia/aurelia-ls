@@ -22,7 +22,7 @@ test('release docs come from the selected commit, not a checkout, a label or a s
     mkdirSync(sourceRoot, { recursive: true });
     git('init', '--quiet');
     writeFileSync(file('TOC.md'), '- [Entry](entry.md)\n');
-    const page = '# Entry\n\nA path starts at the root.\n';
+    const page = '# Entry\n\nA path starts at the root.\n\n## Detail\n\n' + 'Long '.repeat(820) + 'Beyond the first excerpt.\n';
     const image = Buffer.from([0, 10, 13, 255, 13, 10]);
     writeFileSync(file('entry.md'), page);
     writeFileSync(file('image with spaces.png'), image);
@@ -37,6 +37,15 @@ test('release docs come from the selected commit, not a checkout, a label or a s
     const pinFile = path.join(parent, 'pin.json');
     writeFileSync(pinFile, JSON.stringify(input));
     const pin = readDocsPin(pinFile);
+    // The bytes can be authentic, yet the promised command can still
+    // fetch a different section or no evidence in its 4,000-unit window.
+    for (const sample of [
+      { ...pin.sample, sectionAnchor: 'missing' },
+      { ...pin.sample, sectionAnchor: 'detail' },
+      { ...pin.sample, sectionAnchor: 'detail', contains: 'Beyond the first excerpt.' },
+    ]) {
+      await expect(writeReleaseDocs({ ...options, pin: { ...pin, sample } })).rejects.toThrow(/section|excerpt/i);
+    }
 
     writeFileSync(file('entry.md'), '# Entry\n\nA different guide.\n');
     git('add', 'docs');

@@ -68,7 +68,16 @@ export async function writeReleaseDocs({ outputRootDir, generatedAt, pin, revisi
   verifyCorpus(outputRootDir, tree);
   if (pin) {
     checkDocsPin(manifest, pin);
-    assert(sourceFiles.get(pin.sample.documentPath).includes(pin.sample.contains), 'Missing reviewed docs sample text');
+    const { documentPath, sectionAnchor, contains } = pin.sample;
+    assert(sourceFiles.get(documentPath).includes(contains), 'Missing reviewed docs sample text');
+    // A real sentence elsewhere in this file, in a hidden guide, or
+    // after the excerpt limit cannot attest the installed reader.
+    const { fetchMcpDocs, readMcpDocsCorpus } = await import('../out/docs-runtime.js');
+    const corpus = readMcpDocsCorpus(path.join(outputRootDir, manifest.snapshot.rootRelativePath));
+    const { sections } = fetchMcpDocs(corpus, { documentPath, sectionAnchor, maxChars: 4000 });
+    const section = sections.find(row => row.sectionAnchor === sectionAnchor);
+    assert(section && [section.prose, ...section.codeFences.map(fence => fence.code)].some(text => text.includes(contains)),
+      'Reviewed sample must be visible in the exact section excerpt');
   }
   return { docsRoot, manifest };
 }
