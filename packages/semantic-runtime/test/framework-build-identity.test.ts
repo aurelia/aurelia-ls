@@ -23,7 +23,8 @@ const { releases } = JSON.parse(readFileSync(new URL('../../../scripts/release-c
 };
 
 const freeze = JSON.parse(readFileSync(new URL('../../../scripts/framework-freeze.json', import.meta.url), 'utf8')) as {
-  label: string; rev: string; packages: (typeof releases)[string]['packages'];
+  label: string; rev: string;
+  packages: Record<string, { files: Record<string, string>; manifest: object }>;
 };
 const candidate = JSON.parse(readFileSync(new URL('../../../scripts/framework-candidate.json', import.meta.url), 'utf8')) as typeof freeze;
 const builds: Record<string, Pick<(typeof releases)[string], 'packages'>> = {
@@ -141,8 +142,7 @@ test('active preview comparisons check the selected pin, even when both previews
       const digest = files[path.relative(owner, file).split(path.sep).join('/')];
       return digest && Buffer.from(digest, 'hex').toString('base64url');
     });
-    vi.spyOn(inputs.host, 'readFile').mockReturnValue(JSON.stringify(
-      (actual.packages[name] as unknown as { manifest: object }).manifest));
+    vi.spyOn(inputs.host, 'readFile').mockReturnValue(JSON.stringify(actual.packages[name]!.manifest));
     const row = { ...edge(name, 'app'), version: two, manifest: path.join(owner, 'package.json'),
       runtimeFile: path.join(owner, entry), build: probe(name, two, actual.label) };
     const review = frameworkBuildReview(inputs);
@@ -349,7 +349,7 @@ test('a replaced registered router is not vouched for by a matching copy at anot
   const another = { ...router, importer: 'another', build: probe('@aurelia/router', one, one) };
   const edges: SemanticFrameworkPackage[] = [html, another, router, peer, recognizer];
   const check = (owner: typeof router) => routerRegistration({
-    ...owner, locator: root, importerManifest: null, instance: null, opening: null,
+    ...owner, logicalRuntimeFile: owner.runtimeFile, locator: root, importerManifest: null, instance: null, opening: null,
     resolution: ProjectModuleResolutionKind.TypeScript,
   }, edges, 'installed');
   expect(check(router)).toMatchObject({ activeProfile: null, registrationProblem: expect.stringContaining('verify') });
