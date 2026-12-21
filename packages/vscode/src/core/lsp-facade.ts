@@ -6,6 +6,8 @@ import {
   type AureliaServerRequests,
   type ActiveFileCheckParams,
   type ActiveFileCheckResponse,
+  type NavigationContextParams,
+  type NavigationContextResponse,
   type AnalysisLimitationsParams,
   type AppProjectSelectionKind,
   type AttributeInterpretationExplanationParams,
@@ -376,6 +378,17 @@ export class LspFacade implements Disposable {
     if (session == null) return null;
     try {
       return await this.#sendRequest(session, AureliaProtocolRequest.CheckActiveFile, params, token, "read-currentness");
+    } catch (error) {
+      if (isContentModifiedError(error) || error instanceof StaleLanguageClientSessionError) return { status: "stale" };
+      throw error;
+    }
+  }
+
+  async getNavigationContext(params: NavigationContextParams, token: CancellationToken): Promise<NavigationContextResponse | null> {
+    const session = this.#sessionForUri(params.uri);
+    if (session == null) return null;
+    try {
+      return await this.#sendRequest(session, AureliaProtocolRequest.NavigationContext, params, token, "read-currentness");
     } catch (error) {
       if (isContentModifiedError(error) || error instanceof StaleLanguageClientSessionError) return { status: "stale" };
       throw error;

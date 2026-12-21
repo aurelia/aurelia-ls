@@ -1,0 +1,175 @@
+import type {
+  NavigationContextReview, NavigationContextRow, NavigationLevel, ReviewLocation, RouterMigrationDestination,
+} from "@aurelia-ls/language-server/protocol";
+import type { QuickPickItem } from "vscode";
+import type { ClientContext } from "../../core/context.js";
+import { projectLabel, type ReviewChoices } from "./review-picker.js";
+import { location } from "./router-migration-items.js";
+import { brief, entryDestination, urlSample } from "./router-url-entries.js";
+
+export type ContextChoice = QuickPickItem & (
+  | { action: "recheck" | "back" | "details" }
+  | { action: "placement"; row: NavigationContextRow }
+  | { action: "open"; source: ReviewLocation }
+);
+
+type Row = NavigationContextRow;
+const level = (at: NavigationLevel | null) => at?.component ?? at?.label ?? "unresolved";
+const chain = (row: Row) => row.chain.map(level).join(" › ") || row.placement || "Placement unresolved";
+const profile = (row: Row) => row.activeProfile ?? "Router rules unknown";
+const join = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+
+function context(row: Row) {
+  const basis = row.explicitContext ? "explicit context"
+    : row.receiver === "template" ? "template link" : row.receiver;
+  return join(row.origin ? `From ${level(row.origin)}` : "Origin unresolved", basis, row.explicitContext && row.receiver);
+}
+
+function lookup(row: Row) {
+  if (row.prefix === "absolute") return "/ starts at the app root";
+  if (row.prefix === "parent" && row.parentSteps) {
+    if (row.origin && row.parentSteps > row.origin.depth) return `${row.parentSteps} parent steps requested`;
+    return row.parentSteps === 1 ? "one parent up" : row.parentSteps + " levels up";
+  }
+  if (row.mode === "id") return "ID lookup · nearest table first";
+  if (row.mode === "id-or-path") return "ID or path";
+  if (row.context === "root") return "app root";
+  return row.mode === "path" ? "local path" : row.mode ?? undefined;
+}
+
+function result(row: Row) {
+  switch (row.status) {
+    case "native": return "Browser handles the link";
+    case "generated": return "Path generation only";
+    case "unknown": return row.outcome?.destination
+      ? `${entryDestination(row.outcome.destination)} (conditional)` : "Destination unresolved";
+    case "failure": return row.outcome?.disposition === "no-href" ? "No generated href"
+      : join("Navigation fails", row.failureCode);
+    case "planned": return row.outcome?.destination ? entryDestination(row.outcome.destination) : "Destination unresolved";
+  }
+}
+
+function notice(row: Row) {
+  const { destination, copied, reload } = row.outcome ?? {};
+  if (!destination) return;
+  if (reload && reload.component !== destination.component) return "Reload differs";
+  if (copied && copied.component !== destination.component) return "Copied link differs";
+}
+
+function match(row: Row) {
+  const destination = row.outcome?.destination;
+  if (!destination) return null;
+  const mode = destination.match === "id" ? "ID" : destination.match;
+  return row.matched ? mode + " in " + level(row.matched) : "by " + mode;
+}
+
+function destination(value: RouterMigrationDestination | null) {
+  if (!value) return "unresolved";
+  return join(value.component, `by ${value.match}`, value.id != null && `ID ${JSON.stringify(value.id)}`,
+    value.viewport != null && `viewport ${value.viewport}`,
+    ...Object.entries(value.parameters).map(([key, text]) => `${key}=${JSON.stringify(text)}`));
+}
+
+/** The chain, receiver origin, first lookup and matched table are independent. In
+ * particular, the address does not tell us how many routing parents were crossed. */
+export function contextDetails(review: NavigationContextReview, row: Row | undefined): string {
+  const value = row?.outcome;
+  return [
+    join(review.projectKey, row && profile(row), row?.installedVersion && `manifest ${row.installedVersion}`),
+    join(review.operation, JSON.stringify(review.text)),
+    row && `In: ${chain(row)}`,
+    row && join(row.placement, row.owner && `owner ${row.owner}`),
+    row && context(row),
+    row?.start && join(`Lookup starts at ${row.start.label}`, lookup(row)),
+    row?.matched && `Matched in ${row.matched.label}`,
+    value?.destination && `Destination before guards: ${destination(value.destination)}`,
+    !value?.destination && row && result(row),
+    row?.reason ?? (row?.status === "native" ? value?.summary : null), review.reason,
+    value?.href != null && `Rendered href: ${JSON.stringify(value.href)}`,
+    value?.href != null && `Open copied link: ${destination(value.copied)}`,
+    row?.status === "generated" && value?.address != null && `Generated path: ${JSON.stringify(value.address)}`,
+    row?.status === "planned" && value?.address != null && `Written address: ${JSON.stringify(value.address)}`,
+    row?.status === "planned" && value?.address != null && `Reload: ${destination(value.reload)}`,
+    "Static reading only. A link does not prove navigation or activation.",
+  ].filter(Boolean).map(line => brief(String(line), 2_000)).join("\n");
+}
+
+function placementChoices(ctx: ClientContext, review: NavigationContextReview, row: Row): ContextChoice[] {
+  const value = row.outcome;
+  const items: ContextChoice[] = [
+    { action: "details", label: brief(`${brief(review.text, 35)} → ${result(row)}`, 105),
+      description: join(match(row), notice(row)), detail: brief(`In ${chain(row)}`, 135) },
+  ];
+  if (row.start) {
+    items.push({ action: "details", label: `Lookup starts at ${level(row.start)}`, description: lookup(row),
+      detail: brief(context(row), 135) });
+  } else if (row.reason || value?.summary) {
+    items.push({ action: "details", label: brief(row.reason ?? value!.summary, 140), detail: row.receiver ?? undefined });
+  }
+  if (value?.href != null) {
+    items.push({ action: "details", label: `Href  ${urlSample(value.href)}`,
+      detail: `Copied link → ${entryDestination(value.copied)}` });
+  }
+  if (value?.address != null && row.status === "planned") {
+    items.push({ action: "details", label: `Written address  ${urlSample(value.address)}`,
+      detail: `Reload → ${entryDestination(value.reload)}` });
+  } else if (value?.address != null && row.status === "generated") {
+    items.push({ action: "details", label: `Generated path  ${urlSample(value.address)}` });
+  }
+  const sources = new Set<string>();
+  const open = (source: ReviewLocation | null | undefined, label: string) => {
+    if (!source) return;
+    const key = JSON.stringify([source.uri, source.range]);
+    if (sources.has(key)) return;
+    sources.add(key);
+    items.push({ action: "open", label: brief(label, 100), source, description: location(ctx.vscode, source) });
+  };
+  if (value?.destination) open(value.destination.declaration, `Open route declaration · ${value.destination.component}`);
+  if (value?.copied) open(value.copied.declaration, `Open copied-link route · ${value.copied.component}`);
+  if (value?.reload) open(value.reload.declaration, `Open reload route · ${value.reload.component}`);
+  open(row.ownerSource, join("Open owner", row.owner));
+  open(row.placementSource, join("Open placement", row.placement));
+  if (row.start) open(row.start.source, `Open lookup mount · ${level(row.start)}`);
+  if (row.matched) open(row.matched.source, `Open matching mount · ${level(row.matched)}`);
+  open(row.registration, "Open router registration");
+  return items;
+}
+
+export const recheckRouting: ContextChoice = { action: "recheck", label: "Recheck at cursor" };
+
+export function contextChoices(
+  ctx: ClientContext, review: NavigationContextReview, row: Row | undefined, unsaved: boolean,
+): ReviewChoices<ContextChoice> {
+  const multiple = review.rows.length > 1;
+  const project = projectLabel(ctx, { rootUri: review.projectRootUri, projectKey: review.projectKey });
+  const title = join(brief(project, 28), row && profile(row), multiple && (
+    row ? `Placement ${review.rows.indexOf(row) + 1} of ${review.rows.length}` : review.rows.length + " placements"),
+    (review.coverage !== "complete" || row?.status === "unknown") && "Limited", unsaved && "Unsaved");
+  const items: ContextChoice[] = [];
+  if (row) {
+    items.push(...placementChoices(ctx, review, row));
+    if (multiple) items.push({ action: "back", label: "Back to all placements" });
+  } else if (multiple) {
+    for (const candidate of review.rows) {
+      const mount = candidate.placementSource ? location(ctx.vscode, candidate.placementSource) : null;
+      items.push({
+        action: "placement", row: candidate, label: brief(`${brief(chain(candidate), 45)} → ${result(candidate)}`, 100),
+        description: join(match(candidate), notice(candidate)),
+        detail: brief(join(candidate.placement, mount, candidate.reason ?? context(candidate), profile(candidate)), 150),
+      });
+    }
+  }
+  if (!review.rows.length) {
+    items.push({ action: "details", label: "No routing context established",
+      detail: review.reason ?? "Check the app's router registration and the active route." });
+  }
+  if (review.configuration?.diagnosticCount && review.configuration.source) {
+    items.push({ action: "open", source: review.configuration.source,
+      label: "Check aurelia.project.json", description: `Configuration ${review.configuration.applicationState}` });
+  }
+  items.push({ ...recheckRouting, detail: location(ctx.vscode, review.source) });
+  const placeholder = row?.reason ?? review.reason ?? (multiple && !row
+    ? "Choose a placement · this is not the live route"
+    : "Before guards · select a reading for details or open a source");
+  return { title, placeholder: brief(placeholder, 155), items };
+}

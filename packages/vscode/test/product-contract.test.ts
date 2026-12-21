@@ -212,6 +212,12 @@ describe("VS Code product contract", () => {
     expect(check?.when).not.toMatch(/aurelia\.|editorTextFocus/u);
     expect(extensionText).toContain("Aurelia: Check Active File");
     expect(manifest.contributes?.commands).toContainEqual({
+      command: AureliaCommand.InspectRoutingContext, title: "Inspect Routing Context", category: "Aurelia",
+    });
+    expect(palette?.find(row => row.command === AureliaCommand.InspectRoutingContext)?.when)
+      .toBe(`aurelia.active && ${check?.when}`);
+    expect(extensionText).toContain("Aurelia: Inspect Routing Context");
+    expect(manifest.contributes?.commands).toContainEqual({
       command: AureliaCommand.ReviewFramework, title: "Review Framework Version", category: "Aurelia",
     });
     // Framework review can start from an authenticated app picker with no source tab.

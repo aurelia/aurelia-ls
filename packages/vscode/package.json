@@ -218,6 +218,11 @@
         "category": "Aurelia"
       },
       {
+        "command": "aurelia.inspectRoutingContext",
+        "title": "Inspect Routing Context",
+        "category": "Aurelia"
+      },
+      {
         "command": "aurelia.reviewBuildProfile",
         "title": "Review Build Profile",
         "category": "Aurelia"
@@ -378,6 +383,10 @@
         {
           "command": "aurelia.checkActiveFile",
           "when": "resourceScheme == file && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
+        },
+        {
+          "command": "aurelia.inspectRoutingContext",
+          "when": "aurelia.active && resourceScheme == file && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
         },
         {
           "command": "aurelia.createSupportReport"
