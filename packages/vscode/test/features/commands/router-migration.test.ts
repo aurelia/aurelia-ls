@@ -602,6 +602,11 @@ test("a changed-only filter still drills into every placement page and requests 
   await h.run();
   const project = h.pick.mock.calls[2]![0];
   expect(project.filter(item => item.action === "site")).toHaveLength(1);
+  expect(project[0]).toMatchObject({
+    label: "Filtered · 1 of 4 sites · 1 of 5 placements", description: "Changed",
+  });
+  expect(project[0]?.detail).toContain("Project: 1 unresolved · 1 gap");
+  expect(project.find(item => item.action === "coverage")?.explanation).toContain("1 of 2 placements at the matching site");
   expect(project.find(item => item.site)?.description).toContain("1/2 match");
   expect(h.pick.mock.calls[3]![1]?.placeholder).toBe("All 2 placements · 1 changed · 1 unchanged · Search mounts or URLs");
   const placements = h.pick.mock.calls[3]![0].filter(item => item.action === "placement");
@@ -912,6 +917,28 @@ test("filters reuse one inventory, recheck reapplies the filters to a fresh inde
   expect(h.pick.mock.calls.at(-1)?.[0].find(item => item.action === "manual")?.description).not.toContain("marked");
 });
 
+test("Show Whole Project clears a filter and its search without changing app, target or review", async () => {
+  const h = harness();
+  h.getRouterMigrationSites.mockImplementation(async request => request.status === "changed" ? changedOnly : index);
+  h.pick.mockImplementationOnce(pickAction("filter"))
+    .mockImplementationOnce(items => items.find(item => item.filter?.status === "changed"))
+    .mockImplementationOnce((items, picker) => {
+      picker!.value = "whole";
+      return items.find(item => item.label === "Show Whole Project");
+    });
+  await h.run();
+  const [whole, picker] = h.pick.mock.calls[3]!;
+  expect(picker?.value).toBe("");
+  expect(whole.filter(item => item.site)).toHaveLength(4);
+  expect(whole[0]?.label).toContain("1 of 4 sites changed");
+  expect(whole.some(item => item.label === "Show Whole Project")).toBe(false);
+  expect(whole.find(item => item.action === "choose")?.detail).toContain(review.projectRootUri);
+  expect(h.getRouterMigrationSites.mock.calls.at(-1)?.[0]).toMatchObject({
+    uri: origin, target, reviewKey: "review", page: { size: 1 },
+  });
+  expect(h.getRouterMigrationEdit).not.toHaveBeenCalled();
+});
+
 test("owner filtering stays project-wide and an empty intersection is not clearance", async () => {
   const h = harness();
   h.getRouterMigrationSites.mockImplementation(async request => {
@@ -930,7 +957,9 @@ test("owner filtering stays project-wide and an empty intersection is not cleara
     ...siteRequest, owner: "Leaf", reviewKey: "review", status: "unknown",
   });
   const items = h.pick.mock.calls[4]![0];
+  expect(items[0]?.label).toBe("Filtered · 0 of 4 sites · 0 of 5 placements");
   expect(items.map(item => item.label)).toContain("No matching placements");
+  expect(items.some(item => item.label === "Show Whole Project")).toBe(true);
   expect(items[0]?.detail).toContain("2.0.0-rc.2");
   expect(items[0]?.detail).toContain("1 unresolved");
   expect(h.message.mock.calls[0]?.[1]?.detail).toContain("does not establish compatibility");
@@ -958,7 +987,7 @@ test("recheck pins the exact site outside Changed without counting it as a match
   await h.run();
   expect(h.getRouterMigrationSites.mock.calls.at(-1)?.[0]).toEqual({ ...siteRequest, reviewKey: "new", status: "changed" });
   const [items, picker] = h.pick.mock.calls[4]!;
-  expect(items[0]!.label).toContain("0 sites");
+  expect(items[0]!.label).toBe("Filtered · 0 of 4 sites · 0 of 5 placements");
   expect(picker?.activeItems?.[0]?.site?.siteId).toBe("fresh");
   expect(picker?.activeItems?.[0]?.detail).toContain("Outside filter");
   expect(h.getRouterMigration).toHaveBeenCalledOnce();

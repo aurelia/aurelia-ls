@@ -218,6 +218,10 @@ async function reviewProject(
           // An accepted checklist has just revalidated the same inventory.
           // The loop still checks for any movement since that read.
           if (await checks.show(token, fresh)) continue;
+        } else if (item.action === "clearFilters") {
+          scope.filter = {};
+          resume = false;
+          list = index; // The unfiltered inventory just passed fresh() above.
         } else if (item.action === "filter") {
           const config = first.configuration?.source;
           const fromConfig = config != null && sameDocumentUri(vscode, config.uri, params.uri);

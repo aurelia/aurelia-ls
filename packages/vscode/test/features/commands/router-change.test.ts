@@ -219,7 +219,8 @@ test("previews one exact occurrence, replays all mounts and submits only the con
   expect(items.find(item => item.label === "Effect and trade-offs")?.explanation).toMatch(/Activation.*Changed href.*Verify inbound/su);
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toMatch(/2 placements.*Report → Archive.*href.*saved URLs.*Undo/su);
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('Copied link "/reports" → Report');
-  expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("Active router at this placement:");
+  expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("Example 1 of 2 · App · North");
+  expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("The edit affects both placements.");
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain("still the last edit");
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('Written address "/archive" → SavedArchive');
   expect(h.confirm.mock.calls[0]?.[1]?.detail).toContain('SavedArchive · id "reports"');
@@ -240,6 +241,11 @@ test("consent names this placement's active URLs with their post-edit entry resu
     ...plan, placements: [plan.placements[0]!, { ...chosen, before: active, editedAfter }],
   }, chosen.rowId);
   const text = detail(before);
+  expect(text).toContain("Example 2 of 2 · App · South");
+  expect(text).not.toContain("North");
+  const single = consentDetail({ ...plan, placements: [chosen] }, chosen.rowId);
+  expect(single).not.toContain("Example");
+  expect(single).not.toContain("both placements");
   expect(text).toContain('Copied link "/items/42" → unresolved');
   expect(text).toContain('Written address "/items/42@main" → Item id=42@main');
   expect(text).not.toContain("SavedArchive");

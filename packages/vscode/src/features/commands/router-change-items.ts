@@ -82,14 +82,24 @@ function comparisonSummary(
   ].filter(Boolean).join("\n");
 }
 
+function placementName(row: RouterChange["placements"][number]) {
+  const owner = row.owner && !row.placement?.startsWith(row.owner + " ") ? row.owner : null;
+  return [owner, row.placement].filter(Boolean).join(" · ");
+}
+
 export function consentDetail(change: RouterMigrationProposal, rowId: string): string {
-  const selected = change.placements.find(row => row.rowId === rowId)!;
+  const index = change.placements.findIndex(row => row.rowId === rowId);
+  const selected = change.placements[index]!;
+  const count = change.placements.length;
   const effect = transition(selected.after, selected.editedAfter);
   // The original URLs are sampled separately below. Never reintroduce a
   // clipped or unsafe URL through a second, unsampled copy.
   const active = transition(selected.before, selected.editedBefore, false);
   const proposal = routerName(change.target);
-  const placement = change.placements.length > 1 ? " at this placement" : "";
+  const example = count > 1
+    ? `Example ${index + 1} of ${count} · ${brief(placementName(selected) || "Project context", 64)}\n`
+      + `The edit affects ${count === 2 ? "both" : "all " + count} placements.\n`
+    : "";
   const entries = activeUrls(selected.before).flatMap(({ field, role, url }) => {
     if (url == null) return [];
     const destination = selected.editedAfter?.[field];
@@ -99,8 +109,8 @@ export function consentDetail(change: RouterMigrationProposal, rowId: string): s
   });
   return [
     scopeLabel(change) + "\n" + replacement(change),
-    `Active router${placement}: ${brief(active, 100) || "not established"}`,
-    `On ${proposal}${placement}: ${brief(effect, 160)}`,
+    `${example}Active router: ${brief(active, 100) || "not established"}`,
+    `On ${proposal}: ${brief(effect, 160)}`,
     ...(entries.length ? [`Open earlier URLs on ${proposal} after this change:\n${entries.join("\n")}`] : []),
     "Source only. Check saved URLs separately. If this is still the last edit in that file, Undo once there.",
   ].join("\n\n");
@@ -121,8 +131,7 @@ export function routerChangeItems(vscode: VscodeApi, change: RouterChange): Chan
   });
   const title = change.status === "proposed" ? "After the edit" : "No edit proposed";
   for (const [index, row] of change.placements.entries()) {
-    const owner = row.owner && !row.placement?.startsWith(row.owner + " ") ? row.owner : null;
-    const placement = [owner, row.placement, row.placementSource && location(vscode, row.placementSource)]
+    const placement = [placementName(row), row.placementSource && location(vscode, row.placementSource)]
       .filter(Boolean).join(" · ") || "Project context";
     items.push({
       action: "separator", kind: vscode.QuickPickItemKind.Separator, label: `${index + 1} · ${placement}`,

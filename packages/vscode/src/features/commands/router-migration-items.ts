@@ -11,7 +11,7 @@ import { activeUrls, entryDestination, urlSample } from "./router-url-entries.js
 type Counts = RouterMigrationReview["totals"];
 export type MigrationFilter = Pick<RouterMigrationParams, "status" | "kind" | "currentFile" | "owner">;
 export interface MigrationItem extends QuickPickItem {
-  readonly action: "summary" | "rules" | "coverage" | "manual" | "guide" | "choose" | "filter" | "recheck"
+  readonly action: "summary" | "rules" | "coverage" | "manual" | "guide" | "choose" | "filter" | "clearFilters" | "recheck"
     | "site" | "separator" | "placement" | "related" | "open" | "change" | "back";
   readonly explanation?: string;
   readonly outcomes?: string;

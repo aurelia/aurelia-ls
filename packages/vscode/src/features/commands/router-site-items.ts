@@ -74,16 +74,18 @@ export function projectActions(
   const basis = `${projectKey} · Active: ${activeProfile} → ${routerName(review.target)} at ${targetRevision.slice(0, 10)}`;
   const actions: MigrationItem[] = [
     { ...tools[0], description: scope, detail: "Combine status, site kind, file and owner across the project" },
-    { ...tools[1], description: projectKey, detail: basis },
+    { ...tools[1], description: projectKey, detail: review.projectRootUri },
     { ...tools[2], description: marks, detail: "Test links, written addresses, history and behavior in the app" },
     { ...tools[3], detail: "Read the local router guide · no network required" },
     { ...tools[4], detail: "Check current inputs and try to find the same site" },
     { action: "coverage", label: "Coverage and totals", description: review.coverage,
       explanation: [
-        basis, `Coverage: ${review.coverage}. Absence from the inventory does not establish compatibility.`,
+        basis, review.projectRootUri, `Coverage: ${review.coverage}. Absence from the inventory does not establish compatibility.`,
         `${totals.sites} sites · ${totals.rows} placements\nSites: ${totalsText(totals.sitesByStatus)}\nPlacements: ${totalsText(totals)}`,
         "A site can count in several groups. A filter must match one placement; it never narrows edit authority.",
-        `${scope}: ${selected.sites} sites · ${selected.rows} matching placements of ${placements} at those sites`,
+        selected.sites > 0
+          ? `${scope}: ${selected.rows} of ${countText(placements, "placement")} at the matching ${selected.sites === 1 ? "site" : "sites"}`
+          : `${scope}: no matching placements.`,
         limited && "Some evidence or search terms were omitted. Select a site for its full placement review.",
         configuration && `aurelia.project.json: ${configuration.applicationState} · ${countText(configuration.diagnosticCount, "diagnostic")}`,
         review.summary,
@@ -102,18 +104,23 @@ export function projectItems(
   const placements = rows.reduce((total, site) => total + site.counts.rows, 0);
   const limited = wholeProject.some(site => site.omissions.length);
   const actions = projectActions(review, filter, placements, marks, limited);
-  const filtered = selected.rows !== totals.rows || scopeText(filter) !== "Whole project";
+  const filtered = Object.values(filter).some(Boolean);
   const active = review.activeProfile === review.target ? "Proposal already active" : `Active: ${review.activeProfile}`;
   const mode = allowPreview && previewTarget(review) ? "" : " · read-only";
   const title = `${review.projectKey} · ${routerName(review.target)} ${review.targetRevision.slice(0, 10)}${mode}`;
-  const basis = [active, unsaved && "unsaved", review.configuration?.diagnosticCount && "check configuration",
-    limited && "limited search", routerBasis(wholeProject), review.coverage === "open" && "open coverage"].filter(Boolean).join(" · ");
+  const issues = [totals.unknown && `${totals.unknown} unresolved`, totals.gap && countText(totals.gap, "gap")]
+    .filter(Boolean).join(" · ");
+  // The project denominator never shrinks with the filter. Counts at matching
+  // sites alone belong in Coverage and totals and the individual site rows.
   const summary: MigrationItem = {
     action: "summary",
-    label: filtered ? `${countText(selected.sites, "site")} · ${selected.rows} of ${placements} placements match`
+    label: filtered && totals.rows > 0
+      ? `Filtered · ${selected.sites} of ${countText(totals.sites, "site")} · ${selected.rows} of ${countText(totals.rows, "placement")}`
       : `${totals.sitesByStatus.changed} of ${countText(totals.sites, "site")} changed · ${totals.changed} of ${countText(totals.rows, "placement")}`,
     description: filtered ? scopeText(filter) : "Project options",
-    detail: [basis, totals.unknown && `${totals.unknown} unresolved`, totals.gap && countText(totals.gap, "gap")].filter(Boolean).join(" · "),
+    detail: [active, unsaved && "unsaved", review.configuration?.diagnosticCount && "check configuration",
+      filtered && issues ? "Project: " + issues : issues, limited && "limited search",
+      routerBasis(wholeProject), review.coverage === "open" && "open coverage"].filter(Boolean).join(" · "),
   };
   const separator = (label: string): MigrationItem => ({ action: "separator", kind: vscode.QuickPickItemKind.Separator, label });
   const items: MigrationItem[] = [summary, {
@@ -122,6 +129,9 @@ export function projectItems(
     detail: review.target === freeze ? "Inspect the full API freeze comparison, including changes outside the router."
       : "Check route configuration and rule changes separately, even with no navigation sites.",
   }];
+  if (filtered) {
+    items.push({ action: "clearFilters", label: "Show Whole Project", description: "Clear all filters" });
+  }
   let resume: MigrationItem | undefined;
   if (recovered === "unmatched") {
     items.push({ action: "summary", label: "Previous site not identified", detail: "The source or its scope changed. Choose a site again." });
@@ -133,8 +143,8 @@ export function projectItems(
     items.push(resume);
   }
   if (!rows.length) {
-    items.push({ action: totals.rows ? "filter" : "coverage", label: totals.rows ? "No matching placements" : "No navigation sites reported",
-      detail: totals.rows ? "Clear filters to see the project." : "Check coverage and manual obligations before drawing conclusions.",
+    items.push({ action: totals.rows ? "clearFilters" : "coverage", label: totals.rows ? "No matching placements" : "No navigation sites reported",
+      detail: totals.rows ? "Select to clear all filters and see the project." : "Check coverage and manual obligations before drawing conclusions.",
       explanation: actions.at(-1)?.explanation });
   }
   const groups = new Map<string, RouterMigrationSite[]>();
