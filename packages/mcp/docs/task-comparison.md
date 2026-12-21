@@ -582,10 +582,17 @@ to `migration`. In expert mode the equivalent detailed views remain on
 
 Use the [source build](../README.md#develop-from-source), **not the
 published MCP 0.4.0 download**. Confirm that `aurelia_framework` lists
-the Aurelia 2.0 preview as a target. The selector `freeze-5ca34bb1f0`
-pins the unreleased framework at
-`5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d`, not `master-af62886741`,
-a #2595 snapshot or a published release.
+the exact target you want:
+
+| Selector | Full framework source (unreleased) |
+|---|---|
+| `candidate-5e3888dfe6` | `5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48` · includes the six changes since the freeze |
+| `freeze-5ca34bb1f0` | `5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d` · earlier API freeze |
+
+Both advertise RC.2. Neither means the current branch head,
+`master-af62886741`, a #2595 router snapshot or a published release.
+The examples below compare against the candidate. Keep the earlier
+selector for reproducing an earlier review.
 
 From the LS checkout, start a retained session. A one-shot command
 can show totals, but it exits before you can follow a returned call.
@@ -600,13 +607,15 @@ use `aurelia_map` with `view: "projects"` first and include the intended
 consumer's `projectKey` in both requests.
 
 ```json
-{"name":"aurelia_framework","arguments":{"workspaceRoot":"/work/store","view":"packages","packageName":"@aurelia/router"}}
+{"name":"aurelia_framework","arguments":{"workspaceRoot":"/work/store","page":{"size":0}}}
 ```
 
 ```json
-{"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"freeze-5ca34bb1f0","page":{"size":0}}}
+{"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"candidate-5e3888dfe6","page":{"size":0}}}
 ```
 
+The first request lists supported targets and the active profile. Follow
+`packagesCall` to inspect the installed files for each importer.
 The second request compares project rules on the saved source without
 switching profiles. Send its entire `value.value.nextCall`, when present,
 as the next line in **that same process**. Keep following the returned
@@ -619,7 +628,7 @@ that owns the template.
 To inspect just imperative calls, for example:
 
 ```json
-{"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"freeze-5ca34bb1f0","view":"navigation","kind":"imperative","page":{"size":1}}}
+{"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"candidate-5e3888dfe6","view":"navigation","kind":"imperative","page":{"size":1}}}
 ```
 
 A filter can hide a declarative link or another placement. To remove
@@ -635,27 +644,28 @@ the migration effect. Compare **Saved · target** with **Edited · target**
 to see what the proposed spelling would change under the target router.
 Check both the old href and the written URL. No change has been applied.
 
-**Already using the preview?** Check each importer with `framework
---view packages`. `build.matches` can include both RC.2 and the preview;
-some files are identical. A JS match unique to the preview conflicts with the
-advertised release. Neither proves which code runs or that the whole
-install matches the preview. Verify dependencies, aliases and actual build
+**Already using either snapshot?** Check each importer with `framework
+--view packages`. `build.matches` can include several targets. The two
+snapshots even share the template compiler. A JS match unique to one
+snapshot differs from the advertised release. Neither proves which code
+runs or that the whole installation matches. Verify dependencies, aliases and actual build
 conditions. `build.variantFiles` lists checked alternatives relative
 to the package manifest's directory. `declarationIssues` names missing
 or differing type files there, even on a type-only edge. A JS match
 doesn't establish the declaration a TypeScript consumer sees. Those
-counts compare to **published** files. When the 2.0 preview is active or a
-JS file matches only the preview, check `installed.differentFromFreeze`
-and each affected importer's `freezeDifferences` too. Restoring one
-published file can reduce the first count and move the project *away*
-from the preview. An empty list does not certify the install.
+counts compare to **published** files. Also check the named comparison
+if reported: `installed.differentFromCandidate` and `candidateDifferences`
+on the importer, or `installed.differentFromFreeze` and `freezeDifferences`
+for the earlier snapshot. Restoring one published file can reduce the
+first count and move the project *away* from the intended snapshot.
+An empty list does not certify the install.
 
-To select that interpretation explicitly, set `"frameworkProfile":
-"freeze-5ca34bb1f0"` in the project's version 2 `aurelia.project.json`,
+To select the candidate explicitly, set `"frameworkProfile":
+"candidate-5e3888dfe6"` in the project's version 2 `aurelia.project.json`,
 preserving other settings. Save and confirm **Active** in `framework`.
 For reverse comparisons, use `--compareTo 2.0.0-rc.0`, `2.0.0-rc.1` or
 `2.0.0-rc.2`; narrow to `--area routing` for routing rules. A published
-target has no specialized navigation inventory. Comparing the preview
+target has no specialized navigation inventory. Comparing a snapshot
 to itself tests agreement on observed facts, not compatibility. For
 automatic interpretation again, remove the override or set it to
 `"installed"`. After any change, restart without prior IDs or cursors.
@@ -722,7 +732,7 @@ package and rule views below.
   range can have separate rows with a `placement`. Keep the returned
   placement with its result. Don't pair rows by label. A reported
   `impact` summarizes a static comparison at that placement, not a
-  successful navigation. To inspect one link on the 2.0 preview,
+  successful navigation. To inspect one link on either full snapshot,
   add its `source.filePath` as `filePath` and `source.start` as `offset`
   to the project `navigationCall` arguments. Review all matching placements.
 - **Before editing**, compare `selectedCounts` with the project `counts`.
@@ -756,11 +766,23 @@ Use `aurelia_read_guidance` with **either** a returned `patternId`
 your app's workspace. After adapting a Pattern, use `aurelia_check` on
 the actual project; `support.followUp` is guidance, not an autofix.
 
-Check **Docs source** before using a snippet to decide which versions
-support it. For example, MCP 0.4.0 can return a guide to
+Check **Docs source** and `cautions` before using a snippet. The bundled
+guides have their own revision. Neither `frameworkProfile` nor `compareTo`
+changes it. A link to the current docs site can show a different page.
+For example, MCP 0.4.0 can return a guide to
 [`@computed` on methods](../../../docs/rc-upgrades.md#can-i-put-computed-on-a-method)
 even when you run it in an RC.0 app. Inspect the project's packages with
 `aurelia_framework` separately.
+
+For a concrete version check, compare your project to the candidate
+before copying a portal example. Use `callback-context.bind:
+analyticsService` in the portal markup; `callbackContext` is the
+JavaScript property. With `callback-context.two-way: receiver`, attaching
+on RC.0–RC.2 or the earlier preview can fill an initially empty receiver.
+On the candidate it stays undefined until set. Clear an override and reopen
+on a different record; check both the callback's `this` and the bound value.
+Aurelia LS labels its markup corrections in the reading view. It doesn't
+rewrite the archived guide.
 
 ## Interpretation and limits
 

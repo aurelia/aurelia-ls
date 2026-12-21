@@ -45,14 +45,16 @@ Use the relevant parts of this block if the client lists `aurelia_map`. See the 
   record or a completed save from a declaration, link or example. A
   hook input needn’t agree with a helper read or prove the hook ran.
 - For examples, use `aurelia_find_guidance` then `aurelia_read_guidance`
-  with a returned patternId or document selector. Check that the example
-  applies to this project's installed version and registration.
+  with a returned patternId or document selector. Check each guide's
+  source revision and cautions against the project's version and
+  registration. The comparison target does not select matching docs.
 - Use `aurelia_framework` with view=build or view=serve for saved Vite
   settings. Static configuration is not proof of what actually ran.
 - For upgrades, inspect `aurelia_framework` first. Compare only the intended
   target with `aurelia_migration`. If navigationCall is offered, inspect
   both navigation sites and rule changes. Preserve view and compareTo.
-  Neither an RC.2 label nor one matching file proves the app uses the 2.0 preview.
+  Neither an RC.2 label nor one matching file identifies the candidate
+  or earlier preview.
   Check all placements before editing
   one shared site. Record current links and addresses before replacing them.
 - Use `aurelia_check` on saved files. Check the project after editing code

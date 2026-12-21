@@ -265,9 +265,10 @@ installs packages or writes source.
 
 ### Review router migration (0.4.0)
 
-**Source build:** for the [Aurelia 2.0 preview](task-comparison.md#compare-with-the-20-preview-source-build),
+**Source build:** for the [Aurelia 2.0 candidate](task-comparison.md#compare-with-the-20-preview-source-build),
 start with `aurelia_project_configurations`, `view: "framework"` and
-`compareTo: "freeze-5ca34bb1f0"`. Follow `navigationCall` for
+`compareTo: "candidate-5e3888dfe6"`. Use `freeze-5ca34bb1f0` for
+the earlier preview. Both are unreleased. Follow `navigationCall` for
 `view: "router-migration"` with the **same** target, or `rulesCall`
 to return to the framework review. These are project-wide links, not
 filtered continuations. Compare back to an RC with `view: "framework"`.
@@ -410,7 +411,7 @@ Check `structuredContent.value.value.editReview`:
   original source and the trial (`editedBefore`, `editedAfter`,
   `editedLegacy`: active RC.2, chosen target, target with legacy URL
   entry). The target is the corrected snapshot on published 0.4.0.
-  Source builds also support the unreleased 2.0 preview. These are static predictions,
+  Source builds also support both full snapshots. These are static predictions,
   not live navigation results.
 
 In the 0.4.0 example, `load="route: reports"` and `router.load({ component: 'reports' })`
@@ -632,8 +633,9 @@ This exact selector compares a supported active registration with the
 **original** unpublished #2595 rules at `1f1641b78b`, not a second
 compilation. On published 0.4.0 use the [inventory](#review-router-migration-040)
 for `a46dfd2565`. On a source build that advertises the extra selectors,
-choose `"routerComparison": "redesign-2595-a46dfd2565"` or
-`"routerComparison": "freeze-5ca34bb1f0"` explicitly. Verify
+choose `"routerComparison": "candidate-5e3888dfe6"` for the full candidate,
+`"freeze-5ca34bb1f0"` for the earlier preview or `"redesign-2595-a46dfd2565"`
+for the corrected historical router snapshot. Verify
 `value.routerComparison.target`. For these newer targets read `assessment`
 when present, including `before`, `after` and any `legacy` outcome;
 the original comparison fields can be null.
