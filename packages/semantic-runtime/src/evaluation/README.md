@@ -544,8 +544,10 @@ TypeScript-authored.
   the module host may map common declaration layouts such as `dist/types/*.d.ts`, `dist/*.d.ts`, or `types/*.d.ts`
   back to `src/*` so public plugins can expose real registry bodies, resources, and bindables. Framework packages such
   as `aurelia` and `@aurelia/*` stay on the framework-emulation path instead of being pulled from `node_modules` into
-  app evaluation. Package-manifest reads for this mapping use the shared boot host-file cache; do not add another
-  manifest reader inside the module host. The module source host owns a per-pass TypeScript module-resolution cache and
+  app evaluation. Keep the selected package from `ProjectModuleResolver`, not another search from a resolved file.
+  The logical declaration, source and runtime paths in a build link record how the package was reached, even if
+  the graph uses physical identities. Package manifests use the shared boot reader. The module source host owns a
+  per-pass TypeScript module-resolution cache and
   cached file-system adapter because one large graph can otherwise spend most static-evaluation time re-probing the
   same directories and package files. Direct evaluator path probes are for JSON/HTML/CSS asset imports and
   query-bearing specifiers; ordinary TS/JS relative imports should let TypeScript choose source/declaration semantics,
@@ -553,7 +555,9 @@ TypeScript-authored.
 - For a linked workspace package, a root-level JS export and its relative template can be real source even when
   neither is under `src/`. App evaluation uses exact boot admissions for those reached files, not a second directory
   scan. An exact workspace export can establish shipped source without an Aurelia peer dependency. The entry must
-  agree with the manifest, and relative imports stay in that package instance. This does not open arbitrary installed
+  agree with the manifest, and relative imports stay in that package instance. A link under a different name can
+  establish an exact workspace JS entry but cannot authorize a generated package import. Conversely an alias does
+  not exempt a declaration sibling from checking the package's actual ES target. This does not open arbitrary installed
   JS, infer a runtime file beside a declaration, make a dependency editable in the importer, or equate dynamic import
   reachability with activation.
 - `ModuleLoader` mirrors the framework's direct-input and promise-fulfillment distinction: direct values must be

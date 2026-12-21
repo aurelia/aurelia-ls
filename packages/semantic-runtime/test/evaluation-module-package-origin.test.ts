@@ -185,9 +185,12 @@ describe('evaluation module package origin', () => {
         buildLinks: [expect.objectContaining({
           containingFile: path.resolve(entryFile),
           moduleSpecifier: '@acme/aurelia-toolkit',
-          logicalDeclarationPath: expect.stringContaining('dist'),
-          logicalSourcePath: expect.stringContaining('src'),
-          logicalRuntimePath: expect.stringContaining('dist'),
+          logicalDeclarationPath: path.join(logicalPackageRoot, 'dist/types/index.d.ts'),
+          logicalSourcePath: path.join(logicalPackageRoot, 'src/index.ts'),
+          logicalRuntimePath: path.join(logicalPackageRoot, 'dist/esm/index.js'),
+          physicalDeclarationPath: path.join(packageRoot, 'dist/types/index.d.ts'),
+          physicalSourcePath: packageEntry,
+          physicalRuntimePath: path.join(packageRoot, 'dist/esm/index.js'),
         })],
         packageInstance: {
           name: '@acme/aurelia-toolkit',
@@ -210,10 +213,6 @@ describe('evaluation module package origin', () => {
       expect(
         sameHostPath(entryOrigin!.packageInstance.physicalRootDir, realpathSync(packageRoot)),
       ).toBe(true);
-      expect(sameHostPath(
-        entryOrigin!.buildLinks[0]!.physicalRuntimePath,
-        path.join(packageRoot, 'dist', 'esm', 'index.js'),
-      )).toBe(true);
       expect(relativeOrigin?.packageInstance.instanceKey).toBe(
         entryOrigin?.packageInstance.instanceKey,
       );
@@ -306,31 +305,39 @@ describe('evaluation module package origin', () => {
     expect(host.readPackageOrigin(entry)?.directImports.map(edge => hostPathKey(edge.logicalRuntimePath))).toEqual(paths);
   });
 
-  test('a declaration sibling cannot resurrect an implementation excluded by the current ES export', () => {
-    const root = temporaryRoot();
-    const specifier = '@acme/cards';
-    const pkg = path.join(root, 'node_modules', specifier);
-    const owner = path.join(root, 'src/app.ts');
-    writeText(owner, "import * as kit from '@acme/cards';");
-    writeText(path.join(pkg, 'src/index.d.ts'), 'export declare class Card {}');
-    writeText(path.join(pkg, 'src/index.js'), 'export class Card {}');
-    writeText(path.join(pkg, 'src/other.js'), 'export class Other {}');
-    writeText(path.join(pkg, 'dist/other.js'), 'export class Other {}');
-    const publish = (target: unknown) => {
-      writeJson(path.join(pkg, 'package.json'), {
-        name: specifier, version: '1.0.0', type: 'module', dependencies: { aurelia: '2.0.0' },
-        exports: { '.': { types: './src/index.d.ts', import: target } },
-      });
+  test.each([
+    ['@acme/cards', ''], ['@acme/cards', '/entry'],
+    ['@acme/decks', ''], ['@other/card-library', ''], ['@other/card-library', '/entry'],
+  ] as const)(
+    'a declaration sibling cannot resurrect an implementation excluded by the current ES export through %s%s',
+    (requested, subpath) => {
+      const root = temporaryRoot();
+      const pkg = path.join(root, 'node_modules', requested);
+      const specifier = requested + subpath;
+      const owner = path.join(root, 'src/app.ts');
+      writeText(owner, `import * as kit from '${specifier}';`);
+      writeText(path.join(pkg, 'src/index.d.ts'), 'export declare class Card {}');
+      writeText(path.join(pkg, 'src/index.js'), 'export class Card {}');
+      writeText(path.join(pkg, 'src/other.js'), 'export class Other {}');
+      writeText(path.join(pkg, 'dist/other.js'), 'export class Other {}');
+      const publish = (target: unknown) => {
+        writeJson(path.join(pkg, 'package.json'), {
+          name: '@acme/cards', version: '1.0.0', type: 'module', dependencies: { aurelia: '2.0.0' },
+          exports: { ['.' + subpath]: { types: './src/index.d.ts', import: target } },
+        });
+        const { host } = evaluationHost(root);
+        return host.resolveModuleSpecifier(owner, specifier, ts.ModuleKind.ESNext);
+      };
+      const direct = publish('./src/index.js');
+      expect(direct).not.toBeNull();
       const { host } = evaluationHost(root);
-      return host.resolveModuleSpecifier(owner, specifier, ts.ModuleKind.ESNext);
-    };
-    const direct = publish('./src/index.js');
-    expect(direct).not.toBeNull();
-    expect(publish({ default: './src/other.js' })).toBeNull();
-    expect(publish({ browser: './src/other.js', default: './src/index.js' })).toBeNull();
-    expect(publish('./dist/other.js')).toBeNull();
-    expect(publish({ default: './src/index.js' })).toBe(direct);
-  });
+      expect(host.resolveRuntimePackageSource(owner, specifier)).toBe(requested === '@acme/cards' ? direct : null);
+      expect(publish({ default: './src/other.js' })).toBeNull();
+      expect(publish({ browser: './src/other.js', default: './src/index.js' })).toBeNull();
+      expect(publish('./dist/other.js')).toBeNull();
+      expect(publish({ default: './src/index.js' })).toBe(direct);
+    },
+  );
 
   test('retains distinct import and require runtime targets beside one declaration/source identity', () => {
     const appRoot = temporaryRoot();
@@ -772,6 +779,20 @@ describe('evaluation module package origin', () => {
       );
     },
   );
+
+  test('a raw asset probe cannot make an unclaimed node_modules file local', () => {
+    const root = temporaryRoot();
+    const owner = path.join(root, 'src/app.ts');
+    const local = path.join(root, 'src/view.html');
+    const external = path.join(root, 'node_modules/cards/view.html');
+    writeText(owner, 'export {};');
+    writeText(local, '<p>Local</p>');
+    writeText(external, '<p>Dependency</p>');
+    const { host } = evaluationHost(root);
+    expectModuleIdentity(root, host.resolveModuleSpecifier(owner, './view.html?raw')!, local);
+    expect(host.resolveModuleSpecifier(owner, '../node_modules/cards/view.html?raw')).toBeNull();
+    expect(host.readPackageOrigin(external)).toBeNull();
+  });
 
   test('invalidates captured package reads when a logical locator is retargeted', () => {
     const fixtureRoot = temporaryRoot();

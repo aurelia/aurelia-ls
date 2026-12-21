@@ -15,7 +15,7 @@ export interface BootPackageManifest {
 }
 
 export function readPackageManifest(
-  host: SemanticRuntimeProjectInputHost,
+  host: Pick<SemanticRuntimeProjectInputHost, 'fileExists' | 'readFile'>,
   packageRoot: string,
 ): BootPackageManifest | null {
   const manifestPath = path.join(packageRoot, 'package.json');

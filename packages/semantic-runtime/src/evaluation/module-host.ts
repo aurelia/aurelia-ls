@@ -6,8 +6,10 @@ import type { AuthoredSourceBoundary } from '../boot/source-boundary.js';
 import {
   type BootPackageManifest,
   isHostPathWithin,
+  readPackageManifest,
 } from '../boot/host-files.js';
 import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js';
+import { packageNameForBareModuleSpecifier } from '../project-analysis/package-topology.js';
 import {
   ProjectModuleResolutionKind,
   ProjectModuleResolver,
@@ -253,16 +255,7 @@ class CachedEvaluationModuleHostFileSystem {
   }
 
   readPackageManifest(packageRoot: string): BootPackageManifest | null {
-    const manifestPath = path.join(packageRoot, 'package.json');
-    if (!this.fileExists(manifestPath)) {
-      return null;
-    }
-    try {
-      const text = this.readFile(manifestPath);
-      return text == null ? null : JSON.parse(text) as BootPackageManifest;
-    } catch {
-      return null;
-    }
+    return readPackageManifest(this, packageRoot);
   }
 
   snapshot(): EvaluationModuleHostFileSystemProfile {
@@ -369,7 +362,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
       this.compilerOptions.preserveSymlinks === true,
       this.moduleResolutionPolicy.admitSourceShippedPackageEntrypoints,
       this.authoredSources,
-      (fileName) => this.projectModules.moduleIdentityPath(fileName),
+      this.projectModules,
       this.moduleResolutionPolicy.externalPackageEntrypoints,
       this.moduleResolutionPolicy.admitSourceShippedPackageEntrypoints ? workspacePackageSource : undefined,
     );
@@ -442,7 +435,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     const key = this.resolveModuleSpecifier(fromModuleKey, specifier, ts.ModuleKind.ESNext);
     if (key == null) return null;
     const origin = this.readPackageOrigin(key);
-    if (!origin) return null;
+    if (!origin || packageNameForBareModuleSpecifier(specifier) !== origin.packageInstance.name) return null;
     const edge = this.projectModules.resolvePackageEdge(
       this.toAbsolutePath(fromModuleKey), specifier, ts.ModuleKind.ESNext,
     );
@@ -558,21 +551,13 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
       this.linkedSourceOpenings += 1;
     }
     const sourceResolution = this.packageSources.resolveTypeScriptModule(
-      resolved,
+      projectResolution,
       fromAbsolute,
       modulePathSpecifier,
       resolved != null
         && !resolved.isExternalLibraryImport
         && compilerOptionsPathsCanResolve(this.projectModules.optionsForFile(fromAbsolute), modulePathSpecifier),
       resolutionMode,
-      resolved == null
-        ? null
-        : (packageRoots) => this.projectModules.resolvePackageRuntimeModuleName(
-            modulePathSpecifier,
-            fromAbsolute,
-            packageRoots,
-            resolutionMode,
-          ),
     );
     if (sourceResolution.sourcePath != null) {
       this.resolvedByTypeScript += 1;

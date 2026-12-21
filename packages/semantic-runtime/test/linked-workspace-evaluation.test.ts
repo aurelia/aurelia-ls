@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
+import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { aureliaAppProjectEvaluationProfile } from '../src/configuration/aurelia-project-evaluation.js';
 import { SourceFileRole } from '../src/kernel/address.js';
@@ -116,6 +117,37 @@ test('preserved JS locators retain an exact evaluated app root without admitting
     const shadowed = await runtime.openApp({ projectKey: request.projectKey, includeAuthoringTemplates: true });
     expect(shadowed.emission.templates.resources.map(row => row.compilation.definition.name)).not.toContain('shift-editor');
     expect(runtime.frameworkReport(request).value.changes.filter(x => x.rule === 'let-underscores')).toEqual([]);
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test.each([false, true])('a link and its owner must agree before the template supplies a review site (preserveSymlinks=%s)', async preserve => {
+  const { root, source, locator } = fixture(preserve);
+  const file = path.join(source, 'package.json');
+  let version: string | undefined;
+  const runtime = await createSemanticRuntime({
+    workspaceRoot: root,
+    projectInputAuthority: new SemanticRuntimeProjectInputAuthority(new DeclarationFrameworkHost({
+      fileExists: () => undefined,
+      readFile: name => path.resolve(name) === file && version ? JSON.stringify({ ...manifest, version }) : undefined,
+    })),
+  });
+  const inspect = (linked: boolean) => {
+    const report = runtime.frameworkReport(request);
+    const sites = report.value.changes.filter(x => x.rule === 'let-underscores');
+    expect(sites).toHaveLength(linked ? 1 : 0);
+    if (linked) expect(realpathSync(sites[0]!.filePath)).toBe(realpathSync(path.join(source, 'view.html')));
+    const project = runtime.workspace.projects.find(p => p.projectKey === request.projectKey)!;
+    expect(project.sourceOwnership.admissionForHostPath(path.join(locator, 'view.html'))).toBeNull();
+    return semanticRuntimeAnalysisReceiptFor(report)!;
+  };
+  try {
+    const before = inspect(true);
+    version = '2.0.0';
+    expect(before.isCurrent()).toBe(false);
+    const skew = inspect(false);
+    version = undefined;
+    expect(skew.isCurrent()).toBe(false);
+    inspect(true);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 

@@ -16,6 +16,12 @@ That lane validates logical and physical manifest identity, lets TypeScript sele
 reads the linked package's `rootDir`/`declarationDir` config chain, and accepts exactly one output-equivalent source.
 Unsupported layouts and ambiguous candidates remain typed openings; they never become ambient workspace scans.
 
+For an already resolved module, `packageSelection` is the package-owner decision for both the evaluator and
+the import edge. Keep the selected locator even when TypeScript follows it. A native selection must agree with
+the physical manifest and stay within its owner; a linked-source selection already carries that proof. A failed
+identity check cannot be repaired by trying the physical file as a new package. Ownership is not admission:
+evaluation still decides whether this source layout and this import may contribute to this app.
+
 After one link establishes an exact package owner in a receipt, sources inside that owner may resolve its self-exports
 and package `#imports` through the same declaration/source proof. This lane is evidence-driven: an unseeded physical
 checkout is not scanned, a nested `node_modules` owner cannot be mistaken for its container, and preserved symlinks stay

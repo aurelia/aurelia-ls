@@ -353,6 +353,35 @@ export class ProjectModuleResolver {
     return !sameHostPath(identity(bare.resolvedFileName), identity(edge.runtimeFile));
   }
 
+  /**
+   * Recover the owner of the actual selection, without a second module lookup. A linked-source
+   * proof already has its owner; a native selection has one locator, even when TS followed
+   * the link. A disagreeing manifest is not permission to retry at another root.
+   */
+  packageSelection(
+    resolution: ProjectModuleResolution,
+    importer: string,
+  ): Pick<ProjectPackageEdge, 'locator' | 'linked' | 'instance'> {
+    const resolved = resolution.resolvedModule;
+    if (resolution.sourceLink != null) {
+      return { locator: resolution.sourceLink.logicalPackageRoot, linked: true, instance: resolution.sourceLink.packageInstance };
+    }
+    const locator = resolution.opening?.logicalPackageRoot
+      ?? (resolved == null ? null : this.packageRootForFile(resolvedModuleLocatorPath(resolved)));
+    if (locator == null) return { locator, linked: false, instance: null };
+    const physicalRoot = path.resolve(this.inputHost.realpath(locator));
+    // Opening a project through a junction must not turn every ordinary install below it into a linked build.
+    const linked = !sameHostPath(locator, physicalRoot) && !sameHostPath(locator, this.moduleIdentityPath(locator));
+    const instance = resolved == null ? null
+      : this.selectedPackageInstance(resolved, locator, physicalRoot, this.optionsForFile(importer));
+    return { locator, linked, instance };
+  }
+
+  isBarePackageLocator(importer: string, specifier: string, locator: string): boolean {
+    const root = this.packageLocator.findBarePackageRoot(importer, specifier);
+    return root != null && sameHostPath(root, locator);
+  }
+
   /** Resolve from this importer, including non-syntax probes such as a package's own dependencies. */
   resolvePackageEdge(
     containingFile: string,
@@ -365,18 +394,9 @@ export class ProjectModuleResolver {
     const resolution = this.resolveModuleName(specifier, importer, undefined, resolutionMode);
     const resolved = resolution.resolvedModule;
     const options = this.optionsForFile(importer);
-    const locator = resolution.sourceLink?.logicalPackageRoot
-      ?? resolution.opening?.logicalPackageRoot
-      ?? (resolved == null ? null : this.packageRootForFile(resolvedModuleOriginalPath(resolved) ?? resolved.resolvedFileName));
-    const physicalRoot = locator == null ? null : path.resolve(this.inputHost.realpath(locator));
-    const instance = resolution.sourceLink?.packageInstance
-      ?? (resolved == null || locator == null || physicalRoot == null
-        ? null : this.selectedPackageInstance(resolved, locator, physicalRoot, options));
+    const { locator, linked, instance } = this.packageSelection(resolution, importer);
     const runtime = instance == null ? null : this.runtimeCandidate(specifier, importer, resolutionMode);
     const runtimeMismatch = runtime != null && instance != null && !this.matchesPackage(runtime, instance, options);
-    // Opening a project through a junction must not turn every ordinary install below it into a linked build.
-    const linked = resolution.sourceLink != null || (locator != null && physicalRoot != null
-      && !sameHostPath(locator, physicalRoot) && !sameHostPath(locator, this.moduleIdentityPath(locator)));
     return {
       importer,
       specifier,
@@ -391,8 +411,7 @@ export class ProjectModuleResolver {
         : runtimeMismatch ? 'runtime-owner-mismatch' : null,
       resolvedFile: resolved == null ? null : path.resolve(resolved.resolvedFileName),
       runtimeFile: runtime == null || runtimeMismatch ? null : path.resolve(runtime.resolvedFileName),
-      logicalRuntimeFile: runtime == null || runtimeMismatch ? null
-        : path.resolve(resolvedModuleOriginalPath(runtime) ?? runtime.resolvedFileName),
+      logicalRuntimeFile: runtime == null || runtimeMismatch ? null : resolvedModuleLocatorPath(runtime),
       locator,
       linked,
       manifest: instance == null ? null : path.join(instance.physicalRootDir, 'package.json'),
@@ -407,7 +426,7 @@ export class ProjectModuleResolver {
     instance: ResolvedPackageInstance,
     options: ts.CompilerOptions,
   ): boolean {
-    const root = this.packageRootForFile(resolvedModuleOriginalPath(candidate) ?? candidate.resolvedFileName);
+    const root = this.packageRootForFile(resolvedModuleLocatorPath(candidate));
     if (root == null) return false;
     const physicalRoot = path.resolve(this.inputHost.realpath(root));
     return this.selectedPackageInstance(candidate, root, physicalRoot, options)?.instanceKey === instance.instanceKey;
@@ -452,13 +471,14 @@ export class ProjectModuleResolver {
   resolvePackageRuntimeModuleName(
     moduleSpecifier: string,
     containingFile: string,
-    packageRoots: readonly string[],
+    instance: ResolvedPackageInstance,
+    locator: string | null,
     resolutionMode?: ts.ResolutionMode,
   ): ts.ResolvedModuleFull | null {
-    const roots = [...new Set(packageRoots.map((root) => path.resolve(root)))];
-    if (roots.length === 0) return null;
+    const roots = [instance.physicalRootDir];
+    if (locator != null && !sameHostPath(locator, instance.physicalRootDir)) roots.push(locator);
     const resolved = this.runtimeCandidate(moduleSpecifier, containingFile, resolutionMode, roots);
-    return resolved != null && roots.some((root) => isHostPathWithin(resolved.resolvedFileName, root)) ? resolved : null;
+    return resolved != null && this.matchesPackage(resolved, instance, this.optionsForFile(containingFile)) ? resolved : null;
   }
 
   /**
@@ -930,7 +950,7 @@ function projectModuleResolutionCacheKey(
   ]);
 }
 
-function isDeclarationFilePath(fileName: string): boolean {
+export function isDeclarationFilePath(fileName: string): boolean {
   const lower = fileName.toLowerCase();
   return lower.endsWith('.d.ts') || lower.endsWith('.d.mts') || lower.endsWith('.d.cts');
 }
@@ -964,12 +984,14 @@ function packageSubpathForSpecifier(moduleSpecifier: string, packageName: string
   return moduleSpecifier === packageName ? '.' : `.${moduleSpecifier.slice(packageName.length)}`;
 }
 
-/** A generated ES import can rely on an unambiguous advertised runtime
- * target. Merely hiding declarations in TS resolution is insufficient:
- * TS can still substitute index.js for a "types": "./index.d.ts" target. */
+/** The selected package's unambiguous ES target. Parse the subpath from the
+ * requested spelling, not the length of a possibly different manifest name.
+ * The caller still owns alias policy. TS can substitute index.js even for
+ * a "types": "./index.d.ts" target, so lookup alone isn't proof. */
 export function simplePackageImportTarget(manifest: BootPackageManifest, specifier: string): string | null {
-  if (typeof manifest.name !== 'string') return null;
-  let entry = packageExportsEntry(manifest.exports, packageSubpathForSpecifier(specifier, manifest.name));
+  const requested = packageNameForBareModuleSpecifier(specifier);
+  if (!requested || typeof manifest.name !== 'string') return null;
+  let entry = packageExportsEntry(manifest.exports, packageSubpathForSpecifier(specifier, requested));
   while (entry && typeof entry === 'object' && !Array.isArray(entry)) {
     const branch = Object.entries(entry).find(([condition]) => condition !== 'types' && condition !== 'require');
     if (branch == null || (branch[0] !== 'import' && branch[0] !== 'default')) return null;
@@ -1192,10 +1214,9 @@ function declarationTargetForResolvedModule(
   targets: readonly LinkedDeclarationTarget[],
   resolved: ts.ResolvedModuleFull,
 ): LinkedDeclarationTarget | null {
-  const originalPath = resolvedModuleOriginalPath(resolved);
   const keys = new Set([
     projectModuleHostPathKey(resolved.resolvedFileName),
-    ...(originalPath == null ? [] : [projectModuleHostPathKey(originalPath)]),
+    projectModuleHostPathKey(resolvedModuleLocatorPath(resolved)),
   ]);
   return targets.find((target) =>
     keys.has(projectModuleHostPathKey(target.logicalPath))
@@ -1203,9 +1224,10 @@ function declarationTargetForResolvedModule(
   ) ?? null;
 }
 
-function resolvedModuleOriginalPath(resolved: ts.ResolvedModuleFull): string | null {
+/** Before TS realpath canonicalization; distinct from the evaluator's module identity. */
+export function resolvedModuleLocatorPath(resolved: ts.ResolvedModuleFull): string {
   const originalPath = (resolved as ts.ResolvedModuleFull & { readonly originalPath?: unknown }).originalPath;
-  return typeof originalPath === 'string' && originalPath.length > 0 ? originalPath : null;
+  return path.resolve(typeof originalPath === 'string' && originalPath.length ? originalPath : resolved.resolvedFileName);
 }
 
 function readPackageOutputLayout(

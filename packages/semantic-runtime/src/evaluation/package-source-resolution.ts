@@ -5,17 +5,18 @@ import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { SourceFileRole } from '../kernel/address.js';
 import type { AuthoredSourceBoundary } from '../boot/source-boundary.js';
+import { isHostPathWithin } from '../boot/host-files.js';
 import {
-  isHostPathWithin,
-} from '../boot/host-files.js';
-import { createResolvedPackageInstance } from '../project-analysis/package-identity.js';
-import { simplePackageImportTarget } from '../project-analysis/project-module-resolution.js';
+  type ProjectModuleResolution,
+  type ProjectModuleResolver,
+  isDeclarationFilePath,
+  resolvedModuleLocatorPath,
+  simplePackageImportTarget,
+} from '../project-analysis/project-module-resolution.js';
 import {
   externalPackageRootForPath,
   packageNameForBareModuleSpecifier,
-  ProjectPackageLocator,
 } from '../project-analysis/package-topology.js';
-import { normalizeModuleKey } from './module-graph.js';
 import { isRelativeModuleSpecifier } from './module-specifier.js';
 import {
   EvaluationPackageOriginIndex,
@@ -61,20 +62,12 @@ export interface EvaluationModuleSourceResolution {
   readonly sourcePath: string | null;
 }
 
-interface PackageRootCandidate {
-  readonly rootDir: string;
-  readonly locatorRootDir: string | null;
-}
-
 /**
- * Per-evaluation authority for package ownership, source mapping, containment, and logical module identity.
- *
- * This deliberately remains inside one exact project-input generation. Sharing it across sessions would require an
- * independent computation receipt/currentness contract.
+ * Per-evaluation source admission and provenance. The receipt-local project resolver owns package
+ * selection; an evaluator can decline a selected instance, but cannot select another in its place.
  */
 export class EvaluationPackageSourceResolver {
   private readonly originIndex: EvaluationPackageOriginIndex;
-  private readonly packageLocator: ProjectPackageLocator;
   private readonly sourceLayout: EvaluationPackageSourceLayout;
 
   constructor(
@@ -83,13 +76,11 @@ export class EvaluationPackageSourceResolver {
     private readonly preserveSymlinks: boolean,
     admitSourceShippedPackageEntrypoints: boolean,
     private readonly authoredSources: AuthoredSourceBoundary | null,
-    /** Keep source graph identity in the boot-selected project locator space while preserving external physical owners. */
-    private readonly moduleIdentityPath: (fileName: string) => string,
+    private readonly projectModules: ProjectModuleResolver,
     private readonly externalPackageEntrypoints: readonly string[] = [],
     private readonly workspacePackageSource?: ProjectBootFrame['workspacePackageSource'],
   ) {
     this.originIndex = new EvaluationPackageOriginIndex(rootDir, preserveSymlinks);
-    this.packageLocator = new ProjectPackageLocator(fileSystem);
     this.sourceLayout = new EvaluationPackageSourceLayout(
       fileSystem,
       admitSourceShippedPackageEntrypoints,
@@ -97,42 +88,30 @@ export class EvaluationPackageSourceResolver {
   }
 
   resolveTypeScriptModule(
-    resolved: ts.ResolvedModuleFull | undefined,
+    resolution: ProjectModuleResolution,
     fromAbsolute: string,
     moduleSpecifier: string,
     authoredCompilerPathSource: boolean,
     resolutionMode: ts.ResolutionMode | undefined = undefined,
-    resolveRuntimeModule: ((packageRoots: readonly string[]) => ts.ResolvedModuleFull | null) | null = null,
   ): EvaluationModuleSourceResolution {
+    const resolved = resolution.resolvedModule;
     if (resolved == null) {
       return unresolvedEvaluationModuleSourceResolution();
     }
     const resolvedFileName = path.resolve(resolved.resolvedFileName);
-    const physicalFileName = this.fileSystem.realpath(resolvedFileName);
+    const logicalFile = resolution.sourceLink?.logicalSourcePath ?? resolvedModuleLocatorPath(resolved);
+    const physicalFileName = resolution.sourceLink?.physicalSourcePath ?? this.fileSystem.realpath(resolvedFileName);
     const fromPackageOrigin = this.originForModulePath(fromAbsolute);
-    const expectsPackageIdentity = this.expectsPackageIdentity(resolved, resolvedFileName);
-    const packageContext = expectsPackageIdentity || fromPackageOrigin != null;
-    const packageInstance = packageContext
-      ? this.resolvedPackageInstance(
-          resolved,
-          physicalFileName,
-          fromAbsolute,
-          moduleSpecifier,
-          fromPackageOrigin,
-        )
-      : null;
+    const external = resolved.isExternalLibraryImport === true || externalPackageRootForPath(logicalFile) != null;
+    const expectsPackageIdentity = external || resolved.packageId != null || resolution.sourceLink != null
+      || (logicalFile !== resolvedFileName && externalPackageRootForPath(resolvedFileName) != null);
+    const selection = expectsPackageIdentity ? this.projectModules.packageSelection(resolution, fromAbsolute) : null;
+    if (selection?.instance === null) return packageBoundaryEvaluationModuleSourceResolution();
+    const packageInstance = selection?.instance
+      ?? inheritedOrigin(fromPackageOrigin, moduleSpecifier, logicalFile, physicalFileName)?.packageInstance ?? null;
     const packageSourceScope = packageInstance == null
       ? null
-      : this.packageSourceScope(
-          resolved,
-          resolvedFileName,
-          packageInstance,
-          fromPackageOrigin,
-        );
-
-    if (expectsPackageIdentity && packageInstance == null) {
-      return packageBoundaryEvaluationModuleSourceResolution();
-    }
+      : this.packageSourceScope(external, packageInstance, fromPackageOrigin);
 
     // Apply this boundary after resolving the actual import, before following
     // linked declarations into the implementation. Local TS paths still win.
@@ -142,7 +121,7 @@ export class EvaluationPackageSourceResolver {
       return packageBoundaryEvaluationModuleSourceResolution();
     }
 
-    if (isDeclarationFile(physicalFileName)) {
+    if (isDeclarationFilePath(physicalFileName)) {
       if (packageInstance == null) {
         return unresolvedEvaluationModuleSourceResolution();
       }
@@ -175,31 +154,21 @@ export class EvaluationPackageSourceResolver {
         return packageBoundaryEvaluationModuleSourceResolution();
       }
       const modulePath = this.packageSourceModuleIdentityPath(sourcePath, packageInstance);
-      const runtimeResolved = resolveRuntimeModule?.([
-        packageInstance.physicalRootDir,
-        ...(packageInstance.locatorRootDir == null ? [] : [packageInstance.locatorRootDir]),
-        ...nullablePackageRoot(resolved.resolvedFileName),
-        ...nullablePackageRoot(resolvedModuleOriginalPath(resolved) ?? ''),
-      ]) ?? null;
-      const runtimePhysicalPath = runtimeResolved == null
-        ? null
-        : this.fileSystem.realpath(runtimeResolved.resolvedFileName);
-      const buildLink = runtimeResolved == null
-        || runtimePhysicalPath == null
-        || !resolvedModuleMatchesPackageIdentity(runtimeResolved, packageInstance)
-        || !isHostPathWithin(runtimePhysicalPath, packageInstance.physicalRootDir)
-          ? null
-          : new ResolvedEvaluationModuleBuildLink(
-              fromAbsolute,
-              moduleSpecifier,
-              resolutionMode ?? null,
-              path.resolve(resolved.resolvedFileName),
-              physicalFileName,
-              modulePath,
-              sourcePath,
-              path.resolve(runtimeResolved.resolvedFileName),
-              runtimePhysicalPath,
-            );
+      const locator = selection?.locator ?? packageInstance.locatorRootDir;
+      const runtime = this.projectModules.resolvePackageRuntimeModuleName(
+        moduleSpecifier, fromAbsolute, packageInstance, locator, resolutionMode,
+      );
+      const buildLink = runtime == null ? null : new ResolvedEvaluationModuleBuildLink(
+        fromAbsolute,
+        moduleSpecifier,
+        resolutionMode ?? null,
+        logicalFile,
+        physicalFileName,
+        locator == null ? sourcePath : path.resolve(locator, path.relative(packageInstance.physicalRootDir, sourcePath)),
+        sourcePath,
+        resolvedModuleLocatorPath(runtime),
+        this.fileSystem.realpath(runtime.resolvedFileName),
+      );
       this.originIndex.remember(
         modulePath,
         sourcePath,
@@ -216,7 +185,6 @@ export class EvaluationPackageSourceResolver {
         : packageBoundaryEvaluationModuleSourceResolution();
     }
 
-    const logicalFile = path.resolve(resolvedModuleOriginalPath(resolved) ?? resolvedFileName);
     // The checkout folder may be linked under the old package name. Verify
     // the actual ES entry first; a TS path, subpath or declaration alone
     // cannot substitute the new name for the old import.
@@ -225,7 +193,10 @@ export class EvaluationPackageSourceResolver {
       && !authoredCompilerPathSource && resolutionMode === ts.ModuleKind.ESNext
       && moduleSpecifier !== packageInstance.name
       && packageNameForBareModuleSpecifier(moduleSpecifier) === moduleSpecifier
-      && this.isLinkedWorkspaceEntry(fromAbsolute, moduleSpecifier, packageInstance, logicalFile, physicalFileName);
+      && selection?.linked === true && selection.locator != null
+      && this.projectModules.isBarePackageLocator(fromAbsolute, moduleSpecifier, selection.locator)
+      && this.isWorkspacePackageSource(null, packageInstance, packageInstance.name, physicalFileName, resolutionMode,
+        { root: selection.locator, file: logicalFile });
     if (!this.shouldAdmitResolvedSource(
       fromPackageOrigin,
       physicalFileName,
@@ -242,7 +213,7 @@ export class EvaluationPackageSourceResolver {
     }
     const modulePath = this.preserveSymlinks
       ? resolvedFileName
-      : this.moduleIdentityPath(physicalFileName);
+      : this.projectModules.moduleIdentityPath(physicalFileName);
     if (packageInstance != null) {
       const directImport = packageSourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
         && resolutionMode === ts.ModuleKind.ESNext
@@ -266,31 +237,25 @@ export class EvaluationPackageSourceResolver {
         continue;
       }
       const physicalFileName = this.fileSystem.realpath(candidate);
-      const packageInstance = fromPackageOrigin != null
-        && isHostPathWithin(physicalFileName, fromPackageOrigin.packageInstance.physicalRootDir)
-        && moduleLocatorPathBelongsToPackageInstance(candidate, fromPackageOrigin.packageInstance)
-        ? fromPackageOrigin.packageInstance
-        : this.packageInstanceForPaths(candidate, physicalFileName, null);
-      const packageSourceScope = packageInstance == null
-        ? null
-        : fromPackageOrigin?.packageInstance.instanceKey === packageInstance.instanceKey
-          ? fromPackageOrigin.sourceScope
-          : this.packageSourceScopeForPath(candidate, packageInstance, fromPackageOrigin);
+      // An asset path probe can stay within a known package, not establish a new package edge.
+      const origin = inheritedOrigin(fromPackageOrigin, moduleSpecifier, candidate, physicalFileName);
+      if (origin == null && (externalPackageRootForPath(candidate) != null
+        || externalPackageRootForPath(physicalFileName) != null)) continue;
       if (!this.shouldAdmitResolvedSource(
         fromPackageOrigin,
         physicalFileName,
         moduleSpecifier,
-        packageInstance,
-        packageSourceScope,
+        origin?.packageInstance ?? null,
+        origin?.sourceScope ?? null,
         false,
       )) {
         continue;
       }
       const modulePath = this.preserveSymlinks
         ? path.resolve(candidate)
-        : this.moduleIdentityPath(physicalFileName);
-      if (packageInstance != null) {
-        this.originIndex.remember(modulePath, physicalFileName, packageInstance, packageSourceScope!);
+        : this.projectModules.moduleIdentityPath(physicalFileName);
+      if (origin != null) {
+        this.originIndex.remember(modulePath, physicalFileName, origin.packageInstance, origin.sourceScope);
       }
       return modulePath;
     }
@@ -306,142 +271,17 @@ export class EvaluationPackageSourceResolver {
     return this.sourceLayout.snapshotProfile();
   }
 
-  private expectsPackageIdentity(
-    resolved: ts.ResolvedModuleFull,
-    resolvedFileName: string,
-  ): boolean {
-    if (resolved.isExternalLibraryImport) {
-      return true;
-    }
-    const originalPath = resolvedModuleOriginalPath(resolved);
-    if (
-      (originalPath != null && externalPackageRootForPath(originalPath) != null)
-      || externalPackageRootForPath(resolvedFileName) != null
-    ) {
-      return true;
-    }
-    return resolved.packageId != null;
-  }
-
   private packageSourceScope(
-    resolved: ts.ResolvedModuleFull,
-    resolvedFileName: string,
+    external: boolean,
     packageInstance: ResolvedPackageInstance,
     fromPackageOrigin: ResolvedEvaluationModuleOrigin | null,
   ): ResolvedEvaluationModuleSourceScope {
-    if (
-      fromPackageOrigin?.sourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
-      || resolved.isExternalLibraryImport
-      || externalPackageRootForPath(resolvedModuleOriginalPath(resolved) ?? resolvedFileName) != null
-    ) {
+    if (external || fromPackageOrigin?.sourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency) {
       return ResolvedEvaluationModuleSourceScope.ExternalDependency;
     }
-    return this.packageRootIsAuthored(packageInstance.physicalRootDir)
+    return this.sourceIsAuthored(packageInstance.physicalRootDir)
       ? ResolvedEvaluationModuleSourceScope.AuthoredProject
       : ResolvedEvaluationModuleSourceScope.ExternalDependency;
-  }
-
-  private packageSourceScopeForPath(
-    locatorPath: string,
-    packageInstance: ResolvedPackageInstance,
-    fromPackageOrigin: ResolvedEvaluationModuleOrigin | null,
-  ): ResolvedEvaluationModuleSourceScope {
-    if (
-      fromPackageOrigin?.sourceScope === ResolvedEvaluationModuleSourceScope.ExternalDependency
-      || externalPackageRootForPath(locatorPath) != null
-    ) {
-      return ResolvedEvaluationModuleSourceScope.ExternalDependency;
-    }
-    return this.packageRootIsAuthored(packageInstance.physicalRootDir)
-      ? ResolvedEvaluationModuleSourceScope.AuthoredProject
-      : ResolvedEvaluationModuleSourceScope.ExternalDependency;
-  }
-
-  private packageRootIsAuthored(packageRoot: string): boolean {
-    const moduleIdentityRoot = this.moduleIdentityPath(packageRoot);
-    return this.authoredSources == null
-      ? isHostPathWithin(moduleIdentityRoot, this.rootDir)
-      : this.authoredSources.contains(moduleIdentityRoot);
-  }
-
-  private resolvedPackageInstance(
-    resolved: ts.ResolvedModuleFull,
-    physicalFileName: string,
-    fromAbsolute: string,
-    moduleSpecifier: string,
-    fromPackageOrigin: ResolvedEvaluationModuleOrigin | null,
-  ): ResolvedPackageInstance | null {
-    if (
-      fromPackageOrigin != null
-      && isHostPathWithin(physicalFileName, fromPackageOrigin.packageInstance.physicalRootDir)
-      && resolvedModuleBelongsToPackageInstance(resolved, fromPackageOrigin.packageInstance)
-      && (
-        isPackageConfinedPathSpecifier(moduleSpecifier)
-        || moduleSpecifier.startsWith('#')
-        || isPackageSelfReferenceSpecifier(moduleSpecifier, fromPackageOrigin.packageInstance.name)
-      )
-    ) {
-      return fromPackageOrigin.packageInstance;
-    }
-
-    const packageId = resolved.packageId ?? null;
-    const originalPath = resolvedModuleOriginalPath(resolved);
-    const candidates: PackageRootCandidate[] = [];
-    if (originalPath != null) {
-      addPackageRootCandidatesForPath(candidates, originalPath, packageId, true);
-    }
-    addPackageRootCandidatesForPath(candidates, resolved.resolvedFileName, packageId, true);
-    addPackageRootCandidatesForPath(candidates, physicalFileName, packageId, false);
-    if (resolved.isExternalLibraryImport && !isPackageConfinedPathSpecifier(moduleSpecifier)) {
-      const locatedRoot = this.externalPackageRootForBareSpecifier(fromAbsolute, moduleSpecifier);
-      if (locatedRoot != null) {
-        addPackageRootCandidate(candidates, locatedRoot, locatedRoot);
-      }
-    }
-    return this.packageInstanceForCandidates(candidates, physicalFileName, packageId);
-  }
-
-  private packageInstanceForPaths(
-    locatorPath: string,
-    physicalFileName: string,
-    packageId: ts.PackageId | null,
-  ): ResolvedPackageInstance | null {
-    const candidates: PackageRootCandidate[] = [];
-    addPackageRootCandidatesForPath(candidates, locatorPath, packageId, true);
-    addPackageRootCandidatesForPath(candidates, physicalFileName, packageId, false);
-    return this.packageInstanceForCandidates(candidates, physicalFileName, packageId);
-  }
-
-  private packageInstanceForCandidates(
-    candidates: readonly PackageRootCandidate[],
-    physicalFileName: string,
-    packageId: ts.PackageId | null,
-  ): ResolvedPackageInstance | null {
-    for (const candidate of candidates) {
-      const manifest = this.sourceLayout.readPackageManifest(candidate.rootDir);
-      const physicalRootDir = this.fileSystem.realpath(candidate.rootDir);
-      if (!isHostPathWithin(physicalFileName, physicalRootDir)) {
-        continue;
-      }
-      const packageInstance = createResolvedPackageInstance(
-        manifest,
-        packageId,
-        physicalRootDir,
-        candidate.locatorRootDir,
-        this.preserveSymlinks,
-      );
-      if (packageInstance != null) {
-        return packageInstance;
-      }
-    }
-    return null;
-  }
-
-  private externalPackageRootForBareSpecifier(
-    fromAbsolute: string,
-    moduleSpecifier: string,
-  ): string | null {
-    return this.packageLocator.findBarePackageRoot(fromAbsolute, moduleSpecifier);
   }
 
   /** TS can substitute a sibling .js even when "types" selects an
@@ -453,7 +293,7 @@ export class EvaluationPackageSourceResolver {
     sourcePath: string,
     declarationPath: string,
   ): boolean {
-    if (!/\.[cm]?js$/u.test(sourcePath) || packageNameForBareModuleSpecifier(specifier) !== instance.name) return false;
+    if (!/\.[cm]?js$/u.test(sourcePath) || packageNameForBareModuleSpecifier(specifier) == null) return false;
     const root = instance.physicalRootDir;
     const manifest = this.sourceLayout.readPackageManifest(root);
     const target = manifest && simplePackageImportTarget(manifest, specifier);
@@ -522,28 +362,6 @@ export class EvaluationPackageSourceResolver {
     return !confinedPathSpecifier;
   }
 
-  private isLinkedWorkspaceEntry(
-    from: string,
-    specifier: string,
-    instance: ResolvedPackageInstance,
-    logicalFile: string,
-    physicalFile: string,
-  ): boolean {
-    if (!this.workspacePackageSource || !/\.[cm]?js$/u.test(physicalFile)) return false;
-    const root = instance.physicalRootDir;
-    const locator = this.externalPackageRootForBareSpecifier(from, specifier);
-    if (locator == null || !isHostPathWithin(logicalFile, locator)
-      || evaluationModuleHostPathKey(locator) === evaluationModuleHostPathKey(root)
-      || evaluationModuleHostPathKey(this.fileSystem.realpath(locator)) !== evaluationModuleHostPathKey(root)) return false;
-    const manifest = this.sourceLayout.readPackageManifest(root);
-    if (!manifest || manifest.name !== instance.name || !instance.name) return false;
-    const target = simplePackageImportTarget(manifest, instance.name);
-    if (!target?.startsWith('./') || !/\.[cm]?js$/u.test(target)
-      || evaluationModuleHostPathKey(path.resolve(locator, target)) !== evaluationModuleHostPathKey(logicalFile)
-      || evaluationModuleHostPathKey(path.resolve(root, target)) !== evaluationModuleHostPathKey(physicalFile)) return false;
-    return this.isWorkspacePackageSource(null, instance, instance.name, physicalFile, ts.ModuleKind.ESNext);
-  }
-
   /** A linked workspace can ship JS and templates outside src/. Require exact
    * boot evidence for each reached file without granting the caller ownership
    * or teaching declaration recovery to guess implementations beside types. */
@@ -553,12 +371,13 @@ export class EvaluationPackageSourceResolver {
     specifier: string,
     file: string,
     mode?: ts.ResolutionMode,
+    alias?: { readonly root: string; readonly file: string },
   ): boolean {
     const root = instance.physicalRootDir;
     if (!this.workspacePackageSource || externalPackageRootForPath(file) != null || packageSourceRelativePath(file, root) == null) {
       return false;
     }
-    const role = this.workspacePackageSource(this.moduleIdentityPath(root), this.moduleIdentityPath(file))?.role;
+    const role = this.workspacePackageSource(this.projectModules.moduleIdentityPath(root), this.projectModules.moduleIdentityPath(file))?.role;
     if (isRelativeModuleSpecifier(specifier)) {
       return from?.packageInstance.instanceKey === instance.instanceKey
         && (role === SourceFileRole.AppSource || role === SourceFileRole.Template || role === SourceFileRole.Style);
@@ -568,15 +387,17 @@ export class EvaluationPackageSourceResolver {
     // A TS substitution for a "types" condition is not a runtime export.
     const manifest = this.sourceLayout.readPackageManifest(root);
     if (!manifest || manifest.name !== instance.name) return false;
-    const target = manifest.exports == null && specifier === instance.name
+    const target = alias == null && manifest.exports == null && specifier === instance.name
       ? manifest.module ?? manifest.main ?? './index.js'
       : simplePackageImportTarget(manifest, specifier);
     return typeof target === 'string' && !path.isAbsolute(target) && /\.[cm]?js$/u.test(target)
-      && evaluationModuleHostPathKey(path.resolve(root, target)) === evaluationModuleHostPathKey(file);
+      && evaluationModuleHostPathKey(path.resolve(root, target)) === evaluationModuleHostPathKey(file)
+      && (alias == null || (target.startsWith('./')
+        && evaluationModuleHostPathKey(path.resolve(alias.root, target)) === evaluationModuleHostPathKey(alias.file)));
   }
 
   private sourceIsAuthored(fileName: string): boolean {
-    const moduleIdentityFileName = this.moduleIdentityPath(fileName);
+    const moduleIdentityFileName = this.projectModules.moduleIdentityPath(fileName);
     return this.authoredSources == null
       ? isHostPathWithin(moduleIdentityFileName, this.rootDir)
       : this.authoredSources.contains(moduleIdentityFileName);
@@ -587,7 +408,7 @@ export class EvaluationPackageSourceResolver {
     packageInstance: ResolvedPackageInstance,
   ): string {
     if (!this.preserveSymlinks) {
-      return this.moduleIdentityPath(physicalFileName);
+      return this.projectModules.moduleIdentityPath(physicalFileName);
     }
     if (packageInstance.locatorRootDir == null) {
       return physicalFileName;
@@ -621,44 +442,20 @@ function unresolvedEvaluationModuleSourceResolution(): EvaluationModuleSourceRes
   return { kind: EvaluationModuleSourceResolutionKind.Unresolved, sourcePath: null };
 }
 
-function resolvedModuleOriginalPath(resolved: ts.ResolvedModuleFull): string | null {
-  const originalPath = (resolved as ts.ResolvedModuleFull & { readonly originalPath?: unknown }).originalPath;
-  return typeof originalPath === 'string' && originalPath.length > 0 ? originalPath : null;
-}
-
-function nullablePackageRoot(fileName: string): readonly string[] {
-  const root = externalPackageRootForPath(fileName);
-  return root == null ? [] : [root];
-}
-
-function resolvedModuleBelongsToPackageInstance(
-  resolved: ts.ResolvedModuleFull,
-  packageInstance: ResolvedPackageInstance,
-): boolean {
-  const packageId = resolved.packageId;
-  if (
-    packageId != null
-    && (
-      packageId.name !== packageInstance.name
-      || (packageInstance.version != null && packageId.version !== packageInstance.version)
-    )
-  ) {
-    return false;
-  }
-  const locatorFileName = resolvedModuleOriginalPath(resolved) ?? resolved.resolvedFileName;
-  return moduleLocatorPathBelongsToPackageInstance(locatorFileName, packageInstance);
-}
-
-function resolvedModuleMatchesPackageIdentity(
-  resolved: ts.ResolvedModuleFull,
-  packageInstance: ResolvedPackageInstance,
-): boolean {
-  const packageId = resolved.packageId;
-  return packageId == null
-    || (
-      packageId.name === packageInstance.name
-      && (packageInstance.version == null || packageId.version === packageInstance.version)
-    );
+/** A relative file need not have its own TS packageId. Inherit only a confined package import,
+ * never infer another owner from a local TS path or a raw asset under nested node_modules. */
+function inheritedOrigin(
+  from: ResolvedEvaluationModuleOrigin | null,
+  specifier: string,
+  logicalFile: string,
+  physicalFile: string,
+): ResolvedEvaluationModuleOrigin | null {
+  const instance = from?.packageInstance;
+  if (!instance || !isHostPathWithin(physicalFile, instance.physicalRootDir)
+    || !moduleLocatorPathBelongsToPackageInstance(logicalFile, instance)
+    || !moduleLocatorPathBelongsToPackageInstance(physicalFile, instance)) return null;
+  return isPackageConfinedPathSpecifier(specifier) || specifier.startsWith('#')
+    || isPackageSelfReferenceSpecifier(specifier, instance.name) ? from : null;
 }
 
 function moduleLocatorPathBelongsToPackageInstance(
@@ -673,60 +470,6 @@ function moduleLocatorPathBelongsToPackageInstance(
   return [packageInstance.locatorRootDir, packageInstance.physicalRootDir].some((candidateRoot) =>
     candidateRoot != null && evaluationModuleHostPathKey(candidateRoot) === selectedLocatorKey
   );
-}
-
-function addPackageRootCandidatesForPath(
-  candidates: PackageRootCandidate[],
-  fileName: string,
-  packageId: ts.PackageId | null,
-  locator: boolean,
-): void {
-  const absoluteFileName = path.resolve(fileName);
-  const nodeModulesRoot = externalPackageRootForPath(absoluteFileName);
-  if (nodeModulesRoot != null) {
-    addPackageRootCandidate(candidates, nodeModulesRoot, locator ? nodeModulesRoot : null);
-  }
-  const submoduleRoot = packageId == null
-    ? null
-    : packageRootForSubmodulePath(absoluteFileName, packageId.subModuleName);
-  if (submoduleRoot != null) {
-    addPackageRootCandidate(candidates, submoduleRoot, locator ? submoduleRoot : null);
-  }
-}
-
-function addPackageRootCandidate(
-  candidates: PackageRootCandidate[],
-  rootDir: string,
-  locatorRootDir: string | null,
-): void {
-  const normalizedRoot = path.resolve(rootDir);
-  const normalizedLocator = locatorRootDir == null ? null : path.resolve(locatorRootDir);
-  if (candidates.some((candidate) =>
-    evaluationModuleHostPathKey(candidate.rootDir) === evaluationModuleHostPathKey(normalizedRoot)
-    && (
-      candidate.locatorRootDir == null
-        ? normalizedLocator == null
-        : normalizedLocator != null
-          && evaluationModuleHostPathKey(candidate.locatorRootDir) === evaluationModuleHostPathKey(normalizedLocator)
-    )
-  )) {
-    return;
-  }
-  candidates.push({ rootDir: normalizedRoot, locatorRootDir: normalizedLocator });
-}
-
-function packageRootForSubmodulePath(fileName: string, subModuleName: string): string | null {
-  const normalizedFileName = normalizeModuleKey(path.resolve(fileName));
-  const normalizedSubmodule = normalizeModuleKey(subModuleName).replace(/^\.\//, '');
-  if (normalizedSubmodule.length === 0) {
-    return null;
-  }
-  const suffix = `/${normalizedSubmodule}`;
-  const comparableFileName = comparableHostPath(normalizedFileName);
-  const comparableSuffix = comparableHostPath(suffix);
-  return comparableFileName.endsWith(comparableSuffix)
-    ? normalizedFileName.slice(0, -suffix.length)
-    : null;
 }
 
 function isPackageConfinedPathSpecifier(moduleSpecifier: string): boolean {
@@ -747,13 +490,4 @@ function pathPatternMatchesSpecifier(pattern: string, moduleSpecifier: string): 
   const prefix = pattern.slice(0, starIndex);
   const suffix = pattern.slice(starIndex + 1);
   return moduleSpecifier.startsWith(prefix) && moduleSpecifier.endsWith(suffix);
-}
-
-function isDeclarationFile(fileName: string): boolean {
-  const lower = fileName.toLowerCase();
-  return lower.endsWith('.d.ts') || lower.endsWith('.d.mts') || lower.endsWith('.d.cts');
-}
-
-function comparableHostPath(value: string): string {
-  return ts.sys.useCaseSensitiveFileNames ? value : value.toLowerCase();
 }
