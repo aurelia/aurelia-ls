@@ -197,6 +197,20 @@ test('receiver proof stays separate from a valid Aurelia declaration and can be 
   }
 }, 90_000);
 
+test('a later JS field cannot supply a context or stored record to an earlier initializer', async () => {
+  const f = await fixture(`early = this.scope.getRouteParameters();
+  scope = get(Context);
+  first = this.params.id;
+  params = this.scope.getRouteParameters();
+  second = this.params.id;
+  get read() { return this.params.id; }`, 'js');
+  expect(f.problem('early = this.scope.|getRouteParameters')).toMatch(/initializ/);
+  expect(f.problem('params = this.scope.|getRouteParameters')).toBeNull();
+  expect(f.at('first = this.params.|id')).toBeNull();
+  expect(f.at('second = this.params.|id')?.key).toBe('id');
+  expect(f.at('return this.params.|id')?.key).toBe('id');
+}, 60_000);
+
 test('inherited consumers consult the selected member on each concrete routed owner', async () => {
   const app = linkedRouterReviewApp();
   const filePath = path.join(app.root, 'app.ts');

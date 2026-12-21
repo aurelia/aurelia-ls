@@ -41,6 +41,25 @@ interface ReaderIndex {
 
 const byEmission = new WeakMap<App, ReaderIndex>();
 
+/** A field initializer executes immediately, whereas a method or closure can run much later.
+ * The type of a member does not make its not-yet-executed initializer available to a sibling. */
+function prematureRead(access: ts.Node, declaration: ts.PropertyDeclaration): boolean {
+  const owner = ts.findAncestor(access, node => ts.isPropertyDeclaration(node) || ts.isFunctionLike(node));
+  return !!owner && ts.isPropertyDeclaration(owner) && owner.parent === declaration.parent
+    && (!declaration.initializer || declaration.pos >= owner.pos);
+}
+
+function receiverProblem(
+  receiver: ImperativeReceiver | null, early: boolean, admitted: boolean, options?: string,
+): string | null {
+  if (!receiver) return 'Check which route context supplies this parameter read.';
+  if (receiver.reason) return receiver.reason;
+  if (receiver.contract || receiver.context) return 'The supplied context may not be the context of this routed component.';
+  if (early) return 'The route context field is not initialized before this parameter read.';
+  if (!admitted) return 'The route context cannot be tied to the declaring component here.';
+  return options ?? null;
+}
+
 /** Join the published operation, its configured checker and exact use sites once per app generation.
  * No expression is executed and a type argument is never itself a consumption of a key. */
 function readerIndex(app: App): ReaderIndex {
@@ -95,21 +114,19 @@ function readerIndex(app: App): ReaderIndex {
         const reads = rows.get(source.start)?.filter(row => row.call?.end === source.end) ?? [];
         const read = reads[0];
         if (!read || !method) return;
-        const receiver = service(method.expression);
-        const resolved = receiver?.receiver === 'IRouteContext' ? receiver : null;
+        const serviceRead = service(method.expression);
+        const resolved = serviceRead?.receiver === 'IRouteContext' ? serviceRead : null;
+        const receiverField = receiverSymbol(app, types, unwrapExpression(method.expression))?.valueDeclaration;
+        const early = !!receiverField && ts.isPropertyDeclaration(receiverField) && prematureRead(node, receiverField);
         const admitted = owners(node);
+        const field = ts.findAncestor(node, ts.isPropertyDeclaration);
         for (const row of reads) {
-          const owner = admitted.find(candidate => candidate.ownerIdentity === identity(row));
+          const owner = admitted.find(candidate => candidate.ownerIdentity && candidate.ownerIdentity === identity(row));
           // A base field initializer still runs in super(), before a derived field of the same name.
           // A caller which reads storage later needs a second check against the concrete instance.
-          const field = ts.findAncestor(node, ts.isPropertyDeclaration);
-          const initializer = field && ts.isPropertyDeclaration(field) && field.initializer
+          const initializer = !!field && ts.isPropertyDeclaration(field) && !!field.initializer
             && unwrapExpression(field.initializer) === node && chainFor(row).includes(field.parent);
-          const problem = !resolved ? 'Check which route context supplies this parameter read.'
-            : resolved.reason ?? (resolved.contract || resolved.context
-              ? 'The supplied context may not be the context of this routed component.'
-              : !initializer && (!owner || owner.receiverOverride) ? 'The route context cannot be tied to a single declaring component here.'
-              : row.runtimeOptionsProblem ?? null);
+          const problem = receiverProblem(resolved, early, initializer || !!owner && !owner.receiverOverride, row.runtimeOptionsProblem);
           evidence.set(row, { receiver: resolved, problem });
         }
         const target = { read, reads, source, selection: imperativeSource(token), key: null };
@@ -134,6 +151,7 @@ function readerIndex(app: App): ReaderIndex {
         if (ts.isVariableDeclaration(declaration)) {
           if (!(declaration.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(declaration.name) || writes.has(declaration)) return;
         } else if (ts.isPropertyDeclaration(declaration)) {
+          if (prematureRead(value, declaration)) return;
           fields.push(declaration);
           if (ts.isIdentifier(declaration.name) || ts.isStringLiteralLike(declaration.name)) storageMembers.push(declaration.name.text);
         } else return;
