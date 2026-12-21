@@ -5,11 +5,11 @@ import { ConfigurationProductDetails } from '../configuration/product-details.js
 import { BindingContextKind } from '../configuration/scope.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
 import type { KernelStore } from '../kernel/store.js';
-import { navigationSource } from './migration-context.js';
 import type { IdentityHandle, HotDetailHandle } from '../kernel/handles.js';
 import { instructionScopeLookup } from '../observation/runtime-binding-expression.js';
 import { LetBinding, LetBindingTargetContext } from '../template/runtime-binding.js';
 import type { TemplateResourceRuntimeAnalysisEmission as Resource } from '../template/template-compilation-project-pass.js';
+import { navigationSource } from './migration-context.js';
 import type { RouteContextParameterReadModel as Read } from './model.js';
 import { parameterStorageReads, type ParameterTarget } from './parameter-target.js';
 import type { RuntimeBindingExpressionAccessResolution as Resolution } from '../runtime-expression/runtime-binding-expression-access-resolution.js';
@@ -48,9 +48,37 @@ function backingField(store: KernelStore, resource: Resource, access: Resolution
   return declarations?.length === 1 && ts.isPropertyDeclaration(declarations[0]!) ? declarations[0]! : null;
 }
 
+/** A computed assignment to the VM may select a different checker member
+ * projection from the one on the read. Use the actual receiving context
+ * and closed keys. Null means an open key, not a literal field name. */
+function recordWrite(store: KernelStore, resource: Resource, row: Resolution, writes: Set<string | null>) {
+  const expr = row.occurrence.expression;
+  if (expr.$kind === 'AccessScope') {
+    if (backingField(store, resource, row)) writes.add(expr.name.name);
+    return;
+  }
+  if (expr.$kind !== 'AccessKeyed' || expr.object.$kind !== 'AccessThis' || !row.scopeProductHandle) return;
+  const scope = store.readProductDetail(ConfigurationProductDetails.BindingScope, row.scopeProductHandle);
+  const target = scope?.locateThis(expr.object.ancestor);
+  if (target?.context?.identityHandle !== resource.runtimeAnalysis.scopes.rootScope.bindingContext.identityHandle) return;
+  if (expr.key.$kind === 'PrimitiveLiteral' && typeof expr.key.value === 'string') {
+    writes.add(expr.key.value);
+    return;
+  }
+  if (row.targetLinks.length === 0 || (row.targetResolution !== RuntimeExpressionAccessTargetResolution.Finite
+    && row.targetResolution !== RuntimeExpressionAccessTargetResolution.Exact)) {
+    writes.add(null);
+    return;
+  }
+  for (const link of row.targetLinks) {
+    const member = link.targetTypeMemberHandle && store.readHotDetail(TypeSystemHotDetails.TypeMember, link.targetTypeMemberHandle);
+    writes.add(member?.name ?? null);
+  }
+}
+
 interface TemplateSites {
   readonly targets: readonly ParameterTarget[];
-  readonly writes: ReadonlySet<string>;
+  readonly writes: ReadonlySet<string | null>;
 }
 
 const byEmission = new WeakMap<App, Map<IdentityHandle, Map<Resource, TemplateSites>>>();
@@ -80,7 +108,7 @@ function collect(store: KernelStore, app: App, owner: IdentityHandle, resource: 
   const rows = bindings.accessResolutions();
   const readable = new Set<HotDetailHandle>();
   const written = new Set<HotDetailHandle>();
-  const writes = new Set<string>();
+  const writes = new Set<string | null>();
   const scopes = new Map<ExpressionAstNode, Resolution[]>();
   for (const use of bindings.accessUses()) {
     if (!use.resolutionHandle) continue;
@@ -91,11 +119,11 @@ function collect(store: KernelStore, app: App, owner: IdentityHandle, resource: 
   }
   for (const row of rows) {
     const node = row.occurrence.expression;
+    if (written.has(row.detailHandle)) recordWrite(store, resource, row, writes);
     if (node.$kind !== 'AccessScope') continue;
     const entries = scopes.get(node) ?? [];
     entries.push(row);
     scopes.set(node, entries);
-    if (written.has(row.detailHandle) && backingField(store, resource, row)) writes.add(node.name.name);
   }
 
   // A ref or two-way assignment can replace a stored object. A let
@@ -114,8 +142,12 @@ function collect(store: KernelStore, app: App, owner: IdentityHandle, resource: 
   }
 
   const targets: ParameterTarget[] = [];
+  if (writes.has(null)) return { targets, writes };
+  // Two-way bindings publish separate read and assignment resolutions
+  // for one authored occurrence. Never present just the read half.
+  const assigned = new Set(rows.filter(row => written.has(row.detailHandle)).map(row => row.occurrence.detailHandle));
   for (const row of rows) {
-    if (!readable.has(row.detailHandle) || written.has(row.detailHandle)) continue;
+    if (!readable.has(row.detailHandle) || assigned.has(row.occurrence.detailHandle)) continue;
     const node = row.occurrence.expression;
     const site = operand(node);
     if (!site) continue;
@@ -166,7 +198,7 @@ export function templateParameterWrite(
 ): string | null {
   if (!fields?.length) return null;
   for (const { writes } of forOwner(store, app, owner).values()) {
-    const name = fields.find(field => writes.has(field));
+    const name = fields.find(field => writes.has(null) || writes.has(field));
     if (name) return `A template binding can replace “${name}”. Check the value at the time of this read.`;
   }
   return null;

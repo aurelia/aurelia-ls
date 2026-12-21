@@ -20,6 +20,7 @@ class Card {
   copy = this.params;
   sample = { itemId: 'other' };
   enabled = true;
+  readonly field = 'copy' as const;
   items = [this.sample];
   same: this = { ...this, params: this.sample, copy: this.sample };
   get current() { return this.copy.itemId; }
@@ -121,6 +122,19 @@ test('fallthrough in a repeat and refined contexts preserve the owner, but looka
   expect((await at('params')).full.reader).toBeUndefined();
 }, 90_000);
 
+test('a two-way write to a parameter does not borrow the read-only inspection of a neighboring interpolation', async () => {
+  const { at } = await fixture([
+    '<input value.bind="params.itemId">',
+    '<input value.to-view="params.itemId">',
+    show('params.itemId'),
+  ].join('\n'));
+  const twoWay = await at('itemId');
+  expect(twoWay.full.reader).toBeUndefined();
+  expect(twoWay.hover.selectedMemberName).toBe('itemId');
+  expect((await at('itemId', 1)).full.reader?.key).toBe('itemId');
+  expect((await at('itemId', 2)).full.reader?.key).toBe('itemId');
+}, 60_000);
+
 test('a replaced field no longer identifies a read, without suppressing peers or surviving undo', async () => {
   const initial = show('copy.itemId') + show('params.itemId');
   const { at, change, nav, point } = await fixture(initial);
@@ -135,6 +149,9 @@ test('a replaced field no longer identifies a read, without suppressing peers or
   await check('<let copy.bind="sample"></let>', false);
   for (const prefix of [
     '<i id="other" ref="copy"></i>',
+    '<i id="other" ref="$this.copy"></i>',
+    `<i id="other" ref="$this['copy']"></i>`,
+    '<i id="other" ref="$this[field]"></i>',
     '<let copy.bind="sample" to-binding-context></let>',
   ]) {
     const script = await check(prefix, false);
