@@ -23,7 +23,8 @@ const location = (token: string) => ({
 });
 const review: BindingInspection = {
   ...params, status: "review", projectKey: "app", projectRootUri, evidenceKey: "a",
-  attribute: "checked.bind", control: "checkbox", direction: "two-way", sourceName: "selected",
+  attribute: "checked.bind", control: "checkbox", direction: "two-way", effect: "array-membership", sourceName: "selected",
+  valueName: "item",
   summary: "Updates the existing array in place.", detail: "No setter call.", converters: [],
   sourceType: "number[]", valueType: "number", matcher: null,
   binding: location("checked.bind"), expression: location("selected"), supplier: location("item"),
@@ -87,6 +88,7 @@ test.each(["current", "new evidence", "changed explanation", "wrong project", "w
     expect(pick.title).toMatch(/checked\.bind.*selected.*alerts.*unsaved/u);
     expect(items[0]).toMatchObject({ label: review.summary, description: "Two-way", detail: review.detail });
     expect(items.some(item => item.label.includes("matcher"))).toBe(false);
+    expect(items.some(item => item.label === "Go to supplied value · item")).toBe(true);
     if (mode === "new evidence") h.request.mockResolvedValueOnce({ ...review, evidenceKey: "b" });
     if (mode === "changed explanation") h.request.mockResolvedValueOnce({ ...review, detail: "This value may change." });
     if (mode === "wrong project") h.request.mockResolvedValueOnce({ ...review, projectRootUri: "file:///repo/elsewhere" });

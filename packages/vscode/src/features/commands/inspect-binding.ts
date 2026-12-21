@@ -22,6 +22,18 @@ const directions = {
   "two-way": "Two-way", open: "Direction uncertain",
 };
 
+// Show a named expression only when it accompanies a verified jump.
+// Never echo the raw attribute value, a string literal or an icon directive.
+function named(label: string, name: string | undefined) {
+  if (!name || name.length > 72 || /[\p{Cc}\p{Bidi_Control}]|\$\(/u.test(name)) return label;
+  return `${label} · ${name}`;
+}
+
+function typeLine(label: string, type: string | null) {
+  if (!type || type.length > 120 || /["'`\p{Cc}\p{Bidi_Control}]/u.test(type)) return null;
+  return `${label}: ${type}`;
+}
+
 function choices(ctx: ClientContext, review: BindingInspection, unsaved: boolean) {
   const { vscode } = ctx;
   const project = projectLabel(ctx, { rootUri: review.projectRootUri, projectKey: review.projectKey });
@@ -36,18 +48,21 @@ function choices(ctx: ClientContext, review: BindingInspection, unsaved: boolean
     const file = vscode.workspace.asRelativePath(vscode.Uri.parse(source.uri), false);
     items.push({ action: "open", label, description: `${file}:${line + 1}:${character + 1}`, source });
   };
-  jump("Go to supplied value", review.supplier);
-  jump("Go to matcher", review.matcher);
+  jump(named("Go to supplied value", review.valueName), review.supplier);
+  jump(named("Go to matcher", review.matcherName), review.matcher);
   jump("Go to declaration", review.declaration);
   jump("Go to bound expression", review.expression);
   jump("Go to control binding", review.binding);
   items.push(recheck);
+  const valueLabel = review.effect === "map-entry" ? "Key type" : review.effect === "assignment" ? "Control value type" : "Item type";
   const text = [
     review.summary, review.detail, "",
     `${review.control} · ${direction}`,
     review.converters.length ? `Converters as written: ${review.converters.join(" | ")}` : null,
-    review.direction !== "target-to-source" && review.sourceType ? `Type reaching the control: ${review.sourceType}` : null,
-    review.valueType ? `Control value: ${review.valueType}` : null,
+    review.supplier && review.valueName ? `Supplied by: ${review.valueName}` : null,
+    review.matcher && review.matcherName ? `Matcher: ${review.matcherName}` : null,
+    review.direction !== "target-to-source" ? typeLine("Type reaching the control", review.sourceType) : null,
+    typeLine(valueLabel, review.valueType),
   ].filter(line => line != null).join("\n");
   return { title, placeholder: "Enter for the full explanation or choose a source", items, text };
 }

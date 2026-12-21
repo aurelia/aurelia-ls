@@ -44,13 +44,17 @@ export async function inspectBinding(
   };
   const binding = resolve(site.binding);
   if (!binding || binding.documentVersion !== params.documentVersion) return { status: "stale" };
-  const { control, direction, summary, detail, sourceName, sourceType, valueType, converters } = write;
+  const { control, direction, effect, summary, detail, sourceName, sourceType, valueType, converters } = write;
+  const valueLocation = resolve(supplier);
+  const matcherLocation = resolve(matcher);
   const review = {
     uri, position, documentVersion: params.documentVersion,
     projectKey: scope.project.projectKey, projectRootUri: scope.project.projectRootUri,
-    attribute: site.attribute, control, direction, summary, detail, sourceName, sourceType, valueType, converters,
+    attribute: site.attribute, control, direction, effect, summary, detail, sourceName, sourceType, valueType, converters,
     binding, expression: resolve(site.expression), declaration: resolve(declaration),
-    supplier: resolve(supplier), matcher: resolve(matcher),
+    supplier: valueLocation, matcher: matcherLocation,
+    ...(valueLocation && write.valueName && { valueName: write.valueName }),
+    ...(matcherLocation && write.matcherName && { matcherName: write.matcherName }),
   };
   return { status: "review", ...review, evidenceKey: stableDigest({ review, revision: answer.analysisBasis.revision }) };
 }

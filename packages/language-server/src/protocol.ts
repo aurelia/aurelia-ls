@@ -652,7 +652,8 @@ export interface CursorReviewParams {
 }
 
 export interface BindingInspection extends CursorReviewParams,
-  Pick<SemanticFormWrite, "control" | "direction" | "summary" | "detail" | "sourceName" | "sourceType" | "valueType" | "converters"> {
+  Pick<SemanticFormWrite, "control" | "direction" | "effect" | "summary" | "detail" | "sourceName" | "sourceType"
+    | "valueType" | "converters" | "valueName" | "matcherName"> {
   readonly status: "review";
   readonly projectKey: string;
   readonly projectRootUri: string;

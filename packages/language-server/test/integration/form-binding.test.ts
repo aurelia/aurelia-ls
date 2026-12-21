@@ -51,6 +51,7 @@ test("the selected occurrence explains a form write, with live control, declarat
       declaration: { uri: ts, range: span(script, "selected", "set selected"), documentVersion: null },
       expression: { uri, range: selected },
       supplier: { uri, range: span(html, "item") }, matcher: { uri, range: span(html, "same") },
+      valueName: "item", matcherName: "same",
     };
     const current = await inspect(selected.start);
     expect(current).toMatchObject(expected);
@@ -107,3 +108,35 @@ test("the selected occurrence explains a form write, with live control, declarat
     rmSync(app, { recursive: true, force: true });
   }
 }, 90_000);
+
+test("the explicit inspection respects inline template offsets but not the same text in an unrelated string", async () => {
+  const control = '<input type="checkbox" checked.bind="enabled">';
+  const source = [
+    "import { customElement } from 'aurelia';",
+    `const example = '${control}';`,
+    `@customElement({ name: 'app-root', template: '<!-- 📬 -->${control}' })`,
+    "export class AppRoot { enabled = true; }",
+  ].join("\r\n");
+  const app = createAureliaAppFixture({ "src/app.ts": source });
+  const uri = fileUri(app, "src/app.ts");
+  const { connection, child, dispose, getStderr } = startServer(app);
+  const inspect = (after: string) => connection.sendRequest<BindingInspectionResponse>(
+    AureliaProtocolRequest.InspectBinding, { uri, position: span(source, "enabled", after).start, documentVersion: 1 },
+  );
+  try {
+    await initialize(connection, child, getStderr, app);
+    openDocument(connection, uri, "typescript", source);
+    expect(await inspect("template:")).toMatchObject({
+      status: "review", control: "checkbox",
+      binding: { uri, range: span(source, "checked.bind", "template:") },
+      declaration: { uri, range: span(source, "enabled", "class AppRoot") },
+    });
+    expect(await inspect("const example")).not.toMatchObject({ status: "review" });
+    expect(await inspect("class AppRoot")).not.toMatchObject({ status: "review" });
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(app, { recursive: true, force: true });
+  }
+}, 60_000);
