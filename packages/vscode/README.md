@@ -370,9 +370,10 @@ notices from the source.
 
 On a bindable, the declaration tells you its default mode. The **use** tells
 you which mode applies at that binding. Hover a route ID or path to see
-where the router starts resolving it. If Aurelia can't settle a question
-that affects the answer, the card can include a short explanation. For
-the full list of bindables and origins, open **Aurelia Resources**.
+[where the router starts looking](#review-a-router-link). If Aurelia
+can't settle a question that affects the answer, the card can include
+a short explanation. For the full list of bindables and origins, open
+**Aurelia Resources**.
 
 ### Completions
 
@@ -568,7 +569,31 @@ for worked examples, old links, and other LSP clients.
 
 ### Review a router link
 
-For a quick comparison on hover, set `aurelia.routerComparison` to
+On the same screen, `load="security"` can work beside a viewport and
+fail inside it. The first link belongs to the layout. The second
+belongs to the page the layout displays.
+
+In the [source build](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md#try-an-edit-in-vs-code),
+hover over `security`. For more detail, put the cursor there, press
+**F1** and run **Aurelia: Inspect Routing Context**. In JavaScript or
+TypeScript, point at the argument in `this.router.load('security')`,
+not the word `load`. The command uses the active project rules.
+You don’t need to choose an upgrade.
+
+- Check which component owns the code. A shared template can appear
+  under several parents. Choose a placement, then use **Back to all
+  placements** to check the others. The editor can’t see your browser.
+- Check where lookup starts. On RC.2, `IContextRouter` starts in
+  the routed component by default. `IRouter` starts at the app root.
+  An explicit context can override that choice. In `../security`,
+  `../` goes up one routing level, even if that level adds nothing
+  to the URL.
+- Select a result for details. **Open route declaration**, when
+  available, shows where the route is registered. The destination
+  is a prediction before guards run. In your app, try the click,
+  open a copy of the link and reload the address after the click.
+
+To add a comparison on template hover, set `aurelia.routerComparison` to
 `"freeze-5ca34bb1f0"` for the folder and point at a static `load` value.
 Use `"redesign-2595-a46dfd2565"` for the updated proposal, `"redesign-2595"`
 for the earlier snapshot at `1f1641b78b`,
@@ -655,6 +680,7 @@ the light bulb or the resource's context menu instead.
 | --- | --- |
 | Open Related File (`Alt+R`) | Switch between the template and its component. |
 | Check Active File | [Check a template or script](#did-i-fix-it) even when Problems is empty. |
+| Inspect Routing Context | [Trace a link or router call](#review-a-router-link) from the cursor. |
 | Preview Rename | [Compare proposed edits](#rename) across files before applying them. |
 | Go to Resource... | Search across projects. |
 | Go to Resource Available to Active Template... | [Find what you can use](#resource-discovery) at the cursor. |
