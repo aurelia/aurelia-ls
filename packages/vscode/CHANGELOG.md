@@ -48,6 +48,17 @@ Write `disabled.bind="disabled"` first. Press **F2** on the name
 `disabled.bind="isDisabled"`, then check that the button stays
 disabled when `isDisabled` is true.
 
+### Before pressing Undo again
+
+You undid a rename and chose **Save All**, but the build still sees the
+new name. Check the files VS Code just opened. If they already show the
+old name, save those changes. An early **Save All** can miss them.
+
+**Aurelia: Preview Rename** now flags unsaved changes in the files you're
+about to edit. If Aurelia refuses a name you submitted with **F2**, the
+warning now says **No edits**. There's no rename to undo in that case,
+even if VS Code announces success.
+
 ### One slash made the error disappear
 
 In `aurelia.project.json`, the exclusion `src/views/` is invalid.
