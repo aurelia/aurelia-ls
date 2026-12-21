@@ -3978,6 +3978,8 @@ export interface SemanticRouteContextParameterReadRow {
   readonly routeConfigPaths: readonly string[];
   readonly mergeStrategy: string;
   readonly includeQueryParams: boolean | null;
+  /** A dynamic option is not a request for the default merge or query policy. */
+  readonly runtimeOptionsProblem?: string;
   readonly declaredParameterNames: readonly string[];
   readonly declaredOptionalParameterNames: readonly string[];
   readonly declaredOpenKeySpace: boolean;

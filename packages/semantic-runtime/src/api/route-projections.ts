@@ -776,6 +776,7 @@ function routeContextParameterReadRow(
     routeConfigPaths: routeConfigs.flatMap((routeConfig) => routeConfig.paths),
     mergeStrategy: read.mergeStrategy,
     includeQueryParams: read.includeQueryParams,
+    ...(read.runtimeOptionsProblem == null ? {} : { runtimeOptionsProblem: read.runtimeOptionsProblem }),
     declaredParameterNames: read.declaredParameterNames,
     declaredOptionalParameterNames: read.declaredOptionalParameterNames,
     declaredOpenKeySpace: read.declaredOpenKeySpace,

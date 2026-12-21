@@ -931,10 +931,16 @@ export class SemanticAppTemplateQueries {
     }
     const value = navigationContextAt(this.store, this.emission, {
       filePath: path.resolve(this.workspaceRootDir, cursor.filePath), offset: cursor.offset,
-    });
-    const multiple = value.rows.length > 1;
-    const summary = value.reason ?? (value.selection == null
-      ? 'No router navigation target was identified here.'
+    }, undefined, input.includeIncoming);
+    // Several example links can reach one read. They aren't competing
+    // selections, nor evidence of which values a live instance has kept.
+    const { reader } = value;
+    const multiple = (reader?.owners ?? value.rows).length > 1;
+    const summary = value.reason ?? reader?.reason ?? (reader
+      ? reader.incoming == null
+        ? 'Inspected the parameter read without searching for incoming navigations.'
+        : 'Inspected static examples of this read, not the current page or stored values.'
+      : value.selection == null ? 'No router navigation target or parameter read was identified here.'
       : multiple ? `This navigation has ${value.rows.length} placements. Inspect each starting context separately.`
       : 'Inspected this navigation under the active router registration.');
     return answer(SemanticRuntimeAnswerResult.Answered, summary, value, {
