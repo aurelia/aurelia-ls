@@ -600,6 +600,10 @@ test("a changed-only filter still drills into every placement page and requests 
     preserves: [], tradeoffs: [], manualChecks: ["Verify old links."],
   }));
   await h.run();
+  const filters = h.pick.mock.calls[1]![0];
+  expect(filters.find(item => item.filter?.status === "unknown")?.description).toBe("1 placement in project");
+  expect(filters.find(item => item.filter?.kind === "guard")?.description).toBe("1 placement in project");
+  expect(filters.find(item => item.filter?.kind === "template")?.description).toBe("2 placements in project");
   const project = h.pick.mock.calls[2]![0];
   expect(project.filter(item => item.action === "site")).toHaveLength(1);
   expect(project[0]).toMatchObject({

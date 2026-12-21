@@ -70,12 +70,12 @@ export function migrationFilters(
     ...statuses.map(([status, name]) => ({
       label: filter.status === status ? `Clear status: ${name}` : name,
       filter: { ...filter, status: filter.status === status ? undefined : status },
-      description: `${counts[status === "not-ours" ? "notOurs" : status]} placements in project`,
+      description: `${countText(counts[status === "not-ours" ? "notOurs" : status], "placement")} in project`,
     })),
     ...kinds.map(([kind, name]) => ({
       label: filter.kind === kind ? `Clear kind: ${name}` : name,
       filter: { ...filter, kind: filter.kind === kind ? undefined : kind },
-      description: `${counts[kind]} placements in project`,
+      description: `${countText(counts[kind], "placement")} in project`,
     })),
     ...[...owners].map(owner => ({
       label: filter.owner === owner ? `Clear owner: ${owner}` : `Owner: ${owner}`,
