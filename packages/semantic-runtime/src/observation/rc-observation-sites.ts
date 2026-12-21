@@ -36,6 +36,7 @@ import { observeRule, type ObservationSite } from './release-observation.js';
 import { watchCountReads } from './rc-watch-counts.js';
 import { RuntimeEffectKind, type RuntimeEffect, type RuntimeEffectProjectResult } from './runtime-effect.js';
 import { expressionCreatesObservationRoot } from './runtime-effect-materializer.js';
+import { startedStopSites } from './started-stop-sites.js';
 
 const queueFunctions = new Set(['configureTaskQueue', 'getTaskQueueOptions']);
 const apiNames = new Set(['computed', 'astTrack', 'batch', 'IObservation', 'TaskQueueAggregateError', ...queueFunctions]);
@@ -129,6 +130,9 @@ export function collectRcObservationSites(
   }
   for (const { file, linked } of observationSources(project, typeSystem, evaluation)) {
     const checker = typeSystem.forSourceFile(file.fileName).checker;
+    if (!linked && file.text.includes('au-started')) {
+      rows.push(...startedStopSites(project.rootDir, file, checker, framework, project.projectConfiguration.frameworkProfile));
+    }
     const bindings = readSourceImportBindings(file, AURELIA_COMPUTED_DECORATOR_MODULES, apiNames, checker);
     if (bindings.locals.size === 0 && bindings.namespaces.size === 0) continue;
     const calls = watches.get(canonicalTypeSystemPath(file.fileName));
