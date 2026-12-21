@@ -27,7 +27,9 @@ Each site is one authored operation. Identical links on different lines
 are separate sites. One site can have several placements. If it changes
 in one placement but not another, it can count in both groups.
 
-Use **Filter Results…** to narrow the list. Close this tab when done.
+Use **Filter Results…** to narrow the list. The heading compares matches
+with the whole project. Open a shared site to see its other placements.
+**Show Whole Project** clears the filters. Close this tab when done.
 To return, run the command for your intended target from a file in the app.
 The framework comparison hands off to a read-only review.`,
   },

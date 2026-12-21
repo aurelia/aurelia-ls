@@ -19,7 +19,7 @@ the local MCP server for coding agents share the same analyzer.
 VS Code sees unsaved edits. The [MCP server](packages/mcp/README.md) and
 CLI read saved files without editing them or running your app.
 
-[Check what a form writes](docs/getting-started.md#check-a-binding-in-your-own-app) · [Preview a rename](packages/vscode/README.md#rename) · [Compare diagnostics across saves](packages/mcp/docs/task-comparison.md#compare-saved-checks)
+[Check what a form writes](docs/getting-started.md#check-a-binding-in-your-own-app) · [Preview a rename](packages/vscode/README.md#rename) · [Did I fix it?](packages/vscode/README.md#did-i-fix-it) · [Compare diagnostics across saves](packages/mcp/docs/task-comparison.md#compare-saved-checks)
 
 ## Which templates use this component?
 
@@ -53,7 +53,7 @@ and [compare with another release](docs/framework-versions.md#compare-before-you
 without installing it. Run **Aurelia: Review Framework Version** in VS Code
 or use `aurelia_framework` and `aurelia_migration` in MCP.
 
-[Upgrading between RCs](docs/rc-upgrades.md#choose-checks-for-your-app) · [Check a shared router link](docs/router-migration.md#check-all-placements-before-changing-a-shared-source)
+[Upgrading between RCs](docs/rc-upgrades.md#choose-checks-for-your-app) · [Check a shared link against the historical router proposal](docs/router-migration.md#check-all-placements-before-changing-a-shared-source)
 
 Working from source? [Compare an RC with the unreleased API freeze](docs/freeze-upgrades.md)
 and see how one click can queue two shipping labels.

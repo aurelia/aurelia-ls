@@ -200,6 +200,10 @@ you get Support.
 
 ## Check all placements before changing a shared source
 
+This example compares RC.2 with the **historical router proposal**
+`a46dfd2565`. For other targets, see [published RCs](#moving-between-published-rcs)
+or [the API freeze](#comparing-with-the-api-freeze).
+
 Suppose you filter for changes under North and find this link in a
 template shared with South:
 
@@ -207,7 +211,7 @@ template shared with South:
 <a id="parent" load="../reports">Sibling</a>
 ```
 
-In the [sample app](../fixtures/release-migration/README.md#test-one-alternative-at-a-time),
+In the [router test fixture](../fixtures/release-migration/README.md#test-one-alternative-at-a-time),
 North has an id and a competing path named `reports`. South has only the
 path. The app root has its own `reports` id.
 
@@ -225,6 +229,16 @@ A call on the root `IRouter` without a context starts at the root instead.
 When you see **Review only**, use **Compare Placements** if offered.
 An alternative shown for North may be wrong for South. Check where each
 use starts before deciding whether the parents need different instructions.
+Before editing, copy the link under **each** parent. Click it and record
+the address bar separately.
+
+| Start here | Keep this destination | Check on the new build and again after rollback |
+| --- | --- | --- |
+| North | North’s archive | Click, open the old copy, reload the bookmarked address |
+| South | South’s reports | Repeat from South. The app’s root archive is a different screen. |
+
+Try the new links on the restored build too. A working click can still
+leave someone with a bookmark they can’t reopen.
 
 ### Read the filters and counts
 
@@ -238,6 +252,13 @@ has 65 sites and 81 placements. **Changed** selects 34 sites with 46
 placements. Only 41 of those placements changed. The other five are
 all under `/south/new`, including the link above. Each of those five
 sites appears under both **Changed** and **Unchanged**.
+
+In a source build, the filtered heading uses the **whole project** as
+the denominator: 34 of 65 sites, 41 of 81 placements. The shared link
+itself says **1/2 match**. Choose **Show Whole Project** to clear the
+filter without changing the app or comparison. If you preview an edit
+to a shared link, the confirmation names one example placement. Review
+the others before applying it.
 
 | VS Code filter | What to check |
 | --- | --- |

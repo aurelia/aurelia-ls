@@ -167,8 +167,13 @@ try {
     }
   }
   assert.deepEqual([...illustrated].sort(), [...operations.keys()].sort(), 'Give a CLI example for each task');
-  // The contributor walkthrough sends one JSON object per line to a retained CLI.
-  for (const [, block] of development.matchAll(/```json\r?\n([\s\S]*?)```/g)) {
+  // A retained CLI takes one complete call per line. Unlike ordinary JSON
+  // blocks (which can also be project configuration), JSONL is a request sequence.
+  const sessions = [
+    ...development.matchAll(/```json\r?\n([\s\S]*?)```/g),
+    ...[...examples, ...migrationExamples].flatMap(text => [...text.matchAll(/```jsonl\r?\n([\s\S]*?)```/g)]),
+  ];
+  for (const [, block] of sessions) {
     for (const row of block.trim().split(/\r?\n/)) {
       const request = JSON.parse(row);
       assert.deepEqual(Object.keys(request).sort(), ['arguments', 'name']);

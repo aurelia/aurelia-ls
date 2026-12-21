@@ -34,20 +34,29 @@ an `aurelia.project.json` file to compare.
 - **MCP:** Ask `aurelia_framework` for the targets. In
   `aurelia_migration` use the same project and workspace, with
   `compareTo: "freeze-5ca34bb1f0"` and `view: "rules"`.
-- **CLI:** From the language tools checkout, give the [source CLI](../packages/mcp/README.md#develop-from-source)
-  the absolute path to the saved app in place of `/work/store`:
+- **CLI:** From the language tools checkout, start a [source CLI](../packages/mcp/README.md#develop-from-source)
+  session. Keep it open for the entire comparison:
 
 ```sh
-node packages/mcp/out/query.js framework --workspaceRoot "/work/store"
-node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo freeze-5ca34bb1f0 --view rules
+node packages/mcp/out/query.js --jsonl
+```
+
+Send one line at a time, replacing `/work/store` with the absolute
+workspace path. If the first response lists multiple projects, add the
+intended `projectKey` to the second request.
+
+```jsonl
+{"name":"aurelia_map","arguments":{"workspaceRoot":"/work/store","view":"projects"}}
+{"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"freeze-5ca34bb1f0","view":"rules"}}
 ```
 
 Start with the whole app. A filter for changes leaves out
 [unresolved sites and rule gaps](framework-versions.md#what-the-counts-mean).
 [Follow the remaining pages](../packages/mcp/docs/task-comparison.md#read-every-page-of-a-cli-comparison)
-in the same session. For the source CLI, start
-`node packages/mcp/out/query.js --jsonl` and include `workspaceRoot`
-in the first request.
+in that session. When present, send the entire `value.value.nextCall`
+object as the next line.
+File paths within a workspace start at its root, not at the folder named
+by `projectKey`.
 
 ## One click, two listeners
 
@@ -242,11 +251,18 @@ an empty list doesn't verify an installation.
 ## Can I switch back?
 
 With the freeze active, compare the **current** source with the exact
-RC you intend to restore. For example, to return to RC.2:
+RC you intend to restore. For example, to return to RC.2, start a new
+[CLI session](#compare-while-the-rc-is-still-installed) on the upgraded
+files and ask for the rules in the other direction:
 
-```sh
-node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo 2.0.0-rc.2 --view rules
+```jsonl
+{"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"2.0.0-rc.2","view":"rules"}}
 ```
+
+For the router part of this comparison, use `area: "routing"` in the
+rules view. The placement inventory doesn't run in reverse against a
+published RC. Retry the original links and the ones people copied during
+the upgrade on the restored app.
 
 `installed` means the packages on disk now. It doesn't remember your
 previous installation. Comparing the freeze with itself won't reconstruct
