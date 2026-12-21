@@ -5,6 +5,7 @@ const path = require("path");
 const { connectEditorUi, waitFor } = require("./editor-ui.cjs");
 const vscode = require("vscode");
 const { observeF2Attempt, observeFocusedRename } = require("./f2-attempt.cjs");
+const badge = require("./bindable-history.cjs");
 
 const workspaceRoot = process.env.AURELIA_LS_EXTENSION_HOST_WORKSPACE;
 const extensionId = "AureliaEffect.aurelia-2";
@@ -121,6 +122,16 @@ suite("extension-host IDE reliability", () => {
       await runStateF2Journey(renameUiPage, targetMode, attempt);
     }).timeout(REAL_F2_RELIABILITY_TIMEOUT_MS);
   }
+
+  // Before any provider test opens the whole fixture. The second journey
+  // deliberately starts with both target editors open and a shifted draft.
+  test("bindable F2 from the caller: cancel, retry, undo, save all and redo with both child files closed", async () => {
+    await runBindableHistory(renameUiPage, false);
+  }).timeout(REAL_F2_RELIABILITY_TIMEOUT_MS);
+
+  test("bindable F2 from the caller: refuse a conflict, retry and preserve affected and unrelated drafts", async () => {
+    await runBindableHistory(renameUiPage, true);
+  }).timeout(REAL_F2_RELIABILITY_TIMEOUT_MS);
 
   test("HTML-origin bindable rename survives one-step undo, redo, and a subsequent rename", async () => {
     await openTrackedDocuments();
@@ -598,16 +609,17 @@ function authoredWorkspaceFiles() {
     "out",
   ]);
   const visit = (directory, prefix) => {
-    const entries = fs.readdirSync(directory, { withFileTypes: true })
-      .sort((left, right) => left.name.localeCompare(right.name));
-    for (const entry of entries) {
+    // On Windows a deduplicated regular file can look like a link in a
+    // directory listing. Check each path; don't follow actual symlinks.
+    for (const name of fs.readdirSync(directory).sort((a, b) => a.localeCompare(b))) {
+      const rel = prefix === "" ? name : `${prefix}/${name}`;
+      const absolute = filePath(rel);
+      const entry = fs.lstatSync(absolute);
       if (entry.isSymbolicLink()) {
         continue;
       }
-      const rel = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
-      const absolute = filePath(rel);
       if (entry.isDirectory()) {
-        if (!generatedDirectories.has(entry.name)) {
+        if (!generatedDirectories.has(name)) {
           visit(absolute, rel);
         }
         continue;
@@ -1023,7 +1035,7 @@ async function runStateF2Journey(page, targetMode, attempt) {
 
   changeLog = [];
   try {
-    await renameThroughF2(page, origin, "state.selectionProgressPercent", "state", "state2", attempt);
+    await renameThroughF2(page, origin, "state.selectionProgressPercent", "state", "state2", { attempt });
     await waitForStateTokenContract("state2", 11, 0, affected, "after real F2 rename");
   } finally {
     attempt.stage("after-attempt");
@@ -1095,7 +1107,134 @@ async function runStateF2Journey(page, targetMode, attempt) {
   console.log(`[aurelia-extension-host] real F2 receipt ${receiptPath}`);
 }
 
-async function renameThroughF2(page, document, needle, oldName, newName, attempt) {
+async function runBindableHistory(page, dirty) {
+  const { caller, view, script, peer, targets } = badge;
+  const files = vscode.workspace.getConfiguration("files");
+  assert.strictEqual(files.get("autoSave"), "off");
+  const refactoringAutoSave = files.get("refactoring.autoSave");
+  assert.strictEqual(typeof refactoringAutoSave, "boolean");
+  const { before, renamed, afterDisk } = badge.bindableHistory(workspaceBaseline, dirty, refactoringAutoSave);
+  if (dirty) {
+    await showDocument(script);
+    await showDocument(view);
+    await insertTextBefore(view, '<span class="stock-badge', badge.draft);
+    await showDocument(peer);
+    await insertTextBefore(peer, '<article class="product-card', badge.otherDraft);
+  }
+  const origin = await showDocument(caller);
+  const mode = dirty ? "dirty" : "closed";
+  const stages = [];
+  const actions = [];
+  const saves = [];
+  const saved = vscode.workspace.onDidSaveTextDocument(doc => {
+    const file = relativeWorkspacePath(doc.uri);
+    if (file) saves.push(file);
+  });
+  const capture = label => {
+    const stage = captureWorkspaceStage(label);
+    const dirtyTabs = new Set();
+    for (const group of vscode.window.tabGroups.all) {
+      for (const tab of group.tabs) {
+        if (tab.isDirty && tab.input instanceof vscode.TabInputText) {
+          const file = relativeWorkspacePath(tab.input.uri);
+          if (file) dirtyTabs.add(file);
+        }
+      }
+    }
+    return { ...stage, dirtyTabs: [...dirtyTabs] };
+  };
+  async function settle(label, effective, disk, beforeSaveAll = false) {
+    let stage;
+    await waitFor(() => {
+      stage = capture(label);
+      badge.checkStage(stage, effective, disk);
+      return true;
+    }, `${mode} ${label}`, 30_000);
+    stages.push(stage);
+    if (beforeSaveAll) {
+      await waitFor(() => {
+        stage = capture(`${label}: ready to save`);
+        badge.checkStage(stage, effective, disk, new Set(stage.dirtyTabs));
+        return true;
+      }, `${label}: every dirty file should have an editor before Save All`, 30_000);
+      stages.push(stage);
+    }
+  }
+  const f2 = (name, options) => renameThroughF2(page, origin, "<stock-badge item.bind", "item", name, options);
+  const assertInput = label => {
+    const input = capture(label);
+    badge.checkStage(input, before, workspaceBaseline);
+    for (const file of [view, script]) {
+      assert.strictEqual(input.files[file].isOpen, dirty, `${label}: initial model for ${file}`);
+    }
+    stages.push(input);
+  };
+  const historyKey = async (shortcut, reason, label, effective, disk) => {
+    assert.strictEqual(vscode.window.activeTextEditor?.document, origin, `${label}: caller must be active`);
+    await vscode.commands.executeCommand("workbench.action.focusActiveEditorGroup");
+    const focused = await page.waitForFunction(uri => {
+      const input = document.activeElement;
+      return document.hasFocus() && input?.matches(".native-edit-context, textarea.inputarea")
+        && input.closest(".monaco-editor.focused")?.getAttribute("data-uri") === uri;
+    }, origin.uri.toString());
+    await focused.dispose();
+    changeLog = [];
+    actions.push({ shortcut, changes: changeLog });
+    await page.keyboard.press(shortcut);
+    await settle(label, effective, disk, !dirty);
+    assertUndoRedoReasons(dirty ? targets : [caller], reason, label);
+  };
+  try {
+    assertInput("before");
+    changeLog = [];
+    if (dirty) {
+      // The target already has a getter named label. Require fresh feedback,
+      // not a missing input box or an unrelated previous notification.
+      const notice = page.locator(".notifications-toasts .notification-list-item-message:visible")
+        .filter({ hasText: /\b(?:blocked|cannot rename|no rename|no edits)\b/iu })
+        .filter({ hasText: /\blabel\b/u });
+      assert.strictEqual(await notice.count(), 0);
+      await f2("label");
+      await notice.first().waitFor({ state: "visible", timeout: 30_000 });
+      actions.push({ refused: "label", feedback: (await notice.first().innerText()).slice(0, 500) });
+    } else {
+      await f2("abandonedItem", { key: "Escape" });
+      actions.push({ cancelled: "abandonedItem" });
+    }
+    const outcome = dirty ? "refused" : "cancelled";
+    assertInput(outcome);
+    await f2("stockItem", {
+      beforeSubmit() {
+        badge.checkNoWrites(changeLog, saves, outcome);
+        assertInput("retry");
+        changeLog = [];
+        actions.push({ submitted: "stockItem", changes: changeLog });
+      },
+    });
+    await settle("renamed", renamed, afterDisk);
+
+    // Sample all documents *without opening them*. Wait for each dirty tab,
+    // not the first one, before asking the workbench to save its editors.
+    const mac = process.platform === "darwin";
+    await historyKey(mac ? "Meta+z" : "Control+z", vscode.TextDocumentChangeReason.Undo, "undo", before, afterDisk);
+    if (!dirty) {
+      await vscode.commands.executeCommand("workbench.action.files.saveAll");
+      await settle("persisted undo", before, workspaceBaseline);
+    }
+    await historyKey(mac ? "Meta+Shift+z" : "Control+y", vscode.TextDocumentChangeReason.Redo,
+      "redo", renamed, dirty ? afterDisk : workspaceBaseline);
+    if (!dirty) {
+      await vscode.commands.executeCommand("workbench.action.files.saveAll");
+      await settle("persisted redo", renamed, renamed);
+    }
+  } finally {
+    saved.dispose();
+    fs.writeFileSync(path.join(workspaceRoot, "..", `bindable-f2-${mode}.json`),
+      JSON.stringify({ version: vscode.version, mode, refactoringAutoSave, stages, actions, saves, last: capture("exit") }, null, 2));
+  }
+}
+
+async function renameThroughF2(page, document, needle, oldName, newName, { attempt, key = "Enter", beforeSubmit } = {}) {
   const editor = await vscode.window.showTextDocument(document, { preview: false });
   const position = positionForNeedle(document, needle, oldName);
   editor.selection = new vscode.Selection(position, position);
@@ -1112,8 +1251,8 @@ async function renameThroughF2(page, document, needle, oldName, newName, attempt
     "real F2 journey should find a Monaco editor input");
   const editorInput = editorInputs.last();
   await editorInput.focus();
-  attempt.watch(await page.waitForFunction(observeFocusedRename));
-  attempt.checkpoint("F2", { position });
+  if (attempt) attempt.watch(await page.waitForFunction(observeFocusedRename));
+  attempt?.checkpoint("F2", { position });
   await page.keyboard.press("F2");
   const input = page.locator(".rename-box input.rename-input").first();
   try {
@@ -1143,17 +1282,18 @@ async function renameThroughF2(page, document, needle, oldName, newName, attempt
     throw new Error(`native F2 did not expose the rename input; ui=${JSON.stringify(uiState)}; ${error.message}`);
   }
   const initial = await input.inputValue();
-  attempt.checkpoint("offered", { initial });
+  attempt?.checkpoint("offered", { initial });
   assert.strictEqual(initial, oldName,
-    "native rename input should initialize with the authored state token");
+    "native rename input should initialize with the selected name");
   await input.fill(newName);
   const typed = await input.inputValue();
-  attempt.checkpoint("submit", { typed });
+  attempt?.checkpoint("submit", { typed });
   assert.strictEqual(typed, newName,
-    "native rename input should contain the requested state2 token");
-  await input.press("Enter");
+    "native rename input should contain the requested name");
+  beforeSubmit?.();
+  await input.press(key);
   await input.waitFor({ state: "hidden", timeout: 60_000 });
-  attempt.checkpoint("hidden");
+  attempt?.checkpoint("hidden");
 }
 
 async function renameThroughProvider(document, needle, oldName, newName) {
@@ -1299,30 +1439,15 @@ function isRelevantDiagnostic(diagnostic) {
 }
 
 function assertDirty(files, expected, label) {
-  const dirty = [];
   for (const rel of files) {
-    const doc = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === uriFor(rel).toString());
-    if (doc?.isDirty) {
-      dirty.push(rel);
-    }
-  }
-  if (expected) {
-    assert(dirty.length > 0, `${label}: expected at least one dirty document in ${files.join(", ")}`);
-  } else {
-    assert.deepStrictEqual(dirty, [], `${label}: expected no dirty documents`);
+    assert.strictEqual(openDocumentFor(rel)?.isDirty ?? false, expected, `${label}: ${rel} dirty state`);
   }
 }
 
 async function waitForDirtyState(files, expected, label) {
   await waitFor(() => {
-    const dirty = [];
-    for (const rel of files) {
-      const doc = vscode.workspace.textDocuments.find((candidate) => candidate.uri.toString() === uriFor(rel).toString());
-      if (doc?.isDirty) {
-        dirty.push(rel);
-      }
-    }
-    return expected ? dirty.length > 0 : dirty.length === 0;
+    assertDirty(files, expected, label);
+    return true;
   }, `${label}: expected dirty=${expected}`);
 }
 

@@ -70,6 +70,16 @@ Guidelines:
   product/support shard requires the Resource Discovery report; a focused
   subset that doesn't reach the report-producing journey does not generate
   that evidence. Any generated report is still verified.
+- To focus on three-file rename and recovery, use `AURELIA_LS_EXTENSION_HOST_GREP=bindable F2`
+  (quote the value) with the `rename-reliability` Worker shard. The tests use the stock badge
+  in `fixtures/hello-world`. One cancels F2 with both child files closed. Another tries
+  the existing getter `label` with a draft in the child template and another in an unrelated
+  component. Both retry `item` → `stockItem`, then use the caller's Undo and Redo shortcuts.
+  The `bindable-f2-{closed,dirty}.json` files next to the staged workspace distinguish
+  document contents from disk bytes and dirty tabs. With refactoring auto-save enabled,
+  F2 can save the affected draft. The unrelated draft must stay unsaved. Only the closed
+  scenario invokes Save All, after every dirty model has its own dirty editor. These
+  focused checks don't prove that saving immediately after a shortcut catches every file.
 - The disposable product/support workspace sets `files.enableTrash: false`.
   The Problems lifecycle test checks that workspace setting and still uses
   VS Code's real workspace edit to delete and recreate the test file. It
