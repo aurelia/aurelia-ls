@@ -253,7 +253,9 @@ an empty list doesn't verify an installation.
 With the freeze active, compare the **current** source with the exact
 RC you intend to restore. For example, to return to RC.2, start a new
 [CLI session](#compare-while-the-rc-is-still-installed) on the upgraded
-files and ask for the rules in the other direction:
+files and ask for the rules in the other direction. In a workspace with
+several apps, list the projects again and include the intended
+`projectKey` in the request:
 
 ```jsonl
 {"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"2.0.0-rc.2","view":"rules"}}

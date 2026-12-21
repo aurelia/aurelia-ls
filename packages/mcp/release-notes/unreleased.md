@@ -17,9 +17,10 @@ The [source build](../README.md#develop-from-source) now lets you
 - `candidateCount` is 9. The first reply shows five.
 - Follow `candidateCall` in the same session for the other four,
   even though there’s no next page of edits.
-- To list known references, follow `referencesCall` when offered or
-  omit `newName` from the original request. Check what `opaque` holds
-  before deciding which of the nine possible uses should change.
+- To list known references, follow `referencesCall` when offered.
+  Otherwise start at the same project and position without `newName`,
+  `expectedText`, `view` or `page`. Check what `opaque` holds before
+  deciding which of the nine possible uses should change.
 
 ## Did a warning disappear because you fixed it?
 
