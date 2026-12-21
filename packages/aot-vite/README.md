@@ -204,8 +204,9 @@ Close each watcher/server before reusing its preset. SSR, workers, non-client
 compilation and development/watch with `frameworkLinks` are not supported.
 
 Watch opens a fresh semantic session and discards the old module and receipt
-claims on each build, including after a failure. The watcher observes compiler
-inputs, convention companions, selected runtime styles and template assets.
+claims on each build, including after a failure. The production watcher observes
+compiler inputs (including selected resource scripts in `node_modules`),
+convention companions, selected runtime styles and template assets.
 For missing targets not yet observable by Rolldown, it watches the closest
 parent and wakes the build via one private temporary file, removed on close.
 
@@ -222,6 +223,8 @@ Consume only completed builds. A receipt describes the graph and rendered
 output at the preset's output hook; it isn't a transaction over disk writes or
 a promise that later plugins will not mutate or reject that output. The preset
 retires failed semantic, rendering, guard and receipt-callback evidence.
+For one-shot framework linking, even a correctly prepared plan belongs to just
+one build: partial use fails that build and withdraws its session.
 
 During development, the compiler runs on the server. No endpoint exposes the
 input inventory or calls a compiler API from the page. A changed compiler

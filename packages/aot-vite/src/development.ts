@@ -8,6 +8,7 @@ import { AotViteError } from "./aot-vite-error.js";
 import type { AotBuildSession } from "./contracts.js";
 import { sourcePathKey } from "./framework-links.js";
 
+/** Replaces the environment's previous session, including on refusal. */
 type Open = (watch: (file: string) => void, removed?: string) => Promise<AotBuildSession>;
 type Change = Pick<HotUpdateOptions, "file" | "type" | "modules">;
 
@@ -96,7 +97,6 @@ export class Development {
   }
 
   async #compile(removed?: string): Promise<AotBuildSession> {
-    this.discard();
     const next = new Set<string>();
     const external = new Set<string>();
     const watch = (file: string): void => {

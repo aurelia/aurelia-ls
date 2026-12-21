@@ -51,10 +51,9 @@ async function open(t, session, falsifier, watch = false) {
     addWatchFile: file => watched.push(file), getModuleIds: () => [], emitFile() {},
   };
   guard.configResolved(config);
-  guard.buildStart.handler.call(ctx);
   if (watch) t.after(() => guard.closeWatcher.call(ctx));
+  await guard.buildStart.handler.call(ctx);
   const sources = plugin('sources');
-  await sources.buildStart.call(ctx);
   return {
     watched,
     template: () => plugin('artifacts').load.call(ctx, view, {}),

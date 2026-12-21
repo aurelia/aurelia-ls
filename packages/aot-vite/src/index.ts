@@ -21,7 +21,7 @@ import {
 import { createAotBuildReceipt, type ReceiptChunkInput } from "./build-receipt.js";
 import { buildDecision } from "./build-decision.js";
 import {
-  FrameworkLinkCoordinator,
+  FrameworkLinkPlan,
   normalizeFrameworkLinksOptions,
   sourcePathKey,
 } from "./framework-links.js";
@@ -135,51 +135,73 @@ interface VirtualModuleClaim {
   readonly compilerVariantKey: string | undefined;
 }
 
-interface EnvironmentState {
-  readonly resourceImports: ResourceImports;
-  readonly templateValueImports: Map<string, string>;
+/** All claims, including the framework-link plan, live exactly as long as
+ * one open session. Only buildStart and a development recompile can open it. */
+class EnvironmentState {
+  readonly resourceImports = new ResourceImports();
+  readonly templateValueImports = new Map<string, string>();
+  readonly runtimeTemplates = new Map<string, string>();
+  readonly assetWarnings: { id: string; message: string }[] = [];
+  readonly artifacts = new Map<string, AotReceiptArtifact>();
+  readonly sourceTransformDigests = new Map<string, string>();
+  readonly virtualClaims = new Map<string, VirtualModuleClaim>();
+  readonly virtualDigests = new Map<string, string>();
+  readonly session: Promise<AotBuildSession>;
+  readonly watchFile?: (file: string) => void;
   devIds?: Map<string, VirtualModuleClaim>;
-  readonly runtimeTemplates: Map<string, string>;
-  readonly dependencies: Set<string>;
-  watchFile?: (file: string) => void;
-  closed?: boolean;
-  readonly assetWarnings: { id: string; message: string }[];
-  sessionPromise: Promise<AotBuildSession> | undefined;
-  readonly artifacts: Map<string, AotReceiptArtifact>;
-  readonly sourceTransformDigests: Map<string, string>;
-  readonly virtualClaims: Map<string, VirtualModuleClaim>;
-  readonly virtualDigests: Map<string, string>;
+  links?: FrameworkLinkPlan;
+  #closed = false;
+
+  constructor(open: (state: EnvironmentState) => Promise<AotBuildSession>, watch?: (file: string) => void) {
+    if (watch) this.watchFile = file => { if (!this.#closed) watch(file); };
+    this.session = Promise.resolve().then(() => open(this));
+  }
+
+  close(): void {
+    this.#closed = true;
+    void this.session.then(session => session.close?.(), () => {});
+  }
 }
 
 class EnvironmentBuildRegistry {
   readonly #states = new WeakMap<object, EnvironmentState>();
 
-  public for(environment: object): EnvironmentState {
-    let state = this.#states.get(environment);
-    if (state === undefined) {
-      state = {
-        resourceImports: new ResourceImports(),
-        templateValueImports: new Map(),
-        runtimeTemplates: new Map(),
-        dependencies: new Set(),
-        assetWarnings: [],
-        sessionPromise: undefined,
-        artifacts: new Map(),
-        sourceTransformDigests: new Map(),
-        virtualClaims: new Map(),
-        virtualDigests: new Map(),
-      };
-      this.#states.set(environment, state);
-    }
+  open(environment: object, start: (state: EnvironmentState) => Promise<AotBuildSession>, watch?: (file: string) => void) {
+    this.discard(environment);
+    const state = new EnvironmentState(start, watch);
+    this.#states.set(environment, state);
     return state;
   }
 
-  public discard(environment: object): void {
-    const state = this.#states.get(environment);
-    if (state == null) return;
-    state.closed = true;
+  current(environment: object): EnvironmentState | undefined {
+    return this.#states.get(environment);
+  }
+
+  require(environment: object): EnvironmentState {
+    const state = this.current(environment);
+    if (!state) throw new AotViteError("AOT_VITE_SESSION_NOT_STARTED", "No active Aurelia AOT build.");
+    return state;
+  }
+
+  discard(environment: object): void {
+    const state = this.current(environment);
+    if (!state) return;
     this.#states.delete(environment);
-    void state.sessionPromise?.then(session => session.close?.(), () => {});
+    state.close();
+  }
+
+  // A failure in our own buildEnd or output hook is not reported back to
+  // us as a buildEnd(error). Withdraw exactly the generation being checked.
+  async check(environment: object, action: (state: EnvironmentState, session: AotBuildSession) => void | Promise<void>) {
+    const state = this.require(environment);
+    try {
+      const session = await state.session;
+      if (this.current(environment) !== state) throw new AotViteError("AOT_VITE_SESSION_NOT_STARTED", "Aurelia AOT build was withdrawn.");
+      await action(state, session);
+    } catch (error) {
+      if (this.current(environment) === state) this.discard(environment);
+      throw error;
+    }
   }
 }
 
@@ -199,9 +221,6 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
   const frameworkLinks = options.frameworkLinks == null
     ? undefined
     : normalizeFrameworkLinksOptions(options.frameworkLinks);
-  const frameworkLinkCoordinator = frameworkLinks === undefined
-    ? undefined
-    : new FrameworkLinkCoordinator(frameworkLinks);
   const effectiveOptions = { ...options, frameworkLinks,
     ...(options.runtimeTemplates == null ? {} : { runtimeTemplates: [...options.runtimeTemplates] }),
   };
@@ -249,29 +268,26 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     configureServer(host) {
       server = host;
       const client = host.environments.client;
-      development = new Development(host, client, (watch, removed) => {
-        const state = registry.for(client);
+      development = new Development(host, client, (watch, removed) => registry.open(client, async state => {
         state.devIds = new Map();
-        state.watchFile = file => { if (!state.closed) watch(file); };
-        const started = startBuildSession(registry, effectiveOptions, conventionAdmission, config, client);
-        return state.sessionPromise = started.then(session => {
+        let session: AotBuildSession | undefined;
+        try {
+          session = await openBuildSession(state, effectiveOptions, conventionAdmission, config, client);
           for (const warning of state.assetWarnings) host.config.logger.warn(warning.message);
           for (const advisory of session.advisories ?? []) host.config.logger.warn(advisory.code + ": " + advisory.message);
-          try {
-            for (const html of session.runtimeTemplates ?? []) {
-              checkDevelopmentTemplate(host, html);
-              for (const file of runtimeStyleInputs(html, effectiveOptions.conventions)) state.watchFile?.(file);
-            }
-            if (session.isCurrent?.() === false) {
-              throw new Error("An Aurelia compiler input changed while updating. Save again to retry.");
-            }
-          } catch (error) {
-            session.close?.();
-            throw developmentError(host, error);
+          for (const html of session.runtimeTemplates ?? []) {
+            checkDevelopmentTemplate(host, html);
+            for (const file of runtimeStyleInputs(html, effectiveOptions.conventions)) state.watchFile?.(file);
+          }
+          if (session.isCurrent?.() === false) {
+            throw new Error("An Aurelia compiler input changed while updating. Save again to retry.");
           }
           return session;
-        }, error => { throw developmentError(host, error, removed); });
-      }, () => registry.discard(client));
+        } catch (error) {
+          session?.close?.();
+          throw developmentError(host, error, removed);
+        }
+      }, watch).session, () => registry.discard(client));
     },
     hotUpdate(event) {
       if (this.environment.name === "client") return development?.update(event);
@@ -287,25 +303,42 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     buildStart: {
       order: "pre",
       sequential: true,
-      handler() {
-        if (development) return;
-        // Rolldown reuses the environment across watch cycles, including after an error.
-        // Replace the entire set of claims before any hook can open the next session.
-        registry.discard(this.environment);
-        if (!this.environment.config.build.watch) return;
-        const state = registry.for(this.environment);
-        const inputs = watchers.get(this.environment) ?? new WatchInputs(this.environment.config.root);
-        watchers.set(this.environment, inputs);
-        inputs.begin(file => this.addWatchFile(file));
-        state.watchFile = file => {
-          if (state.closed || state.dependencies.has(file)) return;
-          state.dependencies.add(file);
-          inputs.add(file);
-        };
+      async handler() {
+        if (development) {
+          if (this.environment.name === "client") await development.start();
+          return;
+        }
+        let watch: ((file: string) => void) | undefined;
+        if (this.environment.config.build.watch) {
+          const inputs = watchers.get(this.environment) ?? new WatchInputs(this.environment.config.root);
+          watchers.set(this.environment, inputs);
+          inputs.begin(file => this.addWatchFile(file));
+          watch = file => inputs.add(file);
+        }
+        registry.open(this.environment, state => openBuildSession(
+          state, effectiveOptions, conventionAdmission, config, this.environment,
+        ), watch);
+        await registry.check(this.environment, async (state, session) => {
+          if (state.watchFile) for (const file of session.watchFiles ?? []) state.watchFile(file);
+          for (const warning of state.assetWarnings) {
+            this.warn({ code: "AOT_VITE_TEMPLATE_ASSET_MISSING", ...warning });
+          }
+          for (const advisory of session.advisories ?? []) {
+            this.warn({
+              code: advisory.code, message: advisory.message, id: advisory.loc?.file ?? advisory.sourcePath ?? undefined,
+              ...(advisory.loc == null ? {} : { loc: advisory.loc }),
+            });
+          }
+          if (frameworkLinks) {
+            state.links = new FrameworkLinkPlan(frameworkLinks);
+            await state.links.prepare(session, file => this.addWatchFile(file));
+          }
+        });
       },
     },
     buildEnd(error) {
       if (error != null) registry.discard(this.environment);
+      else if (frameworkLinks) return registry.check(this.environment, state => state.links?.finalizeConsumption());
     },
     renderError() {
       registry.discard(this.environment);
@@ -327,11 +360,8 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       watchers.delete(this.environment);
     },
     async generateBundle(_outputOptions, bundle) {
-      // buildEnd runs before output hooks. A rejected output must not publish provider evidence.
-      try {
-        const state = registry.for(this.environment);
+      await registry.check(this.environment, async (state, session) => {
         if (effectiveOptions.compilationMode === "hybrid") {
-          const session = await requireBuildSession(state, "hybrid");
           for (const file of session.runtimeTemplates ?? []) {
             if (!state.runtimeTemplates.has(sourcePathKey(file))) {
               throw new AotViteError("AOT_VITE_SESSION_CONTRACT",
@@ -340,15 +370,13 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
             await assertRuntimeSource(session, file);
           }
         }
-        if (state.watchFile != null) {
-          const session = await requireBuildSession(state, "watch");
-          if (session.isCurrent?.() === false) {
-            registry.discard(this.environment);
+        if (state.watchFile && session.isCurrent) {
+          if (!session.isCurrent()) {
             throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY",
               "An AOT input changed during compilation; refusing to publish a stale watch build.");
           }
         } else {
-          const changed = (await state.sessionPromise)?.staleCompilerInput?.();
+          const changed = session.staleCompilerInput?.();
           if (changed != null) {
             throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY",
               `Compiler input '${changed}' changed during compilation. Restart the build with current sources.`, changed);
@@ -361,10 +389,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
           });
         }
         watchers.get(this.environment)?.admitted();
-      } catch (error) {
-        registry.discard(this.environment);
-        throw error;
-      }
+      });
     },
   };
 
@@ -380,24 +405,6 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
   const sources: Plugin = {
     name: "aurelia-aot:sources",
     enforce: "pre",
-    async buildStart() {
-      if (development) {
-        if (this.environment.name === "client") await development.start();
-        return;
-      }
-      const session = await startBuildSession(registry, effectiveOptions, conventionAdmission, config, this.environment);
-      const state = registry.for(this.environment);
-      if (state.watchFile != null) for (const file of session.watchFiles ?? []) state.watchFile(file);
-      for (const warning of registry.for(this.environment).assetWarnings) {
-        this.warn({ code: "AOT_VITE_TEMPLATE_ASSET_MISSING", ...warning });
-      }
-      for (const advisory of session.advisories ?? []) {
-        this.warn({
-          code: advisory.code, message: advisory.message, id: advisory.loc?.file ?? advisory.sourcePath ?? undefined,
-          ...(advisory.loc == null ? {} : { loc: advisory.loc }),
-        });
-      }
-    },
     async transform(code, id, transformOptions) {
       if (server && (!path.isAbsolute(id) || id.includes("/node_modules/") || id.endsWith(".$au.ts"))) return null;
       rejectSsr(transformOptions?.ssr);
@@ -406,8 +413,8 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
         return null;
       }
 
-      const state = registry.for(this.environment);
-      const session = await requireBuildSession(state, sourcePath);
+      const state = registry.require(this.environment);
+      const session = await state.session;
       await state.resourceImports.verify(session, sourcePath, id, server != null, async specifier => {
         const target = await this.resolve(specifier, id, { skipSelf: true });
         if (state.watchFile && target && !target.external) {
@@ -478,7 +485,8 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
         return this.resolve(toAotTemplateSpecifier(source.slice(0, -".$au.ts".length) + ".html"),
           importer, { ...resolveOptions, skipSelf: true });
       }
-      const state = registry.for(this.environment);
+      const state = registry.current(this.environment);
+      if (!state) return null;
       const claim = state.virtualClaims.get(source);
       if (claim == null) {
         return null;
@@ -492,7 +500,7 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       rejectSsr(loadOptions?.ssr);
       if (server && id.endsWith(".$au.ts")) {
         const file = id.slice(0, -".$au.ts".length) + ".html";
-        const state = registry.for(this.environment);
+        const state = registry.require(this.environment);
         if (!state.runtimeTemplates.has(sourcePathKey(file))) {
           throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY", "No runtime template was selected for this development request.");
         }
@@ -500,8 +508,8 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       }
       if (effectiveOptions.compilationMode === "hybrid" && id.endsWith(".$au.ts")) {
         const source = id.slice(0, -".$au.ts".length) + ".html";
-        const state = registry.for(this.environment);
-        const session = await requireBuildSession(state, source);
+        const state = registry.require(this.environment);
+        const session = await state.session;
         await assertRuntimeSource(session, source);
         return null; // Only the official loader may produce the runtime module.
       }
@@ -510,12 +518,13 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
         return null;
       }
 
-      const state = registry.for(this.environment);
+      const state = registry.current(this.environment);
+      if (!state) return null;
       const claim = state.devIds?.get(id) ?? state.virtualClaims.get(specifier);
       if (claim == null || (state.devIds != null ? !state.devIds.has(id) : resolvedVirtualId(specifier, claim.kind) !== id)) {
         return null;
       }
-      const session = await requireBuildSession(state, claim.sourcePath);
+      const session = await state.session;
       if (session.virtualModuleFor == null) {
         throw new AotViteError(
           "AOT_VITE_SESSION_CONTRACT",
@@ -554,10 +563,6 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
   const artifacts: Plugin = {
     name: "aurelia-aot:artifacts",
     enforce: "pre",
-    async buildStart() {
-      if (development) return;
-      await startBuildSession(registry, effectiveOptions, conventionAdmission, config, this.environment);
-    },
     async resolveId(source, importer, resolveOptions) {
       if (!isAotTemplateId(source)) {
         return null;
@@ -577,9 +582,9 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
         );
       }
 
-      const state = registry.for(this.environment);
+      const state = registry.require(this.environment);
       if (server) checkDevelopmentTemplate(server, resolved.id);
-      const session = await requireBuildSession(state, resolved.id);
+      const session = await state.session;
       const disposition: AotTemplateDisposition = await session.templateDispositionFor?.({ sourcePath: resolved.id })
         ?? 'compiled';
       if (disposition === 'runtime') {
@@ -664,11 +669,11 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
       }
       rejectSsr(loadOptions?.ssr);
 
-      const state = registry.for(this.environment);
+      const state = registry.require(this.environment);
 
       const sourcePath = sourcePathFromAotTemplateId(id);
       if (server) checkDevelopmentTemplate(server, sourcePath);
-      const session = await requireBuildSession(state, id);
+      const session = await state.session;
       const artifact = await templateArtifact(session, sourcePath);
       await state.resourceImports.verify(session, sourcePath, id, server != null,
         specifier => this.resolve(specifier, id, { skipSelf: true }), artifact.code);
@@ -684,27 +689,27 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
     },
   };
 
+  const links: Plugin = {
+    name: "aurelia-aot:framework-links",
+    enforce: "pre",
+    load(id, options) {
+      rejectSsr(options?.ssr);
+      return registry.require(this.environment).links?.load(id) ?? null;
+    },
+    transform(code, id, options) {
+      rejectSsr(options?.ssr);
+      return registry.require(this.environment).links?.transform(code, id) ?? null;
+    },
+  };
   const preset = [
     guard,
-    ...(frameworkLinkCoordinator === undefined
-      ? []
-      : [frameworkLinkCoordinator.createPlugin({
-          startBuildSession: (environment) => {
-            // The coordinator awaits this same promise through requireBuildSession while preparing its link graph.
-            void startBuildSession(registry, effectiveOptions, conventionAdmission, config, environment as AotViteEnvironment);
-          },
-          requireBuildSession: async (environment) => requireBuildSession(
-            registry.for(environment),
-            "framework-link-plan",
-          ),
-          rejectSsr,
-        })]),
+    ...(frameworkLinks ? [links] : []),
     sources,
     ...officialPlugins,
     artifacts,
   ];
   if (effectiveOptions.receipt != null) {
-    preset.push(createReceiptPlugin(registry, effectiveOptions, frameworkLinkCoordinator));
+    preset.push(createReceiptPlugin(registry, effectiveOptions));
   }
   return preset;
 }
@@ -712,16 +717,13 @@ export function aureliaAot(options: AureliaAotOptions): Plugin[] {
 function createReceiptPlugin(
   registry: EnvironmentBuildRegistry,
   options: AureliaAotOptions,
-  frameworkLinkCoordinator: FrameworkLinkCoordinator | undefined,
 ): Plugin {
   return {
     name: "aurelia-aot:receipt",
     enforce: "post",
     async generateBundle(_outputOptions, bundle) {
-      // buildEnd runs before output hooks. A rejected output must not publish provider evidence.
-      try {
+      await registry.check(this.environment, async (state, session) => {
         assertSupportedEnvironment(this.environment.name, this.environment.config.consumer);
-        const state = registry.for(this.environment);
         const graph = Array.from(this.getModuleIds(), (id) => {
           const module = this.getModuleInfo(id);
           return {
@@ -751,7 +753,7 @@ function createReceiptPlugin(
           });
         }
 
-        const frameworkLinks = frameworkLinkCoordinator?.receipt(this.environment);
+        const frameworkLinks = state.links?.receipt();
         const receipt = createAotBuildReceipt({
           environmentName: this.environment.name,
           runtimeTemplates: state.runtimeTemplates.values(),
@@ -771,7 +773,6 @@ function createReceiptPlugin(
           });
         }
         if (options.receipt?.onReceipt) {
-          const session = await state.sessionPromise;
           await options.receipt.onReceipt(receipt, buildDecision(receipt, {
             root: this.environment.config.root,
             mode: this.environment.config.mode,
@@ -780,10 +781,7 @@ function createReceiptPlugin(
             runtimeConfiguration: options.runtimeConfiguration ?? "preserve",
           }, session));
         }
-      } catch (error) {
-        registry.discard(this.environment);
-        throw error;
-      }
+      });
     },
   };
 }
@@ -851,8 +849,8 @@ function dedicatedOutputDirectories(root: string, build: AotViteEnvironment["con
   return build.emptyOutDir || children.length === dirs.size ? children : [];
 }
 
-function startBuildSession(
-  registry: EnvironmentBuildRegistry,
+function openBuildSession(
+  state: EnvironmentState,
   options: AureliaAotOptions,
   conventionAdmission: AotConventionTransformAdmission | null,
   config: ResolvedConfig | undefined,
@@ -860,14 +858,12 @@ function startBuildSession(
 ): Promise<AotBuildSession> {
   const resolved = requireResolvedConfig(config);
   assertSupportedEnvironment(environment.name, environment.config.consumer);
-  const state = registry.for(environment);
-  if (state.sessionPromise != null) return state.sessionPromise;
   const resolveTemplateAssets = createTemplateAssetResolver(
     options, (id, message) => state.assetWarnings.push({ id, message }), state.watchFile,
   );
   const root = environment.config.root ?? resolved.root;
   const outputDirectories = state.devIds ? [] : dedicatedOutputDirectories(root, environment.config.build);
-  return state.sessionPromise = options.provider.openBuild({
+  return options.provider.openBuild({
     ...(outputDirectories.length ? { outputDirectories } : {}),
     ...(state.devIds ? { development: true as const } : {}),
     ...(state.watchFile == null ? {} : { onWatchFile: state.watchFile }),
@@ -925,20 +921,6 @@ function conventionTransformSourcePatterns(
   return patterns.map((pattern) => typeof pattern === "string"
     ? pattern
     : new RegExp(pattern.source, pattern.flags));
-}
-
-function requireBuildSession(
-  state: EnvironmentState,
-  sourcePath: string,
-): Promise<AotBuildSession> {
-  if (state.sessionPromise === undefined) {
-    throw new AotViteError(
-      "AOT_VITE_SESSION_NOT_STARTED",
-      `The AOT build session was not started before processing '${sourcePath}'.`,
-      sourcePath,
-    );
-  }
-  return state.sessionPromise;
 }
 
 function authoredSourcePath(id: string): string | null {

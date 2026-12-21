@@ -2,7 +2,6 @@ import { createHash, type BinaryLike } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-import type { Plugin } from "vite";
 import { AotViteError } from "./aot-vite-error.js";
 import type {
   AotBuildSession,
@@ -56,143 +55,84 @@ type PreparedFrameworkLinksState =
       readonly modules: readonly ObservedFrameworkLinkModule[];
     };
 
-interface FrameworkLinkEnvironmentState {
-  prepared: PreparedFrameworkLinksState | undefined;
-  preparation: Promise<void> | undefined;
-}
+/** One plan per open build. No link state survives its owning environment
+ * generation. Prepare all targets together before any module is transformed. */
+export class FrameworkLinkPlan {
+  #prepared?: PreparedFrameworkLinksState;
 
-export interface FrameworkLinkPluginHost {
-  readonly startBuildSession: (environment: object) => void;
-  readonly requireBuildSession: (environment: object) => Promise<AotBuildSession>;
-  readonly rejectSsr: (ssr: boolean | undefined) => void;
-}
+  constructor(private readonly options: AotFrameworkLinksOptions) {}
 
-/**
- * Owns the exact-input framework-link lifecycle for every Vite environment.
- *
- * Preparation arms all target replacements together. Transform hooks only
- * consume that prepared plan, and build finalization either proves complete
- * consumption or moves the untouched build to the permitted C0 fallback.
- */
-export class FrameworkLinkCoordinator {
-  readonly #options: AotFrameworkLinksOptions;
-  readonly #states = new WeakMap<object, FrameworkLinkEnvironmentState>();
-
-  public constructor(options: AotFrameworkLinksOptions) {
-    this.#options = options;
-  }
-
-  public createPlugin(host: FrameworkLinkPluginHost): Plugin {
-    const options = this.#options;
-    const stateFor = (environment: object): FrameworkLinkEnvironmentState => this.#for(environment);
-    const prepare = (
-      state: FrameworkLinkEnvironmentState,
-      environment: object,
-    ): Promise<void> => this.#prepare(state, environment, host);
-    const finalizeConsumption = (state: FrameworkLinkEnvironmentState): void => this.#finalizeConsumption(state);
-    return {
-      name: "aurelia-aot:framework-links",
-      enforce: "pre",
-      async buildStart() {
-        host.startBuildSession(this.environment);
-        const state = stateFor(this.environment);
-        for (const module of options.modules) this.addWatchFile(module.resolvedId);
-        for (const pkg of options.packages ?? []) this.addWatchFile(path.join(pkg.packageRoot, "dist/link/manifest.json"));
-        state.preparation ??= prepare(state, this.environment);
-        await state.preparation;
-        if (state.prepared?.disposition === "applied") {
-          for (const pkg of state.prepared.packages) {
-            for (const module of pkg.modules) {
-              this.addWatchFile(module.artifact.resolvedId);
-              this.addWatchFile(`${module.artifact.resolvedId}.map`);
-            }
-          }
+  async prepare(session: AotBuildSession, watch: (file: string) => void): Promise<void> {
+    for (const module of this.options.modules) watch(module.resolvedId);
+    for (const pkg of this.options.packages ?? []) watch(path.join(pkg.packageRoot, "dist/link/manifest.json"));
+    await this.#arm(session);
+    if (this.#prepared?.disposition === "applied") {
+      for (const pkg of this.#prepared.packages) {
+        for (const module of pkg.modules) {
+          watch(module.artifact.resolvedId);
+          watch(`${module.artifact.resolvedId}.map`);
         }
-      },
-      async load(id, loadOptions) {
-        host.rejectSsr(loadOptions?.ssr);
-        const state = stateFor(this.environment);
-        await state.preparation;
-        const prepared = state.prepared;
-        if (prepared?.disposition !== "applied") return null;
-        const module = prepared.packageModulesById.get(sourcePathKey(id));
-        if (module == null) {
-          assertNoUnlistedPackageModule(prepared.packages, id);
-          return null;
-        }
-        module.loaded = true;
-        return { code: module.artifact.code, map: module.artifact.map, moduleSideEffects: false };
-      },
-      async transform(code, id, transformOptions) {
-        host.rejectSsr(transformOptions?.ssr);
-        const state = stateFor(this.environment);
-        await state.preparation;
-        const prepared = state.prepared;
-        if (prepared == null) return null;
-        if (prepared.disposition === "c0-fallback") {
-          const module = prepared.modules.find((candidate) => sourcePathKey(candidate.resolvedId) === sourcePathKey(id));
-          if (module != null) module.loaded = true;
-          return null;
-        }
-        const packageModule = prepared.packageModulesById.get(sourcePathKey(id));
-        if (packageModule != null) {
-          if (sha256(code) !== packageModule.artifact.sha256) {
-            throw frameworkLinkError(`Framework link module '${id}' changed after its package snapshot was armed.`, id);
-          }
-          return null;
-        }
-        assertNoUnlistedPackageModule(prepared.packages, id);
-        const module = prepared.modulesById.get(sourcePathKey(id));
-        if (module == null) return null;
-        const currentSha256 = sha256(code);
-        if (currentSha256 !== module.observedSha256) {
-          throw frameworkLinkError(
-            `Framework module '${module.packageName}/${module.packageRelativePath}' changed after the atomic link plan was armed: `
-            + `${currentSha256} != ${module.observedSha256}.`,
-            id,
-          );
-        }
-        module.loaded = true;
-        if (module.role === "guard") return null;
-        const target = prepared.targetsById.get(sourcePathKey(id));
-        if (target == null) {
-          throw frameworkLinkError(`Armed framework target '${id}' lost its linked artifact.`, id);
-        }
-        return { code: target.artifact.code, map: target.artifact.map };
-      },
-      async buildEnd(error) {
-        if (error != null) return;
-        const state = stateFor(this.environment);
-        await state.preparation;
-        finalizeConsumption(state);
-      },
-    };
-  }
-
-  public receipt(environment: object): AotFrameworkLinksReceipt | undefined {
-    const prepared = this.#states.get(environment)?.prepared;
-    return prepared === undefined ? undefined : frameworkLinksReceipt(prepared);
-  }
-
-  #for(environment: object): FrameworkLinkEnvironmentState {
-    let state = this.#states.get(environment);
-    if (state === undefined) {
-      state = { prepared: undefined, preparation: undefined };
-      this.#states.set(environment, state);
+      }
     }
-    return state;
   }
 
-  async #prepare(
-    state: FrameworkLinkEnvironmentState,
-    environment: object,
-    host: FrameworkLinkPluginHost,
-  ): Promise<void> {
-    const options = this.#options;
+  load(id: string) {
+    const prepared = this.#prepared;
+    if (prepared?.disposition !== "applied") return null;
+    const module = prepared.packageModulesById.get(sourcePathKey(id));
+    if (module == null) {
+      assertNoUnlistedPackageModule(prepared.packages, id);
+      return null;
+    }
+    module.loaded = true;
+    return { code: module.artifact.code, map: module.artifact.map, moduleSideEffects: false };
+  }
+
+  transform(code: string, id: string) {
+    const prepared = this.#prepared;
+    if (prepared == null) return null;
+    if (prepared.disposition === "c0-fallback") {
+      const module = prepared.modules.find((candidate) => sourcePathKey(candidate.resolvedId) === sourcePathKey(id));
+      if (module != null) module.loaded = true;
+      return null;
+    }
+    const packageModule = prepared.packageModulesById.get(sourcePathKey(id));
+    if (packageModule != null) {
+      if (sha256(code) !== packageModule.artifact.sha256) {
+        throw frameworkLinkError(`Framework link module '${id}' changed after its package snapshot was armed.`, id);
+      }
+      return null;
+    }
+    assertNoUnlistedPackageModule(prepared.packages, id);
+    const module = prepared.modulesById.get(sourcePathKey(id));
+    if (module == null) return null;
+    const currentSha256 = sha256(code);
+    if (currentSha256 !== module.observedSha256) {
+      throw frameworkLinkError(
+        `Framework module '${module.packageName}/${module.packageRelativePath}' changed after the atomic link plan was armed: `
+        + `${currentSha256} != ${module.observedSha256}.`,
+        id,
+      );
+    }
+    module.loaded = true;
+    if (module.role === "guard") return null;
+    const target = prepared.targetsById.get(sourcePathKey(id));
+    if (target == null) {
+      throw frameworkLinkError(`Armed framework target '${id}' lost its linked artifact.`, id);
+    }
+    return { code: target.artifact.code, map: target.artifact.map };
+  }
+
+  receipt(): AotFrameworkLinksReceipt | undefined {
+    return this.#prepared && frameworkLinksReceipt(this.#prepared);
+  }
+
+  async #arm(session: AotBuildSession): Promise<void> {
+    const { options } = this;
     const observed = await Promise.all(options.modules.map(readObservedFrameworkModule));
     const mismatch = observed.find((module) => module.observedSha256 !== module.expectedSha256) ?? null;
     if (mismatch != null) {
-      this.#applyFallback(state, observed, {
+      this.#applyFallback(observed, {
         kind: "input-hash-mismatch",
         summary: `Observed framework input '${mismatch.observedSha256}' does not match exact recipe input '${mismatch.expectedSha256}'.`,
         packageName: mismatch.packageName,
@@ -201,9 +141,8 @@ export class FrameworkLinkCoordinator {
       return;
     }
 
-    const session = await host.requireBuildSession(environment);
     if (session.prepareFrameworkLinks == null) {
-      this.#applyFallback(state, observed, {
+      this.#applyFallback(observed, {
         kind: "recipe-unavailable",
         summary: "The AOT build session does not provide an exact-fingerprinted framework-link recipe.",
       });
@@ -225,7 +164,7 @@ export class FrameworkLinkCoordinator {
     }
     validatePreparedFrameworkLinksResult(result);
     if (result.disposition === "c0-fallback") {
-      this.#applyFallback(state, observed, result.reason);
+      this.#applyFallback(observed, result.reason);
       return;
     }
 
@@ -274,7 +213,7 @@ export class FrameworkLinkCoordinator {
       );
     }
     const { packages, packageModulesById } = preparePackageSnapshots(options.packages, result.packages);
-    state.prepared = {
+    this.#prepared = {
       disposition: "applied",
       options,
       recipeFingerprint: result.recipeFingerprint,
@@ -287,24 +226,23 @@ export class FrameworkLinkCoordinator {
   }
 
   #applyFallback(
-    state: FrameworkLinkEnvironmentState,
     modules: readonly ObservedFrameworkLinkModule[],
     reason: AotFrameworkLinksC0FallbackReason,
   ): void {
     validateFrameworkLinkFallbackReason(reason);
-    if (this.#options.policy === "require-applied") {
+    if (this.options.policy === "require-applied") {
       throw frameworkLinkError(`Exact-fingerprinted framework linking is required: ${reason.summary}`);
     }
-    state.prepared = {
+    this.#prepared = {
       disposition: "c0-fallback",
-      options: this.#options,
+      options: this.options,
       reason,
       modules,
     };
   }
 
-  #finalizeConsumption(state: FrameworkLinkEnvironmentState): void {
-    const prepared = state.prepared;
+  finalizeConsumption(): void {
+    const prepared = this.#prepared;
     if (prepared == null || prepared.disposition === "c0-fallback") return;
     const targets = prepared.modules.filter((module) => module.role === "target");
     const consumed = targets.filter((module) => module.loaded);
@@ -321,15 +259,7 @@ export class FrameworkLinkCoordinator {
       kind: "target-unreached",
       summary: `None of the ${targets.length} prepared framework-link target modules entered the module graph.`,
     };
-    if (prepared.options.policy === "require-applied") {
-      throw frameworkLinkError(`Exact-fingerprinted framework linking is required: ${reason.summary}`);
-    }
-    state.prepared = {
-      disposition: "c0-fallback",
-      options: prepared.options,
-      reason,
-      modules: prepared.modules,
-    };
+    this.#applyFallback(prepared.modules, reason);
   }
 }
 
@@ -411,13 +341,15 @@ export function sourcePathKey(value: string): string {
 }
 
 const linkedCorePackages = ["@aurelia/kernel", "@aurelia/runtime", "@aurelia/runtime-html"];
+// Check the JS boundary without widening the readonly plan's elements to any[].
+const isArray: (input: unknown) => input is readonly unknown[] = Array.isArray;
 
 function normalizeFrameworkLinkPackages(
   inputs: readonly AotFrameworkLinkPackageInput[] | undefined,
   modules: readonly AotFrameworkLinkModuleInput[],
 ): readonly AotFrameworkLinkPackageInput[] | undefined {
   if (inputs === undefined) return undefined;
-  if (!Array.isArray(inputs) || inputs.length !== linkedCorePackages.length) {
+  if (!isArray(inputs) || inputs.length !== linkedCorePackages.length) {
     throw frameworkLinkError("Framework package linkage requires the complete kernel, runtime, and runtime-html graph.");
   }
   const names = new Set<string>();
@@ -457,7 +389,7 @@ function preparePackageSnapshots(
   const packages: AppliedFrameworkPackage[] = [];
   const packageModulesById = new Map<string, AppliedFrameworkPackageModule>();
   if (inputs === undefined && artifacts === undefined) return { packages, packageModulesById };
-  if (inputs === undefined || !Array.isArray(artifacts) || artifacts.length !== inputs.length) {
+  if (inputs === undefined || !isArray(artifacts) || artifacts.length !== inputs.length) {
     throw frameworkLinkError("Framework-link recipe did not return the complete requested package graph.");
   }
   const inputsByName = new Map(inputs.map((pkg) => [pkg.packageName, pkg]));
@@ -472,7 +404,7 @@ function preparePackageSnapshots(
       || artifact.manifestSha256 !== input.expectedManifestSha256) {
       throw frameworkLinkError(`Framework-link package '${input.packageName}' does not match its requested identity.`);
     }
-    if (!Array.isArray(artifact.modules) || artifact.modules.length === 0) {
+    if (!isArray(artifact.modules) || artifact.modules.length === 0) {
       throw frameworkLinkError(`Framework-link package '${input.packageName}' returned no module snapshot.`);
     }
     const linkRootKey = sourcePathKey(path.join(input.packageRoot, "dist/link")) + "/";

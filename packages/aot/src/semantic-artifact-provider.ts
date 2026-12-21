@@ -7,7 +7,6 @@ import {
   FrameworkCapabilityConfigurationState,
   FrameworkDiEffectCoverageState,
   canonicalTypeSystemPath as canonicalPath,
-  type SemanticApp,
   type SemanticAppNominatedEntry,
   type ResourceConventionTransformAdmissionInput,
   type OpenSemanticAppOptions,
@@ -848,18 +847,17 @@ export class SemanticAotArtifactProvider {
         )),
       });
       const selection = selectBuildInputs(app.project);
-      const captureSource = selection.capture;
       if (compilation.fallbackScope !== 'application') {
-        for (const file of batch.compilerResourceSourcePaths) captureSource(file);
+        for (const file of batch.compilerResourceSourcePaths) selection.capture(file);
       }
       if (compilation.fallbackScope === 'template') {
         for (const resource of compilation.preserved) {
           const attachment = resource.address!.sourceAttachment!;
-          captureSource(attachment.carrier.sourceFilePath);
-          captureSource(attachment.templateSource!.sourceFilePath);
+          selection.capture(attachment.carrier.sourceFilePath);
+          selection.capture(attachment.templateSource!.sourceFilePath);
         }
       }
-      for (const replacement of runtimeConfiguration.replacements) captureSource(replacement.sourcePath);
+      for (const replacement of runtimeConfiguration.replacements) selection.capture(replacement.sourcePath);
       const pending = compilation.compiled.map((resource): PendingResourceArtifact => {
         if (resource.value == null) {
           throw new Error('Exact semantic AOT handoff unexpectedly has no value.');
@@ -878,8 +876,8 @@ export class SemanticAotArtifactProvider {
           : path.resolve(app.project.rootDir, templateSourcePath);
         const compilerVariantKey = compilerVariantKeyFor(resource.value);
         const carrierSourcePath = path.resolve(attachment.carrier.sourceFilePath);
-        captureSource(carrierSourcePath);
-        const sourceText = captureSource(absoluteTemplateSourcePath);
+        selection.capture(carrierSourcePath);
+        const sourceText = selection.capture(absoluteTemplateSourcePath);
         return {
           projectRoot: app.project.rootDir,
           templateSourcePath: absoluteTemplateSourcePath,

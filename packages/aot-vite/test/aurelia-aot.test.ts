@@ -85,7 +85,7 @@ describe("aureliaAot Vite preset", () => {
       const context = pluginContext();
       Object.assign(context.environment.config, { root });
       Object.assign(context.environment.config.build, { outDir: "shipping", ...options });
-      await invoke(requiredPlugin(preset, "aurelia-aot:sources"), "buildStart", context);
+      await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildStart", context);
       return openBuild.mock.calls[0]![0];
     }
     expect((await captured({})).outputDirectories).toEqual([resolve(root, "shipping")]);
@@ -111,8 +111,7 @@ describe("aureliaAot Vite preset", () => {
     const context = pluginContext();
 
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(loader, "buildStart", context);
-    await invoke(loader, "buildStart", context);
+    await invoke(guard, "buildStart", context);
     const resolved = await invoke(loader, "resolveId", context, "./app.html?aurelia-aot", "/app/main.ts", {
       attributes: {},
       isEntry: false,
@@ -157,9 +156,8 @@ describe("aureliaAot Vite preset", () => {
     included.push(/added-after-preset/u);
     excluded.push("**/*.late.ts");
     const admittedGuard = requiredPlugin(admitted, "aurelia-aot:guard");
-    const admittedSources = requiredPlugin(admitted, "aurelia-aot:sources");
     await invoke(admittedGuard, "configResolved", undefined, resolvedConfig());
-    await invoke(admittedSources, "buildStart", pluginContext());
+    await invoke(admittedGuard, "buildStart", pluginContext());
 
     expect(admittedOpenBuild).toHaveBeenCalledWith(expect.objectContaining({
       conventionTransformAdmission: {
@@ -181,9 +179,8 @@ describe("aureliaAot Vite preset", () => {
       conventions: { enableConventions: false },
     });
     const disabledGuard = requiredPlugin(disabled, "aurelia-aot:guard");
-    const disabledSources = requiredPlugin(disabled, "aurelia-aot:sources");
     await invoke(disabledGuard, "configResolved", undefined, resolvedConfig());
-    await invoke(disabledSources, "buildStart", pluginContext());
+    await invoke(disabledGuard, "buildStart", pluginContext());
 
     expect(disabledOpenBuild).toHaveBeenCalledWith(expect.objectContaining({
       conventionTransformAdmission: null,
@@ -198,7 +195,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, 'aurelia-aot:artifacts');
     const context = pluginContext();
     await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
-    await invoke(loader, 'buildStart', context);
+    await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'buildStart', context);
     const resolved = await invoke(loader, 'resolveId', context, './app.html?aurelia-aot', '/app/main.ts', {});
     expect(resolved).toEqual({ id: 'C:/app/app.$au.ts', moduleSideEffects: true });
     expect(templateDispositionFor).toHaveBeenCalledWith({ sourcePath: 'C:/app/app.html' });
@@ -207,7 +204,7 @@ describe("aureliaAot Vite preset", () => {
     expect(await invoke(loader, 'load', context, 'C:/app/app.$au.ts', {})).toBeNull();
   });
 
-  it("emits provider fallback advice once across shared build-start hooks", async () => {
+  it("emits provider fallback advice once from the single build-start hook", async () => {
     const advisory = {
       code: 'AOT_RUNTIME_COMPILATION_REQUIRED',
       message: 'The application retains JIT because a compiler hook has unconfined effects.',
@@ -217,10 +214,9 @@ describe("aureliaAot Vite preset", () => {
     const preset = aureliaAot({ compilationMode: 'compatible', provider: { openBuild } });
     const context = { ...pluginContext(), warn: vi.fn() };
     await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
-    await Promise.all([
-      invoke(requiredPlugin(preset, 'aurelia-aot:sources'), 'buildStart', context),
-      invoke(requiredPlugin(preset, 'aurelia-aot:artifacts'), 'buildStart', context),
-    ]);
+    const starters = preset.filter(plugin => plugin.buildStart);
+    expect(starters.map(plugin => plugin.name)).toEqual(["aurelia-aot:guard"]);
+    await invoke(starters[0]!, "buildStart", context);
     expect(openBuild).toHaveBeenCalledTimes(1);
     expect(context.warn).toHaveBeenCalledTimes(1);
     expect(context.warn).toHaveBeenCalledWith(expect.objectContaining({
@@ -234,7 +230,7 @@ describe("aureliaAot Vite preset", () => {
     const preset = aureliaAot({ provider: artifactProvider() });
     const context = { ...pluginContext(), warn: vi.fn() };
     await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
-    await invoke(requiredPlugin(preset, 'aurelia-aot:sources'), 'buildStart', context);
+    await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'buildStart', context);
     expect(context.warn).not.toHaveBeenCalled();
   });
 
@@ -245,7 +241,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, 'aurelia-aot:artifacts');
     const context = pluginContext();
     await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
-    await invoke(loader, 'buildStart', context);
+    await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'buildStart', context);
     await expect(invoke(loader, 'resolveId', context, './app.html?aurelia-aot', '/app/main.ts', {}))
       .rejects.toMatchObject({ code: 'AOT_VITE_SESSION_CONTRACT' });
   });
@@ -259,7 +255,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, 'aurelia-aot:artifacts');
     const context = pluginContext();
     await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
-    await invoke(loader, 'buildStart', context);
+    await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'buildStart', context);
     for (const name of ['app', 'outside-resource-cohort']) {
       expect(await invoke(loader, 'resolveId', context, `./${name}.html?aurelia-aot`, '/app/main.ts', {}))
         .toEqual({ id: `C:/app/${name}.$au.ts`, moduleSideEffects: true });
@@ -282,7 +278,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, 'aurelia-aot:artifacts');
     const context = pluginContext();
     await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
-    await invoke(loader, 'buildStart', context);
+    await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'buildStart', context);
     await expect(invoke(loader, 'resolveId', context, './app.html?aurelia-aot', '/app/main.ts', {}))
       .rejects.toThrow(/RC\.2 JIT loader cannot process templateAssets/);
   });
@@ -298,7 +294,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, 'aurelia-aot:artifacts');
     const context = pluginContext();
     await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'configResolved', undefined, resolvedConfig());
-    await invoke(loader, 'buildStart', context);
+    await invoke(requiredPlugin(preset, 'aurelia-aot:guard'), 'buildStart', context);
     const failure = {
       code: 'AOT_VITE_ARTIFACT_FAILED', id: 'C:/app/app.html', cause,
       message: expect.stringMatching(/app\.html.*broken emitted artifact/u),
@@ -344,7 +340,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, "aurelia-aot:artifacts");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(loader, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     await invoke(loader, "load", context, "C:/app/app.html?aurelia-aot", {});
     const resolution = await invoke(
@@ -416,7 +412,7 @@ describe("aureliaAot Vite preset", () => {
     const receiptPlugin = requiredPlugin(preset, "aurelia-aot:receipt");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(sources, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     const loaded = await invoke(loader, "load", context, "C:/app/app.html?aurelia-aot", {});
     const transformed = await invoke(
@@ -488,7 +484,7 @@ describe("aureliaAot Vite preset", () => {
     const context = pluginContext();
 
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(sources, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     expect(openBuild).toHaveBeenCalledWith({
       root: "C:/app",
@@ -522,7 +518,7 @@ describe("aureliaAot Vite preset", () => {
     const sources = requiredPlugin(preset, "aurelia-aot:sources");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(sources, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     for (const id of ["C:/app/component.ts?raw", "C:/app/component.ts?url", "C:/app/component.js#worker"]) {
       expect(await invoke(sources, "transform", context, "export const value = 1;", id, { ssr: false })).toBeNull();
@@ -570,7 +566,7 @@ describe("aureliaAot Vite preset", () => {
     const sources = requiredPlugin(preset, "aurelia-aot:sources");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(sources, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     const transformed = await invoke(
       sources,
@@ -649,7 +645,7 @@ describe("aureliaAot Vite preset", () => {
     const sources = requiredPlugin(preset, "aurelia-aot:sources");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(sources, "buildStart", context);
+    await invoke(guard, "buildStart", context);
     await invoke(sources, "transform", context, "bootstrap(StandardConfiguration);", "C:/app/main.ts", { ssr: false });
 
     const resolution = await invoke(
@@ -702,7 +698,7 @@ describe("aureliaAot Vite preset", () => {
     const sources = requiredPlugin(preset, "aurelia-aot:sources");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(sources, "buildStart", context);
+    await invoke(guard, "buildStart", context);
     const transformed = await invoke(
       sources,
       "transform",
@@ -742,7 +738,7 @@ describe("aureliaAot Vite preset", () => {
     const sources = requiredPlugin(preset, "aurelia-aot:sources");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(sources, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     await expect(invoke(
       sources,
@@ -772,7 +768,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, "aurelia-aot:artifacts");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(loader, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     await expect(
       invoke(loader, "load", context, "C:/app/app.html?aurelia-aot", {}),
@@ -791,7 +787,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, "aurelia-aot:artifacts");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(loader, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     await expect(
       invoke(loader, "load", context, "C:/app/app.html?aurelia-aot", {}),
@@ -825,7 +821,7 @@ describe("aureliaAot Vite preset", () => {
     const request = (source: string) => invoke(loader, "resolveId", context, toAotTemplateSpecifier(source), owner, {});
     await invoke(guard, "configResolved", undefined, resolvedConfig());
     for (const [first, second] of [["./app.html", id], [id, "./app.html"]] as const) {
-      await invoke(loader, "buildStart", context);
+      await invoke(guard, "buildStart", context);
       for (let i = 0; i < 2; i++) await expect(request(first)).resolves.toMatchObject({ id: toAotTemplateSpecifier(id) });
       await expect(request(second)).rejects.toMatchObject({
         code: "AOT_VITE_SESSION_CONTRACT", sourcePath: id, message: expect.stringMatching(/component\.ts.*app\.html.*\?raw/),
@@ -852,7 +848,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, "aurelia-aot:artifacts");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(loader, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     await expect(
       invoke(loader, "load", context, "C:/app/app.html?aurelia-aot", {}),
@@ -886,7 +882,7 @@ describe("aureliaAot Vite preset", () => {
     const loader = requiredPlugin(preset, "aurelia-aot:artifacts");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(loader, "buildStart", context);
+    await invoke(guard, "buildStart", context);
 
     await expect(
       invoke(loader, "load", context, "C:/app/app.html?aurelia-aot", {}),
@@ -912,7 +908,7 @@ describe("aureliaAot Vite preset", () => {
     const receiptPlugin = requiredPlugin(preset, "aurelia-aot:receipt");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(loader, "buildStart", context);
+    await invoke(guard, "buildStart", context);
     await invoke(loader, "load", context, "C:/app/app.html?aurelia-aot", {});
 
     await invoke(receiptPlugin, "generateBundle", context, {}, {
@@ -990,7 +986,7 @@ describe("aureliaAot Vite preset", () => {
     const receiptPlugin = requiredPlugin(preset, "aurelia-aot:receipt");
     const context = pluginContext();
     await invoke(guard, "configResolved", undefined, resolvedConfig());
-    await invoke(sources, "buildStart", context);
+    await invoke(guard, "buildStart", context);
     await invoke(
       sources,
       "transform",
@@ -1019,6 +1015,91 @@ describe("aureliaAot Vite preset", () => {
         definitionName: "proof-1",
       },
     ]);
+  });
+
+  it("withdraws a development generation exactly once on replacement, stale input and close", async () => {
+    const root = resolve(tmpdir(), "application");
+    const file = join(root, "src/app.html");
+    const closed: number[] = [];
+    const requests: AotBuildRequest[] = [];
+    const preset = aureliaAot({ provider: { async openBuild(request) {
+      const id = requests.push(request);
+      return {
+        artifactFor: vi.fn(),
+        watchFiles: [file],
+        isCurrent: () => id !== 2,
+        close: () => { closed.push(id); },
+      };
+    } } });
+    const guard = requiredPlugin(preset, "aurelia-aot:guard");
+    const context = pluginContext();
+    const hot = { on: vi.fn(), off: vi.fn(), send: vi.fn() };
+    Object.assign(context.environment, { hot, moduleGraph: { invalidateAll: vi.fn() } });
+    const watcher = { add: vi.fn(), unwatch: vi.fn() };
+    const config = { ...resolvedConfig(), root, server: {} };
+    await invoke(guard, "configResolved", undefined, config);
+    await invoke(guard, "configureServer", undefined, { config, watcher, environments: { client: context.environment } });
+    const edit = () => invoke(guard, "hotUpdate", context, { file, type: "update", modules: [] });
+    await invoke(guard, "buildStart", context);
+    expect(closed).toEqual([]);
+    await edit();
+    expect(closed).toEqual([1, 2]);
+    expect(hot.send).toHaveBeenLastCalledWith(expect.objectContaining({ type: "error" }));
+    await edit();
+    expect(hot.send).toHaveBeenLastCalledWith({ type: "full-reload", path: "*" });
+    expect(requests).toHaveLength(3);
+    requests[0]!.onWatchFile!(resolve(root, "../obsolete.ts"));
+    expect(watcher.add).not.toHaveBeenCalled();
+    await invoke(guard, "closeBundle", context);
+    expect(closed).toEqual([1, 2, 3]);
+  });
+
+  it("does not recreate a withdrawn build for a receipt or discard a newer build for an old callback", async () => {
+    const closed: number[] = [];
+    let active = 0;
+    let stale = true;
+    const context = { ...pluginContext(), addWatchFile: vi.fn() };
+    Object.assign(context.environment.config, { root: tmpdir(), build: { watch: {} } });
+    const receipt = vi.fn<() => Promise<void>>().mockImplementationOnce(async () => {
+      await invoke(guard, "buildStart", context);
+      throw new Error("prior callback failed");
+    });
+    const preset = aureliaAot({
+      provider: { async openBuild() {
+        const id = ++active;
+        return {
+          artifactFor: vi.fn(),
+          staleCompilerInput: () => stale ? "card.js" : undefined,
+          close: () => { closed.push(id); },
+        };
+      } },
+      receipt: { onReceipt: receipt },
+    });
+    const guard = requiredPlugin(preset, "aurelia-aot:guard");
+    const publish = () => invoke(requiredPlugin(preset, "aurelia-aot:receipt"), "generateBundle", context, {}, {});
+    await invoke(guard, "configResolved", undefined, resolvedConfig({ watch: {} }));
+    try {
+      await invoke(guard, "buildStart", context);
+      await expect(invoke(guard, "generateBundle", context, {}, {})).rejects.toMatchObject({
+        code: "AOT_VITE_SOURCE_AUTHORITY", sourcePath: "card.js",
+      });
+      await expect(publish()).rejects.toMatchObject({ code: "AOT_VITE_SESSION_NOT_STARTED" });
+      expect(context.emitFile).not.toHaveBeenCalled();
+      expect(receipt).not.toHaveBeenCalled();
+      expect(closed).toEqual([1]);
+
+      stale = false;
+      await invoke(guard, "buildStart", context);
+      await invoke(guard, "generateBundle", context, {}, {});
+      await expect(publish()).rejects.toThrow("prior callback failed");
+      expect(closed).toEqual([1, 2]);
+      await invoke(guard, "generateBundle", context, {}, {});
+      await publish();
+      expect(receipt).toHaveBeenCalledTimes(2);
+    } finally {
+      await invoke(guard, "closeWatcher", context);
+    }
+    expect(closed).toEqual([1, 2, 3]);
   });
 
   it("refuses a cached watch target after an earlier extension appears, then permits the restored edge", async () => {
@@ -1050,7 +1131,6 @@ describe("aureliaAot Vite preset", () => {
     };
     const transform = async () => {
       await invoke(guard, "buildStart", context);
-      await invoke(sources, "buildStart", context);
       return invoke(sources, "transform", context, source, sourcePath);
     };
     try {
@@ -1079,7 +1159,6 @@ describe("aureliaAot Vite preset", () => {
   it("accepts watch builds and client serve but rejects SSR, workers, and non-client environments", async () => {
     const preset = aureliaAot({ provider: artifactProvider() });
     const guard = requiredPlugin(preset, "aurelia-aot:guard");
-    const loader = requiredPlugin(preset, "aurelia-aot:artifacts");
 
     await expect(invoke(guard, "config", undefined, {}, { command: "serve", mode: "development" }))
       .resolves.toHaveProperty("optimizeDeps.include");
@@ -1091,7 +1170,7 @@ describe("aureliaAot Vite preset", () => {
 
     await invoke(guard, "configResolved", undefined, resolvedConfig());
     const serverContext = pluginContext("ssr", "server");
-    await expect(invoke(loader, "buildStart", serverContext))
+    await expect(invoke(guard, "buildStart", serverContext))
       .rejects.toMatchObject({ code: "AOT_VITE_UNSUPPORTED_BUILD" });
   });
 });

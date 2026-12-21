@@ -52,7 +52,7 @@ describe("exact-fingerprinted framework links", () => {
     const context = pluginContext();
     await resolvePreset(preset);
     const linker = requiredPlugin(preset, "aurelia-aot:framework-links");
-    await invoke(linker, "buildStart", context);
+    await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildStart", context);
     expect(prepareFrameworkLinks).toHaveBeenCalledTimes(1);
     expect(prepareFrameworkLinks).toHaveBeenCalledWith(expect.objectContaining({
       protocol: 1,
@@ -79,7 +79,7 @@ describe("exact-fingerprinted framework links", () => {
       code: linkedCode,
       map: null,
     });
-    await invoke(linker, "buildEnd", context, undefined);
+    await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildEnd", context, undefined);
 
     const receiptPlugin = requiredPlugin(preset, "aurelia-aot:receipt");
     await invoke(receiptPlugin, "generateBundle", context, {}, {});
@@ -112,6 +112,17 @@ describe("exact-fingerprinted framework links", () => {
         }),
       ],
     });
+
+    // The environment identity alone cannot attest consumption in the next build.
+    const guard = requiredPlugin(preset, "aurelia-aot:guard");
+    await invoke(guard, "buildStart", context);
+    expect(prepareFrameworkLinks).toHaveBeenCalledTimes(2);
+    await invoke(guard, "buildEnd", context, undefined);
+    await invoke(receiptPlugin, "generateBundle", context, {}, {});
+    expect(observedReceipt?.frameworkLinks).toMatchObject({
+      disposition: "c0-fallback", reason: { kind: "target-unreached" },
+      modules: [{ loaded: false }, { loaded: false }],
+    });
   });
 
   it.each([
@@ -130,7 +141,7 @@ describe("exact-fingerprinted framework links", () => {
     await resolvePreset(allowed);
     const allowedLinker = requiredPlugin(allowed, "aurelia-aot:framework-links");
     const allowedContext = pluginContext();
-    await invoke(allowedLinker, "buildStart", allowedContext);
+    await invoke(requiredPlugin(allowed, "aurelia-aot:guard"), "buildStart", allowedContext);
     expect(await invoke(
       allowedLinker,
       "transform",
@@ -146,7 +157,7 @@ describe("exact-fingerprinted framework links", () => {
     });
     await resolvePreset(required);
     await expect(invoke(
-      requiredPlugin(required, "aurelia-aot:framework-links"),
+      requiredPlugin(required, "aurelia-aot:guard"),
       "buildStart",
       pluginContext(),
     )).rejects.toMatchObject({
@@ -171,7 +182,7 @@ describe("exact-fingerprinted framework links", () => {
     await resolvePreset(preset);
     const linker = requiredPlugin(preset, "aurelia-aot:framework-links");
     const context = pluginContext();
-    await invoke(linker, "buildStart", context);
+    await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildStart", context);
     expect(prepareFrameworkLinks).not.toHaveBeenCalled();
     expect(await invoke(linker, "transform", context, fixture.targetCode, fixture.target, {})).toBeNull();
     expect(await invoke(linker, "transform", context, fixture.guardCode, fixture.guard, {})).toBeNull();
@@ -229,10 +240,9 @@ describe("exact-fingerprinted framework links", () => {
       receipt: {},
     });
     await resolvePreset(zero);
-    const zeroLinker = requiredPlugin(zero, "aurelia-aot:framework-links");
     const zeroContext = pluginContext();
-    await invoke(zeroLinker, "buildStart", zeroContext);
-    await invoke(zeroLinker, "buildEnd", zeroContext, undefined);
+    await invoke(requiredPlugin(zero, "aurelia-aot:guard"), "buildStart", zeroContext);
+    await invoke(requiredPlugin(zero, "aurelia-aot:guard"), "buildEnd", zeroContext, undefined);
     await invoke(requiredPlugin(zero, "aurelia-aot:receipt"), "generateBundle", zeroContext, {}, {});
     const emitted = zeroContext.emitFile.mock.calls[0]?.[0] as { readonly source?: string } | undefined;
     const receipt = JSON.parse(String(emitted?.source)) as AotBuildReceipt;
@@ -247,10 +257,9 @@ describe("exact-fingerprinted framework links", () => {
       frameworkLinks: frameworkOptions(fixture, { modules, policy: "require-applied" }),
     });
     await resolvePreset(required);
-    const requiredLinker = requiredPlugin(required, "aurelia-aot:framework-links");
     const requiredContext = pluginContext();
-    await invoke(requiredLinker, "buildStart", requiredContext);
-    await expect(invoke(requiredLinker, "buildEnd", requiredContext, undefined)).rejects.toMatchObject({
+    await invoke(requiredPlugin(required, "aurelia-aot:guard"), "buildStart", requiredContext);
+    await expect(invoke(requiredPlugin(required, "aurelia-aot:guard"), "buildEnd", requiredContext, undefined)).rejects.toMatchObject({
       code: "AOT_VITE_FRAMEWORK_LINK_FAILED",
       message: expect.stringContaining("None of the 2"),
     });
@@ -262,9 +271,9 @@ describe("exact-fingerprinted framework links", () => {
     await resolvePreset(partial);
     const partialLinker = requiredPlugin(partial, "aurelia-aot:framework-links");
     const partialContext = pluginContext();
-    await invoke(partialLinker, "buildStart", partialContext);
+    await invoke(requiredPlugin(partial, "aurelia-aot:guard"), "buildStart", partialContext);
     await invoke(partialLinker, "transform", partialContext, fixture.targetCode, fixture.target, {});
-    await expect(invoke(partialLinker, "buildEnd", partialContext, undefined)).rejects.toMatchObject({
+    await expect(invoke(requiredPlugin(partial, "aurelia-aot:guard"), "buildEnd", partialContext, undefined)).rejects.toMatchObject({
       code: "AOT_VITE_FRAMEWORK_LINK_FAILED",
       message: expect.stringContaining("consumed 1 of 2"),
     });
@@ -280,7 +289,7 @@ describe("exact-fingerprinted framework links", () => {
     });
     await resolvePreset(missing);
     await expect(invoke(
-      requiredPlugin(missing, "aurelia-aot:framework-links"),
+      requiredPlugin(missing, "aurelia-aot:guard"),
       "buildStart",
       pluginContext(),
     )).rejects.toMatchObject({ code: "AOT_VITE_FRAMEWORK_LINK_FAILED" });
@@ -306,7 +315,7 @@ describe("exact-fingerprinted framework links", () => {
     await resolvePreset(applied);
     const appliedLinker = requiredPlugin(applied, "aurelia-aot:framework-links");
     const appliedContext = pluginContext();
-    await invoke(appliedLinker, "buildStart", appliedContext);
+    await invoke(requiredPlugin(applied, "aurelia-aot:guard"), "buildStart", appliedContext);
     await expect(invoke(
       appliedLinker,
       "transform",
@@ -330,7 +339,7 @@ describe("exact-fingerprinted framework links", () => {
     });
     await resolvePreset(mapped);
     await expect(invoke(
-      requiredPlugin(mapped, "aurelia-aot:framework-links"),
+      requiredPlugin(mapped, "aurelia-aot:guard"),
       "buildStart",
       pluginContext(),
     )).rejects.toMatchObject({
@@ -363,7 +372,7 @@ describe("manifest-backed framework package graphs", () => {
     await resolvePreset(preset);
     const linker = requiredPlugin(preset, "aurelia-aot:framework-links");
     const context = pluginContext();
-    await invoke(linker, "buildStart", context);
+    await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildStart", context);
     expect(prepare).toHaveBeenCalledWith(expect.objectContaining({ packages: fixture.options.packages }));
     for (const pkg of fixture.packages) {
       const module = pkg.modules[0]!;
@@ -386,7 +395,7 @@ describe("manifest-backed framework package graphs", () => {
       const code = await readFile(module.resolvedId, "utf8");
       await invoke(linker, "transform", context, code, module.resolvedId, {});
     }
-    await invoke(linker, "buildEnd", context, undefined);
+    await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildEnd", context, undefined);
     await invoke(requiredPlugin(preset, "aurelia-aot:receipt"), "generateBundle", context, {}, {});
     const emitted = context.emitFile.mock.calls[0]![0] as { source: string };
     const receipt = JSON.parse(emitted.source) as AotBuildReceipt;
@@ -409,16 +418,16 @@ describe("manifest-backed framework package graphs", () => {
         provider: provider(async () => ({ ...fixture.result, packages })), frameworkLinks: fixture.options,
       });
       await resolvePreset(preset);
-      await expect(invoke(requiredPlugin(preset, "aurelia-aot:framework-links"), "buildStart", pluginContext()))
+      await expect(invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildStart", pluginContext()))
         .rejects.toMatchObject({ code: "AOT_VITE_FRAMEWORK_LINK_FAILED" });
     }
     const partial = aureliaAot({ provider: provider(async () => fixture.result), frameworkLinks: fixture.options });
     await resolvePreset(partial);
     const linker = requiredPlugin(partial, "aurelia-aot:framework-links");
     const context = pluginContext();
-    await invoke(linker, "buildStart", context);
+    await invoke(requiredPlugin(partial, "aurelia-aot:guard"), "buildStart", context);
     await invoke(linker, "load", context, first.entryResolvedId, {});
-    await expect(invoke(linker, "buildEnd", context, undefined)).rejects.toThrow(/partial linkage cannot fall back/u);
+    await expect(invoke(requiredPlugin(partial, "aurelia-aot:guard"), "buildEnd", context, undefined)).rejects.toThrow(/partial linkage cannot fall back/u);
   });
 
   it("leaves package loading and ordinary entries untouched after an allowed preparation refusal", async () => {
@@ -431,11 +440,11 @@ describe("manifest-backed framework package graphs", () => {
     await resolvePreset(preset);
     const linker = requiredPlugin(preset, "aurelia-aot:framework-links");
     const context = pluginContext();
-    await invoke(linker, "buildStart", context);
+    await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildStart", context);
     expect(await invoke(linker, "load", context, fixture.packages[0]!.entryResolvedId, {})).toBeNull();
     const module = fixture.options.modules[0]!;
     expect(await invoke(linker, "transform", context, "ordinary", module.resolvedId, {})).toBeNull();
-    await invoke(linker, "buildEnd", context, undefined);
+    await invoke(requiredPlugin(preset, "aurelia-aot:guard"), "buildEnd", context, undefined);
   });
 });
 

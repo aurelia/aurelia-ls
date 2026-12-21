@@ -87,7 +87,7 @@ describe("AOT development generations", () => {
     expect(logger.error).toHaveBeenCalledWith("manual invalidation");
     expect(hot.send).toHaveBeenCalledOnce();
     instance.close();
-    expect(discard).toHaveBeenCalledTimes(5);
+    expect(discard).toHaveBeenCalledOnce();
   });
 
   it("distinguishes independent CSS or JS from a mixed save and a text-compatible update", async () => {

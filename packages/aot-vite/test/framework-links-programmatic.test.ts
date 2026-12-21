@@ -76,7 +76,9 @@ describe("framework links through a real Vite build", () => {
     const fixture = await fixtureProject();
     const oneTarget = frameworkOptions(fixture, false);
     const oneResult = appliedResult(fixture);
-    const externalized = await buildPreparedPlan(fixture, oneTarget, oneResult, ["./framework.mjs"]);
+    const lifetime: string[] = [];
+    const externalized = await buildPreparedPlan(fixture, oneTarget, oneResult, ["./framework.mjs"], lifetime);
+    expect(lifetime.splice(0)).toEqual(["open", "receipt"]);
     expect(externalized.receipt?.frameworkLinks).toMatchObject({
       disposition: "c0-fallback",
       reason: { kind: "target-unreached" },
@@ -87,7 +89,9 @@ describe("framework links through a real Vite build", () => {
       { ...oneTarget, policy: "require-applied" },
       oneResult,
       ["./framework.mjs"],
+      lifetime,
     )).rejects.toThrow(/None of the 1 prepared framework-link target modules/u);
+    expect.soft(lifetime.splice(0)).toEqual(["open", "close"]);
 
     const second = path.join(fixture.root, "framework-second.mjs");
     const secondCode = "export const second = 'framework-second:ordinary';\n";
@@ -123,8 +127,9 @@ describe("framework links through a real Vite build", () => {
         },
       ],
     };
-    await expect(buildPreparedPlan(fixture, partialOptions, partialResult))
+    await expect(buildPreparedPlan(fixture, partialOptions, partialResult, [], lifetime))
       .rejects.toThrow(/consumed 1 of 2 target modules/u);
+    expect(lifetime).toEqual(["open", "close"]);
   });
 });
 
@@ -248,6 +253,7 @@ async function buildPreparedPlan(
   frameworkLinks: AotFrameworkLinksOptions,
   result: AotPreparedFrameworkLinksResult,
   external: readonly string[] = [],
+  lifetime: string[] = [],
 ): Promise<{ readonly chunk: Rolldown.OutputChunk; readonly receipt: AotBuildReceipt | undefined }> {
   let receipt: AotBuildReceipt | undefined;
   const output = await build({
@@ -258,8 +264,10 @@ async function buildPreparedPlan(
     plugins: aureliaAot({
       provider: {
         async openBuild() {
+          lifetime.push("open");
           return {
             artifactFor: async () => { throw new Error("No templates expected."); },
+            close: () => { lifetime.push("close"); },
             transformSource: async () => null,
             prepareFrameworkLinks: async () => result,
           };
@@ -267,7 +275,7 @@ async function buildPreparedPlan(
       },
       frameworkLinks,
       conventions: { include: [] },
-      receipt: { onReceipt: (value) => { receipt = value; } },
+      receipt: { onReceipt: (value) => { lifetime.push("receipt"); receipt = value; } },
     }),
     build: {
       write: false,
