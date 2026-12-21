@@ -166,7 +166,7 @@ test("separates the origin, the first lookup table, the ID match, the copied lin
   expect(items[3]?.detail).toContain("Account");
   pick.accept(0);
   await pending;
-  expect(h.message.mock.calls[0]?.[1]?.detail).toMatch(/Lookup starts at App \/users\/members.*\nMatched in App \/users/u);
+  expect(h.message.mock.calls[0]?.[1]?.detail).toMatch(/Lookup starts at Members · App \/users\/members.*\nMatched in Users · App \/users/u);
   expect(h.open).not.toHaveBeenCalled();
 });
 
@@ -233,8 +233,28 @@ test.each([
   expect(items.some(item => item.label.startsWith("Written address"))).toBe(false);
   expect(items.some(item => item.label.startsWith("Generated path"))).toBe(kind === "generate");
   if (kind === "dynamic") expect(items.some(item => item.label.startsWith("Open"))).toBe(false);
-  pick.hide();
+  pick.accept(0);
   await pending;
+  expect(h.message.mock.calls[0]?.[1]?.detail).not.toContain("Destination before guards");
+});
+
+test.each(["absolute", "relative"] as const)("an older router does not inherit today's prefix or ID policy: %s", async prefix => {
+  const account = { ...users, component: "Account", label: "/account" };
+  const profile = { ...members, component: "Profile", label: "/account/profile" };
+  const h = harness({ ...review, text: prefix === "absolute" ? "/security" : "account-security", rows: [{
+    ...row, activeProfile: "2.0.0-rc.1", installedVersion: "2.0.0-rc.1", owner: "Profile",
+    mode: prefix === "absolute" ? "path" : "id", prefix, parentSteps: 0, receiver: "IContextRouter",
+    explicitContext: true, context: "parent", origin: account, start: account,
+    matched: account, chain: [app, account, profile],
+    outcome: { ...outcome, href: null, destination: { ...destination, component: "Security" } },
+  }] });
+  const pending = h.run();
+  const { pick, items } = await h.picker();
+  expect(items[1]?.label).toBe("Lookup starts at Account");
+  expect(items[1]?.description).not.toMatch(/app root|nearest|above/u);
+  pick.accept(0);
+  await pending;
+  expect(h.message.mock.calls[0]?.[1]?.detail).toContain("Lookup starts at Account · /account");
 });
 
 test("rechecks the actual cursor after a delayed reply, never the aborted position", async () => {

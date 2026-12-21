@@ -18,6 +18,7 @@ const level = (at: NavigationLevel | null) => at?.component ?? at?.label ?? "unr
 const chain = (row: Row) => row.chain.map(level).join(" › ") || row.placement || "Placement unresolved";
 const profile = (row: Row) => row.activeProfile ?? "Router rules unknown";
 const join = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+const table = (at: NavigationLevel) => join(level(at), at.label !== level(at) && at.label);
 
 function context(row: Row) {
   const basis = row.explicitContext ? "explicit context"
@@ -26,12 +27,14 @@ function context(row: Row) {
 }
 
 function lookup(row: Row) {
-  if (row.prefix === "absolute") return "/ starts at the app root";
+  // A slash is not a root guarantee across releases. Likewise an ID operation
+  // doesn't by itself prove a search through ancestors.
+  if (row.prefix === "absolute") return row.start?.depth === 0 ? "Leading / · app root" : "Leading /";
   if (row.prefix === "parent" && row.parentSteps) {
     if (row.origin && row.parentSteps > row.origin.depth) return `${row.parentSteps} parent steps requested`;
     return row.parentSteps === 1 ? "one parent up" : row.parentSteps + " levels up";
   }
-  if (row.mode === "id") return "ID lookup · nearest table first";
+  if (row.mode === "id") return row.ancestor ? "ID found above the starting table" : "ID lookup";
   if (row.mode === "id-or-path") return "ID or path";
   if (row.context === "root") return "app root";
   return row.mode === "path" ? "local path" : row.mode ?? undefined;
@@ -70,6 +73,15 @@ function destination(value: RouterMigrationDestination | null) {
     ...Object.entries(value.parameters).map(([key, text]) => `${key}=${JSON.stringify(text)}`));
 }
 
+function targetReading(row: Row) {
+  const found = row.outcome?.destination;
+  if (!found || row.status === "native") return result(row);
+  const label = row.status === "planned" ? "Destination before guards"
+    : row.status === "generated" ? "Route used to generate the path"
+    : row.status === "failure" ? "Match before failure" : "Conditional match";
+  return `${label}: ${destination(found)}`;
+}
+
 /** The chain, receiver origin, first lookup and matched table are independent. In
  * particular, the address does not tell us how many routing parents were crossed. */
 export function contextDetails(review: NavigationContextReview, row: Row | undefined): string {
@@ -80,10 +92,9 @@ export function contextDetails(review: NavigationContextReview, row: Row | undef
     row && `In: ${chain(row)}`,
     row && join(row.placement, row.owner && `owner ${row.owner}`),
     row && context(row),
-    row?.start && join(`Lookup starts at ${row.start.label}`, lookup(row)),
-    row?.matched && `Matched in ${row.matched.label}`,
-    value?.destination && `Destination before guards: ${destination(value.destination)}`,
-    !value?.destination && row && result(row),
+    row?.start && join(`Lookup starts at ${table(row.start)}`, lookup(row)),
+    row?.matched && `Matched in ${table(row.matched)}`,
+    row && targetReading(row),
     row?.reason ?? (row?.status === "native" ? value?.summary : null), review.reason,
     value?.href != null && `Rendered href: ${JSON.stringify(value.href)}`,
     value?.href != null && `Open copied link: ${destination(value.copied)}`,
@@ -170,6 +181,6 @@ export function contextChoices(
   items.push({ ...recheckRouting, detail: location(ctx.vscode, review.source) });
   const placeholder = row?.reason ?? review.reason ?? (multiple && !row
     ? "Choose a placement · this is not the live route"
-    : "Before guards · select a reading for details or open a source");
+    : join(row?.status === "planned" && "Before guards", "Select a reading for details or open a source"));
   return { title, placeholder: brief(placeholder, 155), items };
 }
