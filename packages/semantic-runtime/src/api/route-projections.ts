@@ -82,12 +82,11 @@ export function readRouterOptionsRows(
   handles: boolean,
 ): readonly SemanticRouterOptionsRow[] {
   const appRootsByProduct = indexAppRootsByProduct(emission);
+  const sortKey = (row: SemanticRouterOptionsRow) =>
+    `${String(row.useEagerLoading)}:${String(row.useUrlFragmentHash)}:${row.source?.label ?? ''}`;
   return emission.routerOptions.readRouterOptions()
     .map((options) => routerOptionsRow(emission, store, options, appRootsByProduct, handles))
-    .sort((left, right) =>
-      `${left.useEagerLoading}:${left.useUrlFragmentHash}:${left.source?.label ?? ''}`
-        .localeCompare(`${right.useEagerLoading}:${right.useUrlFragmentHash}:${right.source?.label ?? ''}`)
-    );
+    .sort((left, right) => sortKey(left).localeCompare(sortKey(right)));
 }
 
 export function readRouteConfigRows(
@@ -138,12 +137,11 @@ export function readRouterViewportRows(
   store: KernelStore,
   handles: boolean,
 ): readonly SemanticRouterViewportRow[] {
+  const sortKey = (row: SemanticRouterViewportRow) =>
+    `${row.routeContext?.label ?? ''}:${String(row.name)}:${row.source?.label ?? ''}`;
   return emission.routeRuntimeTopology.readViewports()
     .map((viewport) => routerViewportRow(emission, store, viewport, handles))
-    .sort((left, right) =>
-      `${left.routeContext?.label ?? ''}:${left.name}:${left.source?.label ?? ''}`
-        .localeCompare(`${right.routeContext?.label ?? ''}:${right.name}:${right.source?.label ?? ''}`)
-    );
+    .sort((left, right) => sortKey(left).localeCompare(sortKey(right)));
 }
 
 export function readViewportAgentRows(
