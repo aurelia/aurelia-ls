@@ -1,5 +1,8 @@
 import ts from 'typescript';
 import type { ExpressionAstNode } from '../expression/ast.js';
+import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
+import { SourceSpanRole } from '../kernel/address.js';
+import { sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import type {
   AddressHandle,
   ProductHandle,
@@ -14,9 +17,9 @@ import {
   type HtmlAttribute,
   type HtmlNodeReference,
 } from '../template/html-ir.js';
-import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
+import { bindingExpressionAstForProduct, readTemplateExpressionParse } from '../template/expression-parse-product.js';
 import { TemplateProductDetails } from '../template/product-details.js';
-import { HydrateAttributeInstruction } from '../template/instruction-ir.js';
+import { HydrateAttributeInstruction, TemplateBindingMode } from '../template/instruction-ir.js';
 import { readBuiltInVisibleTemplateResource } from '../template/compiler-resource-lookup.js';
 import {
   PropertyBinding,
@@ -106,6 +109,7 @@ import type {
 import {
   RuntimeBindingValueChannelCouplingKind,
   type RuntimeBindingPrimitiveValue,
+  type RuntimeBindingValueChannel,
 } from './runtime-binding-observation.js';
 import {
   runtimeBindingPrimitiveValueDomString,
@@ -628,14 +632,14 @@ export class RuntimeBindingValueChannelDraftSupport {
     local: string,
     option: HtmlElement,
     context: BindingValueChannelDraftContext,
-  ): BindingValueExpression {
+  ): BindingValueExpression & { readonly optionBinding?: PropertyBinding } {
     const modelBinding = this.propertyBindingForNodeTarget(
       option,
       context.input,
       [nativeSelectValueBindingSemantics.optionModelTarget],
     );
     if (modelBinding != null) {
-      return this.bindingValueExpression(`${local}:element-model`, modelBinding, context);
+      return { ...this.bindingValueExpression(`${local}:element-model`, modelBinding, context), optionBinding: modelBinding };
     }
     const model = this.attributeValue(option, nativeSelectValueBindingSemantics.optionModelTarget);
     if (model != null) {
@@ -647,9 +651,31 @@ export class RuntimeBindingValueChannelDraftSupport {
       [nativeSelectValueBindingSemantics.optionValueTarget],
     );
     if (valueBinding != null) {
-      return this.domValueBindingExpression(`${local}:element-value`, valueBinding, context, null);
+      return { ...this.domValueBindingExpression(`${local}:element-value`, valueBinding, context, null), optionBinding: valueBinding };
     }
     return staticStringValue(this.optionStaticValue(option));
+  }
+
+  /** Follow the binding actually selected by optionRuntimeValue. Never
+   * reconstruct an option from an aggregate display or a select's span. */
+  soleOptionBinding(
+    binding: PropertyBinding | undefined,
+    context: BindingValueChannelDraftContext,
+  ): RuntimeBindingValueChannel['soleOptionBinding'] {
+    if (!binding || (binding.target !== 'model' && binding.target !== 'value')
+      || binding.bindingMode === TemplateBindingMode.FromView || binding.bindingMode === TemplateBindingMode.Open) return;
+    const target = context.input.controllerBind.targetAccesses.find(access => access.binding.productHandle === binding.productHandle);
+    if (target?.targetKind !== RuntimeBindingTargetKind.Node || target.targetProperty !== binding.target) return;
+    if (context.input.runtimeBindings.bindings.some(other => other instanceof PropertyBinding
+      && other !== binding && other.node.productHandle === binding.node.productHandle && other.target === binding.target)) return;
+    const read = this.typeProjector.publication;
+    const parse = readTemplateExpressionParse(read, binding.expressionProductHandle);
+    if (!parse?.sourceAddressHandle || parse.result.kind !== ExpressionParseResultKind.ExpressionSuccess) return;
+    const ast = parse.result.ast;
+    if (ast.$kind === 'ValueConverter' || ast.$kind === 'BindingBehavior') return;
+    const span = sourceSpanAddressForAddress(read, parse.sourceAddressHandle);
+    if (span?.role !== SourceSpanRole.Value || !ast.span.file || ast.span.start < span.start || ast.span.end > span.end) return;
+    return { target: binding.target, expressionSourceAddressHandle: parse.sourceAddressHandle };
   }
 
   bindingValueExpression(

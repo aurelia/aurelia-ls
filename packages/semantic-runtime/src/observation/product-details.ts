@@ -223,7 +223,7 @@ export const ObservationProductDetails = {
         TypeSystemHotDetailDescriptors.TypeMember,
         channel.admittedSourceMemberHandle,
       )],
-      kernelRecordReferences(channel.admittedSourceMemberSourceAddressHandle),
+      kernelRecordReferences(channel.admittedSourceMemberSourceAddressHandle, channel.soleOptionBinding?.expressionSourceAddressHandle ?? null),
     ),
   ),
   RuntimeBindingDataFlow: defineProductDetailSlot(

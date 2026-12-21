@@ -387,6 +387,7 @@ export class RuntimeBindingValueChannelMaterializer {
       draft.openReason,
       draft.openReasonKinds ?? [],
       binding.sourceAddressHandle,
+      draft.soleOptionBinding,
     );
   }
 

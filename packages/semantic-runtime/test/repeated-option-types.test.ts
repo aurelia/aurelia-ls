@@ -3,6 +3,8 @@ import { expect, test } from 'vitest';
 import {
   createSemanticRuntime, NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority,
 } from '../src/index.js';
+import { describeAddress } from '../src/api/source-reference.js';
+import { ObservationProductDetails } from '../src/observation/product-details.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
 const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-convention-minimal-app');
@@ -85,6 +87,41 @@ test('a writable select reports string writeback through either repeat source, i
     expect(restored.selectFlow('pageSize').targetToSourceAssignable).toBe(false);
   } finally { f.runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
+
+test('only the direct option binding selected for a single-select value can explain its contribution', async () => {
+  const lines = [
+    select('pageSize', '[5,10]'),
+    '<select value.bind="code"><optgroup><option value.bind="label" model.bind="choice.id"></option></optgroup></select>',
+    select('mixed', '[5,10]', 'model', 'size', '<option value="">All</option>'),
+    '<select value.bind="plain"><option value="5">Five</option></select>',
+    '<select value.bind="implicit"><option value.bind>Choice</option></select>',
+    '<select value.bind="format"><option value.bind="pageSize | asNumber">Five</option></select>',
+    '<select value.bind="reverse"><option value.from-view="label">Five</option></select>',
+    '<select multiple value.bind="many"><option value.bind="pageSize">Five</option></select>',
+  ];
+  const html = lines.join('\r\n');
+  const f = await fixture(`pageSize=5; code=''; choice={id:5}; mixed=5; plain=5; value=5;
+    label=''; implicit=5; format=5; reverse=5; many:number[]=[];`, html, true);
+  try {
+    const store = f.runtime.workspace.store;
+    const { app } = await f.read();
+    const options = app.bindingValueChannels({size:128},'handles').value.rows
+      .filter(row => row.channelKind.startsWith('select-'))
+      .map(row => {
+        const channel = store.readProductDetail(
+          ObservationProductDetails.RuntimeBindingValueChannel, row.handles!.valueChannelProductHandle);
+        const origin = channel!.soleOptionBinding;
+        const source = origin && describeAddress(store, origin.expressionSourceAddressHandle);
+        return [row.source!.start!, origin?.target, source?.path, source?.start, source?.end] as const;
+      }).sort(([a],[b]) => a - b);
+    expect(options).toHaveLength(lines.length);
+    expect(options.map(row => row.slice(1))).toEqual([
+      ['value',filePath,html.indexOf('"size"')+1,html.indexOf('"size"')+5],
+      ['model',filePath,html.indexOf('choice.id'),html.indexOf('choice.id')+9],
+      ...lines.slice(2).map(() => [undefined,undefined,undefined,undefined]),
+    ]);
+  } finally { f.runtime.retireWorkspaceIncarnation(); }
+}, 30_000);
 
 test('native option value accepts primitive writes independently of the select direction and converter', async () => {
   const html = [

@@ -16,6 +16,7 @@ import type { RuntimeValueChannelBinding } from './runtime-binding-expression.js
 import type { RuntimeInstructionScopeLookup } from './runtime-binding-expression.js';
 import type { RuntimeBindingSourceExpressionContextProjector } from './runtime-binding-source-expression-context.js';
 import type {
+  RuntimeBindingValueChannel,
   RuntimeBindingValueChannelAuthority,
   RuntimeBindingValueChannelKind,
   RuntimeBindingValueChannelCouplingKind,
@@ -26,6 +27,7 @@ import type { RuntimeOperationRealization } from '../runtime-expression/runtime-
 export type { RuntimeValueChannelBinding } from './runtime-binding-expression.js';
 
 export type RuntimeBindingValueChannelDraft = {
+  readonly soleOptionBinding?: RuntimeBindingValueChannel['soleOptionBinding'];
   readonly channelKind: RuntimeBindingValueChannelKind;
   readonly authority: RuntimeBindingValueChannelAuthority;
   readonly runtimeValueType: CheckerTypeReference | null;
