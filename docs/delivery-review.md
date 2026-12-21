@@ -1,0 +1,127 @@
+# Delivery 99 is on screen. Which record gets marked?
+
+You open `items/42?itemId=99&ref=nav#details`. The heading says
+**Delivery 99**. Below it, the page says **Record 42**. Which one
+does **Mark reviewed** update?
+
+In this app the button writes **42**. To see why, follow the link
+into the page, then work backward from the number on screen.
+
+[Inspect the code](#from-the-link-to-the-button) · [Run it in a browser](#try-two-ways-to-get-to-the-same-address)
+
+## Try it in the source build
+
+From the root of a [language tools checkout](development.md#build-from-source),
+create a temporary [Review queue](../scripts/application-histories/lifecycle.mjs)
+project:
+
+```sh
+node --input-type=module -e "import { lifecycleFixture } from './scripts/application-histories/lifecycle.mjs'; console.log(lifecycleFixture({ nested: true }).root)"
+```
+
+In the directory it prints, run `npm install --ignore-scripts`.
+Open that folder in the [Extension Development Host](development.md#try-an-edit-in-vs-code).
+The sample uses published Aurelia RC.2. The published VS Code extension
+0.6.0 and MCP 0.4.0 don’t include this inspection.
+
+## From the link to the button
+
+1. In `src/app.html`, put the cursor on `42` in the **Open delivery**
+   link. Press **F1**, run **Aurelia: Inspect Routing Context** and
+   choose **Inspect route parameters**.
+2. Select **loading · params.itemId**. The path `items/:itemId` supplies
+   `"42"`. The query supplies `ref: "nav"`. Why did one query value
+   get through but not the other?
+3. Choose **Open loading input**. In `src/item.ts`, follow
+   `params.itemId` into `loadedId`, then into `save()`. The button uses
+   `loadedId` for both the storage key and the value. Look for
+   `record:42` in local storage, not `record:99`.
+
+In `src/main.ts` the router has `treatQueryAsParameters: true`.
+Compare the values during a single call to `loading(params, next)`:
+
+| What the page reads | `itemId` | `ref` | Why |
+| --- | --- | --- | --- |
+| `params` | `"42"` | `"nav"` | This route’s path wins when the query uses the same key. |
+| `next.params` | `"42"` | Not supplied | The next node’s own path parameters, without the query. |
+| `this.context.getRouteParameters()` | `"99"` | `"nav"` | The default helper includes the query in this app and sees its value first. |
+
+The **View** field on the page shows what the helper returned
+when `loading` ran. The helper uses its own [merge rules](routing-context.md#which-id-does-the-page-read)
+even when you call it inside a hook.
+
+## From the heading back to a link
+
+In `src/item.html`, find `${routeParams.itemId}` in the heading.
+Put the cursor on `itemId` and run **Aurelia: Inspect Routing Context**.
+Choose the incoming example on line 2 of `src/app.html`.
+**Open parameter read** leads to the call that initializes the field:
+
+```ts
+routeParams = resolve(IRouteContext).getRouteParameters();
+```
+
+That call also gets `"99"` on a fresh visit. Now try the identical
+expression at the bottom of the template. Inside
+`repeat.for="routeParams of recent"`, `routeParams` is the current
+row. It shows **sample**. Leave that expression alone if you change
+the heading.
+
+For saved files, [compare the hook and helper in MCP or the CLI](../packages/mcp/docs/task-comparison.md#when-the-hook-and-helper-disagree).
+An incoming example tells you what a call would receive **if it ran**.
+In a component with a `canLoad` guard, inspect its input separately.
+In a variant of this app we tried `items/77?itemId=44` after opening
+the first delivery. The guard saw `"77"` and refused entry. The old
+page still showed Delivery 99 and Record 42.
+
+## Try two ways to get to the same address
+
+To run this sample locally, change the script source in the generated
+`index.html` from `/src/main.ts` to `/main.js`. In the sample directory:
+
+```sh
+npx --yes esbuild@0.27.2 src/main.ts --bundle --format=esm --target=es2022 --loader:.html=text --outfile=main.js --servedir=. --serve=127.0.0.1:0
+```
+
+Open the local address it prints. Start each row at the app root in
+a new tab with the original settings. Check the heading and **Loads**
+before clicking **Mark reviewed**. In the browser’s developer tools,
+look at local storage for this origin. If `record:42` is already there,
+repeat the test in a fresh private session. An unchanged value alone
+won’t tell you whether the second click wrote anything.
+
+| Click | Delivery | Source | Loads | Key written |
+| --- | --- | --- | --- | --- |
+| Open delivery | 99 | nav | 1 | `record:42` |
+| Alternate view | 97 | change | 1 | `record:42` |
+| Open delivery, then Alternate view | 99 | nav | 1 | `record:42` |
+
+The last two visits end at `/items/42?itemId=97&ref=change#details`.
+On the third visit only the query changed. The router didn’t call
+`loading` a second time. Even the field named `fresh` still held
+`"99"`. A prediction for a new read of that link can be right
+without describing what’s on screen.
+
+Try **Open queue**. The parent path `queues/:itemId` supplies
+`"46"` to the helper. The child path `open` supplies no `itemId`
+to the child’s hook. The heading says **Delivery 46**, but `save()`
+returns without writing. Check the storage entries, not just the label.
+
+We saw these outcomes on RC.0, RC.1, RC.2 and the
+[unreleased 2.0 preview](freeze-upgrades.md) at `5ca34bb1f0`.
+
+## What would you change?
+
+If the heading should identify the delivery you’re marking, try
+replacing **only the heading’s** `${routeParams.itemId}` with
+`${loadedId}`. Press **Ctrl+C** to stop the server, run the same
+command again and open its new address. **Open delivery** should
+now show **Delivery 42**. **View** should still say **99**, and
+**Example** should still say **sample**. Check **Open queue** too:
+there’s no delivery ID for the heading or button there.
+
+Why not disable query parameters everywhere? Undo the heading change.
+Set `treatQueryAsParameters` to `false` in `src/main.ts` and restart
+the server again. On **Open delivery** all three reads now get
+`"42"`, but you’ve also lost `ref`: **Source** is blank. That’s a
+different change. Press **Ctrl+C** when you’re done.

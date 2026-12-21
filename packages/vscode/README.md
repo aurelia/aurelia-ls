@@ -631,11 +631,23 @@ Choose an example from a link and use **Open incoming link** to see
 the source.
 
 Already at a link? Run the same command, choose a placement if needed,
-then select **Inspect route parameters**. Compare the reads and
-choose **Open parameter read** to go to the call.
+then select **Inspect route parameters**. Choose a result, then
+**Open parameter read** for a helper call or **Open loading input**
+for a `loading` argument.
 
-These are predictions for a fresh call. A field can still hold an
-earlier value. [Check what the button actually saves](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#which-id-does-the-page-read).
+**Starting in HTML?** On `${routeParams.itemId}`, put the cursor on
+`itemId`. If `routeParams` holds the result of `getRouteParameters()`,
+you can inspect that call from the template. A repeat variable with
+the same name can refer to an entirely different object.
+
+**Starting in a hook?** Inspect `itemId` in `params.itemId` or
+`next.params.itemId` in a routed component’s `loading` or `canLoad`.
+The hook and a call to `getRouteParameters()` can read different IDs
+from [the same link](https://github.com/aurelia/aurelia-ls/blob/main/docs/delivery-review.md).
+
+The inspector shows inputs **if the hook runs** and predictions for
+a fresh call. A field can still hold an earlier value.
+[Check what the button actually saves](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#which-id-does-the-page-read).
 
 ### Vite build profile
 

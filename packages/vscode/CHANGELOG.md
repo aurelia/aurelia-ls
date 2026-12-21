@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Start at the number on screen
+
+Put the cursor on `itemId` in `${routeParams.itemId}`. Run
+**Aurelia: Inspect Routing Context** to trace a direct template
+read back to `getRouteParameters()`. In [the delivery example](https://github.com/aurelia/aurelia-ls/blob/main/docs/delivery-review.md),
+compare it with `params.itemId` in `loading`. The heading and the
+button use different IDs.
+
 ### Does `id` mean the account or the request?
 
 Put the cursor on `id` in `this.billing.id`. Run **Aurelia: Inspect Routing Context**

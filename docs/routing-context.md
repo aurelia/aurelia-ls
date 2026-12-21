@@ -32,6 +32,7 @@ without leaving the link or call you’re inspecting.
 
 Arriving on the right page with the wrong record?
 [Trace a parameter from the link to the code that reads it](#which-id-does-the-page-read).
+If a heading and a button disagree, [compare the template with `loading`](#what-if-the-page-uses-loadingparams).
 
 For saved files, use [`aurelia_explain` or the `explain` CLI](../packages/mcp/docs/task-comparison.md#where-does-this-navigation-start-source-build)
 at the same position. Use `view: "navigation"` in MCP or
@@ -251,29 +252,32 @@ and third requests the same key instead.
 
 ### What if the page uses `loading(params)`?
 
-Look at what the handler actually reads. The inspector traces
-`getRouteParameters()` and supported uses of its result in JavaScript
-or TypeScript. It doesn’t count every way the page can get an ID.
-A component might use its `loading` arguments, a guard or a store instead.
-
-For a concrete example, take `items/:itemId` and open
-`items/42?itemId=99&ref=nav#details` with `treatQueryAsParameters: true`.
-On all three RCs and the 2.0 preview, we got these two results
-**during the same call** to `loading`:
+In the [Review queue](delivery-review.md), the page says **Delivery 99**,
+but **Mark reviewed** writes to **42**. The route is `items/:itemId`
+and `treatQueryAsParameters` is on. For the link
+`items/42?itemId=99&ref=nav#details`, look at three inputs during
+the same call to `loading(params, next)`:
 
 | Read | `itemId` | `ref` |
 | --- | --- | --- |
 | The hook’s `params` argument | `"42"` | `"nav"` |
+| `next.params` | `"42"` | Not supplied |
 | `this.context.getRouteParameters()` | `"99"` | `"nav"` |
 
-Both reads included the query. They disagreed on which value wins a
-collision. The hook kept the path value. The default helper tried the
-query first. If the record on screen surprises you, compare the hook
-argument, a fresh read and the actual value used by the button.
+The hook’s first argument keeps the path value when the query uses
+the same key. The helper sees the query first. `next.params` has only
+the node’s own path parameters.
+
+Run **Aurelia: Inspect Routing Context** on the link and choose
+**Inspect route parameters**. You can also start on `itemId` in
+`params.itemId`, `next.params.itemId` or the heading’s
+`${routeParams.itemId}`. Compare one incoming example at a time.
+**If called** matters: a guard can refuse entry, or the page can
+[keep an earlier value when the query changes](delivery-review.md#try-two-ways-to-get-to-the-same-address).
 
 ### Can the URL tell me what’s in a field?
 
-Not by itself. Try these contrasts:
+Not by itself. Back in the Account desk example, try these contrasts:
 
 - **More than one value.** For the first link, `mergeStrategy: 'append'`
   gives `id: ["account-1", "detail-1"]`. With `'by-route'`, read

@@ -4,6 +4,16 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
+### Delivery 99 is on screen. Which record gets marked?
+
+In the [Review queue](docs/delivery-review.md), the answer is **42**.
+The heading reads the query value. The button uses the path value
+that `loading` received.
+
+Compare both reads for one link with **Aurelia: Inspect Routing Context**
+or `aurelia_explain`. Then try changing only the query. A new read
+can give you a different ID while the page keeps the original one.
+
 ### Two accounts, one review mark
 
 We marked a request as reviewed in the [Account desk example](docs/routing-context.md#which-id-does-the-page-read),

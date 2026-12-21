@@ -64,7 +64,8 @@ and see how one click can queue two shipping labels.
 
 Follow a link from [where the router starts looking](docs/routing-context.md)
 to [which `id` the page reads](docs/routing-context.md#which-id-does-the-page-read).
-You can inspect a link or call without choosing an upgrade.
+In the [Review queue](docs/delivery-review.md), the page shows
+Delivery 99 but the button marks 42. Try it without upgrading Aurelia.
 
 The [language server](packages/language-server) connects VS Code to the
 [semantic runtime](packages/semantic-runtime/README.md) shared with MCP
