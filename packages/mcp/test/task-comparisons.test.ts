@@ -107,6 +107,17 @@ test('compare saved diagnostics across all pages, without certifying lost templa
     expect(loose.text).toContain('no compiled template resource');
     expect((await check(after)).value).toMatchObject({ comparison: 'unavailable' });
     expect((await check({ filePath, view: 'baseline' })).value).not.toHaveProperty('baselineId');
+    const interrupted = await check({ ...after, page: cursor });
+    expect(interrupted).toMatchObject({
+      result: 'invalid', coverage: 'not-applicable', selection: 'not-applicable',
+      summary: expect.stringContaining('Template representation'),
+    });
+    expect(interrupted.value).toEqual({ projectKey: expect.any(String), nextCall: null });
+    expect(interrupted).not.toHaveProperty('diagnosticOmissions');
+    app.save('app.ts', declarations);
+    expect((await check(after)).value).toMatchObject({
+      comparison: 'reported', totals: { absent: first.value.count },
+    });
   } finally { await app.close(); }
 }, 90_000);
 
@@ -137,12 +148,23 @@ test('only validated baselines consume session slots, and a policy change cannot
     const same = await check(compare);
     expect(same.value).toMatchObject({ comparison: 'reported', totals: { unchanged: original.value.count } });
     expect(same.text).toContain('findings remain');
+    app.save('legacy.ts', 'export const count = 10;');
+    app.save('app.html', '<p>${absent} ${missing}</p>');
+    const changes = await check({ ...compare, page: { size: 1 } });
+    const next = { ...compare, page: { size: 1, cursor: changes.page!.nextCursor! } };
+    expect((await check(next)).page?.returnedRows).toBe(1);
     app.save('aurelia.project.json', JSON.stringify({
       version: 1, findings: { 'aurelia.analysis.dynamic-registration-spread': 'off' },
     }));
     expect((await check(compare)).value).toMatchObject({ comparison: 'unavailable', reason: expect.stringContaining('scope changed') });
+    const changed = await check(next);
+    expect(changed).toMatchObject({ result: 'invalid', summary: expect.stringContaining('scope changed') });
+    expect(changed.value).toEqual({ projectKey: expect.any(String), nextCall: null });
     await check(capture);
     expect((await check(compare)).value).toMatchObject({ comparison: 'unavailable', reason: expect.stringContaining('expired') });
+    const retired = await check(next);
+    expect(retired).toMatchObject({ result: 'invalid', summary: expect.stringContaining('expired') });
+    expect(retired.value).toEqual({ projectKey: expect.any(String), nextCall: null });
   } finally { await app.close(); }
 }, 90_000);
 

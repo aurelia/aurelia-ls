@@ -9,6 +9,7 @@ import type {
   SemanticRuntimePageInput,
 } from '@aurelia-ls/semantic-runtime';
 import { entrySummary, freezeGuidance, isFrameworkReviewPage, packageEvidence, pageFrameworkReport, placementText, renameNotice, ruleExplanation } from '../framework-review.js';
+import { pageCall } from '../continuation.js';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
@@ -93,10 +94,9 @@ export function frameworkTask(
   const rulesCall = view == null && totals.activeRules > active.rules.length ? {
     name: 'aurelia_framework', arguments: { ...taskWorkspace(input), projectKey, view: 'rules' },
   } : null;
-  const nextCall = page.nextCursor == null ? null : {
-    name: 'aurelia_framework',
-    arguments: { ...taskWorkspace(input), filePath, projectKey, view, packageName, page: { size: page.size || 10, cursor: page.nextCursor } },
-  };
+  const nextCall = pageCall('aurelia_framework', {
+    ...taskWorkspace(input), filePath, projectKey, view, packageName,
+  }, page, 10);
   const guidance = view ? value.guidance
     : `Project rules shown: ${active.rules.length}/${totals.activeRules} (cited, edit cautions or unresolved examples). `
     + 'Check each importer. Unknown or absent observations do not verify compatibility. '

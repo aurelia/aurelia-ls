@@ -21,7 +21,9 @@ import { needsCompilerReview, referenceLine, referenceLines, renameLines, source
 import { diagnosticMessage } from '../result-text.js';
 import { bindableTarget, inspectBindables } from './bindables.js';
 import { packageCall } from './framework.js';
-import { oneLine } from '../router-migration.js';
+import { invalidProjection, pageCall } from '../continuation.js';
+import { finishSourceTask, type TaskResult } from './result.js';
+import type { SelectedSource } from './selection.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
 interface SourceTask extends TaskWorkspace {
@@ -41,34 +43,24 @@ export function validatePoint({ line, character, offset }: PointTask) {
   }
 }
 
-function point(context: Context, { filePath, line, character, offset }: PointTask): SemanticRuntimeSourceCursorInput {
+function point(
+  context: Context, { filePath, line, character, offset, page }: PointTask, source?: SelectedSource,
+): SemanticRuntimeSourceCursorInput | TaskResult {
   if (offset == null) return { filePath, line: line!, character: character! };
   const text = context.readSourceText(filePath);
+  // A held offset can outlive its spelling while the *file* remains
+  // admitted. Report loss of that selection against this admission, not
+  // a malformed fresh request or a fabricated in-bounds point.
+  if (source && page?.cursor != null && (text == null || offset > text.length)) {
+    const summary = 'The previous point is no longer available. Refresh the source location and restart without a cursor.';
+    return { answer: invalidProjection(source.admission, summary, { nextCall: null }), text: summary };
+  }
   if (text == null) throw new Error('Cannot read the selected source. Refresh the location.');
   return semanticSourceCursorAtOffset(filePath, text, offset);
 }
 
 const policy = { maxSize: 20, maxRowsJsonBytes: 16 * 1024 };
 const defaults = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app', pagePolicy: policy } as const;
-
-export function finishSourceTask(
-  name: string, input: SourceTask, projectKey: string,
-  answer: SemanticRuntimeAnswer<unknown>, value: object, lines: string[], heading?: string,
-) {
-  const { page, summary, coverage, selection, result } = answer;
-  const valid = result === Result.Answered;
-  const nextCall = valid && page?.nextCursor != null ? {
-    name, arguments: { ...input, projectKey, page: { size: page.size || 8, cursor: page.nextCursor } },
-  } : null;
-  const text = [
-    heading ?? `Saved projectKey=${projectKey} · ${result} · selection=${selection} · coverage=${coverage}.`,
-    summary,
-    ...(valid ? lines : []),
-    ...(page == null || (heading && !page.totalRows) ? [] : [`Page: ${page.returnedRows}/${page.totalRows}.`]),
-    ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
-  ].map(oneLine).join('\n');
-  return { answer: { ...answer, value: { ...(valid ? value : {}), nextCall } }, text };
-}
 
 interface RenameInput extends PointTask {
   readonly newName?: string;
@@ -115,26 +107,23 @@ function candidateEvidence(
   if (dedicated) {
     const summary = page.cursorProblem?.message ?? 'Unproven candidates only. These are not verified references or edits.';
     const response = page.cursorProblem
-      ? { ...answer, page, summary, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable }
+      ? invalidProjection(answer, summary, {}, page)
       : { ...answer, page, summary };
     return finishSourceTask('aurelia_rename', input, projectKey, response, {
       ...fields, view: input.view, targetSource, selectedMemberName: answer.value.selectedMemberName,
     }, rows.map(referenceLine));
   }
-  const candidateCall = page.nextCursor == null ? null : {
-    name: 'aurelia_rename', arguments: {
-      ...input, projectKey, view: 'candidates', page: { size: 5, cursor: page.nextCursor },
-    },
-  };
+  const candidateCall = pageCall('aurelia_rename', { ...input, projectKey, view: 'candidates' }, page, 5);
   return { fields: { ...fields, candidatePage: page, candidateCall },
     lines: candidateCall ? ['Candidate call: ' + JSON.stringify(candidateCall)] : [] };
 }
 
 export async function renameTask(
-  context: Context, projectKey: string, input: RenameInput,
+  context: Context, projectKey: string, input: RenameInput, source?: SelectedSource,
 ) {
   const { newName, expectedText, page } = input;
-  const cursor = point(context, input);
+  const cursor = point(context, input, source);
+  if ('answer' in cursor) return cursor;
   const common = { ...defaults, projectKey, cursor };
   // Inline templates also live in TypeScript files. Use the actual cursor
   // authority, not the extension, to choose the rename operation.
@@ -143,18 +132,15 @@ export async function renameTask(
     page: newName == null && !input.view ? { size: page?.size ?? 8, cursor: page?.cursor } : { size: 0 },
   }) as SemanticRuntimeAnswer<SemanticTemplateReferencesResult>;
   const name = 'aurelia_rename';
-  if (refs.result !== Result.Answered) return finishSourceTask(name, input, projectKey, refs, {}, []);
+  if (refs.result !== Result.Answered) return finishSourceTask(name, input, projectKey, refs);
   // An ambiguous reference is a finding, not a bad cursor. A spelling
   // guard cannot settle its owner. Never continue an old plan in this case.
   const ambiguous = refs.selection === Selection.Ambiguous;
   if (newName != null && (page?.cursor != null || (expectedText != null && !ambiguous))
     && (refs.selection !== Selection.Exact || !refs.value.origin)) {
-    return finishSourceTask(name, input, projectKey, {
-      ...refs, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-      summary: page?.cursor != null ? 'The original rename target is no longer selected. Restart without a cursor.'
-        : 'No plan: expectedText requires an exact rename target. ' + diagnosticMessage(refs.summary),
-      page: null,
-    }, {}, []);
+    const summary = page?.cursor != null ? 'The original rename target is no longer selected. Restart without a cursor.'
+      : 'No plan: expectedText requires an exact rename target. ' + diagnosticMessage(refs.summary);
+    return finishSourceTask(name, input, projectKey, invalidProjection(refs, summary, {}));
   }
   if (newName == null || refs.selection !== Selection.Exact || !refs.value.origin) {
     const candidates = candidateEvidence(input, projectKey, refs);
@@ -184,7 +170,7 @@ export async function renameTask(
     ...common, newName,
     kind: refs.value.origin === 'typescript-member' ? Query.TemplateRenameFromTypeScript : Query.TemplateRename,
   }) as SemanticRuntimeAnswer<SemanticTemplateRenameResult>;
-  if (plan.result !== Result.Answered) return finishSourceTask(name, input, projectKey, plan, {}, []);
+  if (plan.result !== Result.Answered) return finishSourceTask(name, input, projectKey, plan);
   if (!plan.analysisBasis) throw new Error('Rename plan is missing its source revision.');
   const { edits, activeSource } = plan.value;
   const token = selectedToken(context, input, activeSource);
@@ -194,11 +180,8 @@ export async function renameTask(
     // source. Keep its reason, without disclosing any edits for a failed guard.
     const refusal = selectedText == null && page?.cursor == null && plan.value.reason
       ? ' ' + diagnosticMessage(plan.summary) : '';
-    return finishSourceTask(name, input, projectKey, {
-      ...plan, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-      summary: `No plan: expected ${JSON.stringify(expectedText)}, selected ${selectedText == null ? 'unverified' : JSON.stringify(selectedText)}. Refresh the source location.` + refusal,
-      page: null,
-    }, {}, []);
+    const summary = `No plan: expected ${JSON.stringify(expectedText)}, selected ${selectedText == null ? 'unverified' : JSON.stringify(selectedText)}. Refresh the source location.` + refusal;
+    return finishSourceTask(name, input, projectKey, invalidProjection(plan, summary, {}));
   }
   const candidates = candidateEvidence(input, projectKey, plan);
   if ('answer' in candidates) return candidates;
@@ -215,10 +198,7 @@ export async function renameTask(
     size: page?.size ?? 10, cursor: page?.cursor,
   }, scope, policy));
   if (window.page.cursorProblem) {
-    return finishSourceTask(name, input, projectKey, {
-      ...plan, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-      summary: window.page.cursorProblem.message, page: window.page,
-    }, {}, []);
+    return finishSourceTask(name, input, projectKey, invalidProjection(plan, window.page.cursorProblem.message, {}, window.page));
   }
   const restart = edits.length
     ? pageSemanticRuntimeRows(edits, bindSemanticRuntimePageInput({ size: 0 }, scope, policy)).page.nextCursor
@@ -285,13 +265,14 @@ export function validateExplain(input: ExplainInput) {
   if (input.page && !input.view) throw new TypeError('Only view=bindables accepts a page.');
 }
 
-export async function explainTask(context: Context, projectKey: string, input: ExplainInput) {
+export async function explainTask(context: Context, projectKey: string, input: ExplainInput, source?: SelectedSource) {
   const { filePath } = input;
-  const cursor = point(context, input);
+  const cursor = point(context, input, source);
+  if ('answer' in cursor) return cursor;
   const answer = await context.runtime.answerAppQuery({
     ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor,
   }) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
-  if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer, {}, []);
+  if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer);
   if (input.view === 'bindables') {
     const detail = await inspectBindables(context, projectKey, cursor, answer, input.page);
     return finishSourceTask('aurelia_explain', input, projectKey, detail.answer, detail.value, detail.lines);

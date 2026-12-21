@@ -9,7 +9,9 @@ import {
 } from '@aurelia-ls/semantic-runtime';
 import { oneLine } from '../router-migration.js';
 import { taskWorkspace } from './scope.js';
-import type { ProjectInput, TaskResult } from './selection.js';
+import { invalidProjection, pageCall } from '../continuation.js';
+import type { ProjectInput } from './selection.js';
+import type { TaskResult } from './result.js';
 
 const inquiryProfile = 'mcp-orientation' as const;
 
@@ -45,10 +47,11 @@ export function configurationCheck(
     const summary = stale ? 'The previous configuration is no longer selected. Restart without a cursor.' : owner
       ? 'Multiple projects match this configuration. Select one projectKey.'
       : 'No matching native configuration. Check the workspace-relative path and projectKey.';
+    const value = { view: 'configuration', filePath, nextCall: null };
     return {
-      answer: { ...inventory, summary, result: stale ? Result.Invalid : inventory.result,
-        selection: stale ? Selection.NotApplicable : owner ? Selection.Ambiguous : Selection.Absent,
-        coverage: Coverage.NotApplicable, page: null, value: { view: 'configuration', filePath, nextCall: null } },
+      answer: stale ? invalidProjection(inventory, summary, value)
+        : { ...inventory, summary, selection: owner ? Selection.Ambiguous : Selection.Absent,
+          coverage: Coverage.NotApplicable, page: null, value },
       text: summary,
     };
   }
@@ -60,12 +63,9 @@ export function configurationCheck(
   if (result.result !== Result.Answered) {
     return { answer: { ...result, value: { projectKey, nextCall: null } }, text: oneLine(result.summary) };
   }
-  const nextCall = result.page?.nextCursor == null ? null : {
-    name: 'aurelia_check', arguments: {
-      ...taskWorkspace(input), projectKey, filePath: owner.filePath, view: input.view,
-      page: { size: result.page.size || 8, cursor: result.page.nextCursor },
-    },
-  };
+  const nextCall = pageCall('aurelia_check', {
+    ...taskWorkspace(input), projectKey, filePath: owner.filePath, view: input.view,
+  }, result.page, 8);
   const { rows } = result.value;
   const summary = `Configuration: ${status(owner)}. App and templates not checked.`;
   const relative = path.relative(workspaceRoot, owner.filePath).split(path.sep).join('/');

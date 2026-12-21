@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { invalidProjection, pageCall } from '../continuation.js';
 import {
   assessFrameworkMigration,
   bindSemanticRuntimePageInput,
@@ -131,8 +132,7 @@ export function migrationTask(
   if (window.page.cursorProblem || (rowId && selected.length !== 1)) {
     const summary = window.page.cursorProblem?.message ?? 'This finding does not belong to the current assessment.';
     return {
-      answer: { ...answer, result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-        summary, page: window.page, value: { projectKey, target, nextCall: null } },
+      answer: invalidProjection(answer, summary, { projectKey, target, nextCall: null }, window.page),
       text: oneLine(summary + ' Repeat the comparison without a cursor or finding ID.'),
     };
   }
@@ -152,11 +152,9 @@ export function migrationTask(
   const pin = { ...taskWorkspace(input), projectKey, compareTo };
   const navigationCall = isRouterMigrationTarget(compareTo)
     ? { name: 'aurelia_migration', arguments: { ...pin, view: 'navigation' } } : null;
-  const nextCall = window.page.nextCursor == null ? null : {
-    name: 'aurelia_migration',
-    arguments: { ...pin, view: 'rules', area, status, filePath, offset,
-      page: { size: window.page.size || 5, cursor: window.page.nextCursor } },
-  };
+  const nextCall = pageCall('aurelia_migration', {
+    ...pin, view: 'rules', area, status, filePath, offset,
+  }, window.page, 5);
   const focused = !!(file || status || area || rowId);
   const scope = { area, status, filePath, offset, rowId };
   const projectCall = focused ? { name: 'aurelia_migration', arguments: { ...pin, view: 'rules' } } : null;

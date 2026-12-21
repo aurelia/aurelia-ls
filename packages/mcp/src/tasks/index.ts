@@ -7,7 +7,6 @@ import {
   SEMANTIC_ROUTER_MIGRATION_STATUSES,
   SEMANTIC_MIGRATION_AREAS,
   type ManagedSemanticWorkspaceOperationContext as Context,
-  type SemanticAuthoredSourceOwner,
 } from '@aurelia-ls/semantic-runtime';
 import type { SemanticRuntimeSessionRegistry } from '../session-registry.js';
 import { packageNameSchema } from '../tool-schemas.js';
@@ -20,10 +19,11 @@ import { frameworkTask, validateFramework } from './framework.js';
 import { migrationTask, validateMigration } from './migration.js';
 import { guidanceTasks } from './guidance.js';
 import { mapTask } from './map.js';
-import { selectProject, validateMap, type ProjectInput, type TaskResult } from './selection.js';
+import { selectProject, validateMap, type ProjectInput, type SelectedSource } from './selection.js';
+import type { TaskResult } from './result.js';
 
 type Prepared = TaskResult & { readonly validated?: () => void };
-type Task<T> = (context: Context, key: string, input: T, owner?: SemanticAuthoredSourceOwner) => Prepared | Promise<Prepared>;
+type Task<T> = (context: Context, key: string, input: T, source?: SelectedSource) => Prepared | Promise<Prepared>;
 
 const file = z.string().min(1).describe('File path relative to workspaceRoot, or absolute.');
 const project = {
@@ -58,7 +58,7 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         if ('answer' in selected) {
           prepared = selected;
         } else {
-          prepared = await task(context, selected.projectKey, scope, selected.owner);
+          prepared = await task(context, selected.projectKey, scope, selected.source);
           if (name === 'aurelia_migration' || name === 'aurelia_rename' || name === 'aurelia_check'
             || (name === 'aurelia_framework' && (!('view' in scope) || (scope.view !== 'build' && scope.view !== 'serve')))) {
             prepared = withConfigurationNotice(context, selected.projectKey, scope, prepared);

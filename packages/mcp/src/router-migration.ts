@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { nextPage } from './continuation.js';
 import {
   FREEZE_PROFILE,
   SEMANTIC_ROUTER_MIGRATION_TARGETS,
@@ -120,7 +121,7 @@ export function readRouterMigration(
   });
   const { value, page } = answer;
   const valid = answer.result === SemanticRuntimeAnswerResult.Answered;
-  const next = valid && page?.nextCursor != null ? { size: page.size || defaultSize, cursor: page.nextCursor } : null;
+  const next = valid ? nextPage(page, defaultSize) : null;
   const { siteId, kind, status, source, owner, rowId } = request;
   const wholeSite = siteId != null && kind == null && status == null && source == null
     && owner == null && rowId == null;

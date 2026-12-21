@@ -2,7 +2,6 @@ import {
   bindSemanticRuntimePageInput,
   pageSemanticRuntimeRows,
   SemanticRuntimeAnswerCoverage as Coverage,
-  SemanticRuntimeAnswerResult as Result,
   SemanticRuntimeAnswerSelection as Selection,
   type ManagedSemanticWorkspaceOperationContext as Context,
   type SemanticAuthoredSourceOwner,
@@ -10,6 +9,8 @@ import {
   type SemanticRuntimePageInput,
   type SemanticRuntimePageResult,
 } from '@aurelia-ls/semantic-runtime';
+import { invalidProjection, pageCall } from '../continuation.js';
+import type { TaskResult } from './result.js';
 import { configurationCheck } from './configuration.js';
 import { oneLine } from '../router-migration.js';
 import { mapSelectorBudget, taskWorkspace, type TaskWorkspace } from './scope.js';
@@ -25,14 +26,14 @@ export interface MapInput extends ProjectInput {
   readonly query?: string;
 }
 
-export interface TaskResult {
-  readonly answer: SemanticRuntimeAnswer<unknown>;
-  readonly text: string;
+export interface SelectedSource {
+  readonly owner: SemanticAuthoredSourceOwner;
+  readonly admission: SemanticRuntimeAnswer<unknown>;
 }
 
 interface Selected {
   readonly projectKey: string;
-  readonly owner?: SemanticAuthoredSourceOwner;
+  readonly source?: SelectedSource;
 }
 
 export function mapCall(args: MapInput) {
@@ -40,18 +41,13 @@ export function mapCall(args: MapInput) {
 }
 
 export function mapNext(input: MapInput, page: SemanticRuntimePageResult) {
-  return page.nextCursor == null ? null
-    : mapCall({ ...input, page: { size: page.size || 8, cursor: page.nextCursor } });
+  return pageCall('aurelia_map', input, page, 8);
 }
 
 export function invalidPage(basis: SemanticRuntimeAnswer<unknown>, page: SemanticRuntimePageResult): TaskResult {
   const summary = page.cursorProblem!.message;
   return {
-    answer: {
-      schemaVersion: basis.schemaVersion, analysisBasis: basis.analysisBasis,
-      result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-      summary, page, value: { nextCall: null },
-    },
+    answer: invalidProjection(basis, summary, { nextCall: null }, page),
     text: oneLine(`Invalid map page: ${summary}`),
   };
 }
@@ -85,10 +81,10 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   const source = filePath ? context.runtime.authoredSourceOwnership({
     sourceFilePath: filePath, inquiryProfile: 'mcp-orientation',
   }) : undefined;
-  const owners = source?.value.owners;
-  if (owners && !browse) {
+  if (source && !browse) {
+    const { owners } = source.value;
     const owner = projectKey ? owners.find(row => row.projectKey === projectKey) : owners.length === 1 ? owners[0] : null;
-    if (owner) return { projectKey: owner.projectKey, owner };
+    if (owner) return { projectKey: owner.projectKey, source: { owner, admission: source } };
     // A dependency can belong to another project or have no authored owner.
     // A named consumer must still prove an exact link before showing a match.
     if (map && admitted) return { projectKey };
@@ -118,9 +114,7 @@ export function selectProject(context: Context, input: ProjectInput, task: strin
   if (!browse && input.page?.cursor != null) {
     const summary = 'The previous project or source owner is no longer selected. Discard the old result and restart without a cursor.';
     return {
-      answer: { schemaVersion: basis.schemaVersion, analysisBasis: basis.analysisBasis,
-        result: Result.Invalid, selection: Selection.NotApplicable, coverage: Coverage.NotApplicable,
-        summary, value: { nextCall: null } },
+      answer: invalidProjection(basis, summary, { nextCall: null }),
       text: summary,
     };
   }

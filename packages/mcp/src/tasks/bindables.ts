@@ -14,6 +14,7 @@ import {
   type SemanticTemplateCursorInfoResult,
   type SemanticTemplateResourceAvailabilityResult,
 } from '@aurelia-ls/semantic-runtime';
+import { invalidProjection } from '../continuation.js';
 import { sourceLocation } from '../edit-text.js';
 
 type Cursor = SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
@@ -55,15 +56,11 @@ export async function inspectBindables(
   token: Cursor, page?: SemanticRuntimePageInput,
 ): Promise<{ answer: SemanticRuntimeAnswer<unknown>; value: object; lines: string[] }> {
   function unavailable(summary: string, ambiguous = false, truncated = token.coverage === Coverage.Truncated) {
-    const stale = page?.cursor != null;
     return {
-      answer: {
-        ...token,
-        result: stale ? Result.Invalid : Result.Answered,
-        selection: stale ? Selection.NotApplicable : ambiguous ? Selection.Ambiguous : Selection.Absent,
-        coverage: stale ? Coverage.NotApplicable : truncated ? Coverage.Truncated : Coverage.Open,
-        summary: stale ? 'The selected bindable list is no longer available. Restart without a cursor.' : summary,
-      },
+      answer: page?.cursor != null
+        ? invalidProjection(token, 'The selected bindable list is no longer available. Restart without a cursor.', {})
+        : { ...token, summary, selection: ambiguous ? Selection.Ambiguous : Selection.Absent,
+          coverage: truncated ? Coverage.Truncated : Coverage.Open },
       value: { view: 'bindables', reason: summary },
       lines: [],
     };

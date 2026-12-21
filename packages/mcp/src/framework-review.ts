@@ -1,9 +1,7 @@
 import {
   FREEZE_PROFILE,
   SEMANTIC_FRAMEWORK_TARGETS,
-  SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
-  SemanticRuntimeAnswerSelection,
   bindSemanticRuntimePageInput,
   frameworkInstallation,
   pageSemanticRuntimeRows,
@@ -18,6 +16,7 @@ import {
   type SemanticRuntimePageInput,
   type SemanticRuntimePagePolicy,
 } from '@aurelia-ls/semantic-runtime';
+import { invalidProjection } from './continuation.js';
 import type { AureliaMcpProjectConfigurationsInput } from './tool-contracts.js';
 
 const targets = (['installed', ...SEMANTIC_FRAMEWORK_TARGETS] as const)
@@ -205,15 +204,7 @@ export function pageFrameworkReport(
     orderingKey: 'framework-review-v1',
   }, policy));
   if (page.cursorProblem != null) {
-    return {
-      ...answer,
-      result: SemanticRuntimeAnswerResult.Invalid,
-      selection: SemanticRuntimeAnswerSelection.NotApplicable,
-      coverage: SemanticRuntimeAnswerCoverage.NotApplicable,
-      summary: page.cursorProblem.message,
-      page,
-      value: identity,
-    };
+    return invalidProjection(answer, page.cursorProblem.message, identity, page);
   }
   return {
     ...answer,

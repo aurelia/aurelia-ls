@@ -23,6 +23,24 @@ async function ask(client: Client, name: string, args: Record<string, unknown>, 
   return { text, data: result.structuredContent! };
 }
 
+async function withCli(cwd: string, run: (invoke: (request: object) => Promise<Record<string, unknown>>) => Promise<void>) {
+  const child = spawn(process.execPath, [cli, '--jsonl'], { cwd });
+  const exit = once(child, 'close');
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const invoke = async (request: object) => {
+    child.stdin.write(JSON.stringify(request) + '\n');
+    const line = await lines.next();
+    expect(line.done).toBe(false);
+    return JSON.parse(line.value as string) as Record<string, unknown>;
+  };
+  try {
+    await run(invoke);
+  } finally {
+    child.stdin.end();
+    expect((await exit)[0]).toBe(0);
+  }
+}
+
 // Opaque app continuations belong to one issuer. Check the two cursor
 // fields against one another, then follow each on its original connection.
 function firstPage(data: Record<string, unknown>) {
@@ -81,16 +99,7 @@ test('the default server and CLI deliver the same selected facts and text', asyn
     const fetched = await ask(client, read.name, read.arguments);
     expect(fetched.text).toContain('getRouteParameters');
     replies.push(docs, fetched);
-    const child = spawn(process.execPath, [cli, '--jsonl'], { cwd: root });
-    const exit = once(child, 'close');
-    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
-    const invoke = async (request: object) => {
-      child.stdin.write(JSON.stringify(request) + '\n');
-      const line = await lines.next();
-      expect(line.done).toBe(false);
-      return JSON.parse(line.value as string) as Record<string, unknown>;
-    };
-    try {
+    await withCli(root, async invoke => {
       const first = await invoke(requests[0]!);
       const cliNext = firstPage(first);
       expect(cliNext.arguments.page.cursor).not.toBe(mcpNext.arguments.page.cursor);
@@ -102,10 +111,7 @@ test('the default server and CLI deliver the same selected facts and text', asyn
       for (let i = 1; i < remaining.length; ++i) {
         expect(await invoke(remaining[i]!)).toEqual({ ...replies[i]!.data, generatedAt: expect.any(String) });
       }
-    } finally {
-      child.stdin.end();
-      expect((await exit)[0]).toBe(0);
-    }
+    });
     const text = spawnSync(process.execPath, [cli, 'rename', '--filePath', position.filePath,
       '--line', '9', '--character', '45', '--newName', 'headlineText'], { cwd: root, encoding: 'utf8' });
     expect(text.status, text.stderr).toBe(0);
@@ -139,6 +145,52 @@ test('the default server and CLI deliver the same selected facts and text', asyn
     expect(bad.text).toContain(find.name);
     expect(bad.text).not.toContain('aurelia_pattern_menu');
   } finally { await client.close(); }
+}, 120_000);
+
+test('JSONL: an owned file can outlive a reviewed spelling and a comparable template scope', async () => {
+  const app = routerReviewApp();
+  const filePath = 'app.html';
+  const scope = { workspaceRoot: app.root, filePath };
+  const script = declarations.replace('class App {}', 'class App { stock = 5; }');
+  const html = '<!-- 📦 -->\r\n<p>${stock}</p>';
+  const updated = html + '<p>${missing} ${notHere}</p>';
+  const plan = { name: 'aurelia_rename', arguments: {
+    ...scope, newName: 'count', expectedText: 'stock', offset: html.indexOf('stock') + 1, page: { size: 1 },
+  } };
+  try {
+    app.save('app.ts', script);
+    app.save(filePath, html);
+    await withCli(app.root, async invoke => {
+      const baseline = await invoke({ name: 'aurelia_check', arguments: { ...scope, view: 'baseline' } });
+      const { compareCall } = (baseline.value as { value: { compareCall: { name: string; arguments: object } } }).value;
+      app.save(filePath, updated);
+      const delta = await invoke({ ...compareCall, arguments: { ...compareCall.arguments, page: { size: 1 } } });
+      expect(delta.value).toMatchObject({ value: { comparison: 'reported', totals: { added: 2 } } });
+      const changePage = firstPage(delta);
+      const preview = await invoke(plan);
+      expect(preview.value).toMatchObject({ value: { editCount: 2 } });
+      const { recheckCall } = (preview.value as { value: { recheckCall: object } }).value;
+      const editPage = firstPage(preview);
+      expect((await invoke(recheckCall)).value).toMatchObject({ result: 'answered', value: { editCount: 2 } });
+
+      app.save(filePath, '<p/>');
+      for (const call of [editPage, recheckCall]) {
+        const lost = await invoke(call);
+        expect(lost.value).toMatchObject({ result: 'invalid', summary: expect.stringContaining('source location') });
+        expect((lost.value as { value: object }).value).toEqual({ projectKey: expect.any(String), nextCall: null });
+      }
+      app.save(filePath, updated);
+      app.save('app.ts', script.replace("import template from './app.html';", "const template = '<main>OK</main>';"));
+      const detached = await invoke(changePage);
+      expect(detached.value).toMatchObject({ result: 'invalid', coverage: 'not-applicable' });
+      expect((detached.value as { value: object }).value).toEqual({ projectKey: expect.any(String), nextCall: null });
+      expect((await invoke(compareCall)).value).toMatchObject({ result: 'answered', value: { comparison: 'unavailable' } });
+      app.save('app.ts', script);
+      expect((await invoke(compareCall)).value).toMatchObject({ value: { comparison: 'reported', totals: { added: 2 } } });
+      expect((await invoke(plan)).value).toMatchObject({ value: { editCount: 2, selectedText: 'stock' } });
+      expect(readFileSync(path.join(app.root, filePath), 'utf8')).toBe(updated);
+    });
+  } finally { app.dispose(); }
 }, 120_000);
 
 test('an expired check page offers a fresh read of just that scope, never a continuation or a new baseline', async () => {

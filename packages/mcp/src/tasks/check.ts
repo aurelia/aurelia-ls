@@ -12,7 +12,6 @@ import {
   SemanticAppQueryKind as Query,
   SemanticRuntimeAnswerCoverage as Coverage,
   SemanticRuntimeAnswerResult as Result,
-  SemanticRuntimeAnswerSelection as Selection,
   SemanticRuntimePageCursorProblemKind,
   type ManagedSemanticWorkspaceOperationContext as Context,
   type SemanticAppDiagnosticsResult,
@@ -23,7 +22,8 @@ import {
 import { sourceLocation } from '../edit-text.js';
 import { oneLine } from '../router-migration.js';
 import { findingChanges, type CheckedFinding } from './finding-changes.js';
-import { finishSourceTask } from './source.js';
+import { invalidProjection } from '../continuation.js';
+import { finishSourceTask } from './result.js';
 import { taskWorkspace, type TaskWorkspace } from './scope.js';
 
 interface CheckInput extends TaskWorkspace {
@@ -201,6 +201,9 @@ export function createCheckTask() {
     const { page: _internal, ...answer } = result;
     const refuse = (reason: string) => {
       const summary = 'No comparison. ' + reason;
+      // A comparison that cannot be computed cannot validate an old
+      // changes page either. Do not retry or silently take a new baseline.
+      if (page?.cursor != null) return finish(invalidProjection(answer, summary, {}));
       return finish({ ...answer, summary }, { ...evidence, comparison: 'unavailable', reason,
         checkCall: { name: 'aurelia_check', arguments: selector } }, scopeLines(result));
     };
@@ -238,8 +241,7 @@ export function createCheckTask() {
       epochKey: current.revision, orderingKey: 'finding-changes-v1',
     }, { maxSize: 20, maxRowsJsonBytes: 8 * 1024 }));
     if (window.page.cursorProblem) {
-      return finish({ ...answer, page: window.page, result: Result.Invalid, selection: Selection.NotApplicable,
-        coverage: Coverage.NotApplicable, summary: window.page.cursorProblem.message });
+      return finish(invalidProjection(answer, window.page.cursorProblem.message, {}, window.page));
     }
     const ambiguous = changes.some(change => change.ambiguous);
     const summary = `Compared with baseline ${since.slice(0, 8)}: ` + (ambiguous ? 'Ambiguous duplicates. ' : '') + (changes.length

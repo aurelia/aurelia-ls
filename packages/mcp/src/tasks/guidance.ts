@@ -1,6 +1,7 @@
 import { searchAureliaPatternMenuItems, type PatternFollowUp } from '@aurelia-ls/patterns';
 import { bindSemanticRuntimePageInput, pageSemanticRuntimeRows, type SemanticRuntimePageInput } from '@aurelia-ls/semantic-runtime';
 import { z } from 'zod/v4';
+import { pageCall } from '../continuation.js';
 import { docsSourceText } from '../docs-runtime.js';
 import {
   defineAureliaOperation as operation, docsFetch, docsFetchDisplayText, docsSearch, localToolResponse,
@@ -20,10 +21,7 @@ function catalogPage<T>(
     queryKey: JSON.stringify(selector), epochKey: JSON.stringify(items), orderingKey: 'guidance-v1',
   }, { maxSize: 20, maxRowsJsonBytes: 5 * 1024 }));
   if (page.cursorProblem) throw new Error(`Invalid or stale cursor. Restart view=${selector.view} without a cursor.`);
-  const nextCall = page.nextCursor == null ? null : {
-    name: selector.view === 'patterns' ? names.docsSearch : names.docsFetch,
-    arguments: { ...selector, page: { size: page.size || 8, cursor: page.nextCursor } },
-  };
+  const nextCall = pageCall(selector.view === 'patterns' ? names.docsSearch : names.docsFetch, selector, page, 8);
   return { rows, page, nextCall };
 }
 

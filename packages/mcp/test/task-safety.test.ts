@@ -112,6 +112,21 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
       selectedText: 'display-label', editKinds: expect.arrayContaining(['bindable-attribute-alias-declaration']),
     } });
     expect(intended.text).not.toContain('card.html');
+
+    // The file is still owned but neither issued point fits it anymore.
+    app.save('card.ts', 'export class Card {}');
+    for (const call of [next, recheck]) {
+      const lost = await ask(call.arguments);
+      expect(lost.answer).toMatchObject({
+        result: 'invalid', selection: 'not-applicable', coverage: 'not-applicable',
+      });
+      expect((lost.answer as { value: unknown }).value).toEqual({ projectKey: expect.any(String), nextCall: null });
+      expect(lost.text).toContain('Refresh the source location');
+      expect(lost.text).not.toContain('Proposed edits');
+    }
+    await expect(ask(request)).rejects.toThrow(/outside/);
+    app.save('card.ts', card);
+    expect((await ask(request)).answer).toMatchObject({ value: { selectedText: 'labelText', editCount: 3 } });
   } finally {
     await sessions.disposeAll();
     app.dispose();

@@ -7,7 +7,6 @@ import {
   canonicalTypeSystemPath,
   pageSemanticRuntimeRows,
   type ManagedSemanticWorkspaceOperationContext as Context,
-  type SemanticAuthoredSourceOwner,
   type SemanticComponentFileOwnership,
   type SemanticRuntimeAnswer,
   type SemanticRuntimePageResult,
@@ -17,7 +16,8 @@ import {
   type SemanticTemplateFeatureSource,
 } from '@aurelia-ls/semantic-runtime';
 import { oneLine } from '../router-migration.js';
-import { invalidPage, mapCall, mapNext, type MapInput, type TaskResult } from './selection.js';
+import { invalidPage, mapCall, mapNext, type MapInput, type SelectedSource } from './selection.js';
+import type { TaskResult } from './result.js';
 import { mapSelectorBudget, taskWorkspace } from './scope.js';
 
 const policy = { maxSize: 12, maxRowsJsonBytes: 12 * 1024 };
@@ -183,9 +183,10 @@ function preview(row: Feature) {
 }
 
 export async function mapTask(
-  context: Context, projectKey: string, input: MapInput, owner?: SemanticAuthoredSourceOwner,
+  context: Context, projectKey: string, input: MapInput, source?: SelectedSource,
 ): Promise<TaskResult> {
   if (input.view === 'files') return files(context, projectKey, input);
+  const owner = source?.owner;
   const { workspaceRoot, filePath, query } = input;
   const answer = await context.runtime.answerAppQuery({
     ...defaults, projectKey, kind: Query.TemplateDocumentOwnership, detail: 'handles', appRetention: 'retain-app',
