@@ -161,6 +161,8 @@ const diagnosticProjectionShape = {
 } as const;
 
 const routedSelectorShape = {
+  includeIncoming: z.boolean().optional()
+    .describe('Only for navigation-context at a getRouteParameters read: inspect saved examples, not current values.'),
   templateAnalysisBreadth: z.enum(SEMANTIC_TEMPLATE_ANALYSIS_BREADTHS).optional()
     .describe('Omit unless replaying the supplied page scope.'),
 };

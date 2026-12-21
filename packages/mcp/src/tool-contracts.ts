@@ -137,6 +137,7 @@ export interface AureliaMcpDocsFetchInput {
 
 export interface AureliaMcpAppQueryInput extends AureliaMcpOpenAppInput, AureliaMcpPageInput, AureliaMcpDetailInput {
   readonly queryKind: SemanticAppQuery['kind'];
+  readonly includeIncoming?: SemanticAppQuery['includeIncoming'];
   readonly templateAnalysisBreadth?: SemanticAppQuery['templateAnalysisBreadth'];
   readonly routerComparison?: SemanticAppQuery['routerComparison'];
   readonly cursor?: SemanticRuntimeSourceCursorInput | null;

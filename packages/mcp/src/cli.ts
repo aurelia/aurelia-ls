@@ -46,7 +46,8 @@ export function describeCommand(operation: AureliaToolOperation, json: boolean, 
     `${commandName(name)} (${name}): ${description}`,
     ...(name === 'aurelia_explain' ? [
       'Inspect the link value or the first argument of a router call. Lookup is the starting table, not a live trace.',
-      'Use --view navigation for only the route placements. Start --jsonl before paging a shared source.',
+      'On getRouteParameters or a key read, --view navigation requests saved examples. These are not live values.',
+      'Start --jsonl before paging placements or examples.',
     ] : []),
     ...(name === 'aurelia_check' ? [
       'Inspect templateScope before trusting zero rows. Authoring only? Verify registration. No matching template? Check its import.',

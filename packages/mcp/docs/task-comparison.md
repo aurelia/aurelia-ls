@@ -158,7 +158,7 @@ the selected declaration and scope, not just the spelling.
 | MCP name | CLI command | Main inputs |
 |---|---|---|
 | `aurelia_map` | `map` | Optional `projectKey`, `filePath`, feature `query` or `view: projects\|features\|files` |
-| `aurelia_explain` | `explain` | Template `filePath` and `offset` or `line`, `character`; `view: "bindables"` for public inputs. Source builds also inspect [links and router calls](#where-does-this-navigation-start-source-build) |
+| `aurelia_explain` | `explain` | Template `filePath` and `offset` or `line`, `character`; `view: "bindables"` for public inputs. Source builds also inspect [links and router calls](#where-does-this-navigation-start-source-build) and [parameter reads](#which-record-does-this-read-source-build) |
 | `aurelia_rename` | `rename` | TypeScript or template position; references unless `newName` requests a plan. Optional `expectedText` with `newName` |
 | `aurelia_check` | `check` | Project or file diagnostics; `view: "summary"` or retained baseline comparison. Check `aurelia.project.json` separately. |
 | `aurelia_framework` | `framework` | Installed packages, active rules and targets; `view: "build"` or `"serve"` for Vite settings |
@@ -291,6 +291,49 @@ This inspection uses the app’s active rules. It doesn’t select the
 2.0 preview or trace the live app. To ask **what changes** under another
 version, use [migration](#assess-migration) if those tools are available.
 MCP 0.4.0 doesn't include this inspection.
+
+## Which record does this read? (source build)
+
+You’re reviewing a Save button on a detail page. The account route is
+`accounts/:id` and the child route is `details/:id`. Both fields are
+strings. For `accounts/A-17/details/D-52`, **which ID would Save use?**
+
+Start at the **read**, not the URL. If a method contains
+`return this.billing.id;`, point `aurelia_explain` at the final `id`.
+You can also select the `getRouteParameters` method name where `billing`
+is initialized. For example, if line 12 starts with that return statement,
+`id` begins at character 20 (both zero-based):
+
+```json
+{"name":"aurelia_explain","arguments":{"workspaceRoot":"/work/store","filePath":"src/detail.ts","line":12,"character":20}}
+```
+
+An ordinary read shows the merge strategy and possible route owners.
+`navigationContext.reader.incoming: null` means the tool **hasn’t
+searched** for saved examples. In a retained session, send the returned
+`incomingCall`. This asks the same tool for `view: "navigation"`.
+Keep following `nextCall` as issued. From the CLI you can request the
+first page directly:
+
+```sh
+node packages/mcp/out/query.js explain --workspaceRoot /work/store --filePath src/detail.ts --line 12 --character 20 --view navigation
+```
+
+Each example names a saved input and its placement. Under that exact
+path, a child-first read of `id` gets `D-52` from Detail. A parent-first
+read gets `A-17` from Account. Change only the account in a second link
+and the child ID can stay the same while the billing record changes.
+Inspect the link itself to see how other reads handle that input.
+`navigationContext.rows[].parameters` keeps the destination route chain,
+query entries and reads together; the source owner chain may be different.
+
+Don’t assume `getRouteParameters<{ id: string }>` supplies an ID. Check
+the actual route, query inclusion and merge options. An absent key, an
+empty string, an unknown result and a value retained from an earlier
+navigation are different. No observed incoming example doesn’t mean
+there are no callers. Verify the [read and the saved record](../../../docs/routing-context.md#which-id-does-the-page-read)
+in the running app, especially if a component is reused. These tools
+inspect saved code. They don’t run Save or read browser state.
 
 ## Explain and rename a token
 

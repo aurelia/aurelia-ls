@@ -144,7 +144,7 @@ export function aureliaToolOperations(adapter: AureliaMcpSemanticRuntimeAdapter)
       routerOverviewInputSchema,
       input => adapter.routerOverview(input, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.appQuery, 'Aurelia App Query',
-      'Forward a semantic-runtime app query against an opened Aurelia app. Use navigation-context with a cursor on a link or call, or typescript-diagnostics after a diagnostic overview cluster.',
+      'Forward a semantic-runtime app query against an opened Aurelia app. Use navigation-context with a cursor on a link, call or getRouteParameters read, or typescript-diagnostics after a diagnostic overview cluster.',
       appQueryInputSchema,
       input => adapter.appQuery(input as AureliaMcpAppQueryInput, renderDetachedResult)),
     defineAureliaOperation(aureliaMcpToolNames.appQueryBatch, 'Aurelia App Query Batch',

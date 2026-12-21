@@ -38,6 +38,10 @@ Use the relevant parts of this block if the client lists `aurelia_map`. See the 
   If candidateCall is offered, follow it separately for unproven sites;
   never treat those as edits. To recover known references after a refusal,
   keep the project and location; omit newName, expectedText, view and page.
+- At `getRouteParameters` or a key read, use `aurelia_explain` if it
+  supports route parameters. Follow incomingCall for saved examples.
+  Keep each value with its input and placement. Never infer the current
+  record or a completed save from a declaration, link or example.
 - For examples, use `aurelia_find_guidance` then `aurelia_read_guidance`
   with a returned patternId or document selector. Check that the example
   applies to this project's installed version and registration.

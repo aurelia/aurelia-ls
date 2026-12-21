@@ -86,8 +86,9 @@ export function expertBatch(
     const child = expertQuery(row.queryKind, row.answer, route);
     if (route && ++reviewed <= 3) {
       const text = route.lines.join('\n');
+      const label = 'reader' in route.context ? 'Parameter read' : `${route.context.placementCount} active placements`;
       comparisons.push(`#${index + 1} ` + (Buffer.byteLength(text) <= 2048 ? text
-        : `${route.context.placementCount} active placements. See structuredContent for the route context.`));
+        : label + '. See structuredContent for this route context.'));
     }
     // Two targets at the same cursor otherwise have identical batch
     // summaries. Reuse the issuer's bounded hover, not its full proof.

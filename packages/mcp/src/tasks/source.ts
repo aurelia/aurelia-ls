@@ -294,6 +294,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
   const location = { projectKey, workspaceRoot: input.workspaceRoot, cursor };
   const navigation = async () => await context.runtime.answerAppQuery({
     ...defaults, projectKey, kind: Query.NavigationContext, cursor,
+    ...(input.view === 'navigation' ? { includeIncoming: true } : {}),
   }) as SemanticRuntimeAnswer<SemanticNavigationContext>;
   const standalone = (answer: SemanticRuntimeAnswer<SemanticNavigationContext>) => {
     if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer);
@@ -301,8 +302,12 @@ export async function explainTask(context: Context, projectKey: string, input: E
     const { page } = review;
     if (page.cursorProblem) return finishSourceTask('aurelia_explain', input, projectKey,
       invalidProjection(answer, page.cursorProblem.message, {}, page));
-    return finishSourceTask('aurelia_explain', selector, projectKey, { ...answer, page },
-      { navigationContext: review.context }, review.lines);
+    const incomingCall = answer.value.reader?.incoming === null && input.view == null
+      ? { name: 'aurelia_explain', arguments: { ...selector, projectKey } } : null;
+    const displayed = { ...answer, page: answer.value.reader?.incoming === null ? null : page };
+    return finishSourceTask('aurelia_explain', selector, projectKey, displayed,
+      { navigationContext: review.context, ...(incomingCall ? { incomingCall } : {}) },
+      incomingCall ? [...review.lines, 'Incoming examples: ' + JSON.stringify(incomingCall)] : review.lines);
   };
   if (input.view === 'navigation') return standalone(await navigation());
   const answer = await context.runtime.answerAppQuery({

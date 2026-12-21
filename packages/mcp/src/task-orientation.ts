@@ -30,6 +30,10 @@ const guide = [
   'If available, use `aurelia_explain` on the saved link value or first argument of the router call. '
     + 'Check `navigationContext` for each placement, not just the first. The containing route, origin and first lookup table can differ. '
     + 'An href does not verify a click or reload. These are active rules, not a version comparison.',
+  '## Which record does this read?',
+  'On a saved `getRouteParameters` call or a consumed key, inspect the merge strategy and possible owners. '
+    + 'Use `incomingCall` for saved examples. Compare path contributions and query fields separately for each input and placement. '
+    + 'A generic type does not supply a value. Neither a saved example nor a later click tells you which value a reused instance kept.',
   '## Which name am I changing?',
   'In `display-label.bind="aliasLabel"`, the public attribute `display-label` can map to a property called `labelText`. '
     + 'The expression `aliasLabel` is a different token. Ask `aurelia_explain` at the token you mean, or use `view="bindables"` on the component tag to inspect its public attributes. '
@@ -88,6 +92,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
       'Follow a returned templateCall when relevant. Distinguish where a component is declared from where it is used.',
       'For competing definitions, use aurelia_explain if permitted at the actual template token. For public attributes, use view="bindables" on the component tag. Do not select by spelling alone.',
       'For a link or router call, use aurelia_explain if permitted on its value or first argument. Distinguish the routed owner, lookup start and predicted target for each placement.',
+      'When tracing a route parameter, keep each saved input and placement with its projected read. Do not infer the current record from an example.',
       'Show the source path for each confirmed link and identify any missing link. A route path is not a verified browser URL.',
     ]);
   });

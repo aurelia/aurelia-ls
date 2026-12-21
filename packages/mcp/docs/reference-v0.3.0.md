@@ -565,6 +565,27 @@ it's not an offset-paged query.
 the original template evidence. `routerComparison` is still an explicit
 comparison on a template, not an input to `navigation-context`.
 
+The same source query selects a `getRouteParameters` call or the
+first-level key on its result. At a reader, `reader.incoming: null`
+means no reverse search was requested. Add `includeIncoming: true` for
+examples at concrete saved inputs. Use it on the **child query** in
+a batch. The reader’s selection and each input’s placement are separate:
+three links to one reader need not mean three possible readers.
+
+```sh
+node packages/mcp/out/query.js --expert app-query --workspaceRoot /work/store --queryKind navigation-context --cursor src/detail.ts:12:20 --includeIncoming
+```
+
+See [Which record does this read?](task-comparison.md#which-record-does-this-read-source-build)
+for that position. At a link, each `rows[].parameters.reads` item
+retains its own result for that input. For a key, `values: null` means
+unresolved; `[]` means absent. A contributor with `value: null`
+represents a retained value that the instruction alone cannot establish.
+A repeated query field can contribute a single array. Use the supplied
+order and route IDs, not the order of properties in a type declaration.
+Check `omitted` and counts: expert previews are bounded, not an exhaustive
+list of callers.
+
 ### Review a router link (0.4.0)
 
 On a saved template, put the cursor **inside the value** of a root link.

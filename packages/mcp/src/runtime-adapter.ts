@@ -227,6 +227,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
   ): Promise<TResult> {
     return this.answerAppQuery(aureliaMcpToolNames.appQuery, input, {
       kind: input.queryKind,
+      includeIncoming: input.includeIncoming,
       templateAnalysisBreadth: input.templateAnalysisBreadth,
       routerComparison: input.routerComparison,
       page: input.page ?? undefined,

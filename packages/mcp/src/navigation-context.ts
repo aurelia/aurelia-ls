@@ -5,11 +5,14 @@ import {
   type SemanticNavigationContext,
   type SemanticNavigationContextRow,
   type SemanticNavigationLevel,
+  type SemanticNavigationParameterReader,
+  type SemanticNavigationParameterIncoming,
   type SemanticRouterMigrationDestination,
   type SemanticRuntimeAnalysisBasis,
   type SemanticRuntimePageInput,
   type SemanticRuntimeSourceCursorInput,
 } from '@aurelia-ls/semantic-runtime';
+import { parameterLines, readerLines } from './parameter-evidence.js';
 import { profileName } from './framework-review.js';
 import { oneLine } from './router-migration.js';
 
@@ -52,7 +55,7 @@ function failure(disposition?: string) {
   }
 }
 
-function placement(row: Row, link: boolean, shared: boolean): string[] {
+function placement(row: Row, link: boolean, shared: boolean, root?: string): string[] {
   const { receiver, explicitContext, prefix, parentSteps, matched, status, outcome } = row;
   const levels = row.chain.map(table);
   const chain = levels.length > 6 ? [levels[0], '…', ...levels.slice(-3)] : levels;
@@ -97,7 +100,88 @@ function placement(row: Row, link: boolean, shared: boolean): string[] {
   if (status === 'planned' && outcome?.address != null) {
     lines.push('  Written address ' + label(JSON.stringify(outcome.address)) + ' · Reload → ' + target(outcome.reload));
   }
+  if (row.parameters) lines.push(...parameterLines(row.parameters, root));
   return lines;
+}
+
+interface NavigationSelector {
+  readonly projectKey: string;
+  readonly workspaceRoot: string;
+  readonly cursor: SemanticRuntimeSourceCursorInput;
+  readonly page?: SemanticRuntimePageInput;
+}
+
+function window<T>(
+  items: readonly T[], value: SemanticNavigationContext, basis: SemanticRuntimeAnalysisBasis | undefined,
+  selector?: NavigationSelector,
+) {
+  const request = selector?.page;
+  return pageSemanticRuntimeRows(items, bindSemanticRuntimePageInput({
+    size: request?.size ?? policy.maxSize, cursor: request?.cursor,
+  }, {
+    queryKey: JSON.stringify(['active-navigation', basis?.semanticWorkspaceKey, selector?.projectKey, selector?.cursor]),
+    epochKey: JSON.stringify([basis?.revision, value.selection, value.rows, value.reader]),
+    orderingKey: value.reader ? 'parameter-examples-v1' : 'active-navigation-placements-v1',
+  }, policy));
+}
+
+function fits(row: object, bytes = policy.maxRowsJsonBytes - 2) {
+  return Buffer.byteLength(JSON.stringify(row)) <= bytes;
+}
+
+// One operation can have many mounted readers. Keep the route itself
+// visible when the new detail exceeds its budget. Never report clipped
+// values, missing query entries or an arbitrary first read as the answer.
+function boundedPlacement(row: Row) {
+  if (fits(row)) return row;
+  const { parameters, ...route } = row;
+  if (parameters && fits(route)) return { ...route, parametersOmitted: parameters.reads.length };
+  return { status: row.status, omitted: 'Placement exceeds the detail budget.' };
+}
+
+function boundedExample(example: SemanticNavigationParameterIncoming) {
+  if (fits(example)) return example;
+  // Do not lose the selected read just because its sibling projections
+  // would not fit. Keep the contribution chain with its operation.
+  if (example.row.parameters) {
+    const row = { ...example.row, parameters: { ...example.row.parameters, reads: [example.read] } };
+    const focused = { ...example, row, selectedReadOnly: true };
+    if (fits(focused)) return focused;
+  }
+  return { omitted: 'Example exceeds the detail budget.' };
+}
+
+function readerReview(
+  value: SemanticNavigationContext, reader: SemanticNavigationParameterReader,
+  basis: SemanticRuntimeAnalysisBasis | undefined, selector?: NavigationSelector,
+) {
+  const { incoming, owners, ...description } = reader;
+  const count = incoming?.length ?? null;
+  const { rows, page } = window((incoming ?? []).map(boundedExample), value, basis, selector);
+  const examples = rows.filter((row): row is SemanticNavigationParameterIncoming => !('omitted' in row));
+  const ownerList = owners.slice(0, 6);
+  while (ownerList.length && !fits(ownerList, 4096)) ownerList.pop();
+  const omitted: string[] = [];
+  if (owners.length !== ownerList.length) omitted.push(`${owners.length - ownerList.length} additional owner placements`);
+  if (rows.length !== examples.length) omitted.push(`${rows.length - examples.length} oversized incoming examples`);
+  const bounded = { ...description, owners: ownerList, incoming: incoming && examples };
+  const display = fits(description, 2048);
+  if (value.text != null && value.text.length > 200) omitted.push('selected text');
+  if (!display) omitted.push('selected read details');
+  const context = {
+    kind: null, operation: value.operation, source: value.source, selection: value.selection,
+    text: value.text == null || value.text.length > 200 ? null : value.text,
+    reason: value.reason, rows: [], omitted,
+    reader: {
+      ...(display ? description : {}), owners: ownerList, ownerCount: owners.length,
+      incoming: incoming && rows, incomingCount: count,
+    },
+  };
+  const lines = [
+    ...(display ? readerLines(bounded, selector?.workspaceRoot, count) : ['Route parameter read · detail omitted.']),
+    ...(omitted.length ? ['Over budget: ' + omitted.join(', ') + '.'] : []),
+  ].map(oneLine);
+  return { context, page, lines };
 }
 
 /** Preserve placement order and typed uncertainty. Never select one of
@@ -105,22 +189,15 @@ function placement(row: Row, link: boolean, shared: boolean): string[] {
  * placement still occupies its own slot, so a later one is reachable. */
 export function navigationReview(
   value: SemanticNavigationContext, basis: SemanticRuntimeAnalysisBasis | undefined,
-  selector?: { projectKey: string; workspaceRoot: string; cursor: SemanticRuntimeSourceCursorInput; page?: SemanticRuntimePageInput },
+  selector?: NavigationSelector,
 ) {
+  if (value.reader) return readerReview(value, value.reader, basis, selector);
   const counts: Partial<Record<Row['status'], number>> = {};
   const placements = value.rows.map(row => {
     counts[row.status] = (counts[row.status] ?? 0) + 1;
-    return Buffer.byteLength(JSON.stringify(row)) <= policy.maxRowsJsonBytes - 2 ? row
-      : { status: row.status, omitted: 'Placement exceeds the detail budget.' };
+    return boundedPlacement(row);
   });
-  const request = selector?.page;
-  const { rows, page } = pageSemanticRuntimeRows(placements, bindSemanticRuntimePageInput({
-    size: request?.size ?? policy.maxSize, cursor: request?.cursor,
-  }, {
-    queryKey: JSON.stringify(['active-navigation', basis?.semanticWorkspaceKey, selector?.projectKey, selector?.cursor]),
-    epochKey: JSON.stringify([basis?.revision, value.selection, value.rows]),
-    orderingKey: 'active-navigation-placements-v1',
-  }, policy));
+  const { rows, page } = window(placements, value, basis, selector);
   const omitted: string[] = [];
   function field<K extends Exclude<keyof SemanticNavigationContext, 'rows'>>(key: K) {
     const entry = value[key];
@@ -144,7 +221,10 @@ export function navigationReview(
       ? [`${rows.length} of ${total} placements · ` + Object.entries(counts).map(([k, n]) => n + ' ' + k).join(', ')
         + (total > 1 ? '. No single current placement selected.' : '.')] : []),
     ...(context.reason ? [label(context.reason)] : []),
-    ...rows.flatMap(row => 'omitted' in row ? [row.status + ': ' + row.omitted] : placement(row, context.kind === 'template', total > 1)),
+    ...rows.flatMap(row => 'omitted' in row ? [row.status + ': ' + row.omitted] : [
+      ...placement(row, context.kind === 'template', total > 1, selector?.workspaceRoot),
+      ...('parametersOmitted' in row ? ['  Parameter evidence exceeds the detail budget.'] : []),
+    ]),
     ...(omitted.length ? ['Over budget: ' + omitted.join(', ') + '.'] : []),
     ...(total ? ['Static prediction before guards, not a live navigation.'] : []),
   ].map(oneLine);
