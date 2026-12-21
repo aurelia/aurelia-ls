@@ -33,6 +33,7 @@ export interface Match {
 export interface Miss {
   readonly kind: 'unknown' | 'no-path' | 'no-id' | 'ambiguous' | 'parameters' | 'invalid' | 'page-fallback' | 'redirect-error' | 'viewport' | 'decoding';
   readonly page?: boolean;
+  readonly failureCode?: string;
   readonly reason: string;
 }
 export type Attempt = Match | Miss;
@@ -144,7 +145,7 @@ export class NavigationResolver {
     if (selected.resolutionKind !== ViewportAgentCandidateResolutionKind.Sole) {
       if (viewport && viewport !== 'default' && scope.viewports.length
         && scope.viewports.every(view => view.name != null && view.name !== viewport)) {
-        return { kind: 'viewport', reason: `No viewport “${viewport}” can receive ${component} in ${scope.label} (AUR3174).` };
+        return { kind: 'viewport', failureCode: 'AUR3174', reason: `No viewport “${viewport}” can receive ${component} in ${scope.label} (AUR3174).` };
       }
       return open('An available viewport cannot be selected uniquely. Verify the shown layout and viewport constraints.');
     }
@@ -238,7 +239,7 @@ export class NavigationResolver {
       if (preview && !component && written.length > 1 && !written.every(route =>
         route.idOrigin === 'component-id' && route.component?.resolvedIdentityHandle != null
         && route.component.resolvedIdentityHandle === written[0]?.component?.resolvedIdentityHandle)) {
-        return { kind: 'ambiguous', reason: `Several written route ids "${token}" compete in ${scope.label} (AUR3406).` };
+        return { kind: 'ambiguous', failureCode: 'AUR3406', reason: `Several written route ids "${token}" compete in ${scope.label} (AUR3406).` };
       }
       if (!component && preview && written.length === 0 && candidates.length > 1) {
         return open('More than one implicit id is applicable; verify the mount order.');
@@ -273,9 +274,9 @@ export class NavigationResolver {
         }
         if (!preview) break;
       }
-      return best ?? { kind: 'parameters', reason: 'A matching identity cannot generate a path with the supplied parameters (AUR3166).' };
+      return best ?? { kind: 'parameters', failureCode: 'AUR3166', reason: 'A matching identity cannot generate a path with the supplied parameters (AUR3166).' };
     }
-    return { kind: 'no-id', reason: component ? 'No mount was found for this component.'
+    return { kind: 'no-id', failureCode: component ? undefined : 'AUR3405', reason: component ? 'No mount was found for this component.'
       : `No route id "${token}" in the applicable context (AUR3405).` };
   }
 
@@ -312,7 +313,7 @@ export class NavigationResolver {
         if (route.routeKind === RouteConfigKind.Redirect && route.redirectTo != null && !hit.residue && !viewport) {
           if (Object.values(params).some(value => !/^[\w-]+$/u.test(value))) return open('Check reserved characters in redirect parameters.');
           const redirect = migrateRedirectPath(hit.endpoint.path, route.redirectTo, new Map(Object.entries(params)), preview);
-          if (redirect.unsupported) return { kind: 'redirect-error', reason: 'The original redirect expression contains unsupported instructions (AUR3502).' };
+          if (redirect.unsupported) return { kind: 'redirect-error', failureCode: 'AUR3502', reason: 'The original redirect expression contains unsupported instructions (AUR3502).' };
           if (redirect.path == null) return open('The redirect needs runtime path resolution.');
           const target = this.path(scope, redirect.path, null, preview, false, false, depth + 1);
           return target.kind === 'match' ? { ...target, redirected: true } : open('Check redirect destination, cycles and missing targets (AUR3402).');

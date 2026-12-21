@@ -63,7 +63,7 @@ export interface MigrationReview {
   readonly reminder?: number;
 }
 
-function common(input: MigrationInput, index: MigrationContexts) {
+export function navigationSite(input: MigrationInput, index: MigrationContexts) {
   const { source, kind, operation, text, owner, ownerSource, placement, options } = input;
   return {
     source, kind, operation, text, owner, ownerSource,
@@ -205,7 +205,7 @@ export function navigationProviderProblem(index: MigrationContexts, input: Migra
 function assess(
   resolver: NavigationResolver, input: MigrationInput, nextResolver = resolver, candidate = input,
 ): MigrationReview {
-  const base = common(input, resolver.index);
+  const base = navigationSite(input, resolver.index);
   const provider = navigationProviderProblem(resolver.index, input)
     ?? (input === candidate ? null : navigationProviderProblem(nextResolver.index, candidate));
   if (input.excluded != null || provider != null) {

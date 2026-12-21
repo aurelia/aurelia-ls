@@ -12,6 +12,35 @@ import {
 
 export type Reading = 'active' | 'proposal' | 'legacy';
 
+/** The initial dispatch, before matching, child traversal or URL re-entry.
+ * The selected table and rendered href are independent of this starting point. */
+export interface NavigationLookup {
+  readonly scope: Placement;
+  readonly mode: 'path' | 'id' | 'component' | 'id-or-path';
+  readonly prefix: 'relative' | 'absolute' | 'parent';
+  readonly parentSteps: number;
+}
+type ObserveLookup = (lookup: NavigationLookup) => void;
+
+function localLookup(scope: Placement, mode: NavigationLookup['mode']): NavigationLookup {
+  return { scope, mode, prefix: 'relative', parentSteps: 0 };
+}
+
+function pathLookup(
+  input: { scope: Placement; absolute: boolean; parentSteps: number }, mode: NavigationLookup['mode'],
+): NavigationLookup {
+  return {
+    scope: input.scope, mode, parentSteps: input.parentSteps,
+    prefix: input.absolute ? 'absolute' : input.parentSteps ? 'parent' : 'relative',
+  };
+}
+
+export function navigationOrigin(input: MigrationInput): Placement | null {
+  const { placement, context } = input;
+  if (!placement || context === 'unknown') return null;
+  return context === 'root' ? rootOf(placement) : context === 'parent' ? placement.parent ?? placement : placement;
+}
+
 export interface Effect {
   readonly outcome: Outcome;
   readonly attempt: Attempt;
@@ -41,7 +70,8 @@ function prefixed(scope: Placement, raw: string) {
   const prefix = normalizeRouterStringNavigationInstructionPrefix(raw);
   if (prefix.prefixKind === RouterStringNavigationInstructionPrefixKind.Root) scope = rootOf(scope);
   for (let i = 0; i < prefix.parentContextTraversalCount; i++) scope = scope.parent ?? scope;
-  return { scope, text: prefix.routeExpressionInput };
+  return { scope, text: prefix.routeExpressionInput, parentSteps: prefix.parentContextTraversalCount,
+    absolute: prefix.prefixKind === RouterStringNavigationInstructionPrefixKind.Root };
 }
 
 function location(scope: Placement, raw: string, preview = true) {
@@ -63,11 +93,13 @@ function componentPrefix(scope: Placement, text: string) {
   const rules = routerInterpretation(scope.options.activeProfile);
   if (rules?.normalizedPaths !== false) return prefixed(scope, text);
   if (rules.contextRouter && (text.startsWith('/') || text.startsWith('./'))) return prefixed(scope, text);
+  let parentSteps = 0;
   while (scope.parent && text.startsWith('../')) {
     scope = scope.parent;
     text = text.slice(3);
+    parentSteps++;
   }
-  return { scope, text };
+  return { scope, text, parentSteps, absolute: false };
 }
 
 interface Intent {
@@ -114,7 +146,7 @@ function itemPath(resolver: NavigationResolver, scope: Placement, text: string, 
  * configured endpoint still decides recognition, independently of generation. */
 function fillPath(
   resolver: NavigationResolver, scope: Placement, pattern: string,
-  params: Readonly<Record<string, string>>, viewport: string | null, legacy: boolean,
+  params: Readonly<Record<string, string>>, viewport: string | null, legacy: boolean, observe?: ObserveLookup,
 ): Intent {
   const segments: string[] = [];
   const query = new URLSearchParams(Object.entries(params));
@@ -129,7 +161,7 @@ function fillPath(
     const value = Object.hasOwn(params, name) ? params[name] : null;
     if (!value && (match[1] === '*' || match[3] != null)) continue;
     if (!value || value === '.' || value === '..') {
-      return failed(scope, { kind: 'parameters', reason: `The path requires a URL-safe value for “${name}” (AUR3166).` });
+      return failed(scope, { kind: 'parameters', failureCode: 'AUR3166', reason: `The path requires a URL-safe value for “${name}” (AUR3166).` });
     }
     query.delete(name);
     segments.push(encodeURIComponent(value));
@@ -139,6 +171,7 @@ function fillPath(
   if (selected.text.split('/').some(part => part === '.' || part === '..')) {
     return failed(scope, open('Check context traversal inside the parameterized path.'));
   }
+  observe?.(pathLookup(selected, 'path'));
   const result = scalar(resolver, selected.scope, selected.text, true, viewport);
   return { ...result, suffix: querySuffix(query.toString()) };
 }
@@ -146,6 +179,7 @@ function fillPath(
 function structured(
   resolver: NavigationResolver, input: MigrationInput, scope: Placement,
   value: Extract<Value, { kind: 'component' | 'object' }>, reading: Reading, position: 'top' | 'array' | 'child',
+  observe?: ObserveLookup,
 ): Intent {
   const preview = reading !== 'active';
   const local = position === 'child';
@@ -154,33 +188,35 @@ function structured(
   let attempt: Attempt;
   if (value.kind === 'component') {
     if (value.identity == null) return failed(scope, open('The component identity is unresolved.'));
+    observe?.(localLookup(scope, 'component'));
     attempt = resolver.identity(scope, value.identity, params, viewport, preview, true, preview && !local);
   } else {
     if (!preview && value.slot !== 'component') {
-      return failed(scope, { kind: 'invalid', reason: generator(input)
+      return failed(scope, { kind: 'invalid', failureCode: generator(input) ? 'AUR3404' : 'AUR3400', reason: generator(input)
         ? 'The original path generator requires an eager component instruction (AUR3404).'
         : 'RC requires component on an instruction object (AUR3400).' });
     }
     if (value.slot === 'path') {
       if (value.hasChildren || value.children.length > 0) return failed(scope,
-        { kind: 'invalid', reason: 'A path target cannot also carry child instructions (AUR3400: path-children).' });
+        { kind: 'invalid', failureCode: 'AUR3400', reason: 'A path target cannot also carry child instructions (AUR3400: path-children).' });
       // A child path cannot leave the route selected by its parent.
       // Its query belongs to the whole tree, not the matched child endpoint.
       if (local) {
         if (/^(?:\/|\.\.(?:\/|$))/u.test(value.value)) return failed(scope,
-          { kind: 'invalid', reason: 'A child path cannot select the root or a parent context (AUR3408).' });
+          { kind: 'invalid', failureCode: 'AUR3408', reason: 'A child path cannot select the root or a parent context (AUR3408).' });
         if (value.value.includes('..') || value.hasParams) return failed(scope,
           open('Review child path traversal and substitution on the whole navigation.'));
       }
-      if (value.hasParams || Object.keys(params).length > 0) return fillPath(resolver, scope, value.value, params, viewport, reading === 'legacy');
+      if (value.hasParams || Object.keys(params).length > 0) return fillPath(resolver, scope, value.value, params, viewport, reading === 'legacy', observe);
       const selected = location(scope, value.value);
       if (position === 'top' && viewport && /^[?#]/u.test(value.value) && !scope.options.useUrlFragmentHash) {
-        return failed(scope, { kind: 'invalid', reason: 'A standalone query or fragment cannot target a viewport (AUR3400: query-viewport).' });
+        return failed(scope, { kind: 'invalid', failureCode: 'AUR3400', reason: 'A standalone query or fragment cannot target a viewport (AUR3400: query-viewport).' });
       }
       if (!selected.text || /^[?#]/u.test(selected.text)
         || selected.text.split(/[?#]/u, 1)[0]!.split('/').some(part => part === '.' || part === '..')) {
         return failed(scope, open('Check the displayed page, path traversal and query or fragment navigation.'));
       }
+      observe?.(pathLookup(selected, 'path'));
       return scalar(resolver, selected.scope, selected.text, true, viewport);
     }
     if (!preview && !local) {
@@ -190,8 +226,11 @@ function structured(
       if (!generator(input) && /^(?:\/|\.\.?\/)/u.test(selected.text)) {
         return failed(scope, open('Check object component prefixes under this router; they are not normalized like a string URL.'));
       }
+      observe?.(pathLookup(selected, 'id-or-path'));
       scope = selected.scope;
       value = { ...value, value: selected.text };
+    } else {
+      observe?.(localLookup(scope, 'id'));
     }
     const eager = preview || generator(input) || position === 'top' || value.hasParams || Object.keys(params).length > 0
       || routerInterpretation(scope.options.activeProfile)?.nestedIdentityWithoutParams;
@@ -258,7 +297,7 @@ function scalar(
   const { browserLegacy = false, fallback = true, queryParams } = options;
   const old = !preview || browserLegacy;
   if (!preview && !scope.options.useUrlFragmentHash && /\/#.*\?/u.test(text)) {
-    return failed(scope, { kind: 'invalid', reason: 'The original URL parser leaves a trailing path separator before the fragment (AUR3500).' });
+    return failed(scope, { kind: 'invalid', failureCode: 'AUR3500', reason: 'The original URL parser leaves a trailing path separator before the fragment (AUR3500).' });
   }
   const query = text.search(/[?#]/u);
   const tail = query < 0 ? '' : text.slice(query);
@@ -322,7 +361,9 @@ function scalar(
   return { scope, rendered, suffix, attempt };
 }
 
-function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope: Placement, reading: Reading): Intent {
+function resolveInput(
+  resolver: NavigationResolver, input: MigrationInput, scope: Placement, reading: Reading, observe?: ObserveLookup,
+): Intent {
   const preview = reading !== 'active';
   let value = input.value;
   if (value.kind === 'unknown') return failed(scope, open(value.reason));
@@ -331,7 +372,7 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
       const reason = !preview && generator(input) ? 'Generation requires a component instruction (AUR3404).'
         : preview ? `Invalid navigation instruction (AUR3400: ${value.fault}).`
           : 'RC requires component on an instruction object (AUR3400).';
-      return failed(scope, { kind: 'invalid', reason });
+      return failed(scope, { kind: 'invalid', reason, failureCode: !preview && generator(input) ? 'AUR3404' : 'AUR3400' });
     }
     // A conflicting path or route was ignored on the released component arm.
     value = { kind: 'object', slot: 'component', value: value.component, params: {}, viewport: null, children: [] };
@@ -345,6 +386,7 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
       if (!/^[\w-]+(?:\/[\w-]+)*$/u.test(selected.text)) {
         return failed(scope, open('Check punctuation and URL syntax inside the instruction array.'));
       }
+      observe?.(pathLookup(selected, preview ? 'path' : 'id-or-path'));
       const attempt = preview ? resolver.path(selected.scope, selected.text, null, true, false)
         : itemPath(resolver, selected.scope, selected.text, null);
       return { scope: selected.scope, rendered: selected.text, suffix: '', attempt };
@@ -356,10 +398,11 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
     if (preview && input.slot === 'route' && !input.companionParams && value.kind === 'object') {
       return failed(scope, { kind: 'invalid', reason: 'Explicit route: accepts a route id or component, not an instruction object.' });
     }
-    return structured(resolver, input, scope, value, reading, input.value.kind === 'array' ? 'array' : 'top');
+    return structured(resolver, input, scope, value, reading, input.value.kind === 'array' ? 'array' : 'top', observe);
   }
   const raw = value.value;
   if (preview && input.slot === 'route') {
+    observe?.(localLookup(scope, 'id'));
     const target = identity(resolver, scope, raw, {}, null, true);
     return target.kind === 'match' ? { scope: target.scope, rendered: target.path, suffix: querySuffix(target.query), attempt: target }
       : failed(scope, target);
@@ -387,6 +430,7 @@ function resolveInput(resolver: NavigationResolver, input: MigrationInput, scope
     || (scope.options.useUrlFragmentHash && raw.includes('#')))) {
     return failed(selected.scope, open('Check queryParams with viewport, instruction syntax, or a hash that could change the path.'));
   }
+  observe?.(pathLookup(selected, preview ? 'path' : 'id-or-path'));
   const result = scalar(resolver, selected.scope, selected.text, preview, null, { queryParams: input.queryParams });
   return { ...result, origin: selected.scope, scope: selected.display,
     rendered: result.rendered == null ? null : selected.prefix + result.rendered };
@@ -396,7 +440,9 @@ export function generator(input: MigrationInput): boolean {
   return input.operation === 'generatePath' || input.operation === 'generateRootedPath' || input.operation === 'generateRelativePath';
 }
 
-function generate(resolver: NavigationResolver, input: MigrationInput, start: Placement, reading: Reading): Effect {
+function generate(
+  resolver: NavigationResolver, input: MigrationInput, start: Placement, reading: Reading, observe?: ObserveLookup,
+): Effect {
   const preview = reading !== 'active';
   const array = input.operation === 'generatePath' && input.value.kind === 'array' && input.value.items.length === 1
     && input.value.items[0]?.kind === 'string';
@@ -411,10 +457,11 @@ function generate(resolver: NavigationResolver, input: MigrationInput, start: Pl
   let result: Intent;
   if (raw != null && !preview) {
     const selected = componentPrefix(start, raw);
+    observe?.(pathLookup(selected, 'id'));
     const id = resolver.identity(selected.scope, selected.text, {}, null, false);
     if (id.kind === 'unknown') return unknown(id.reason);
     result = { scope: selected.scope, attempt: id, rendered: id.kind === 'match' ? id.path : selected.text, suffix: '' };
-  } else result = resolveInput(resolver, input, start, reading);
+  } else result = resolveInput(resolver, input, start, reading, observe);
   if (result.attempt.kind === 'unknown') return unknown(result.attempt.reason);
   if (result.rendered == null) return effect(result.attempt, 'throws', 'Generation throws. ' +
     (result.attempt.kind === 'match' ? '' : result.attempt.reason));
@@ -646,12 +693,11 @@ function withLookup(input: MigrationInput, base: Placement, start: Placement, na
 }
 
 export function evaluate(
-  resolver: NavigationResolver, input: MigrationInput, reading: Reading,
+  resolver: NavigationResolver, input: MigrationInput, reading: Reading, observe?: ObserveLookup,
 ): Effect {
   const preview = reading !== 'active';
-  if (input.placement == null || input.context === 'unknown') return unknown('No single routing context is proved for this source.');
-  const scope = input.context === 'root' ? rootOf(input.placement)
-    : input.context === 'parent' ? input.placement.parent ?? input.placement : input.placement;
+  const scope = navigationOrigin(input);
+  if (!scope) return unknown('No single routing context is proved for this source.');
   const options = scope.options;
   const rules = routerInterpretation(options.activeProfile);
   if (options.activeProfile === FREEZE_PROFILE && resolver.index.target != null && resolver.index.target !== FREEZE_PROFILE) {
@@ -692,7 +738,7 @@ export function evaluate(
     : 'No supported router version is proved at this registration.');
   if (options.registrationProblem != null) return unknown(options.registrationProblem);
   if (input.bindingError) {
-    return effect({ kind: 'invalid', reason: input.bindingError }, 'compile-error', input.bindingError);
+    return effect({ kind: 'invalid', reason: input.bindingError, failureCode: 'AUR0707' }, 'compile-error', input.bindingError);
   }
   const unsupportedEager = options.useEagerLoading && (inventory || preview || scope.parent || generator(input)
     || input.slot === 'route' || input.queryParams || input.value.kind !== 'string'
@@ -737,8 +783,8 @@ export function evaluate(
   // under LegacyUrlSyntax) independently selects a different, unguarded page.
   const entry = generator(input) ? undefined : entries(resolver, scope, reading);
   try {
-    if (!entry) return generate(resolver, input, scope, reading);
-    const plan = resolveInput(resolver, input, scope, reading);
+    if (!entry) return generate(resolver, input, scope, reading, observe);
+    const plan = resolveInput(resolver, input, scope, reading, observe);
     const result = { ...navigation(resolver, input, scope, reading, entry.enter, plan), ...entry };
     if (syntax.late && reading === 'proposal' && options.activeProfile === FREEZE_PROFILE) {
       result.outcome = { ...result.outcome, summary: result.outcome.summary + ' LegacyUrlSyntax was registered after app() created the router.' };

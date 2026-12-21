@@ -267,14 +267,21 @@ export class MigrationContexts {
   }
 
   source(address: AddressHandle | null | undefined): SemanticRouterMigrationSource | null {
-    if (address == null) return null;
-    const span = sourceSpanAddressForAddress(this.store, address);
-    const file = sourceFileAddressForAddress(this.store, address);
-    if (span == null || file == null) return null;
-    const filePath = sourceFileAddressHostPath(this.app.project.workspaceRootDir, file);
-    if (this.app.project.sourceOwnership.admissionForHostPath(filePath) == null) return null;
-    return { filePath, start: span.start, end: span.end };
+    return navigationSource(this.store, this.app, address);
   }
+}
+
+/** Resolve authored spans before admitting a cursor to the full placement index. */
+export function navigationSource(
+  store: KernelStore, app: AureliaAppWorldProjectEmission, address: AddressHandle | null | undefined,
+): SemanticRouterMigrationSource | null {
+  if (address == null) return null;
+  const span = sourceSpanAddressForAddress(store, address);
+  const file = sourceFileAddressForAddress(store, address);
+  if (span == null || file == null) return null;
+  const filePath = sourceFileAddressHostPath(app.project.workspaceRootDir, file);
+  if (app.project.sourceOwnership.admissionForHostPath(filePath) == null) return null;
+  return { filePath, start: span.start, end: span.end };
 }
 
 function append<K, T>(map: Map<K, T[]>, key: K, value: T): void {
