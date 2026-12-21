@@ -212,8 +212,10 @@ that folder in the [Extension Development Host](development.md#try-an-edit-in-vs
 You can inspect the code without starting the app.
 
 - **From a link:** In `src/app.html`, hover over `account-1` in the
-  first link. Put the cursor there and run **Aurelia: Inspect Routing Context**.
-  Choose **Inspect route parameters**. Compare `current.id` with
+  first link. To compare adjacent links, press **Escape** to dismiss
+  the first hover, then check the path at the top of the next one.
+  Put the cursor back on `account-1`, run **Aurelia: Inspect Routing Context**
+  and choose **Inspect route parameters**. Compare `current.id` with
   `billing.id`. Select `billing.id` and choose **Open parameter read**.
 - **From the page:** In `src/detail.ts`, hover over `getRouteParameters`
   in the `billing` field or the last `id` in `this.billing.id`. Look
@@ -254,10 +256,20 @@ Look at what the handler actually reads. The inspector traces
 or TypeScript. It doesn’t count every way the page can get an ID.
 A component might use its `loading` arguments, a guard or a store instead.
 
-For example, the `id` that `loading(params)` receives belongs to that
-route. Don’t apply a parent-first reading from another field to it.
-Set a breakpoint in the handler and compare `params.id` with the value
-the button uses. Change only the account and repeat.
+For a concrete example, take `items/:itemId` and open
+`items/42?itemId=99&ref=nav#details` with `treatQueryAsParameters: true`.
+On all three RCs and the 2.0 preview, we got these two results
+**during the same call** to `loading`:
+
+| Read | `itemId` | `ref` |
+| --- | --- | --- |
+| The hook’s `params` argument | `"42"` | `"nav"` |
+| `this.context.getRouteParameters()` | `"99"` | `"nav"` |
+
+Both reads included the query. They disagreed on which value wins a
+collision. The hook kept the path value. The default helper tried the
+query first. If the record on screen surprises you, compare the hook
+argument, a fresh read and the actual value used by the button.
 
 ### Can the URL tell me what’s in a field?
 
