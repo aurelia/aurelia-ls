@@ -217,8 +217,8 @@ new Aurelia().register(StandardConfiguration).app({ component: App, host: docume
       }
       // The card must stand alone, yet add information beside the native
       // marker. Only the literal list proves the finite set of text values.
-      const incoming = markup === initial ? 'string' : "'5' | '10' | '20'";
-      expect(hover).toContain(`Warning \`binding-source-assignment-strictness\`: Can write ${incoming}; 'pageSize' expects number.`);
+      expect(hover).toContain("Warning `binding-source-assignment-strictness`: Can write text; 'pageSize' expects number.");
+      expect(hover.includes("Write type: '5' | '10' | '20'.")).toBe(markup === inline);
       expect(hover).not.toContain(items[0]!.message);
       const range = (start: number, token: string) => ({
         start: positionAt(markup, start), end: positionAt(markup, start + token.length),

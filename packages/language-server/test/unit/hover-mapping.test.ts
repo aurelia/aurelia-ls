@@ -3098,10 +3098,13 @@ describe("bounded semantic hover mapping", () => {
         valueTypeSource: "assignment-target", valueTypeDisplay: "'5' | '10' | '20'",
       },
     };
-    const hover = (changes: object = {}, effect: string | null = "assignment") => markdown(test.map({
+    const hover = (changes: object = {}, effect: string | null = "assignment", write = {}) => markdown(test.map({
       selectedMemberName: "pageSize",
       selectedMember: member("pageSize", null, "number"),
-      formWrite: effect && { effect, sourceName: "pageSize" },
+      formWrite: effect && {
+        effect, sourceName: "pageSize", writeType: row.suggestion.valueTypeDisplay, destinationType: "number", textWrite: true,
+        ...write,
+      },
       diagnostics: [{ ...row, ...changes }],
       diagnosticPresentation: {
         kind: "presented", rawRowCount: 1,
@@ -3113,10 +3116,15 @@ describe("bounded semantic hover mapping", () => {
       },
     }));
     expect(hover()).toContain("pageSize: number");
-    expect(hover()).toContain("Warning `binding-source-assignment-strictness`: Can write '5' | '10' | '20'; 'pageSize' expects number.");
+    expect(hover()).toContain("Warning `binding-source-assignment-strictness`: Can write text; 'pageSize' expects number. Write type: '5' | '10' | '20'.");
     expect(hover()).not.toContain("Check the option");
-    expect(hover({ suggestion: { ...row.suggestion, valueTypeDisplay: "string" } }))
-      .toContain("Can write string; 'pageSize' expects number.");
+    const withType = (type: string, textWrite?: true) => hover(
+      { suggestion: { ...row.suggestion, valueTypeDisplay: type } }, "assignment", { writeType: type, textWrite },
+    );
+    expect(withType("string", true)).toContain("Can write text; 'pageSize' expects number.");
+    expect(withType("string | number")).toContain("Can write string | number; 'pageSize' expects number.");
+    expect(withType("LongType".repeat(30))).toContain(summary);
+    expect(withType("'5' | ".repeat(30) + "'10'", true)).toContain("Can write text; 'pageSize' expects number.");
     for (const effect of ["array-membership", "array-selection", "unknown", null]) {
       expect(hover({}, effect)).toContain(summary);
     }
@@ -3127,7 +3135,7 @@ describe("bounded semantic hover mapping", () => {
       { suggestion: null },
       { suggestion: { ...row.suggestion, valueTypeDisplay: null } },
       { suggestion: { ...row.suggestion, valueTypeDisplay: "number" } },
-      { suggestion: { ...row.suggestion, valueTypeDisplay: "LongType".repeat(30) } },
+      { suggestion: { ...row.suggestion, valueTypeDisplay: "string" } },
     ]) expect(hover(changes)).toContain(summary);
   });
 

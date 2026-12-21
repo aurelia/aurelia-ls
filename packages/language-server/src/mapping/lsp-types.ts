@@ -2523,21 +2523,29 @@ function hoverWriteMismatch(
   value: SemanticTemplateCursorInfoResult,
   row: SemanticTemplateCursorInfoResult["diagnostics"][number],
 ): string | null {
+  const write = value.formWrite;
   const { suggestion, selectedMemberName, ownerTypeDisplay } = row;
   if (row.diagnosticKind !== "binding-source-assignment-strictness"
     || row.severity !== "warning" || row.frameworkErrorCode != null
     || value.diagnostics.length !== 1 || value.sharedOwnerContexts?.length || value.uncertainty
     // On a collection path the transported item isn't a replacement
     // for the whole field. Keep the primary explanation on open paths.
-    || value.formWrite?.effect !== "assignment" || value.formWrite.sourceName !== selectedMemberName
+    || write?.effect !== "assignment" || write.sourceName !== selectedMemberName
     || !selectedMemberName || selectedMemberName !== value.selectedMemberName
     || !ownerTypeDisplay || row.missingInputs.length !== 1
     || suggestion?.suggestionKind !== "align-assignment-type"
-    || suggestion.valueTypeSource !== "assignment-target" || !suggestion.valueTypeDisplay
-    || suggestion.valueTypeDisplay === ownerTypeDisplay) return null;
-  const message = `Can write ${suggestion.valueTypeDisplay}; '${selectedMemberName}' expects ${ownerTypeDisplay}.`;
-  // Don't clip the destination out of an unusually long type comparison.
-  return fitsHoverContext(message) && !/[\r\n]/u.test(message) ? message : null;
+    || suggestion.valueTypeSource !== "assignment-target" || !write.writeType
+    || suggestion.valueTypeDisplay !== write.writeType || ownerTypeDisplay !== write.destinationType
+    || write.writeType === ownerTypeDisplay) return null;
+
+  // Don't rely on hearing quotation marks to distinguish '5' from 5.
+  // Lead with the contrast; a long literal union is optional evidence.
+  const incoming = write.textWrite ? "text" : write.writeType;
+  const message = `Can write ${incoming}; '${selectedMemberName}' expects ${ownerTypeDisplay}.`;
+  if (!fitsHoverContext(message) || /[\r\n]/u.test(message)) return null;
+  if (!write.textWrite || write.writeType === "string") return message;
+  const detailed = `${message} Write type: ${write.writeType}.`;
+  return fitsHoverContext(detailed) && !/[\r\n]/u.test(detailed) ? detailed : message;
 }
 
 function semanticRuntimeHoverStatus(
