@@ -7,6 +7,38 @@ and exercises real saves. The two apps deliberately have the same filenames and
 many identical lines. Only beta has the root `reports` id. The sibling, templates,
 scripts, route table and manifests are controls, not sources of expected answers.
 
+## Whole-framework upgrades and rollback
+
+The route ID `reports` opens Archive, but `/reports` is also the path to Report.
+The same link can render the same href before and after an upgrade yet take
+users to a different page. A source change that keeps the click working need
+not preserve an old bookmark. To check those questions separately, use the
+installed receipt from the [version fixtures](release-versions.mjs):
+
+```sh
+node scripts/release-versions.mjs --candidate /path/to/preview.json
+node scripts/release-migration-directions.mjs /path/to/installed.json
+```
+
+Use the reviewed **5e3888dfe6** package set, a current semantic-runtime build
+and Playwright Chromium. To replay **5ca34bb1f0** instead, replace
+`--candidate` with `--freeze` and also pass `--freeze` to the second command.
+These are separate, unreleased targets, not the historical router overlays.
+
+The second command copies verified packages to fresh temporary apps. It compares
+the HTML link and TypeScript call against Chromium across all 16 ordered pairs
+of RC.0, RC.1, RC.2 and the selected preview, including each self-comparison.
+Stable paths and a dynamic call keep “unchanged” and “unknown” distinct.
+The smaller app here deliberately avoids `IContextRouter`, absent from RC.0.
+
+Only the two RC.2 → preview changes in this app should earn edits. The runner
+checks each proposal against a hand-written control on both builds, including
+copied links, reloads, previously issued URLs and the preview's
+`LegacyUrlSyntax` option. It also checks refusal and recovery after a local
+change to a **copied** router module. No LS-generated text is executed.
+See the printed `directions.json` for the evidence. The checks below use
+different fixtures and retain their original router-only targets.
+
 ## One workspace per consumer
 
 For source-only work, `stageMigrationSources()` returns fresh `root`, `alphaRoot`
