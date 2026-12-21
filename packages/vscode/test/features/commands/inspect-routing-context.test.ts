@@ -626,3 +626,22 @@ test("a proven path without a getRouteParameters call does not rule out lifecycl
   list.pick.hide();
   await pending;
 });
+
+test("decoded likely credentials are not repeated when a different file opens the incoming list", async () => {
+  const example = input("A-24", 2);
+  const projected = { ...example, read: { ...example.read, includesQuery: true, results: [
+    { key: "accessKey", values: [{ ...accountId, origin: "query" as const, value: ["private", "other"] }], reason: null },
+  ] }, row: { ...example.row, parameters: { ...first, query: [{ key: "accessKey", value: "private" }] } } };
+  const reverse = readSite([projected]);
+  const h = harness({ ...reverse, reader: { ...reverse.reader!, key: "accessKey" } });
+  const pending = h.run();
+  const list = await h.picker();
+  expect(list.items[0]?.label).toBe("billing.accessKey → value withheld");
+  expect(list.items[0]?.detail).toContain("Query: accessKey=value withheld");
+  list.pick.accept(0);
+  const detail = await h.picker(1);
+  expect(detail.items[0]).toMatchObject({ label: "accessKey → value withheld", detail: "From query" });
+  detail.pick.accept(0);
+  await pending;
+  expect(h.message.mock.calls[0]?.[1]?.detail).not.toContain("private");
+});

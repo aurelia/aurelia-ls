@@ -1,3 +1,4 @@
+import { sensitiveRoutingParameterKey } from "@aurelia-ls/language-server/protocol";
 import type {
   NavigationContextReview, NavigationContextRow, NavigationParameterIncoming, NavigationParameterLevel,
   NavigationParameterProjection, NavigationParameterRead, NavigationParameters, NavigationReader, ReviewLocation,
@@ -33,9 +34,7 @@ function cursor(token: ReviewLocation | null | undefined, source: ReviewLocation
 
 function literal(key: string, value: Value["value"]) {
   if (value === null) return "value unknown";
-  if (/(?:password|passwd|secret|token|credential|api[-_]?key|authorization|signature|session[-_]?id)/iu.test(key)) {
-    return "value withheld";
-  }
+  if (sensitiveRoutingParameterKey(key)) return "value withheld";
   return plain(JSON.stringify(value));
 }
 
