@@ -26,6 +26,15 @@ required = true
 enabled_tools = ["aurelia_map", "aurelia_check", "aurelia_explain", "aurelia_rename"]
 ```
 
+If a reply suggests a tool this list doesn't allow, leave the list as
+it is. For example, a rename review may offer `packagesCall` to inspect
+the compiler. With these four tools, you can still inspect the disputed
+template token with `aurelia_explain` and list known references with
+`aurelia_rename`. Keep the saved location and project scope; drop
+`newName`, `expectedText`, `view` and `page`. Report which importer or
+setting still needs verification. A reference list doesn't authorize a
+rename. With only map and check, report the project and findings instead.
+
 For [framework comparisons](../../../../docs/framework-versions.md),
 review `aurelia_framework` and `aurelia_migration` separately. The
 example above doesn't enable them. For a [source build](../../README.md#develop-from-source),

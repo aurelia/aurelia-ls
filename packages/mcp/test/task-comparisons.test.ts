@@ -210,7 +210,7 @@ test('a full freeze needs explicit navigation on every hop; project rules and si
   const revision = '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d';
   const scope = { compareTo, excludedWorkspaceRoots: ['archive'] };
   type Call = { name: string; arguments: Record<string, unknown> };
-  type Review = Record<'nextCall' | 'siteCall' | 'proofCall' | 'navigationCall' | 'rulesCall', Call>;
+  type Review = Record<'nextCall' | 'siteCall' | 'proofCall' | 'navigationCall' | 'projectCall' | 'rulesCall', Call>;
   const ask = (args: object) => app.ask<Review>('aurelia_migration', args);
   try {
     const first = await ask({ ...scope, area: 'templates', page: { size: 0 } });
@@ -229,6 +229,13 @@ test('a full freeze needs explicit navigation on every hop; project rules and si
       sites: [{ placements: [{ after: { lookup: expect.stringContaining('Matched by path') } }] }],
     });
     expect(inventory.text).toContain('Matched by path');
+    const filtered = await ask({ ...navigation.arguments, kind: 'imperative', filePath: 'app.html', page: { size: 0 } });
+    expect(filtered.value).toMatchObject({ selected: { rows: 0 }, projectCall: navigation });
+    expect(filtered.text).toContain('All project navigation: ' + JSON.stringify(navigation));
+    const reset = await ask(filtered.value.projectCall.arguments);
+    expect(reset.value).toMatchObject({
+      view: 'navigation', target: compareTo, selected: { sites: 3 }, projectCall: null,
+    });
     expect(inventory.text.indexOf('Matched by path')).toBeLessThan(inventory.text.indexOf('Site call: '));
     expect(inventory.text).toContain('Saved · target');
     expect(inventory.text).toContain('unreleased');
@@ -254,6 +261,7 @@ test('a full freeze needs explicit navigation on every hop; project rules and si
     const impact = 'Click: Archive → Report · same href';
     expect(here.value).toMatchObject({ rows: [expect.objectContaining({ status: 'changed', impact })] });
     expect(here.text).toContain('Static comparison: ' + impact);
+    expect(here.text.indexOf('Static comparison:')).toBeLessThan(here.text.indexOf('Project navigation sites'));
     await expect(ask({ ...scope, siteId: inventory.value.siteCall.arguments.siteId })).rejects.toThrow(/view=navigation/);
     await expect(ask({ ...scope, view: 'navigation', area: 'templates' })).rejects.toThrow(/routing only/);
     app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: compareTo }));

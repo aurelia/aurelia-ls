@@ -37,6 +37,7 @@ async function prompt(name: string, args: Record<string, string>) {
 test('discovery works without a project and recommends only tools on the connected menu', async () => {
   const instructions = client.getInstructions()!;
   expect(instructions).toContain('saved files');
+  expect(instructions).toContain('available and permitted');
   expect(instructions).toContain('absolute workspaceRoot');
   expect(instructions).toContain('zero-based UTF-16');
   expect(instructions).toContain('excludedWorkspaceRoots');
@@ -47,6 +48,8 @@ test('discovery works without a project and recommends only tools on the connect
   if (!contents[0] || !('text' in contents[0])) throw new Error('Expected the Aurelia guide as text');
   const guide = contents[0].text;
   expect(guide).toContain('compareCall');
+  expect(guide).toContain('Drop both `newName` and `expectedText`');
+  expect(guide).toContain('not edit safety or upgrade effects');
   expect(guide).toContain('templateScope');
   expect(guide).toContain('display-label.bind');
   expect(guide).toContain('view="bindables"');
@@ -136,6 +139,8 @@ test('migration asks for a target when none was requested and inspects active ru
   expect(review.first).toEqual({ name: 'aurelia_framework', arguments: { ...args, page: { size: 0 } } });
   expect(review.text).toContain(compareTo);
   expect(review.text).toContain('view="rules"');
+  expect(review.text).toContain('Do not change permissions');
+  expect(review.text).toContain('old bookmarks under each parent');
   const result = await client.callTool(review.first);
   expect(result.isError).not.toBe(true);
   expect(result.structuredContent).toMatchObject({

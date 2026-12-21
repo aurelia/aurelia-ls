@@ -9,6 +9,7 @@ const guideUri = 'aurelia://semantic-runtime/orientation';
 
 export const AURELIA_TASK_INSTRUCTIONS = [
   'Aurelia inspects saved files without running or editing the project.',
+  'Use only calls available and permitted here. If a suggested tool is missing, report the project, site and unresolved question instead of changing permissions.',
   'Use an absolute workspaceRoot for project tools. Keep any projectRootHints and excludedWorkspaceRoots on related calls.',
   'For a known file, use filePath (absolute or workspace-relative), not a search query.',
   'Use aurelia_map when the project or feature is unclear. If several projects match, confirm the projectKey rather than picking the first.',
@@ -19,6 +20,7 @@ export const AURELIA_TASK_INSTRUCTIONS = [
 
 const guide = [
   '# Working with saved Aurelia source',
+  'Follow only permitted calls. With map and check alone, report ownership and saved findings, not edit safety or upgrade effects.',
   '## Which app owns this file?',
   'Use `aurelia_map` with `filePath` for an exact file. Its `query` filters feature names, routes and source paths, not file contents. '
     + 'For a caption or handler name, locate the text in the source first.',
@@ -33,6 +35,8 @@ const guide = [
     + 'Use `recheckCall` before editing. '
     + 'A successful recheck confirms that the reviewed plan is still current, not that it preserves behavior. It returns only the first page. '
     + 'Discard the plan if the call fails, returns choices or no longer gives an exact, complete, available plan.',
+  'For known references after a refusal, keep the same project and saved location. Drop both `newName` and `expectedText`, plus `page` and `view`. '
+    + 'If you cannot inspect the compiler, report the unverified importer and disputed spelling. Never replace candidate rows.',
   '## Did my change introduce findings?',
   'For a project check omit `filePath`. A feature search does not limit the check to its matches. '
     + 'Before editing, call `aurelia_check` with `view="baseline"` and no page. After saving, use the returned `compareCall` in the same session and scope. '
@@ -78,7 +82,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
       'Keep the same workspace scope. If several projects match, ask which to use and repeat with that projectKey.',
       ...(args.query ? ['For a known file use filePath instead of query. For a caption or handler, locate it in the source first.'] : []),
       'Follow a returned templateCall when relevant. Distinguish where a component is declared from where it is used.',
-      'For competing definitions, use aurelia_explain at the actual template token. For public attributes, use view="bindables" on the component tag. Do not select by spelling alone.',
+      'For competing definitions, use aurelia_explain if permitted at the actual template token. For public attributes, use view="bindables" on the component tag. Do not select by spelling alone.',
       'Show the source path for each confirmed link and identify any missing link. A route path is not a verified browser URL.',
     ]);
   });
@@ -92,7 +96,8 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
       ...scopeFields,
     },
   }, ({ compareTo, ...scope }) => request([
-    'Review a possible migration without changing packages or source. Identify the active interpretation first:',
+    'Review a possible migration without changing packages or source. If framework or migration tools are unavailable, report the missing check. Do not change permissions.',
+    'Identify the active interpretation first:',
     JSON.stringify({ name: 'aurelia_framework', arguments: { ...scope, page: { size: 0 } } }),
     'Resolve any project ambiguity first. Follow packagesCall to inspect actual importers and JS candidates, rulesCall for the full active rule table. Advertised versions, entry matches and active rules are different evidence.',
     compareTo
@@ -102,7 +107,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
     'Record the current installation, source and observed app result before changing them. Rechecking compares the latest saved source under two interpretations, not the earlier app. Verify the operation and its saved output on both ends, including rollback.',
     'Review the whole project before filtering by area, file or status. Use area="routing" for release rule sites.',
     `For ${FREEZE_PROFILE}, start with view="rules" and follow navigationCall for the separate inventory. Keep view="navigation" on its site, placement and proof calls. Do not add the two counts.`,
-    'Only the two pre-merge #2595 snapshots default to navigation. Compare the copied link and written address independently.',
+    'Only the two pre-merge #2595 snapshots default to navigation. Use projectCall to remove filters. Compare the copied link, clicked destination, written address, reload and old bookmarks under each parent.',
     'Report changes with source locations, unchanged controls and unresolved evidence separately. Missing observations do not prove compatibility.',
   ]));
 }

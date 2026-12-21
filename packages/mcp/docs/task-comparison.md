@@ -286,8 +286,10 @@ node packages/mcp/out/query.js rename --workspaceRoot "/work/store" --filePath s
 Replace the example position with an actual saved member location. For
 multiple pages use `--jsonl` from the start. A candidate read never returns
 a plan, even when the name is safe. On an older server without this view,
-a short preview may omit locations. Use the expert structured reference
-query for the same project and cursor, not a cursor from another process.
+a short preview may omit locations. If an expert reference query is
+already available and permitted, use the same project and saved location.
+Don't carry a page cursor across processes. If you can't inspect the
+remaining sites, report what's unverified rather than proceeding.
 
 Inspect all pages. Immediately before making changes outside the tool,
 follow the returned `recheckCall` when available. It rechecks the plan
@@ -305,6 +307,31 @@ unmodified component lookups and public names too. After saving, check
 the whole project and test those uses; zero findings alone cannot confirm
 that a tag still selects the same component.
 
+### When a dependency is outside the proposed edits
+
+In a quote editor, `price` starts at 7 and a line contains two units.
+The total reads `this.price * this.qty`, but `@computed('price')` also
+names the field. A rename to `fare` can look right on the first render
+even if the total no longer updates.
+
+**MCP 0.4.0 can miss that string, even on a successful recheck.**
+Don't apply a proposal that leaves the dependency behind. In a source
+build, inspect the declaration, template, method and dependency together.
+If the tool can't establish what a dependency observes, inspect the
+reported source and the owner of the watched object. To read verified
+uses, repeat `aurelia_rename` at the same saved position with **neither**
+`newName` nor `expectedText`, and without `view` or `page`. Unproven
+locations are not substitutions.
+
+If a computed dependency lives in a shared constant, first verify
+which property it names and where else that constant is used. If
+appropriate, give this getter its own explicit dependency, save and
+request a **new** preview. Inspect the string as well as ordinary
+TypeScript and template reads. After editing, increment the price twice:
+the rendered total must go **14 → 16 → 18**. Check any other consumer
+of the constant too. If you cannot justify the edit, leave the name
+alone and report the blocker.
+
 ## Compare saved checks
 
 A check without `filePath` covers the selected project. A file check
@@ -319,6 +346,15 @@ Read `templateScope` independently of diagnostic row coverage. Zero rows
 with an unrepresented template do **not** certify the bindings. Inspect
 `templateScope.unrepresentedExamples` for up to three unmatched candidates.
 These are not necessarily errors or intended Aurelia templates.
+
+For example, adding a missing `discountCode` to the view-model and
+pointing its template import elsewhere can both produce zero rows for
+`quote.html`. In the first case, check that this file still has a
+compiled resource in the app. In the second, restore the intended
+import before judging the fix. With only authoring resources, check
+registration too. Match same-named apps by project root. Compare
+[Aurelia: Check Active File](../../vscode/README.md) with the saved
+check only after saving the template **and** its companion script.
 
 A file check of [`aurelia.project.json`](../../../docs/project-configuration.md)
 reports configuration state and problems only. Follow `configurationCall`
@@ -402,28 +438,45 @@ published MCP 0.4.0 download**. Confirm that `aurelia_framework` lists
 `5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d`, not `master-af62886741`,
 a #2595 snapshot or a published release.
 
-Start in the LS checkout. Replace `/work/store` with the absolute path
-of an RC.0, RC.1 or RC.2 app. In a workspace with several apps, add
-`--projectKey` with the key of the intended consumer to each command.
+From the LS checkout, start a retained session. A one-shot command
+can show totals, but it exits before you can follow a returned call.
 
 ```sh
-node packages/mcp/out/query.js framework --workspaceRoot "/work/store" --view packages --packageName "@aurelia/router"
-node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo freeze-5ca34bb1f0 --pageSize 0
-node packages/mcp/out/query.js migration --workspaceRoot "/work/store" --compareTo freeze-5ca34bb1f0 --view navigation --pageSize 1
+node packages/mcp/out/query.js --jsonl
 ```
 
-The second call compares project rules on the saved source. It doesn't
-switch profiles. A zero-size page gives totals; follow `nextCall` for
-evidence. Follow `navigationCall` for a **separate project inventory**
-(third command, with a smaller page). Keep `view: "navigation"` even
-when focusing a `siteId` or asking for proof. Use `rulesCall` to return
-to the whole project. Don't add the two totals. A reported `lookup`
-explains where resolution started and which route table matched, which
-can differ from the component that owns the template. In MCP:
+Send each request as one line. Replace `/work/store` with the absolute
+path of the RC.0, RC.1 or RC.2 workspace. If there are multiple apps,
+use `aurelia_map` with `view: "projects"` first and include the intended
+consumer's `projectKey` in both requests.
+
+```json
+{"name":"aurelia_framework","arguments":{"workspaceRoot":"/work/store","view":"packages","packageName":"@aurelia/router"}}
+```
+
+```json
+{"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"freeze-5ca34bb1f0","page":{"size":0}}}
+```
+
+The second request compares project rules on the saved source without
+switching profiles. Send its entire `value.value.nextCall`, when present,
+as the next line in **that same process**. Keep following the returned
+calls for evidence. `navigationCall` opens a **separate project inventory**.
+Don't add the two totals. Keep `view: "navigation"` even when focusing a
+`siteId` or asking for proof. A reported `lookup` explains where resolution
+started and which route table matched, which can differ from the component
+that owns the template.
+
+To inspect just imperative calls, for example:
 
 ```json
 {"name":"aurelia_migration","arguments":{"workspaceRoot":"/work/store","compareTo":"freeze-5ca34bb1f0","view":"navigation","kind":"imperative","page":{"size":1}}}
 ```
+
+A filter can hide a declarative link or another placement. To remove
+it, use `projectCall` when offered, or keep just workspace scope, project
+key, target and `view: "navigation"`. `rulesCall` switches to project
+rules, **not** to the remaining links.
 
 **What would an edit do?** A change proposal requires installed and
 active RC.2 rules at the effective router registration. RC.0 and RC.1
@@ -458,6 +511,15 @@ to itself tests agreement on observed facts, not compatibility. For
 automatic interpretation again, remove the override or set it to
 `"installed"`. After any change, restart without prior IDs or cursors.
 Offline guidance uses its own documentation revision, not this selector.
+
+Before upgrading, keep the old source, config, manifest, lockfile and
+running build together. For each placement, compare the copied link,
+clicked destination and written URL, then reload and open an old
+bookmark. Check the component **and** its parameters, not just the URL.
+Test an unaffected link too. To reverse the upgrade, restore compatible
+source, settings and packages from that same point, restart, confirm the
+active rules and repeat those checks, including URLs shared during the
+upgrade. A reverse rule comparison doesn't perform a rollback.
 
 ### Read every page of a CLI comparison
 

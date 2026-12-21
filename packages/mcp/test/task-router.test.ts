@@ -70,6 +70,11 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
     expect(first.text).toContain('Related (outside page) [unchanged] Second');
     expect(first.text).toContain('No shared alternative is proved');
     expect(first.text).toContain('Keep projectKey and compareTo.');
+    const project = JSON.parse(first.text.match(/^All project navigation: (.+)$/m)![1]!);
+    expect(project).toEqual({ name: taskName, arguments: { workspaceRoot, projectKey, compareTo, view: 'navigation' } });
+    expect((await ask(project.arguments)).answer.value).toMatchObject({
+      selected: { sites: 2, rows: 4, changed: 2, unchanged: 2 }, projectCall: null,
+    });
     expect(first.answer.value).toMatchObject({ guidance: expect.stringContaining('Replace filters and paging with siteId') });
     const next = JSON.parse(first.text.match(/^Next call: (.+)$/m)![1]!);
     expect(next).toMatchObject({

@@ -44,6 +44,17 @@ export function describeCommand(operation: AureliaToolOperation, json: boolean, 
     ...(defaultRoot ? { cliDefaults: { workspaceRoot: '.' } } : {}) }, null, 2);
   return [
     `${commandName(name)} (${name}): ${description}`,
+    ...(name === 'aurelia_check' ? [
+      'Inspect templateScope before trusting zero rows. Authoring only? Verify registration. No matching template? Check its import.',
+      'This command reads disk. Compare VS Code’s Aurelia: Check Active File after saving the relevant files.',
+    ] : []),
+    ...(name === 'aurelia_rename' ? [
+      'For known references, omit --newName, --expectedText, --view and paging. Candidates are not edits.',
+      'Use --jsonl from the start for candidateCall, nextCall and recheckCall. A recheck establishes freshness, not behavior.',
+    ] : []),
+    ...(name === 'aurelia_migration' ? [
+      'For multiple pages start with --jsonl. Send each entire nextCall in the same process. Remove filters before judging the whole project.',
+    ] : []),
     'Input: --input <JSON object> or --input - for stdin. Required fields marked *. ' + scope,
     ...Object.entries(schema.properties ?? {}).map(([key, field]) => {
       if (defaultRoot && key === 'workspaceRoot') return '  --workspaceRoot: optional, defaults to the current directory.';

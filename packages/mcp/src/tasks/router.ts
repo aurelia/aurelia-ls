@@ -139,6 +139,11 @@ export function routerTask(
   });
   const nextCall = next && call({ filePath, offset, kind, status, siteId, rowId, page: next });
   const siteCall = site && call(site);
+  // Dropping a filter should never change the inventory, even when the
+  // selection is empty or the caller arrived through a whole-site trial.
+  const projectCall = filePath || kind || status || siteId || rowId ? {
+    name: 'aurelia_migration', arguments: { ...taskWorkspace(input), projectKey, compareTo, view: 'navigation' },
+  } : null;
   // The navigation inventory is not the project rule report. In particular
   // lazy route setup can change even in an app without a single link.
   const rulesCall = siteId || rowId || page?.cursor ? null : {
@@ -296,6 +301,7 @@ export function routerTask(
     ...editReviewLines(editReview, location),
   ];
   const followUp = [
+    ...(projectCall ? ['All project navigation: ' + JSON.stringify(projectCall)] : []),
     ...(rulesCall ? ['Project rules (including route setup; do not add counts): ' + JSON.stringify(rulesCall)] : []),
     ...(siteCall ? ['Site call: ' + JSON.stringify(siteCall)] : []),
     ...(nextCall ? ['Next call: ' + JSON.stringify(nextCall)] : []),
@@ -310,7 +316,7 @@ export function routerTask(
   else lines.unshift(...followUp);
   return {
     answer: { ...answer, summary, value: {
-      ...report, guidance, rulesCall, nextCall, siteCall, proofCall, editReview: view, sites: wide ? withUnpaired(direct) : compact,
+      ...report, guidance, projectCall, rulesCall, nextCall, siteCall, proofCall, editReview: view, sites: wide ? withUnpaired(direct) : compact,
     } },
     text: [...header, ...lines].map(oneLine).join('\n'),
   };

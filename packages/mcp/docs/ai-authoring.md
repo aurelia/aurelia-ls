@@ -13,11 +13,17 @@ specialist menu; it will not switch modes for you. Review permissions and
 
 ## Default tasks in MCP 0.4.0
 
-Use this block if the client lists `aurelia_map`. See the [task reference](task-comparison.md).
+Use the relevant parts of this block if the client lists `aurelia_map`. See the [task reference](task-comparison.md).
 
 ```markdown
 # Aurelia Agent Instructions
 
+- Use only tools listed and permitted in this session, including for
+  follow-ups. Don't change permissions or switch interfaces. With only
+  `aurelia_map` and `aurelia_check`, identify the project and report
+  saved findings, not edit safety or upgrade effects. If a call isn't
+  permitted, name the exact file, project, unresolved question and the
+  check that would answer it. A missing tool isn't a negative finding.
 - For Aurelia questions, pass the absolute workspaceRoot. Use `aurelia_map`
   to locate the app, route or component if ownership is unclear. Match
   projectKey by root; filePath is relative to the workspace, not that app.
@@ -30,7 +36,8 @@ Use this block if the client lists `aurelia_map`. See the [task reference](task-
   returned recheckCall before editing. A chooser, no plan or a changed
   reviewed set is not success. The recheck tests freshness, not behavior.
   If candidateCall is offered, follow it separately for unproven sites;
-  never treat those as edits.
+  never treat those as edits. To recover known references after a refusal,
+  keep the project and location; omit newName, expectedText, view and page.
 - For examples, use `aurelia_find_guidance` then `aurelia_read_guidance`
   with a returned patternId or document selector. Check that the example
   applies to this project's installed version and registration.
@@ -59,6 +66,12 @@ expert mode on 0.4.0 and aren't available on 0.3.4.
 ```markdown
 # Aurelia Agent Instructions
 
+- Follow only the steps your client permits. Don't switch interfaces
+  or change permissions. If only `aurelia_workspace_overview`,
+  `aurelia_app_query` and `aurelia_project_configurations` are available,
+  use the overview to identify the project, check its active settings
+  and request `queryKind: "app-diagnostics"` for that project. Report
+  saved scope, omissions and any checks you couldn't make.
 - Start with `aurelia_workspace_overview` for the absolute workspaceRoot.
   Supply projectRootHints and excludedWorkspaceRoots on that first call
   when applicable; preserve them on subsequent calls. Match the project root.
