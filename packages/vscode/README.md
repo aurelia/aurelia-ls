@@ -148,16 +148,25 @@ Suppose a binding names a property that doesn't exist. Adding the property
 can clear the squiggle. So can removing the only import of the template.
 
 With the file active, run **Aurelia: Check Active File**. Read the title before
-the count:
+the count. If two apps both have a `src/views/quote.html`, check the folder
+on the **Recheck** row. Even the project names can be identical.
 
 | What you see | What to check |
 | --- | --- |
-| **Included in app template analysis** | Check the project and path on the **Recheck** row. Select a finding to jump to it. |
-| **Authoring only** | The editor can help you write the resource. Check that the app actually registers and uses it. |
+| **Included in app template analysis** | The template participated in this check. Select a finding to jump to it. |
+| **Authoring only** | The editor can still flag missing properties here. Check where the app registers the component. |
 | **No template matched this file** | Check how the class imports the template, or check the filenames if you rely on conventions. |
-| **No Aurelia project owns this file** or **Multiple projects own this file** | Check your open folders, project roots and exclusions. Neither result means the file passed. |
+| **No Aurelia project owns this file** | The file wasn't checked. Look for an exclusion or a missing workspace folder. |
+| **Multiple projects own this file** | Use **Show owning projects** to compare paths and file roles. The check didn't pick a winner. |
 | **Limited** or **Template analysis not established** | Read the reason in the picker before interpreting an empty result. |
 | **Inputs changed** or **Check unavailable** | Recheck after the edit, or look in [Output](#troubleshooting) if the server is unavailable. |
+
+An exclusion can explain why a finding **reappeared**. For example, changing
+`"src/views"` to `"src/views/"` makes that exclusion invalid. If you see
+**Check settings** or **Config rejected**, open the indicated
+`aurelia.project.json` and check its own entries in **Problems**. Correct
+the path if you meant to exclude those views. Recheck the template: it
+should now say it wasn't checked, not that the binding was fixed.
 
 The command checks this file now. It doesn't explain how an earlier entry
 got into Problems. It shows up to eight locations and checks a location
@@ -166,8 +175,9 @@ whether the check found an inline template.
 
 A saved template can have an unsaved neighbor. If you added the property
 in the component tab, the editor can see it before a tool reading the files
-on disk can. The picker counts other unsaved files in the workspace.
-Save the relevant changes if you want to compare results.
+on disk can. The picker counts other unsaved files in the workspace, not
+just the ones that affect this binding. Save the relevant changes before
+comparing with a check on disk.
 
 The Problems panel updates as edits settle. A previous underline can linger briefly.
 VS Code also groups findings and runs its own validators, so the counts

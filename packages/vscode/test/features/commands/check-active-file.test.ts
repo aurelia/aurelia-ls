@@ -234,6 +234,27 @@ test("an ambiguous check can explain the project paths without choosing a winner
   expect(h.editor.revealRange).not.toHaveBeenCalled();
 });
 
+test.each(["source", "elsewhere", "newer"])("only the applied unsaved exclusion is marked as a draft: %s", async mode => {
+  const h = harness();
+  const uri = "file:///repo/aurelia.project.json";
+  const draft = h.buffer(mode === "elsewhere" ? "file:///repo/sub/aurelia.project.json" : uri, "jsonc", true);
+  h.vscode.workspace.textDocuments.push(draft);
+  h.checkActiveFile.mockResolvedValue({
+    status: "unowned", ...params, owners: [],
+    configuration: { projectKey: "shop", rootUri: owner.rootUri, applicationState: "applied",
+      diagnosticCount: 0, unappliedSourceScope: false, excludedRoot: "views",
+      source: { uri, range: null, documentVersion: mode === "newer" ? 2 : 3, contentRevision: "config" } },
+  });
+  const pending = h.run();
+  const picker = await h.picker();
+  expect(picker.items).toMatchObject([
+    { detail: "Not checked · Excluded by aurelia.project.json: views" },
+    { label: "Open aurelia.project.json", description: mode === "source" ? "shop · unsaved settings" : "shop" },
+  ]);
+  picker.hide();
+  await pending;
+});
+
 test.each(["current", "changed", "wrong project", "wrong bytes"])(
   "a rejected source setting is separate from the finding and its destination is revalidated: %s", async mode => {
     const h = harness();

@@ -129,8 +129,13 @@ function choices(ctx: ClientContext, document: TextDocument, result: ActiveFileC
   const config = "configuration" in result ? result.configuration : undefined;
   if (config?.diagnosticCount) title.push(config.applicationState === "rejected" ? "Config rejected" : "Check settings");
   if (config?.source) {
+    // An unsaved exclusion can remove the owner altogether. There is then no checked-file
+    // count beside which to show the usual dirty peer notice.
+    const source = config.source;
+    const draft = vscode.workspace.textDocuments.some(open => open.isDirty && !open.isClosed
+      && open.version === source.documentVersion && sameDocumentUri(vscode, open.uri, source.uri));
     items.push({ action: "configuration", label: "Open aurelia.project.json", alwaysShow: true,
-      description: projectLabel(ctx, config), detail: settingNotice(config) });
+      description: projectLabel(ctx, config) + (draft ? " · unsaved settings" : ""), detail: settingNotice(config) });
   }
   if (result.status === "checked") {
     if (result.templateScope.representation === "partial" || result.templateScope.discoveryTruncated || result.limits.length) {
