@@ -16,6 +16,7 @@ export const AureliaCommand = {
   ReviewAnalysisLimitations: "aurelia.reviewAnalysisLimitations",
   CheckActiveFile: "aurelia.checkActiveFile",
   InspectRoutingContext: "aurelia.inspectRoutingContext",
+  InspectBinding: "aurelia.inspectBinding",
   ReviewBuildProfile: "aurelia.reviewBuildProfile",
   ReviewFramework: "aurelia.reviewFramework",
   PreviewRename: "aurelia.previewRename",

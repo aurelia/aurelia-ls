@@ -24,6 +24,7 @@ import { createBuildReview } from "./review-build-profile.js";
 import { createFrameworkReview } from "./review-framework.js";
 import { createActiveFileCheck } from "./check-active-file.js";
 import { createRoutingContextInspection } from "./inspect-routing-context.js";
+import { createBindingInspection } from "./inspect-binding.js";
 import { createRenamePreview } from "./preview-rename.js";
 import { createRouterMigrationReview } from "./review-router-migration.js";
 import type { ClientLogger } from "../../log.js";
@@ -187,6 +188,10 @@ export const UserCommandsFeature: ClientFeature = {
       run("checkActiveFile", checkActive)));
 
     const reviewRouterMigration = createRouterMigrationReview(ctx, own);
+    const inspectBinding = createBindingInspection(ctx, own);
+    own(vscode.commands.registerCommand(AureliaCommand.InspectBinding, () =>
+      run("inspectBinding", inspectBinding)));
+
     const inspectRoutingContext = createRoutingContextInspection(ctx, own, reviewRouterMigration.fromCursor);
     own(vscode.commands.registerCommand(AureliaCommand.InspectRoutingContext, () =>
       run("inspectRoutingContext", inspectRoutingContext)));

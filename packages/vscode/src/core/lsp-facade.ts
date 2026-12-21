@@ -8,6 +8,8 @@ import {
   type ActiveFileCheckResponse,
   type NavigationContextParams,
   type NavigationContextResponse,
+  type BindingInspectionResponse,
+  type CursorReviewParams,
   type AnalysisLimitationsParams,
   type AppProjectSelectionKind,
   type AttributeInterpretationExplanationParams,
@@ -378,6 +380,17 @@ export class LspFacade implements Disposable {
     if (session == null) return null;
     try {
       return await this.#sendRequest(session, AureliaProtocolRequest.CheckActiveFile, params, token, "read-currentness");
+    } catch (error) {
+      if (isContentModifiedError(error) || error instanceof StaleLanguageClientSessionError) return { status: "stale" };
+      throw error;
+    }
+  }
+
+  async inspectBinding(params: CursorReviewParams, token: CancellationToken): Promise<BindingInspectionResponse | null> {
+    const session = this.#sessionForUri(params.uri);
+    if (session == null) return null;
+    try {
+      return await this.#sendRequest(session, AureliaProtocolRequest.InspectBinding, params, token, "read-currentness");
     } catch (error) {
       if (isContentModifiedError(error) || error instanceof StaleLanguageClientSessionError) return { status: "stale" };
       throw error;

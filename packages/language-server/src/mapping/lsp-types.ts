@@ -94,6 +94,7 @@ import type { SemanticRuntimeLspDocumentSnapshot } from "../runtime/semantic-run
 import { SourceDocument } from "../runtime/source-document.js";
 import { workspaceEditConflictFailures } from "./workspace-edit-conflicts.js";
 import { navigationSite } from "./navigation-site.js";
+import { formHover, formSite } from "./form-hover.js";
 import { navigationBindingHover, navigationHover } from "./navigation-hover.js";
 
 export type LookupReadableDocumentFn = (uri: DocumentUri) => TextDocument | null;
@@ -827,12 +828,15 @@ export function mapSemanticRuntimeTemplateHover(
     && (category === "let-target-unverified" || category === "listener-target-unverified");
   const value = answer.value;
   const context = value.navigationContext;
+  const form = value.formWrite && options.position && !context
+    ? formSite(value.formWrite, options.documentUris, options.originDocument, options.position) : null;
   const site = options.position && context
     ? navigationSite(context, options.documentUris, options.originDocument, options.position) : null;
   if ((!uncertainBinding && answer.selection !== SemanticRuntimeAnswerSelection.Exact)
     || !semanticRuntimeHoverHasPotentialCard(value)) {
     // There may be no single route declaration. A proved occurrence can
     // still explain its multiple placements or a failure to resolve.
+    if (form && !value.diagnosticPresentation && !uncertainBinding) return { value: formHover(form), failures: [] };
     return { value: site && context && !context.reader ? navigationHover(context, site) : null, failures: [] };
   }
   if (!semanticRuntimeHoverHtmlNamespaceIsValid(value.html.namespace)) {
@@ -911,7 +915,7 @@ export function mapSemanticRuntimeTemplateHover(
     return { value: hover, failures: [] };
   }
   if (cardMapping.value == null) {
-    return { value: null, failures: [] };
+    return { value: form ? formHover(form) : null, failures: [] };
   }
   const content = renderHoverCard(cardMapping.value);
   if (content == null) {
@@ -936,6 +940,18 @@ export function mapSemanticRuntimeTemplateHover(
   // Enrich only the selected binding or its exact missing-member warning.
   // Never claim a containing expression or move a neighboring diagnostic.
   const binding = card?.locus === "selected-member" || card?.locus === "selected-expression";
+  if (form && card) {
+    // The existing command definition covers just "bind", not the
+    // entire "checked.bind". The expression side must still match exactly.
+    const start = options.originDocument.offsetAt(effectiveRange.start);
+    const end = options.originDocument.offsetAt(effectiveRange.end);
+    if (form.target
+      ? form.binding.start <= start && start <= form.offset && form.offset < end && end <= form.binding.end
+      : binding && rangesEqual(form.range, effectiveRange)) {
+      const enriched = formHover(form, { card, markdown: content, range: effectiveRange });
+      if (enriched) return { value: enriched, failures: [] };
+    }
+  }
   const missing = !card?.identity && card?.status?.kind === "diagnostic" && card.status.code === "missing-expression-member";
   if (site && context?.reader && (binding || missing) && rangesEqual(site.range, effectiveRange)) {
     const enriched = navigationBindingHover(context.reader, site, card, content);

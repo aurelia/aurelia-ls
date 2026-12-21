@@ -218,6 +218,11 @@
         "category": "Aurelia"
       },
       {
+        "command": "aurelia.inspectBinding",
+        "title": "Inspect Binding",
+        "category": "Aurelia"
+      },
+      {
         "command": "aurelia.inspectRoutingContext",
         "title": "Inspect Routing Context",
         "category": "Aurelia"
@@ -382,6 +387,10 @@
       "commandPalette": [
         {
           "command": "aurelia.checkActiveFile",
+          "when": "resourceScheme == file && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
+        },
+        {
+          "command": "aurelia.inspectBinding",
           "when": "resourceScheme == file && (editorLangId == html || editorLangId == aurelia-html || editorLangId == typescript || editorLangId == typescriptreact || editorLangId == javascript || editorLangId == javascriptreact)"
         },
         {

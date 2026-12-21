@@ -26,6 +26,7 @@ import type {
   SemanticMigrationRow,
   SemanticNativeProjectConfigurationRow,
   SemanticNavigationContext,
+  SemanticFormWrite,
   SemanticNavigationHookContrast,
   SemanticRouterEditTarget,
   SemanticRouterMigrationRequest,
@@ -68,6 +69,7 @@ export const AureliaProtocolRequest = {
   BuildProfile: "aurelia/buildProfile",
   FrameworkReport: "aurelia/frameworkReport",
   NavigationContext: "aurelia/navigationContext",
+  InspectBinding: "aurelia/inspectBinding",
   RouterMigration: "aurelia/routerMigration",
   RouterMigrationSites: "aurelia/routerMigrationSites",
   RouterProjects: "aurelia/routerProjects",
@@ -101,6 +103,7 @@ export type AureliaServerRequests = Pick<{
   [AureliaProtocolRequest.BuildProfile]: Rpc<BuildProfileParams, BuildProfileResponse>;
   [AureliaProtocolRequest.FrameworkReport]: Rpc<FrameworkReportParams, FrameworkReportResponse>;
   [AureliaProtocolRequest.NavigationContext]: Rpc<NavigationContextParams, NavigationContextResponse>;
+  [AureliaProtocolRequest.InspectBinding]: Rpc<CursorReviewParams, BindingInspectionResponse>;
   [AureliaProtocolRequest.RouterMigration]: Rpc<RouterMigrationParams, RouterMigrationResponse>;
   [AureliaProtocolRequest.RouterMigrationSites]: Rpc<RouterMigrationSitesParams, RouterMigrationSitesResponse>;
   [AureliaProtocolRequest.RouterProjects]: Rpc<Record<string, never>, RouterProjectsResponse>;
@@ -635,12 +638,36 @@ export interface ActiveNavigationProjection {
   readonly aureliaBindingMarkdown?: string;
 }
 
-/** A single active routing operation, not a comparison or an edit request. */
-export interface NavigationContextParams {
+export interface ActiveFormProjection {
+  readonly aureliaFormWrite: true;
+  /** Existing member hover, if any, without the input-dependent form explanation. */
+  readonly aureliaBindingMarkdown?: string;
+}
+
+/** One authored site in the requesting editor. Never accept a project or a destination here. */
+export interface CursorReviewParams {
   readonly uri: string;
   readonly position: Position;
   readonly documentVersion: number;
 }
+
+export interface BindingInspection extends CursorReviewParams,
+  Pick<SemanticFormWrite, "control" | "direction" | "summary" | "detail" | "sourceName" | "sourceType" | "valueType" | "converters"> {
+  readonly status: "review";
+  readonly projectKey: string;
+  readonly projectRootUri: string;
+  readonly attribute: string;
+  readonly binding: ReviewLocation;
+  readonly expression: ReviewLocation | null;
+  readonly declaration: ReviewLocation | null;
+  readonly supplier: ReviewLocation | null;
+  readonly matcher: ReviewLocation | null;
+  readonly evidenceKey: string;
+}
+export type BindingInspectionResponse = ProjectReviewFailure | BindingInspection | { readonly status: "not-at-binding" };
+
+/** A single active routing operation, not a comparison or an edit request. */
+export type NavigationContextParams = CursorReviewParams;
 
 type NavigationRow = SemanticNavigationContext["rows"][number];
 type ParameterData = NonNullable<NavigationRow["parameters"]>;
@@ -706,7 +733,7 @@ export interface NavigationContextReview extends NavigationContextParams,
   /** Includes the selected cursor, interpretation, located sources and semantic read revision. */
   readonly evidenceKey: string;
 }
-export type NavigationContextResponse = RouterMigrationFailure | NavigationContextReview
+export type NavigationContextResponse = ProjectReviewFailure | NavigationContextReview
   | { readonly status: "not-at-route"; readonly reason: string | null };
 
 /** A deliberate project-wide what-if, never an editor setting or a source of Problems. */
@@ -761,8 +788,8 @@ export type RouterMigrationReview = Omit<SemanticRouterMigrationResult, "rows" |
   readonly page: SemanticRuntimePageResult;
   readonly rows: readonly RouterMigrationEntry[];
 };
-type RouterMigrationFailure = { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" };
-export type RouterMigrationResponse = RouterMigrationFailure | RouterMigrationReview | {
+type ProjectReviewFailure = { readonly status: "unowned" | "ambiguous" | "stale" | "unavailable" };
+export type RouterMigrationResponse = ProjectReviewFailure | RouterMigrationReview | {
   readonly status: "unchanged";
   readonly evidenceKeys: readonly string[];
   readonly nextCursor: string | null;
@@ -791,7 +818,7 @@ export type RouterMigrationSite = Omit<SemanticRouterMigrationSite, "source"> & 
 export type RouterMigrationSiteReview = Omit<RouterMigrationReview, "rows"> & {
   readonly rows: readonly RouterMigrationSite[];
 };
-export type RouterMigrationSitesResponse = RouterMigrationFailure | RouterMigrationSiteReview;
+export type RouterMigrationSitesResponse = ProjectReviewFailure | RouterMigrationSiteReview;
 
 /** Recompute one site, never accept a client-authored replacement or an inventory filter. */
 export interface RouterMigrationEditParams {

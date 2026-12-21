@@ -214,6 +214,28 @@ describe("active navigation responses", () => {
     expect(await request(h, "textDocument/hover", value)).toBe(value);
   });
 
+  test("hides only the input-dependent form explanation and drops replies for retired inputs", async () => {
+    const h = createHarness();
+    const form = { aureliaFormWrite: true, contents: { kind: "markdown", value: "Checking adds an item." } };
+    const base = "selected: Item[]";
+    const augmented = { ...form, aureliaBindingMarkdown: base };
+    expect(await request(h, "textDocument/hover", augmented)).toBe(augmented);
+    const config = { ...h.source, uri: new StubUri("file:///tsconfig.json"), languageId: "jsonc", isDirty: true };
+    h.vscode.workspace.textDocuments.push(config);
+    expect(await request(h, "textDocument/hover", form)).toMatchObject({
+      contents: { kind: "plaintext", value: expect.stringMatching(/Form binding.*tsconfig\.json/u) },
+    });
+    expect(await request(h, "textDocument/hover", augmented)).toMatchObject({
+      contents: { kind: "markdown", value: base },
+    });
+    config.isDirty = false;
+    expect(await request(h, "textDocument/hover", form, () => h.source.version++)).toBeNull();
+    expect(await request(h, "textDocument/hover", augmented, () => {
+      void h.middleware.didChange!({ contentChanges: [{}] } as never, async () => {});
+    })).toBeNull();
+    expect(await request(h, "textDocument/hover", augmented, () => h.setIncarnation(2))).toBeNull();
+  });
+
   test("withdraws an answer after an editor, dependent input or Worker changes", async () => {
     const h = createHarness();
     expect(await request(h, "textDocument/hover", hover, () => h.source.version++)).toBeNull();

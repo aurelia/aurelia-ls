@@ -2913,6 +2913,9 @@ describe("LspFacade workspace routing", () => {
     expect(harness.clients[1]?.sendRequest).toHaveBeenCalledWith("aurelia/checkActiveFile", build, cancellation.token);
     expect(harness.clients[0]?.sendRequest).not.toHaveBeenCalledWith("aurelia/checkActiveFile", build, cancellation.token);
     const inspect = { ...build, position: { line: 12, character: 28 } };
+    await facade.inspectBinding(inspect, cancellation.token);
+    expect(harness.clients[1]?.sendRequest).toHaveBeenCalledWith("aurelia/inspectBinding", inspect, cancellation.token);
+    expect(harness.clients[0]?.sendRequest).not.toHaveBeenCalledWith("aurelia/inspectBinding", inspect, cancellation.token);
     await facade.getNavigationContext(inspect, cancellation.token);
     expect(harness.clients[1]?.sendRequest).toHaveBeenCalledWith("aurelia/navigationContext", inspect, cancellation.token);
     expect(harness.clients[0]?.sendRequest).not.toHaveBeenCalledWith("aurelia/navigationContext", inspect, cancellation.token);
@@ -3795,6 +3798,7 @@ function createClientHarness(
           return { fingerprint: `${workspaceUri}:limitations`, projects: [] };
         case "aurelia/checkActiveFile":
         case "aurelia/navigationContext":
+        case "aurelia/inspectBinding":
         case "aurelia/buildProfile":
         case "aurelia/frameworkReport":
         case "aurelia/routerMigration":

@@ -797,6 +797,7 @@ the light bulb or the resource's context menu instead.
 | --- | --- |
 | Open Related File (`Alt+R`) | Switch between the template and its component. |
 | Check Active File | [Check a template or script](#did-i-fix-it) even when Problems is empty. |
+| Inspect Binding | At a form binding or its bound property, see what a change writes and jump to the available sources. |
 | Inspect Routing Context | [Trace a link or call](#review-a-router-link) or [find the source of a route parameter](#which-route-supplies-this-parameter). |
 | Preview Rename | [Compare proposed edits](#rename) across files before applying them. |
 | Go to Resource... | Search across projects. |

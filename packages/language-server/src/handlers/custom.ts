@@ -61,6 +61,7 @@ import { createLanguageServerSupportSnapshot } from "../support-snapshot.js";
 import { handleBuildProfile } from "./build-profile.js";
 import { handleFrameworkReport } from "./framework-report.js";
 import { handleNavigationContext } from "./navigation-context.js";
+import { inspectBinding } from "./inspect-binding.js";
 import { handleActiveFileCheck } from "./diagnostics.js";
 import { handleRouterMigration, handleRouterMigrationSites } from "./router-migration.js";
 import { handleRouterProjects } from "./router-projects.js";
@@ -991,6 +992,12 @@ export function registerCustomHandlers(ctx: ServerContext): void {
   connection.onRequest(AureliaProtocolRequest.FrameworkReport, (params, token) =>
     request(ctx, "frameworkReport", token, params?.uri,
       (guard) => handleFrameworkReport(ctx, params, guard)));
+  connection.onRequest(AureliaProtocolRequest.InspectBinding, async (params, token) => {
+    const editor = typeof params?.uri === "string" ? ctx.presentations.capture(params.uri) : null;
+    const answer = await request(ctx, "inspectBinding", token, params?.uri,
+      guard => inspectBinding(ctx, params, guard));
+    return editor?.isCurrent() ? answer : { status: "stale" as const };
+  });
   connection.onRequest(AureliaProtocolRequest.NavigationContext, async (params, token) => {
     const editor = typeof params?.uri === "string" ? ctx.presentations.capture(params.uri) : null;
     const answer = await request(ctx, "navigationContext", token, params?.uri,

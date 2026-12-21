@@ -1,13 +1,12 @@
-import { isDeepStrictEqual } from "node:util";
 import type {
-  NavigationContextParams, NavigationContextResponse, NavigationContextReview,
+  NavigationContextResponse, NavigationContextReview,
 } from "@aurelia-ls/language-server/protocol";
 import type { CancellationTokenSource, TextEditor } from "vscode";
 import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "../../client-languages.js";
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
-import { unsynchronizedReviewInput } from "../project-inputs.js";
+import { watchCursor } from "./cursor-review.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import { inspectRouterPackages } from "./review-framework.js";
 import { explainInactiveReview, pickReview, type ReviewChoices } from "./review-picker.js";
@@ -69,25 +68,13 @@ async function inspect(
     await explainInactiveReview(ctx, document, token);
     return false;
   }
-  const { line, character } = editor.selection.active;
-  const params: NavigationContextParams = { ...session.params, position: { line, character } };
-  const hidden = () => unsynchronizedReviewInput(ctx, params.uri);
-  const blocked = hidden();
-  if (blocked) {
-    await vscode.window.showInformationMessage(blocked);
+  const cursor = watchCursor(ctx, editor, session);
+  if (typeof cursor === "string") {
+    await vscode.window.showInformationMessage(cursor);
     return false;
   }
-  const watch = session.watchProject();
-  const here = () => session.sameOrigin() && vscode.window.activeTextEditor === editor;
-  const moved = () => editor.selections.length !== 1 || editor.selection.active.line !== line
-    || editor.selection.active.character !== character;
-  watch.monitor(invalidate => vscode.window.onDidChangeTextEditorSelection(event => {
-    if (event.textEditor === editor && moved()) invalidate();
-  }));
-  watch.monitor(invalidate => vscode.window.onDidChangeActiveTextEditor(active => {
-    if (active !== editor) invalidate();
-  }));
-  const ready = () => here() && session.current() && !moved() && !watch.revision && !hidden();
+  const { params, watch, ready, here } = cursor;
+  const { line, character } = params.position;
   const read = () => session.read(() => lsp.getNavigationContext(params, token));
   const stale = async () => here() &&
     (await pickReview(ctx, document, token, watch, withdrawn, withdrawn))?.action === "recheck" ? "recheck" as const : false;
@@ -105,12 +92,7 @@ async function inspect(
     const guard = session.guard(review, [review.selection]);
     if (!guard?.ready()) return await stale();
 
-    // A watcher catches transient changes; a fresh query also catches inputs which never sent a file event.
-    const fresh = async () => {
-      if (!ready() || !guard.ready()) return false;
-      const next = await read();
-      return ready() && guard.ready() && isDeepStrictEqual(next, review);
-    };
+    const fresh = cursor.recheck(review, guard, read);
     let row = review.rows.length === 1 ? review.rows[0] : undefined;
     let parameters: ParameterView | undefined = review.reader && { kind: "incoming", reader: review.reader };
     while (here()) {

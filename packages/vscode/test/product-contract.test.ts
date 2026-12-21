@@ -217,6 +217,10 @@ describe("VS Code product contract", () => {
     expect(palette?.find(row => row.command === AureliaCommand.InspectRoutingContext)?.when).toBe(check?.when);
     expect(extensionText).toContain("Aurelia: Inspect Routing Context");
     expect(manifest.contributes?.commands).toContainEqual({
+      command: AureliaCommand.InspectBinding, title: "Inspect Binding", category: "Aurelia",
+    });
+    expect(palette?.find(row => row.command === AureliaCommand.InspectBinding)?.when).toBe(check?.when);
+    expect(manifest.contributes?.commands).toContainEqual({
       command: AureliaCommand.ReviewFrozenRouterMigration, title: "Review Router Migration to 2.0", category: "Aurelia",
     });
     expect(manifest.contributes?.commands).toContainEqual({

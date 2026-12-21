@@ -6,6 +6,7 @@ import {
   AURELIA_TEMPLATE_CODE_ACTION_RESOLVE_SCHEMA,
   templateCodeActionResolveRefusalFromData,
   type ActiveNavigationProjection,
+  type ActiveFormProjection,
   type TemplateCodeActionResolveRefusalKind,
 } from "@aurelia-ls/language-server/protocol";
 import {
@@ -58,7 +59,7 @@ export function createMiddleware(
   let inputRevision = 0;
   return {
     ...providerMiddleware(vscode, client, () => inputRevision, nativeOwnership, support),
-    sendRequest: navigationRequests(vscode, client, () => inputRevision, observeRequest),
+    sendRequest: contextualRequests(vscode, client, () => inputRevision, observeRequest),
     didOpen: (document, next) => {
       // A clean presentation can displace a linked dirty dependency. Directory links
       // preserve the leaf name; use that as a conservative invalidation filter only.
@@ -167,14 +168,16 @@ export function createMiddleware(
 }
 
 /** Inspect the typed projection before conversion drops its wire metadata.
- * A hidden draft can change the router in a different file without changing
+ * A hidden draft can change routing or a form's data types without changing
  * the cursor. Never infer the kind of hover from its Markdown. */
-function navigationRequests(
+function contextualRequests(
   vscode: VscodeApi, client: MiddlewareLanguageClient, revision: () => number,
   observe?: Middleware["sendRequest"],
 ): NonNullable<Middleware["sendRequest"]> {
-  const marked = (value: unknown): value is ActiveNavigationProjection =>
-    typeof value === "object" && value != null && "aureliaNavigation" in value && value.aureliaNavigation === true;
+  const marked = (value: unknown): value is ActiveNavigationProjection | ActiveFormProjection =>
+    typeof value === "object" && value != null && (
+      ("aureliaNavigation" in value && value.aureliaNavigation === true)
+      || ("aureliaFormWrite" in value && value.aureliaFormWrite === true));
   return (type, params, token, next) => {
     const method = typeof type === "string" ? type : type.method;
     if (method !== "textDocument/hover" && method !== "textDocument/definition") {
@@ -199,7 +202,8 @@ function navigationRequests(
       if (marked(result) && typeof result.aureliaBindingMarkdown === "string") {
         return { ...result, contents: { kind: "markdown", value: result.aureliaBindingMarkdown } };
       }
-      return { ...result, contents: { kind: "plaintext", value: `Routing context unavailable. ${hidden}` } };
+      const subject = marked(result) && "aureliaFormWrite" in result ? "Form binding" : "Routing context";
+      return { ...result, contents: { kind: "plaintext", value: `${subject} unavailable. ${hidden}` } };
     });
   };
 }
