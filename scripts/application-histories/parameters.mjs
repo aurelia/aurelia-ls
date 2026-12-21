@@ -1,10 +1,9 @@
-import assert from 'node:assert/strict';
 import { routingApp } from './routing-app.mjs';
 
 // The same detail is available through two accounts. Keep the synthetic
 // records local and observable, independently of any language-tool answer.
 export function parameterFixture({ challenge = false, ...options } = {}) {
-  const { files, cases, module, html, language, stage } = routingApp('account-desk', 'Account desk', options);
+  const { files, module, html, language, add, stage } = routingApp('account-desk', 'Account desk', options);
   const ts = language === 'ts';
   const typed = value => ts ? value : '';
   const query = '?mode=compact&tag=a&tag=b#details';
@@ -88,15 +87,6 @@ export class DetailRoute {
 <button id="save" click.trigger="save()">Mark reviewed</button>
 <output id="saved">\${saved}</output>
 `;
-  function add(id, kind, file, marker, token, selector = '#' + id) {
-    const source = files[file];
-    const found = source.indexOf(marker);
-    assert.ok(found >= 0 && found === source.lastIndexOf(marker) && marker.includes(token), id);
-    const start = found + marker.lastIndexOf(token);
-    const prefix = source.slice(0, start + 1).split('\n');
-    const position = { line: prefix.length - 1, character: prefix.at(-1).length };
-    cases.push({ id, kind, file, token, start, end: start + token.length, position, selector });
-  }
   for (const [id, path] of links) add(id, 'link', html('app'), 'load="' + path + '"', path);
   if (challenge) add('dynamic', 'link', html('app'), 'load.bind="next"', 'next');
   add('account-path', 'path', module('app'), 'accounts/:id', 'id', null);

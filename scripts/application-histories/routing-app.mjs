@@ -34,7 +34,16 @@ if (!host) throw new Error('Missing application host');
 await new Aurelia().register(StandardConfiguration, RouterConfiguration).app({ host, component: App }).start();
 `;
 
-  return { files, cases, module, html, language, version, stage: () => stage(name, files, cases) };
+  function add(id, kind, file, marker, token, selector = '#' + id) {
+    const source = files[file];
+    const found = source.indexOf(marker);
+    assert.ok(found >= 0 && found === source.lastIndexOf(marker) && marker.includes(token), id);
+    const start = found + marker.lastIndexOf(token);
+    const prefix = source.slice(0, start + 1).split('\n');
+    const position = { line: prefix.length - 1, character: prefix.at(-1).length };
+    cases.push({ id, kind, file, token, start, end: start + token.length, position, selector });
+  }
+  return { files, cases, module, html, language, version, add, stage: () => stage(name, files, cases) };
 }
 
 function stage(name, files, cases) {
