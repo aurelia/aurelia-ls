@@ -44,6 +44,35 @@ leaves the detail page blank where the project name should be. The test
 also rejects a malformed template and requires the same watcher to
 recover without restarting.
 
+## Which route, which record?
+
+A developer swaps two layouts without changing any URLs. The address
+`/north/reports` still opens, but now displays South's report. A check
+that compares only paths or the set of components would miss that swap.
+
+After building both hosts as above and the RC.2 framework checkout,
+run the [routing histories](navigation-hosts.mjs) from the repository root:
+
+```sh
+node --test --test-concurrency=1 scripts/application-histories/navigation-hosts.mjs
+```
+
+Each case keeps one language server and one JSONL query process on a
+temporary copy. An unsaved draft should change the editor's answer
+without changing the CLI's. A save that changes the answer should
+invalidate the CLI's earlier page, not silently continue with new rows.
+
+- [Branch portal](navigation.mjs): follow both placements of a shared
+  dispatch link and call through the swap, removal and restoration.
+- [Account desk](parameters.mjs): change an incoming record ID, then
+  the policy a reader uses when two routes supply the same key.
+- [Review queue](lifecycle.mjs): exchange the path and query values in
+  `items/42?itemId=99`, change the router setting, then hide the stored
+  parameter field behind a template local with the same name.
+
+These checks compare static answers and their source locations. They
+don't establish that the router ran a hook or a button saved a record.
+
 ## Why does the wrong shift still answer?
 
 The dispatch app always imports `@dispatch/shift`. Its package link can

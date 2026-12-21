@@ -12,6 +12,7 @@ import { connectEditor, uri } from '../release-hosts/lsp.mjs';
 import { offset } from '../release-hosts/review.mjs';
 import { navigationFixture } from './navigation.mjs';
 import { parameterFixture } from './parameters.mjs';
+import { lifecycleFixture } from './lifecycle.mjs';
 
 const version = '2.0.0-rc.2';
 const app = 'src/app.ts';
@@ -293,6 +294,18 @@ function checkInputs(inputs, sites, root, state) {
   ]));
 }
 
+async function advance(lsp, root, edited, prior, disk, editor) {
+  if (!prior) return;
+  for (const [field, file] of Object.entries(edited)) {
+    const target = path.join(root, file);
+    if (prior.editor[field] !== editor[field]) await lsp.change(target, editor[field]);
+    if (prior.disk[field] !== disk[field]) {
+      writeFileSync(target, disk[field]);
+      await lsp.save(target);
+    }
+  }
+}
+
 test('follow the selected id across independent edits to an incoming link and a reader', { timeout: 240_000 }, async t => {
   const { root, files, cases, lsp, cli, inputs } = await openApp(t, parameterFixture());
   const sites = Object.fromEntries(cases.map(item => [item.id, item]));
@@ -305,19 +318,12 @@ test('follow the selected id across independent edits to an incoming link and a 
   };
   await lsp.open(file(sites.first));
   await lsp.open(file(sites.parent));
-  let saved, draft, held;
+  const edited = { links: sites.first.file, model: sites.parent.file };
+  let prior;
   for (const [label, disk, editor = disk] of accountHistory(files)) {
     t.diagnostic(label);
-    for (const [site, field] of [[sites.first, 'links'], [sites.parent, 'model']]) {
-      if (draft && draft[field] !== editor[field]) await lsp.change(file(site), editor[field]);
-      if (saved && saved[field] !== disk[field]) {
-        writeFileSync(file(site), disk[field]);
-        await lsp.save(file(site));
-      }
-    }
-    if (held) await replay(cli, held, saved !== disk);
-    saved = disk;
-    draft = editor;
+    await advance(lsp, root, edited, prior, disk, editor);
+    if (prior) await replay(cli, prior.page, prior.disk !== disk);
     checkLink(await review(sites.first), sites, root, editor);
     const selected = await review(sites.parent);
     assert.deepEqual(span(selected.selection, file(sites.parent), editor.model), [sites.parent.start, sites.parent.end]);
@@ -330,10 +336,148 @@ test('follow the selected id across independent edits to an incoming link and a 
       return context.reader.incoming;
     });
     checkInputs(page.rows, sites, root, disk);
-    held = page;
+    prior = { page, disk, editor };
     assert.deepEqual(fixtureInputs(root), {
       ...inputs, 'src/app.html': digest(disk.links), 'src/detail.ts': digest(disk.model),
     });
   }
   assert.deepEqual(fixtureInputs(root), inputs);
 });
+
+// Keep the first URL's digits and all call sites at the same offsets while
+// exchanging their roles. Finally hide the helper behind a local of the same
+// name: the template use disappears, but the code inside loading still exists.
+function deliveryHistory(files) {
+  const links = files['src/app.html'], main = files['src/main.ts'], view = files['src/item.html'];
+  const original = { links, main, view, pathId: '42', queryId: '99', queries: true };
+  const flipped = { ...original, pathId: '99', queryId: '42',
+    links: links.replace('items/42?itemId=99', 'items/99?itemId=42') };
+  const disabled = { ...flipped, queries: false,
+    main: main.replace('treatQueryAsParameters: true', 'treatQueryAsParameters: false') };
+  const shadow = { ...disabled, hidden: true,
+    view: view.replace('<h2 data-page="ItemRoute">', '<h2 data-page="ItemRoute" repeat.for="routeParams of recent">') };
+  return [
+    ['original', original],
+    ['draft link', original, flipped],
+    ['saved link', flipped],
+    ['draft setting', flipped, disabled],
+    ['saved setting', disabled],
+    ['draft shadow', disabled, shadow],
+    ['saved shadow', shadow],
+    ['restored', original],
+  ];
+}
+
+function deliveryReads(context, state, root, model) {
+  const { pathId, queryId, queries } = state;
+  assert.equal(context.rows.length, 1);
+  const values = (read, key) => read.results.find(row => row.key === key)?.values.map(v => [v.origin, v.value]) ?? [];
+  const reads = context.rows[0].parameters.reads;
+  assert.equal(reads.length, 4);
+  const token = read => model.slice(...span(read.method, path.join(root, 'src/item.ts'), model));
+  for (const [channel, name] of [['params', 'params'], ['next.params', 'next']]) {
+    const read = reads.find(item => item.channel === channel);
+    assert.equal(read.hook, 'loading');
+    assert.equal(token(read), name);
+    assert.deepEqual(values(read, 'itemId'), [['path', pathId]]);
+    assert.deepEqual(values(read, 'ref'), channel === 'params' && queries ? [['query', 'nav']] : []);
+  }
+  const helpers = reads.filter(read => !read.hook);
+  // The call inside loading has no receiving field. Distinguish it by
+  // source position instead of treating its enclosing method as a variable.
+  const calls = [...model.matchAll(/getRouteParameters/g)].map(match => match.index);
+  assert.deepEqual(helpers.map(read => span(read.method, path.join(root, 'src/item.ts'), model)[0])
+    .sort((a, b) => a - b), calls);
+  assert.equal(helpers.filter(read => read.label === 'routeParams').length, 1);
+  for (const read of helpers) {
+    assert.equal(token(read), 'getRouteParameters');
+    assert.deepEqual(values(read, 'itemId'), queries ? [['query', queryId]] : [['path', pathId]]);
+  }
+}
+
+function deliveryExamples(inputs, state, root, sites, channel) {
+  const values = inputs.map(({ source, read }) => {
+    const [start] = span(source, path.join(root, 'src/app.html'), state.links);
+    if (channel === 'params') {
+      assert.equal(read.hook, 'loading');
+      assert.equal(read.channel, 'params');
+    } else assert.equal(read.label, 'routeParams');
+    const id = read.results.find(item => item.key === 'itemId');
+    return [start, id.values.map(row => [row.origin, row.value])];
+  });
+  const expected = [
+    [sites.first, state.pathId, state.queryId],
+    [sites.second, '43', '98'],
+    [sites.query, '42', '97'],
+    [sites.plain, '44', null],
+    [sites.repeated, '45', ['one', 'two']],
+  ];
+  const include = channel === 'template' && state.queries;
+  assert.deepEqual(values.sort((a, b) => a[0] - b[0]), expected.map(([site, pathId, query]) => [
+    site.start - 'load="'.length, [include && query != null ? ['query', query] : ['path', pathId]],
+  ]));
+}
+
+function templateInputs(reader) {
+  assert.equal(reader.key, 'itemId');
+  assert.equal(reader.read.label, 'routeParams');
+  return reader.incoming;
+}
+
+function storedSite(site, view) {
+  const anchor = 'id="stored">${routeParams.';
+  const at = view.indexOf(anchor);
+  assert.ok(at >= 0);
+  const start = at + anchor.length;
+  assert.equal(view.slice(start, start + site.token.length), site.token);
+  const lines = view.slice(0, start + 1).split('\n');
+  return { ...site, start, position: { line: lines.length - 1, character: lines.at(-1).length } };
+}
+
+test('distinguish the loading record from a template helper through registration and scope edits',
+  { timeout: 240_000 }, async t => {
+    const { root, files, cases, lsp, cli, inputs } = await openApp(t, lifecycleFixture());
+    const sites = Object.fromEntries(cases.map(item => [item.id, item]));
+    const edited = { links: sites.first.file, main: 'src/main.ts', view: sites.stored.file };
+    const inspect = site => lsp.ask('aurelia/navigationContext', {
+      ...lsp.params(path.join(root, site.file)), position: site.position,
+    });
+    for (const file of [...Object.values(edited), sites.loaded.file]) await lsp.open(path.join(root, file));
+    let prior;
+    for (const [label, disk, editor = disk] of deliveryHistory(files)) {
+      t.diagnostic(label);
+      await advance(lsp, root, edited, prior, disk, editor);
+      const old = prior?.page;
+      if (old && disk.hidden) {
+        const response = await cli.ask(old.held);
+        assert.equal(response.result, 'invalid');
+        assert.ok(!response.value.navigationContext && !response.value.nextCall);
+      } else if (old) await replay(cli, old, prior.disk !== disk);
+
+      const link = await inspect(sites.first);
+      deliveryReads(link, editor, root, files['src/item.ts']);
+      const selected = await inspect(sites.loaded);
+      assert.equal(selected.reader.key, 'itemId');
+      deliveryExamples(selected.reader.incoming, editor, root, sites, 'params');
+      const current = await inspect(storedSite(sites.stored, editor.view));
+      if (editor.hidden) assert.equal(current.status, 'not-at-route');
+      else deliveryExamples(templateInputs(current.reader), editor, root, sites, 'template');
+
+      const saved = await cli.ask(explain(root, sites.first));
+      deliveryReads(saved.value.navigationContext, disk, root, files['src/item.ts']);
+      const request = explain(root, storedSite(sites.stored, disk.view));
+      let page;
+      if (disk.hidden) {
+        const answer = await cli.ask(request);
+        assert.equal(answer.selection, 'absent');
+        assert.ok(!answer.value.navigationContext?.reader);
+      } else {
+        page = await collect(cli, request, 5, context => templateInputs(context.reader));
+        deliveryExamples(page.rows, disk, root, sites, 'template');
+      }
+      prior = { page, disk, editor };
+      const expected = Object.fromEntries(Object.entries(edited).map(([field, file]) => [file, digest(disk[field])]));
+      assert.deepEqual(fixtureInputs(root), { ...inputs, ...expected });
+    }
+    assert.deepEqual(fixtureInputs(root), inputs);
+  });
