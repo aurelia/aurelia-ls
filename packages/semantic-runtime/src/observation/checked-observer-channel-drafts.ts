@@ -2,6 +2,7 @@ import type { HtmlElement } from '../template/html-ir.js';
 import type { CheckerTypeReference } from '../type-system/type-shape.js';
 import { normalizeHtmlTagName } from '../template/html-ir.js';
 import { nativeInputCheckedBindingSemantics } from '../template/native-form-control-semantics.js';
+import { TemplateBindingMode } from '../template/instruction-ir.js';
 import {
   PropertyBinding,
   type RuntimeBindingTargetAccess,
@@ -113,7 +114,12 @@ export class CheckedObserverChannelDrafts {
     usesCustomMatcher: boolean,
   ): RuntimeBindingValueChannelDraft {
     const sourceType = readSourceType();
-    const sourceShape = this.owner.types.checkedSourceShape(sourceType);
+    // CheckedObserver branches on its current value, not the type of the
+    // destination. PropertyBinding.bind doesn't send the collection to a
+    // fresh observer in from-view mode. Its first checkbox event is scalar.
+    const sourceShape = context.input.expressionResourcePlan.effectivePropertyBindingMode(binding) === TemplateBindingMode.FromView
+      ? { kind: 'boolean' as const }
+      : this.owner.types.checkedSourceShape(sourceType);
     if (sourceShape.kind === 'boolean' || sourceShape.kind === 'other') {
       return {
         channelKind: RuntimeBindingValueChannelKind.CheckedBoolean,

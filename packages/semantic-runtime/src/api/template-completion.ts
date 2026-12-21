@@ -4,6 +4,7 @@ import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { blockedFacadeRegistrationSpread } from '../configuration/aurelia-evaluation-runtime.js';
 import { isStaticInvocationOccurrence } from '../evaluation/invocation.js';
 import path from 'node:path';
+import { formWriteAtCursor } from './form-write.js';
 import { navigationContextAt, templateNavigationContextAt } from '../router/navigation-context.js';
 import { navigationContextOpen, navigationLookupOpen } from './navigation-context.js';
 import { templateParameterRead } from './template-parameter-read.js';
@@ -666,6 +667,9 @@ function readTemplateCursorInfoValue(
     selectedCall,
     uncertain,
   );
+  const formWrite = !uncertain && cursorOffset != null && attribute && readContext.selections.length === 1
+    ? formWriteAtCursor(store, emission, readContext.selection.resource, attribute, cursorOffset)
+    : undefined;
   const diagnostics = cursorOffset == null
     ? []
     : scanTemplateDiagnostics(
@@ -682,6 +686,7 @@ function readTemplateCursorInfoValue(
     value: withCursorDiagnosticPresentation(
       {
         ...baseValue,
+        ...(formWrite ? { formWrite } : {}),
         ...(navigationContext?.selection == null ? {} : { navigationContext }),
         ...(resolvedNavigation && baseValue.uncertainty?.category === 'dynamic-route-target'
           ? { uncertainty: null } : {}),

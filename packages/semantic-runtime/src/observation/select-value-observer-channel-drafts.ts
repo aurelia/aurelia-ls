@@ -2,6 +2,7 @@ import { uniqueStrings } from '../kernel/collections.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import { type HtmlElement, normalizeHtmlTagName } from '../template/html-ir.js';
 import { nativeSelectValueBindingSemantics } from '../template/native-form-control-semantics.js';
+import { TemplateBindingMode } from '../template/instruction-ir.js';
 import {
   type PropertyBinding,
   type RuntimeBindingTargetAccess,
@@ -127,7 +128,11 @@ export class SelectValueObserverChannelDrafts {
     }
     const valueDomain = uniqueStrings(optionValues.flatMap((option) => option.valueDomain));
     const primitiveValueDomain = uniquePrimitiveValueDomain(optionValues);
-    const sourceShape = this.selectMultipleSourceShape(`${local}:source`, readSourceType());
+    // A multiple select needs a seeded array. The destination type alone
+    // is not evidence that an assignment-only binding supplied one.
+    const sourceShape = this.selectMultipleSourceShape(`${local}:source`,
+      context.input.expressionResourcePlan.effectivePropertyBindingMode(binding) === TemplateBindingMode.FromView
+        ? null : readSourceType());
     const runtimeValueType = this.selectOptionValueType(
       `${local}:select-multiple-option-domain`,
       binding,
