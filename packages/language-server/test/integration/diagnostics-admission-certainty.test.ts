@@ -2,14 +2,17 @@ import { expect, test } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { linkedRouterReviewApp } from '../../../semantic-runtime/test/support/router-review-app.js';
 
 import {
   createAureliaAppFixture,
   changeDocument,
   fileUri,
   initialize,
+  normalizedUriPath,
   observeDiagnosticRefreshes,
   openDocument,
+  positionAt,
   startServer,
   waitForExit,
 } from './helpers/lsp-harness.js';
@@ -109,6 +112,123 @@ test('one retained session settles closed-open-closed capability and resource Pr
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 }, 60_000);
+
+test('a routed hook warning follows unsaved route ownership and the actual field, not the file name', async () => {
+  const app = linkedRouterReviewApp();
+  const route = "{ path: 'items/:id', component: Item }";
+  const registration = `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import { RouterConfiguration, route } from '@aurelia/router';
+import { Item } from './item.js';
+@route({routes: [${route}]})
+@customElement({name:'root-app', template:'<au-viewport></au-viewport>'})
+class App {}
+new Aurelia().register(StandardConfiguration, RouterConfiguration).app({component:App, host:document.body}).start();`;
+  const component = `import { customElement } from '@aurelia/runtime-html';
+@customElement({ name: 'item-page', template: 'Item' })
+export class Item {
+  loaded = '';
+}`;
+  app.save('app.ts', registration);
+  app.save('item.ts', component);
+  const appUri = fileUri(app.root, 'app.ts');
+  const itemUri = fileUri(app.root, 'item.ts');
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(app.root);
+  const refreshes = observeDiagnosticRefreshes();
+  try {
+    await initialize(connection, child, getStderr, app.root, { diagnostics: refreshes });
+    openDocument(connection, appUri, 'typescript', registration, 1);
+    openDocument(connection, itemUri, 'typescript', component, 1);
+    const check = (report: FullDiagnosticPull, source: string | null) => {
+      const warnings = report.items.filter(row => diagnosticCode(row) === 'non-callable-route-hook');
+      expect(warnings).toHaveLength(source == null ? 0 : 1);
+      if (source == null) return;
+      const at = source.indexOf('loaded');
+      const warning = warnings[0]!;
+      expect(warning).toMatchObject({
+        severity: 2,
+        range: { start: positionAt(source, at), end: positionAt(source, at + 'loaded'.length) },
+        message: expect.stringContaining('loaded'),
+      });
+      expect(warning.message).toMatch(/rename/i);
+      expect(warning.relatedInformation?.map(row => normalizedUriPath(row.location.uri)))
+        .toContain(normalizedUriPath(appUri));
+    };
+    let report = await pullFull(pullDiagnosticReport, itemUri);
+    check(report, component);
+    const edit = async (uri: string, text: string, version: number, expected: string | null) => {
+      const cursor = refreshes.events.length;
+      changeDocument(connection, uri, text, version);
+      await refreshes.waitForRefreshAfter(cursor);
+      const prior = report.resultId;
+      report = await pullFull(pullDiagnosticReport, itemUri, prior);
+      expect(report.resultId).not.toBe(prior);
+      check(report, expected);
+    };
+    await edit(appUri, registration.replace(route, ''), 2, null);
+    await edit(appUri, registration, 3, component);
+    const shifted = component.replace('loaded', '/* 📦 */ loaded');
+    await edit(itemUri, shifted, 2, shifted);
+    await edit(itemUri, shifted.replace("loaded = '';", 'loaded() {}'), 3, null);
+    await edit(itemUri, component, 4, component);
+    expect(fs.readFileSync(path.join(app.root, 'item.ts'), 'utf8')).toBe(component);
+  } finally {
+    dispose();
+    child.kill('SIGKILL');
+    await waitForExit(child);
+    app.dispose();
+  }
+}, 90_000);
+
+test('one select warning tracks the supplying option across unsaved edits', async () => {
+  const app = linkedRouterReviewApp();
+  app.save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import template from './app.html';
+@customElement({ name: 'order-desk', template })
+class App { pageSize = 5; sizes = [5, 10, 20]; url = 'orders/42'; }
+new Aurelia().register(StandardConfiguration).app({ component: App, host: document.body }).start();`);
+  const initial = [
+    '<select value.bind="pageSize">',
+    '  <option repeat.for="size of sizes" value.bind="size">${size}</option>',
+    '</select>',
+    '<a href.bind="url">Review order</a>',
+  ].join('\n');
+  const inline = initial.replace('of sizes', 'of [5, 10, 20]');
+  const repaired = inline.replace('value.bind="size"', 'model.bind="size"');
+  app.save('app.html', initial);
+  const uri = fileUri(app.root, 'app.html');
+  const { connection, child, dispose, getStderr, pullDiagnosticReport } = startServer(app.root);
+  try {
+    await initialize(connection, child, getStderr, app.root);
+    openDocument(connection, uri, 'html', initial, 1);
+    let previous: string | undefined;
+    for (const [index, markup] of [initial, inline, repaired, inline].entries()) {
+      if (index) changeDocument(connection, uri, markup, index + 1);
+      const { resultId, items } = await pullFull(pullDiagnosticReport, uri, previous);
+      previous = resultId;
+      if (markup === repaired) {
+        expect(items).toEqual([]);
+        continue;
+      }
+      const range = (start: number, token: string) => ({
+        start: positionAt(markup, start), end: positionAt(markup, start + token.length),
+      });
+      expect(items).toMatchObject([{
+        code: 'binding-source-assignment-strictness', severity: 2,
+        message: expect.stringMatching(/text.*pageSize.*number.*model\.bind/u),
+        range: range(markup.indexOf('pageSize'), 'pageSize'),
+        relatedInformation: [expect.objectContaining({
+          location: { uri, range: range(markup.indexOf('size"'), 'size') },
+        })],
+      }]);
+    }
+    expect(fs.readFileSync(path.join(app.root, 'app.html'), 'utf8')).toBe(initial);
+  } finally {
+    dispose();
+    child.kill('SIGKILL');
+    await waitForExit(child);
+    app.dispose();
+  }
+}, 90_000);
 
 test('template diagnostics use the default, false, and true Aurelia strictness modes', async () => {
   const template = '<p>${maybeItem.label}</p>';

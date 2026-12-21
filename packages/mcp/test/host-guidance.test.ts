@@ -111,34 +111,46 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
     expect(target.answer.value).toMatchObject({ checkCall: call });
     const check = (page?: object) => ask(tasks, call.name, { ...call.arguments, page });
     const direct = await check();
-    expect(direct.answer.page).toMatchObject({ totalRows: 2, returnedRows: 2 });
+    expect(direct.answer.page).toMatchObject({ totalRows: 1, returnedRows: 1 });
     const id = await explain('item.id', 6);
     const select = await explain('selected', 3);
-    for (const [cursor, warning] of [[id, 'number is not assignable'], [select, 'string -> number']] as const) {
-      expect(cursor.text).toContain(warning);
-      expect(cursor.answer.value).toMatchObject({ diagnostics: [expect.objectContaining({ summary: expect.stringContaining(warning) })] });
-      expect(cursor.answer.value).not.toHaveProperty('checkCall');
-      expect(direct.text.split(warning)).toHaveLength(2);
-    }
+    // The option can accept a number. Only the select's write back to the
+    // numeric field is unsafe; do not move that warning to the option.
+    expect(id.answer.value).toMatchObject({ diagnosticCount: 0, diagnostics: [] });
+    const warning = /select.*text.*selected.*number/iu;
+    expect(select.answer.value).toMatchObject({
+      diagnosticCount: 1, diagnostics: [expect.objectContaining({ summary: expect.stringMatching(warning) })],
+    });
+    expect(select.answer.value).not.toHaveProperty('checkCall');
+    expect(select.text).toMatch(warning);
+    expect(direct.text.split(warning)).toHaveLength(2);
     expect(direct.text).not.toMatch(/Samples:|diagnostic-overview|aurelia_diagnostic_overview/u);
     expect(direct.answer.value).toMatchObject({ displayText: expect.not.stringMatching(/Samples:|Next:/u), nextCall: null });
     const zero = await check({ size: 0 });
     expect(zero.answer.value).toMatchObject({ rows: [], nextCall: { name: call.name } });
     expect(zero.text).toMatch(/Severity \(all diagnostic rows\):/u);
+    const raw = await ask(expert, 'aurelia_app_diagnostics', { workspaceRoot, sourceFile: { filePath } });
+    expect(raw.text).toContain('aurelia_diagnostic_overview');
+    expect(raw.text).toMatch(warning);
+    expect(raw.text).not.toContain('Samples:');
+    for (const result of [id, select, direct, raw]) expect(result.text).not.toMatch(/astAssign/u);
+
+    // Exercise paging with an independent problem, not a second complaint
+    // about the very same binding.
+    app.save(filePath, markup + '<p>${missingTitle}</p>');
     const first = await check({ size: 1 });
+    expect(first.answer.page).toMatchObject({ totalRows: 2, returnedRows: 1 });
     const next = JSON.parse(first.text.match(/^Next call: (.+)$/mu)![1]!);
     expect(first.answer.value).toMatchObject({ nextCall: next });
     const second = await ask(tasks, next.name, next.arguments);
     expect(second.answer).toMatchObject({ result: 'answered', value: { nextCall: null } });
     expect(second.text).not.toMatch(/Next call:|diagnostic-overview/u);
-    const raw = await ask(expert, 'aurelia_app_diagnostics', { workspaceRoot, sourceFile: { filePath } });
-    expect(raw.text).toContain('aurelia_diagnostic_overview');
-    expect(raw.text).toContain('still passes the observer value to astAssign');
-    expect(raw.text).not.toContain('Samples:');
+    expect([first.text, second.text].some(text => text.includes('missingTitle'))).toBe(true);
     app.save(filePath, markup.replace(option, 'model.bind="item.id"'));
     const stale = await ask(tasks, next.name, next.arguments);
     expect(stale.answer.result).toBe('invalid');
-    expect(stale.text).not.toMatch(/Next call:|string -> number/u);
+    expect(stale.text).not.toMatch(/Next call:|missingTitle/u);
+    expect(stale.text).not.toMatch(warning);
     expect((await check()).answer.page).toMatchObject({ totalRows: 0 });
     app.save(filePath, '<input value.bind="">');
     const empty = await ask(tasks, 'aurelia_explain', { workspaceRoot, filePath, line: 0, character: 9 });
