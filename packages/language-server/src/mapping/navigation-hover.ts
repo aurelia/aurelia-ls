@@ -6,16 +6,18 @@ import {
 import type { Hover } from "vscode-languageserver/node";
 import type { ActiveNavigationProjection } from "../protocol.js";
 import {
-  HOVER_CARD_CONTEXT_LINE_LIMIT, HOVER_CARD_LOGICAL_LINE_LIMIT, HOVER_CARD_MARKDOWN_LIMIT, hoverCardMarkdownCodePointLength,
+  HOVER_CARD_LOGICAL_LINE_LIMIT, HOVER_CARD_MARKDOWN_LIMIT, hoverCardMarkdownCodePointLength,
+  fitsHoverContext as fitsContext, wholeHoverCode as complete, wholeHoverProse as prose,
   hoverCode, hoverProse, renderHoverCard, type HoverCardStatus,
 } from "./hover-card.js";
+import { parameterLinkCue, parameterReaderCard } from "./navigation-parameter-hover.js";
 import type { NavigationSite } from "./navigation-site.js";
 
 type Row = SemanticNavigationContextRow;
 const inspect = "**F1** · Aurelia: Inspect Routing Context";
 const breaks = "  \n";
 
-function profile(rows: readonly Row[]): string | null {
+function profile(rows: readonly Pick<Row, "activeProfile">[]): string | null {
   const active = rows[0]?.activeProfile;
   if (!rows.every(row => row.activeProfile === active)) return "mixed rules";
   if (!active) return null;
@@ -96,23 +98,6 @@ function otherReading(
   const differentParams = Object.keys(selected.parameters).length !== Object.keys(other.parameters).length
     || Object.entries(selected.parameters).some(([key, value]) => other.parameters[key] !== value);
   return differentParams || selected.viewport !== other.viewport ? `${label} differs` : null;
-}
-
-// Keep complete authored values. Unlike a truncated type, a shortened
-// address or prefix can read like a different, usable route.
-function fitsContext(line: string): boolean {
-  return hoverCardMarkdownCodePointLength(line) + 2 <= HOVER_CARD_CONTEXT_LINE_LIMIT; // Markdown hard break
-}
-
-function complete(value: string | null, label = ""): string | null {
-  return !value || /[\r\n]/u.test(value) || !fitsContext(value)
-    ? null : label + hoverCode(value, HOVER_CARD_CONTEXT_LINE_LIMIT);
-}
-
-function prose(value: string): string | null {
-  if (!fitsContext(value)) return null;
-  const text = hoverProse(value);
-  return fitsContext(text) ? text : null;
 }
 
 function append(line: string, detail: string | null): string {
@@ -204,7 +189,18 @@ export function navigationHover(
   site: NavigationSite,
   presentation: NavigationPresentation = {},
 ): Hover & ActiveNavigationProjection {
-  const { rows } = value;
+  const { rows, reader } = value;
+  const header = (subject: string, rules: string | null) => `**Aurelia** · ${subject}${rules ? " · Active: " + rules : ""}`;
+  const render = (lines: string[]): Hover & ActiveNavigationProjection => ({
+    aureliaNavigation: true, contents: { kind: "markdown", value: lines.join(breaks) }, range: site.range,
+  });
+  if (reader) {
+    const { title, short, details } = parameterReaderCard(reader, site.text);
+    const rules = profile(reader.owners);
+    const heading = fitsContext(header(title, rules)) ? header(title, rules) : header(short, rules);
+    const card = [heading, ...details, inspect];
+    return render(fits(card) ? card : [heading, ...details.slice(0, 2), inspect]);
+  }
   const row = rows[0];
   const status = renderHoverCard({ status: navigationStatus(presentation, rows.length === 1 ? row : undefined) });
   const diagnosticCode = presentation.status?.kind === "diagnostic" ? presentation.status.code : undefined;
@@ -216,7 +212,7 @@ export function navigationHover(
     && site.token === row.outcome?.destination?.component
     ? `Component ${verdict}` : token ? `${token} → ${verdict}` : verdict;
   const rules = profile(rows);
-  const title = (what: string) => `**Aurelia** · ${what}${rules ? " · Active: " + rules : ""}`;
+  const title = (what: string) => header(what, rules);
   const heading = [title(subject), title(verdict)].find(fitsContext)
     ?? title(row?.status === "planned" ? "planned destination" : "destination unknown");
   const details: string[] = [];
@@ -250,7 +246,9 @@ export function navigationHover(
   // Don't clip a failed or unknown result into a plausible URL. Abbreviate
   // the active block first; never display only the optional comparison.
   const comparison = contrast(presentation.comparison, rows);
+  const cue = rows.length === 1 && row?.status === "planned" && row.parameters ? parameterLinkCue(row.parameters, value.kind === "template") : null;
   const options = [
+    [...active, extra, cue, comparison, ...tail],
     [...active, extra, comparison, ...tail],
     [...active, extra, ...tail],
     [...active, comparison, ...tail],
@@ -259,5 +257,5 @@ export function navigationHover(
   ];
   const lines = options.map(items => items.filter((item): item is string => !!item))
     .find(lines => lines.slice(0, -tail.length).every(fitsContext) && fits(lines));
-  return { aureliaNavigation: true, contents: { kind: "markdown", value: (lines ?? tail).join(breaks) }, range: site.range };
+  return render(lines ?? tail);
 }

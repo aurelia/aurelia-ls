@@ -1,7 +1,10 @@
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
-import type { SemanticNavigationContext, SemanticNavigationContextRow, SemanticRouterMigrationDestination } from "@aurelia-ls/semantic-runtime";
+import type {
+  SemanticNavigationContext, SemanticNavigationContextRow, SemanticRouterMigrationDestination,
+  SemanticNavigationParameterProjection, SemanticNavigationParameterReader,
+} from "@aurelia-ls/semantic-runtime";
 import { SourceDocument } from "../../src/runtime/source-document.js";
 import { navigationSite } from "../../src/mapping/navigation-site.js";
 import { navigationHover } from "../../src/mapping/navigation-hover.js";
@@ -40,6 +43,85 @@ const markdown = (source: SemanticNavigationContext) => {
   if (typeof contents !== "object" || !("value" in contents)) throw new Error("Expected Markdown");
   return contents.value;
 };
+
+const level = (depth: number, pattern: string, value: string | null) => ({
+  depth, pattern, path: [{ key: "id", value }], component: null, routeId: null, source: null,
+});
+const declarations = [level(1, "accounts/:id", null), level(2, "orders/:id", null)];
+const reader: SemanticNavigationParameterReader = {
+  key: "id", incoming: null, reason: null,
+  read: {
+    label: "current", owner: "Order", source: selection, ownership: "direct", mergeStrategy: "child-first",
+    includeQueryParams: null, declaredKeys: ["id"], reason: null,
+  },
+  owners: [{ activeProfile: "2.0.0-rc.2", includesQuery: false, chain: declarations, registration: null, reason: null }],
+};
+
+function sampleRead(label: string, depth: number, value: string): SemanticNavigationParameterProjection {
+  return {
+    ...reader.read, label, mergeStrategy: depth === 1 ? "parent-first" : "child-first", includesQuery: false, depth: 2,
+    results: [{ key: "id", reason: null, values: [{ origin: "path", value, depth, routeId: null }] }],
+  };
+}
+
+test("a read explains how keys are selected, not which record arrived or was cached", () => {
+  const branch = reader.owners[0]!;
+  const display = (changes: Partial<SemanticNavigationParameterReader>) =>
+    markdown({ ...context, operation: "getRouteParameters", kind: null, rows: [], reader: { ...reader, ...changes } });
+  expect(display({})).toContain("Declared in `accounts/:id` and `orders/:id`");
+  const shared = display({ owners: [branch, { ...branch, chain: [declarations[1]!] }] });
+  expect(shared).toContain("2 possible placements");
+  expect(shared).not.toContain("accounts/:id");
+  for (const [mode, description] of [
+    ["parent-first", "Outermost"], ["append", "Collect"], ["by-route", "route ID"],
+  ] as const) {
+    expect(display({ read: { ...reader.read, mergeStrategy: mode } })).toContain(description);
+  }
+  const options = display({ read: { ...reader.read, mergeStrategy: "unknown", reason: "Check options" } });
+  expect(options).toContain("Check options");
+  expect(options).not.toContain("priority");
+  const query = display({ key: "tag", owners: [{ ...branch, includesQuery: true }] });
+  expect(query).toContain("Query included");
+  expect(query).not.toContain("Declared in");
+  expect(display({ owners: [] })).toContain("Placement unknown");
+  const hostile = display({ key: "[x](command:unwanted)" + "`".repeat(158) });
+  expect(hostile).not.toMatch(/command:/u);
+  expect(hostile).toContain("child-first · Active: RC.2");
+  expect(hostile).toContain("Inspect Routing Context");
+});
+
+test("show both fresh observations or neither; query collisions, duplicates and multiple placements stay distinct", () => {
+  const account = sampleRead("billing", 1, "C8");
+  const order = sampleRead("current", 2, "O4");
+  const parameters = {
+    query: null, reads: [order, account], reason: null,
+    chain: [level(1, "accounts/:id", "C8"), level(2, "orders/:id", "O4")],
+  };
+  const display = (changes: Partial<typeof row>) => markdown({ ...context, kind: "template", rows: [{ ...row, parameters, ...changes }] });
+  const result = display({});
+  expect(result).toContain("Fresh `id` reads for this link");
+  expect(result).toContain("`current` → `\"O4\"` · `billing` → `\"C8\"`");
+  const keyed = display({ parameters: {
+    ...parameters, reads: [order, { ...account, includesQuery: true }], query: [{ key: "id", value: "Q1" }],
+  } });
+  expect(keyed).toContain("Path and query share `id`");
+  expect(keyed).not.toMatch(/C8|Q1|O4/u);
+  for (const reads of [
+    [order, account, { ...account }], [order, { ...account, owner: "Other" }],
+    [order, { ...account, reason: "Retained" }], [order, { ...account, depth: 1 }],
+    [order, sampleRead("billing", 1, "C8" + "`".repeat(90))], [order, sampleRead("billing", 1, "C8\u202e")],
+  ]) {
+    const card = display({ parameters: { ...parameters, reads } });
+    expect(card).toContain("2 routes declare `id`");
+    expect(card).not.toMatch(/C8|O4/u);
+    for (const line of card.split("\n")) expect(Array.from(line).length).toBeLessThanOrEqual(160);
+  }
+  const call = markdown({ ...context, rows: [{ ...row, parameters }] });
+  expect(call).toContain("reads for this call");
+  expect(call).not.toContain("this link");
+  expect(display({ status: "failure" })).not.toMatch(/C8|O4/u);
+  expect(markdown({ ...context, rows: [{ ...row, parameters }, row] })).not.toMatch(/C8|O4/u);
+});
 
 test("a navigation projection authenticates the complete source and precise selection, not just matching text", () => {
   expect(site().range).toEqual({ start: { line: 1, character: 11 }, end: { line: 1, character: 20 } });

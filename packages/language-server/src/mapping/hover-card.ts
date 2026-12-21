@@ -381,6 +381,23 @@ export function hoverProse(value: string, limit = HOVER_CARD_CONTEXT_LINE_LIMIT)
   return escapeMarkdownProse(clipLeaf(normalizeProse(value), limit));
 }
 
+// Keep complete authored values. Unlike a truncated type, a shortened
+// address or prefix can read like a different, usable route.
+export function fitsHoverContext(line: string): boolean {
+  return hoverCardMarkdownCodePointLength(line) + 2 <= HOVER_CARD_CONTEXT_LINE_LIMIT; // Markdown hard break
+}
+
+export function wholeHoverCode(value: string | null, label = ""): string | null {
+  return !value || /[\r\n]/u.test(value) || !fitsHoverContext(value)
+    ? null : label + hoverCode(value, HOVER_CARD_CONTEXT_LINE_LIMIT);
+}
+
+export function wholeHoverProse(value: string): string | null {
+  if (!fitsHoverContext(value)) return null;
+  const text = hoverProse(value);
+  return fitsHoverContext(text) ? text : null;
+}
+
 function inlineCode(value: string): string {
   const delimiter = "`".repeat(Math.max(1, longestBacktickRun(value) + 1));
   const needsPadding = /^[\s`]|[\s`]$/u.test(value);
