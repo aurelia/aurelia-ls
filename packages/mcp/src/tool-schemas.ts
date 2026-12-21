@@ -169,7 +169,7 @@ const routedSelectorShape = {
 
 const routerComparisonShape = {
   routerComparison: z.enum(SEMANTIC_ROUTER_MIGRATION_TARGETS).optional()
-    .describe('Template cursor only: compare link, click and saved address with an exact target. The two #2595 snapshots predate the 2.0 preview.'),
+    .describe('Template cursor only: compare link, click and saved address with an exact target. Both #2595 snapshots are historical.'),
 } as const;
 
 const semanticAppQuerySchema = z.object({

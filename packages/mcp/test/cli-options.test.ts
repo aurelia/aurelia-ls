@@ -21,7 +21,8 @@ test('every project task advertises the repeatable paths it accepts, without cha
       if (task.name === 'aurelia_rename') expect(help).toContain('omit --newName, --expectedText');
       if (task.name === 'aurelia_migration') {
         expect(help).toContain('entire nextCall in the same process');
-        expect(help).toContain('unreleased Aurelia 2.0 preview');
+        expect(help).toContain('unreleased 2.0 candidate');
+        expect(help).toContain('candidate-5e3888dfe6');
         expect(help).toContain('freeze-5ca34bb1f0');
       }
       const flags = Array.from(help.matchAll(/(--\w+) <path> \(repeatable\)/gu), match => match[1]!);

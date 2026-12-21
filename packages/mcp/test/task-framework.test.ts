@@ -132,12 +132,12 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
     expect(report.answer.value).toMatchObject({
       active: { profile: 'installed' }, installed: { conflicts: 2, freezeEntries: 1, sharedEntries: 1, declarationIssues: 1 },
       totals: { runtimeEdges: 3, matchingEntries: 1 },
-      guidance: expect.stringContaining('File matches never select the 2.0 preview'),
+      guidance: expect.stringContaining('File matches never select a profile'),
     });
     expect(report.text).toContain('Other JS checked (relative to package.json): dist/cjs/index.cjs');
     expect(report.text).toContain('JS entry evidence: Different build.');
     expect(report.text).not.toContain('Build vs published');
-    expect(report.text).toContain('Missing or different from the 2.0 preview (relative to package.json): dist/types/index.d.ts');
+    expect(report.text).toContain('Missing or different from ' + freeze + ' (relative to package.json): dist/types/index.d.ts');
     expect(report.text).toContain('dist/types/leaf.d.ts. Check the type selected at the importer, separately from JS.');
     expect(report.text).toContain('Type only; not a runtime selection.');
     expect(report.text).toContain('Build: matched [2.0.0-rc.1, 2.0 preview]');
@@ -148,6 +148,27 @@ test('framework task leads with project-wide sites, keeps rule gaps and binds it
     installed: { differentFromFreeze: ['aurelia'] },
     active: { packages: [typeEdge] },
   });
+
+  const candidate = 'candidate-5e3888dfe6';
+  const sharedEntry = { ...frozen, build: { ...frozen.build, matches: [freeze, candidate], reason: 'Shared JS.' } };
+  const changedEntry = { ...conflict, build: { ...conflict.build, matches: [candidate], reason: 'Candidate JS.' },
+    candidateDifferences: ['dist/esm/index.dev.mjs'] };
+  const candidateInput = (packages: (typeof sharedEntry | typeof changedEntry)[]) => ({
+    runtime: { frameworkReport: () => ({ ...evidence, value: {
+      ...evidence.value, active: { ...selection, packages },
+    } }) },
+  } as unknown as ManagedSemanticWorkspaceOperationContext);
+  const ambiguous = frameworkTask(candidateInput([sharedEntry]), 'app', install);
+  expect(ambiguous.answer.value).toMatchObject({ active: { profile: 'installed' }, installed: { sharedEntries: 1 } });
+  expect(ambiguous.text).not.toContain('setting frameworkProfile');
+  const newer = frameworkTask(candidateInput([sharedEntry, changedEntry]), 'app', { ...install, page: { size: 1 } });
+  expect(newer.answer.value).toMatchObject({
+    active: { profile: 'installed', packages: [changedEntry] },
+    installed: { sharedEntries: 1, candidateEntries: 1, differentFromCandidate: ['aurelia'] },
+  });
+  expect(newer.text).toContain('Missing or different from ' + candidate);
+  expect(newer.text).toContain('frameworkProfile to "' + candidate + '"');
+  expect(newer.text).not.toContain('frameworkProfile to "' + freeze + '"');
 
   // A match is still an observation about the analyzer's path. Do not
   // promote it to a claim about what Vite will actually load or run.

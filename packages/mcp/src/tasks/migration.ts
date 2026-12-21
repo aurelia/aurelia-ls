@@ -4,7 +4,7 @@ import {
   assessFrameworkMigration,
   bindSemanticRuntimePageInput,
   canonicalTypeSystemPath,
-  FREEZE_PROFILE,
+  CANDIDATE_PROFILE, FREEZE_PROFILE,
   isRouterMigrationTarget,
   isRouterRedesignProfile,
   pageSemanticRuntimeRows,
@@ -91,12 +91,12 @@ export function validateMigration(input: MigrationInput) {
   }
   if (navigation(input)) return validateNavigation(input);
   if (input.view === 'navigation') {
-    throw new TypeError(`The navigation inventory requires the 2.0 preview (${FREEZE_PROFILE}) or a historical router proposal. For a release, use area=routing with view=rules instead.`);
+    throw new TypeError(`The navigation inventory requires ${CANDIDATE_PROFILE}, ${FREEZE_PROFILE} or a historical router proposal. For a release, use area=routing with view=rules instead.`);
   }
 
   if (input.offset != null && !filePath) throw new TypeError('An offset requires filePath.');
   if (input.kind || input.siteId || input.detail || status === 'not-ours') {
-    throw new TypeError(`kind, siteId, detail and not-ours require view=navigation with the 2.0 preview (${FREEZE_PROFILE}) or a router-only snapshot. For rules, use area, status, filePath or a rule rowId.`);
+    throw new TypeError(`kind, siteId, detail and not-ours require view=navigation with ${CANDIDATE_PROFILE}, ${FREEZE_PROFILE} or a router-only snapshot. For rules, use area, status, filePath or a rule rowId.`);
   }
   if (rowId && (area || status || filePath || page)) {
     throw new TypeError('Keep projectKey, compareTo and view. Replace the filters and page with rowId.');

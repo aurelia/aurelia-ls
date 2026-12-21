@@ -204,10 +204,11 @@ test('one migration task distinguishes release rule sites from router proposals 
   } finally { await app.close(); }
 }, 90_000);
 
-test('the 2.0 preview needs explicit navigation on every hop; project rules and site receipts are separate', async () => {
+test.each([
+  ['freeze-5ca34bb1f0', '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d', 'preview', 'candidate-5e3888dfe6'],
+  ['candidate-5e3888dfe6', '5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48', 'candidate', 'freeze-5ca34bb1f0'],
+] as const)('%s needs explicit navigation on every hop; project rules and site receipts are separate', async (compareTo, revision, label, other) => {
   const app = setup();
-  const compareTo = 'freeze-5ca34bb1f0';
-  const revision = '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d';
   const scope = { compareTo, excludedWorkspaceRoots: ['archive'] };
   type Call = { name: string; arguments: Record<string, unknown> };
   type Review = Record<'nextCall' | 'siteCall' | 'proofCall' | 'navigationCall' | 'projectCall' | 'rulesCall', Call>;
@@ -238,8 +239,8 @@ test('the 2.0 preview needs explicit navigation on every hop; project rules and 
     });
     expect(inventory.text.indexOf('Matched by path')).toBeLessThan(inventory.text.indexOf('Site call: '));
     expect(inventory.text).toContain('Saved · target');
-    expect(inventory.text).toContain('Aurelia 2.0 preview (5ca34bb1f0, unreleased)');
-    expect(inventory.text).toContain('installed → 2.0 preview');
+    expect(inventory.text).toContain(`Aurelia 2.0 ${label} (${revision.slice(0, 10)}, unreleased)`);
+    expect(inventory.text).toContain('installed → 2.0 ' + label);
     expect(inventory.text).not.toContain('#2595');
     for (const call of [inventory.value.nextCall, inventory.value.siteCall]) {
       expect(inventory.text).toContain(JSON.stringify(call));
@@ -255,6 +256,7 @@ test('the 2.0 preview needs explicit navigation on every hop; project rules and 
         expect(JSON.stringify(proof.value)).not.toContain('packageInputs');
       }
       expect((await ask({ ...call.arguments, compareTo: 'redesign-2595-a46dfd2565' })).result).toBe('invalid');
+      expect((await ask({ ...call.arguments, compareTo: other })).result).toBe('invalid');
     }
     const rules = await ask(inventory.value.rulesCall.arguments);
     expect(rules.value).toMatchObject({ view: 'rules', target: { revision } });
@@ -271,6 +273,9 @@ test('the 2.0 preview needs explicit navigation on every hop; project rules and 
     const self = await ask(navigation.arguments);
     expect(self.value).toMatchObject({ activeProfile: compareTo, target: compareTo });
     expect(self.text).toContain('Same profile on both sides. Inspect placements; no migration edit.');
+    const across = await ask({ ...scope, compareTo: other, page: { size: 0 } });
+    expect(across.value).toMatchObject({ view: 'rules', active: { profile: compareTo, revision }, target: { profile: other },
+      navigationCall: { arguments: { compareTo: other, view: 'navigation' } } });
     for (const target of ['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', compareTo]) {
       const reverse = await ask({ ...scope, compareTo: target, area: 'routing', page: { size: 0 } });
       expect(reverse.value).toMatchObject({

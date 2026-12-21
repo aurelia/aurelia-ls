@@ -2,7 +2,7 @@ import path from 'node:path';
 import { profileName } from './framework-review.js';
 import { nextPage } from './continuation.js';
 import {
-  FREEZE_PROFILE,
+  isFullPreview,
   SEMANTIC_ROUTER_MIGRATION_TARGETS,
   SemanticRuntimeAnswerResult,
   isRouterEditTarget,
@@ -171,7 +171,7 @@ export function projectRouterMigration(
       guidance: guidance && 'Keep view=router-migration. ' + guidance,
       nextCall: next && call({ ...filters(input), page: next }),
       siteCall: site && call(site),
-      ...(guidance && request.target === FREEZE_PROFILE && !request.page?.cursor && !input.rowId && !input.siteId
+      ...(guidance && isFullPreview(request.target) && !request.page?.cursor && !input.rowId && !input.siteId
         ? { rulesCall: call({ view: 'framework', page: { size: 0 } }) } : {}),
     },
   };
@@ -327,7 +327,7 @@ export function routerMigrationText(report: AureliaMcpRouterMigration): string {
   }
   return [
     `Saved project: ${report.projectRoot} (projectKey=${report.projectKey}). Active profile: ${profileName(report.activeProfile)}.`,
-    `Navigation only: ${report.target === FREEZE_PROFILE ? '2.0 preview · ' : ''}compareTo=${report.target} at ${report.targetRevision}. Inventory revision: ${report.revision}.`,
+    `Navigation only: ${isFullPreview(report.target) ? profileName(report.target) + ' · ' : ''}compareTo=${report.target} at ${report.targetRevision}. Inventory revision: ${report.revision}.`,
     ...(report.rulesCall ? ['Project framework comparison (do not add counts): ' + JSON.stringify(report.rulesCall)] : []),
     counts('Project', report.totals),
     counts('Selected', report.selected),

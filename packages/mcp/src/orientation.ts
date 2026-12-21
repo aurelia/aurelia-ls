@@ -1,4 +1,4 @@
-import { FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET } from '@aurelia-ls/semantic-runtime';
 import {
   AURELIA_PATTERN_WORKFLOW_INSTRUCTION,
   AURELIA_PATTERN_WORKFLOW_ORIENTATION_STEP,
@@ -11,7 +11,7 @@ const buildProfileGuidance = 'For Vite, call aurelia_project_configurations with
 const frameworkGuidance = 'For Aurelia versions, use aurelia_workspace_overview with projectPage.size=10, match the root, then call aurelia_project_configurations with that projectKey and view=framework. '
   + 'Inspect the active policy and use view=packages for the selected JS entries by importer. A match is not proof of execution. '
   + 'For a release review, use view=framework with compareTo from targets, including for routing. Check each placement and follow nextCall. Unknown is not unchanged. After saving, restart without a cursor.';
-const migrationGuidance = `For the unreleased Aurelia 2.0 preview, use view=framework with compareTo=${FREEZE_PROFILE}. `
+const migrationGuidance = `Use view=framework with compareTo=${CANDIDATE_PROFILE} for the unreleased 2.0 candidate or ${FREEZE_PROFILE} for the earlier preview. `
   + 'Follow navigationCall to inspect navigation separately with view=router-migration. Do not add the counts. '
   + `Use compareTo=${LATEST_ROUTER_MIGRATION_TARGET} only for that historical pre-merge #2595 snapshot. `
   + 'Start with page.size=0 for totals, then follow nextCall. Keep projectKey, view and compareTo; replace filters and paging with siteId for a read-only review of all placements. A rowId selects one placement. Record the original href and written URL separately. After saving restart without IDs or cursor.';

@@ -99,9 +99,22 @@ test('stdio: discover, page and re-read exact migration evidence, then save, rec
     expect((await read(nextCall.name, nextCall.arguments)).value).toMatchObject({
       view: 'router-migration', target: compareTo, targetRevision: '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d',
     });
+    const candidate = 'candidate-5e3888dfe6';
+    const later = await read<{ navigationCall: Link }>(projectTool, {
+      ...frozen, compareTo: candidate, view: 'framework', page: { size: 0 },
+    });
+    const visit = later.value.navigationCall;
+    expect(visit.arguments).toMatchObject({ ...workspace, compareTo: candidate, view: 'router-migration' });
+    const toCandidate = await read<{ rulesCall: Link }>(visit.name, visit.arguments);
+    expect(toCandidate.value).toMatchObject({
+      target: candidate, targetRevision: '5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48',
+      rulesCall: { arguments: { ...workspace, projectKey, compareTo: candidate, view: 'framework' } },
+    });
+    expect(toCandidate.text).toContain(JSON.stringify(toCandidate.value.rulesCall));
+    await read(projectTool, { ...nextCall.arguments, compareTo: candidate }, 'invalid');
     // The pins are distinct cursor choices, not aliases for one another.
     const at = { filePath: 'app.html', line: 1, character: 10 };
-    for (const routerComparison of [proposal.compareTo, corrected, compareTo]) {
+    for (const routerComparison of [proposal.compareTo, corrected, compareTo, candidate]) {
       const { value } = await read('aurelia_template_cursor_info', { ...workspace, projectKey, cursor: at, routerComparison });
       expect(value).toMatchObject({ routerComparison: { target: routerComparison } });
     }

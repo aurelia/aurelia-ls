@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod/v4';
-import { FREEZE_PROFILE } from '@aurelia-ls/semantic-runtime';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE } from '@aurelia-ls/semantic-runtime';
 import { nonemptyPath, registerScopedPrompt, request, scopeFields, workspaceRoot } from './prompt-scope.js';
 
 // Keep the published bookmark, not the expert server's workflow or catalog.
@@ -56,8 +56,8 @@ const guide = [
     + 'Pass a returned `patternId` alone or a `documentPath` and optional `sectionAnchor` to `aurelia_read_guidance`.',
   'Inspect active rules with `aurelia_framework`. A comparison in `aurelia_migration` does not switch them. '
     + 'Use `view="packages"` for importer and build evidence, or `view="rules"` for the active project rules even when no sites were observed. '
-    + `The unreleased 2.0 preview (${FREEZE_PROFILE}) can advertise RC.2. Check the selected files, not just version labels. `
-    + 'Use its default rule review, then follow navigationCall for links, calls and old addresses. The two router-only targets are historical snapshots from before #2595 merged. '
+    + `The unreleased 2.0 candidate (${CANDIDATE_PROFILE}) and earlier 2.0 preview (${FREEZE_PROFILE}) both advertise RC.2. Verify each importer, not just its label. `
+    + 'For either pin, use the default rule review, then follow navigationCall for links, calls and old addresses. The two router-only targets are historical snapshots from before #2595 merged. '
     + 'If an override seems missing, check the exact `aurelia.project.json` with `aurelia_check` for configuration issues and the effective profile.',
   'For Vite, call `aurelia_framework` with `view="build"` or `view="serve"` and no page. This reads configuration, not actual output.',
   'The low-level query catalog is on the separate `--expert` menu. This is a server launch option, not a tool argument.',
@@ -116,7 +116,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
     'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot, hints and exclusions, and that exact compareTo.',
     'Record the current installation, source and observed app result before changing them. Rechecking compares the latest saved source under two interpretations, not the earlier app. Verify the operation and its saved output on both ends, including rollback.',
     'Review the whole project before filtering by area, file or status. Use area="routing" for release rule sites.',
-    `For the 2.0 preview (${FREEZE_PROFILE}), start with view="rules" and follow navigationCall for the separate inventory. Keep view="navigation" on its site, placement and proof calls. Do not add the two counts.`,
+    `For the unreleased candidate (${CANDIDATE_PROFILE}) or earlier 2.0 preview (${FREEZE_PROFILE}), start with view="rules" and follow navigationCall for the separate inventory. Keep view="navigation" on its site, placement and proof calls. Do not add the two counts.`,
     'Only the two pre-merge #2595 snapshots default to navigation. Use projectCall to remove filters. Compare the copied link, clicked destination, written address, reload and old bookmarks under each parent.',
     'Report changes with source locations, unchanged controls and unresolved evidence separately. Missing observations do not prove compatibility.',
   ]));

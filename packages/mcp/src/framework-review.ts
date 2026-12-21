@@ -1,5 +1,7 @@
 import {
+  CANDIDATE_PROFILE,
   FREEZE_PROFILE,
+  isFullPreview,
   SEMANTIC_FRAMEWORK_TARGETS,
   SemanticRuntimeAnswerResult,
   bindSemanticRuntimePageInput,
@@ -56,7 +58,7 @@ function group<K extends string, T>(key: K, rows: readonly T[]) {
 // Keep the default site-first report intact. A package investigation needs
 // the suspect edges first, even when the project has thousands of sites.
 function priority(row: SemanticFrameworkPackage) {
-  if (row.freezeDifferences?.length) return -1;
+  if (row.candidateDifferences?.length || row.freezeDifferences?.length) return -1;
   if (row.build?.state === 'unrecognized' || row.build?.state === 'conflict') return 0;
   if (row.previewRequest || row.viteRemap || row.viteAliasRisk || ('tsRemap' in row && row.tsRemap) || row.status !== 'resolved'
     || row.build?.variantIssues?.length || row.declarationIssues?.length) return 1;
@@ -76,13 +78,13 @@ function viteHint(command: SemanticFrameworkPackage['viteRemap'], kind: 'remap' 
 
 /** Short reading label only. Selectors and structured evidence keep the exact profile ID. */
 export function profileName(profile: string) {
-  return profile === FREEZE_PROFILE ? '2.0 preview' : profile;
+  return profile === CANDIDATE_PROFILE ? '2.0 candidate' : profile === FREEZE_PROFILE ? '2.0 preview' : profile;
 }
 
 export function packageEvidence(row: SemanticFrameworkPackage, file: (path: string) => string = path => path) {
   const { build, runtimeFile, resolvedFile, manifest } = row;
   const alternates = build?.variantFiles?.filter(name => !build.variantIssues?.includes(name));
-  const freezeOnly = build?.state === 'conflict' && build.matches.length === 1 && build.matches[0] === FREEZE_PROFILE;
+  const previewOnly = build?.state === 'conflict' && build.matches.length > 0 && build.matches.every(isFullPreview);
   const status = [row.status, ...(row.linked ? ['linked'] : [])];
   // The issuer's reason names the affected files; don't repeat them or
   // turn a warning on an alternate entry into a selected-entry conflict.
@@ -95,9 +97,11 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
     ...('tsRemap' in row && row.tsRemap === true ? [
       '  TypeScript resolution points to different JS than bare package lookup. Check the compiler mapping and which entry runs.',
     ] : []),
-    ...(row.freezeDifferences?.length ? [
-      `  Missing or different from the 2.0 preview (relative to package.json): ` + row.freezeDifferences.join(', '),
-    ] : []),
+    ...[CANDIDATE_PROFILE, FREEZE_PROFILE].flatMap(profile => {
+      const differences = profile === CANDIDATE_PROFILE ? row.candidateDifferences : row.freezeDifferences;
+      return differences?.length
+        ? [`  Missing or different from ${profile} (relative to package.json): ` + differences.join(', ')] : [];
+    }),
     ...(row.declarationIssues?.length ? [
       '  Declarations missing or different from the advertised release (relative to package.json): '
         + row.declarationIssues.join(', ') + '. Check the type selected at the importer, separately from JS.',
@@ -106,7 +110,7 @@ export function packageEvidence(row: SemanticFrameworkPackage, file: (path: stri
       '  JS candidate: ' + (runtimeFile ? file(runtimeFile) : 'unavailable'),
       ...viteHint(row.viteRemap, 'remap'),
       ...viteHint(row.viteAliasRisk, 'risk'),
-      freezeOnly ? '  JS entry evidence: ' + build.reason
+      previewOnly ? '  JS entry evidence: ' + build.reason
         : build ? `  Build: ${build.state}${build.matches.length ? ' [' + build.matches.map(profileName).join(', ') + ']' : ''}. ${build.reason}`
         : '  No build evidence.',
       ...(alternates?.length ? ['  Other JS checked (relative to package.json): ' + alternates.join(', ')] : []),
@@ -120,15 +124,20 @@ function packageGuidance(totalRows: number) {
     + 'Resolution and entry matches do not establish which modules actually run.';
 }
 
-export function freezeGuidance({ active, installed }: Pick<FrameworkReviewPage, 'active' | 'installed'>) {
-  if (active.profile !== FREEZE_PROFILE && !installed.freezeEntries) return '';
-  return active.profile === FREEZE_PROFILE
-    ? ' Selecting the 2.0 preview does not verify the installed packages. Verify dependencies and build conditions separately.'
-    : ` File matches never select the 2.0 preview. Verify dependencies and build conditions before setting frameworkProfile to "${FREEZE_PROFILE}" in aurelia.project.json (version 2).`;
+export function previewGuidance({ active, installed }: Pick<FrameworkReviewPage, 'active' | 'installed'>) {
+  if (isFullPreview(active.profile)) {
+    return ` Selecting ${active.profile} does not verify the installed packages. Check dependencies and build conditions separately.`;
+  }
+  if (!installed.freezeEntries && !installed.candidateEntries) return '';
+  const choices = [
+    ...(installed.candidateEntries ? [CANDIDATE_PROFILE] : []),
+    ...(installed.freezeEntries ? [FREEZE_PROFILE] : []),
+  ];
+  return ` File matches never select a profile. Check dependencies and build conditions before setting frameworkProfile to "${choices.join('" or "')}" in aurelia.project.json (version 2).`;
 }
 
 export function entrySummary({ installed, totals: { runtimeEdges, matchingEntries } }: FrameworkReviewPage) {
-  if (installed.freezeEntries) {
+  if (installed.freezeEntries || installed.candidateEntries) {
     return `Selected JS: ${runtimeEdges} non-type edges; published matches: ${matchingEntries}. `
       + 'Differences from published files need not indicate a broken build. No execution verified.';
   }
@@ -226,7 +235,7 @@ export function pageFrameworkReport(
         : 'Check the intended behavior at each changed site. Unobserved behavior is not verified. ')
         + 'After saving, repeat without page.cursor and run aurelia_diagnostic_overview with the same workspace and projectKey. '
         + 'Diagnostics use the active profile, never a proposal.'
-        + (proposed ? ' ' + comparisonScope : '')) + freezeGuidance({ active, installed }),
+        + (proposed ? ' ' + comparisonScope : '')) + previewGuidance({ active, installed }),
       totals: {
         changes: changes.length,
         unchanged: unchanged.length,

@@ -1,6 +1,6 @@
 import process from 'node:process';
 import {
-  FREEZE_PROFILE,
+  isFullPreview,
   semanticAppQueryCatalogRow,
   SemanticAppQueryKind,
   type ManagedSemanticWorkspaceOperationContext,
@@ -143,7 +143,7 @@ export class AureliaMcpSemanticRuntimeAdapter {
             }), input.page, MCP_PAGE_POLICY, view === 'packages' ? { view, packageName } : 'review');
             const page = result.page;
             if (!page || !isFrameworkReviewPage(result.value)) return result;
-            const navigationCall = compareTo === FREEZE_PROFILE && !page.cursor ? {
+            const navigationCall = isFullPreview(compareTo) && !page.cursor ? {
               name: aureliaMcpToolNames.projectConfigurations,
               arguments: { ...input, view: 'router-migration' as const, page: { size: 0 } },
             } : null;

@@ -143,6 +143,7 @@ test('migration asks for a target when none was requested and inspects active ru
   expect(review.text).toContain(compareTo);
   expect(review.text).toContain('view="rules"');
   expect(review.text).toContain('2.0 preview (freeze-5ca34bb1f0)');
+  expect(review.text).toContain('unreleased candidate (candidate-5e3888dfe6)');
   expect(review.text).toContain('Do not change permissions');
   expect(review.text).toContain('old bookmarks under each parent');
   const result = await client.callTool(review.first);
@@ -152,6 +153,7 @@ test('migration asks for a target when none was requested and inspects active ru
       projectKey, targets: expect.arrayContaining([
         expect.objectContaining({ profile: compareTo }),
         expect.objectContaining({ profile: 'freeze-5ca34bb1f0', label: 'Aurelia 2.0 preview (5ca34bb1f0, unreleased)' }),
+        expect.objectContaining({ profile: 'candidate-5e3888dfe6', label: 'Aurelia 2.0 candidate (5e3888dfe6, unreleased)' }),
       ]),
     } },
   });
