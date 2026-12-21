@@ -50,8 +50,8 @@ export class CheckedObserverChannelDrafts {
 
     const usesCustomMatcher = this.owner.hasCustomMatcherBinding(input, context);
     const varies = context.input.runtimeBindings.bindings.some(row =>
-      (row instanceof PropertyBinding || row instanceof InterpolationBinding)
-      && row.node.productHandle === input.productHandle && row.target === 'type');
+      (row instanceof PropertyBinding || row instanceof InterpolationBinding) && row.node.productHandle === input.productHandle
+      && (row.target === 'type' || (row.target === 'checked' && row.productHandle !== binding.productHandle)));
     const type = varies ? 'dynamic' : (this.owner.attributeValue(input, 'type') ?? 'text').toLowerCase();
     switch (type) {
       case nativeInputCheckedBindingSemantics.inputTypes[1]:

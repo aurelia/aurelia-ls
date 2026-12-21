@@ -581,7 +581,7 @@ function checkedSourceShapeClassification(
 }
 
 function checkerTypeShapePartIsOpen(type: ts.Type): boolean {
-  return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) !== 0;
+  return (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.NonPrimitive)) !== 0;
 }
 
 function mapValueTypeForReference(

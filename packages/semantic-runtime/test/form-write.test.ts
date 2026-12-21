@@ -10,6 +10,54 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = 'src/my-app.html';
 const script = 'src/my-app.ts';
 
+test('a shared cursor has no privileged write even when a member itself was selected', async () => {
+  const html = '<input type="checkbox" checked.bind="selected" value="x">';
+  const shared = `import {customElement} from 'aurelia'; import template from './my-app.html';
+    @customElement({name:'one-field',template}) class Alpha {selected=false;}
+    @customElement({name:'list-field',template}) class Beta {selected:string[]=[];}
+    @customElement({name:'my-app',template:'<one-field></one-field><list-field></list-field>',dependencies:[Alpha,Beta]})
+    export class MyApp {}`;
+  const f = await fixture(html, shared);
+  try {
+    for (const token of ['checked','bind="','selected']) {
+      const cursor = f.info(token);
+      expect(cursor.sharedOwnerContexts?.map(owner => owner.ownerName).sort()).toEqual(['Alpha','Beta']);
+      expect(cursor.formWrite).toBeUndefined();
+    }
+  } finally { f.dispose(); }
+},60_000);
+
+test('withholds off-site and uncertain claims and keeps the selected inline owner', async () => {
+  const html = [
+    '<input type="checkbox" model.bind="id" matcher.bind="ambiguous" checked.bind="unclear">',
+    '<input type="checkbox" checked.bind="broad">',
+    '<input type="checkbox" model.bind="id" matcher.bind="ambiguous" checked.bind="flag">',
+    '<input type="checkbox" checked.bind="unset | missing">',
+    '<my-child checked.two-way="row"></my-child>',
+    '<div title.bind="row">${row}</div>',
+  ].join('\n');
+  const vm = model.replace('areas =', 'row=true; flag=false; unset=true; ambiguous:unknown; unclear=[1]; broad:object=[]; areas =')
+    .replace('@customElement({',"@customElement({name:'my-child',bindables:['checked'],template:''}) class Child {checked=false;} @customElement({")
+    .replace('Copy,Minutes','Copy,Minutes,Child');
+  const f = await fixture(html, vm);
+  try {
+    expect(f.at('unclear')).toMatchObject({effect:'unknown',matcher:'unknown'});
+    expect(f.at('broad')).toMatchObject({effect:'unknown'});
+    expect(f.at('flag')).toMatchObject({effect:'assignment',matcher:'unused'});
+    expect(f.at('unset')).toMatchObject({effect:'unknown'});
+    for (const marker of ['row"', 'title.bind', 'row}', 'missing', 'my-child']) expect(f.at(marker),marker).toBeUndefined();
+    const inline = `import {customElement} from 'aurelia';
+    @customElement({name:'my-app',template:'<INPUT type="checkbox" checked.bind="enabled">'})
+    export class MyApp { enabled=false; }`;
+    await f.change(script,inline);
+    const selected = f.at('enabled"',2,script);
+    expect(selected).toMatchObject({effect:'assignment',expressionSource:{path:script,start:inline.indexOf('enabled"')}});
+    expect(f.at('checked.bind',9,script)).toEqual(selected);
+    expect(f.at('enabled=false',1,script)).toBeUndefined();
+  } finally { f.dispose(); }
+},60_000);
+
+
 test('text hints describe the whole transfer without guessing from a union display', async () => {
   const html = [
     '<select value.bind="lead"><option repeat.for="size of [5,10,20]" value.bind="size"></option></select>',
@@ -154,15 +202,16 @@ async function fixture(html:string, vm = model) {
     runtime,
     get app() { return app; },
     async change(file:string,text:string) { write(file,text); app = await open(); },
-    at(marker:string, skip = 0, filePath = view) {
+    info(marker:string, skip = 0, filePath = view) {
       const current = overlay.readFile(path.join(root,filePath))!;
       const start = current.indexOf(marker);
       if (start < 0) throw new Error('Missing ' + marker);
       const offset = start + skip;
       const lines = current.slice(0,offset).split('\n');
       const cursor = {filePath,line:lines.length-1,character:lines.at(-1)!.length,offset};
-      return (app.ask({kind:'template-cursor-info',cursor}).value as SemanticTemplateCursorInfoResult).formWrite;
+      return app.ask({kind:'template-cursor-info',cursor}).value as SemanticTemplateCursorInfoResult;
     },
+    at(marker:string, skip = 0, filePath = view) { return this.info(marker,skip,filePath).formWrite; },
     dispose() { runtime.retireWorkspaceIncarnation(); },
   };
 }

@@ -18,7 +18,7 @@ import { readVisibleTemplateResourceDefinition } from '../template/compiler-reso
 import { HtmlAttribute, HtmlElement, HtmlNamespaceKind } from '../template/html-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { PropertyBinding, InterpolationBinding, RuntimeBindingTargetAccessStrategy as Strategy, RuntimeBindingTargetKind } from '../template/runtime-binding.js';
-import { resourceLocalBindingDataFlows, resourceLocalRuntimeBindingExpressionAccessResolutions } from '../template/runtime-resource-ownership.js';
+import { ResourceLocalBindings } from '../template/runtime-resource-ownership.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { isRuntimeArrayInstanceType, namedTypeSymbolName } from '../type-system/checker-collection-types.js';
 import { readCheckerTypeShape } from '../type-system/checker-type-shape-access.js';
@@ -45,7 +45,8 @@ export function formWriteAtCursor(
   const bindingSource = semanticExactSourceReference(describeAddress(store, attr.nameAddressHandle));
   if (!bindingSource?.path) return;
   const rendering = resource.runtimeAnalysis.runtimeRendering;
-  const flows = resourceLocalBindingDataFlows(store, resource);
+  const local = new ResourceLocalBindings(store, resource);
+  const flows = local.dataFlows();
   const hits = flows.filter(flow => {
     const binding = flow.binding.productHandle && rendering.readBinding(flow.binding.productHandle);
     return binding instanceof PropertyBinding && binding.attribute?.productHandle === attribute
@@ -78,7 +79,7 @@ export function formWriteAtCursor(
   if (!ast) return;
   const receiver = runtimeAssignmentTargetAstForExpression(ast);
   if (receiver.$kind !== 'AccessScope' && receiver.$kind !== 'AccessMember') return;
-  const accesses = resourceLocalRuntimeBindingExpressionAccessResolutions(store, resource).filter(r =>
+  const accesses = local.accessResolutions().filter(r =>
     r.bindingProductHandle === flow.binding.productHandle && r.occurrence.expression === receiver);
   const access = accesses[0];
   const token = semanticExactSourceReference(describeAddress(store, access?.nameSourceAddressHandle ?? null));
@@ -106,7 +107,8 @@ export function formWriteAtCursor(
   const matcher = companion('matcher');
   const matcherType = matcher && readCheckerTypeShape(store, matcher.sourceType)?.carrier?.type;
   const matcherKind = !channel.usesCustomMatcher ? 'default'
-    : matcher && matcher.direction !== Direction.TargetToSource && matcherType?.getCallSignatures().length ? 'custom' : 'unknown';
+    : matcher && matcher.direction !== Direction.TargetToSource && matcherType?.getCallSignatures().length
+      && matcher.sourceToTargetAssignable === true ? 'custom' : 'unknown';
   const supplier = (binding: PropertyBinding | InterpolationBinding | HtmlAttribute | null | undefined) => {
     if (binding instanceof HtmlAttribute) return {source: semanticExactSourceReference(describeAddress(store, binding.valueAddressHandle))};
     if (!binding?.attribute?.productHandle) return;
@@ -120,7 +122,8 @@ export function formWriteAtCursor(
       && value.span.start === source.start && value.span.end === source.end) return {source, name:row.sourceName};
     return {source};
   };
-  const effect = writeEffect(store, flow, channel);
+  const projected = writeEffect(store, flow, channel);
+  const effect = matcherKind === 'unknown' && projected !== 'none' ? 'unknown' : projected;
   const compares = effect !== 'none' && (control === 'radio' || control === 'select'
     || control === 'checkbox' && channel.channelKind !== Channel.CheckedBoolean);
   const item = effect !== 'none' && (control === 'radio' || control === 'checkbox' && channel.channelKind !== Channel.CheckedBoolean);
@@ -213,7 +216,9 @@ function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, se
       summary = `Reads ${name}. Changes to this control don't write back through this binding.`;
       break;
     case 'unknown':
-      if (reverseOnly && flow.valueChannel?.channelKind === Channel.SelectMultipleOptionValues) {
+      if (facts.matcher === 'unknown') {
+        summary = `Cannot verify how this control matches values for ${name}.`;
+      } else if (reverseOnly && flow.valueChannel?.channelKind === Channel.SelectMultipleOptionValues) {
         summary = `This binding doesn't send ${name} to the select. Don't rely on it to update the array.`;
         parts.push('It can write undefined at startup. Without an existing array the select cannot synchronize membership.');
       } else if (flow.valueChannel?.channelKind === Channel.CheckedDynamicModelValue) {
@@ -262,6 +267,6 @@ function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, se
     }
   }
   if (facts.matcher === 'custom') parts.push('Uses the bound matcher.');
-  if (facts.matcher === 'unknown') parts.push('The matcher could not be verified.');
+  if (facts.matcher === 'unknown') parts.push('Check that the matcher is a function that compares both values.');
   return { ...facts, summary, detail: parts.length ? parts.join(' ') : null };
 }

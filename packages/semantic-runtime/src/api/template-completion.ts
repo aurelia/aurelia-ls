@@ -667,7 +667,11 @@ function readTemplateCursorInfoValue(
     selectedCall,
     uncertain,
   );
+  // Avoid a binding walk on other elements. A tag is only a prefilter;
+  // the rendered property and selected observer still own the answer.
+  const tag = baseValue.html.tagName?.toLowerCase();
   const formWrite = !uncertain && cursorOffset != null && attribute && readContext.selections.length === 1
+    && (tag === 'input' || tag === 'textarea' || tag === 'select')
     ? formWriteAtCursor(store, emission, readContext.selection.resource, attribute, cursorOffset)
     : undefined;
   const diagnostics = cursorOffset == null
