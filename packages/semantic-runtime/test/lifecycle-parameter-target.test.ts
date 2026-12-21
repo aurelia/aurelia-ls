@@ -136,3 +136,36 @@ test('a replaced argument, a write to its bag, or a replaced callback cannot aut
   expect(f.hit('route.|denied')?.read.reason).toMatch(/changes/);
   expect(f.hit('params.|peer')?.read.reason).toMatch(/replace/);
 }, 60_000);
+
+test('destructuring writes, computed mutators and an alias shadow stay distinct from healthy reads', async () => {
+  const f = await setup(`${north} {
+    canLoad(params) {
+      ({params} = {params:{id:'local'}});
+      return params.changed;
+    }
+    loading(input) {
+      const op = 'assign';
+      Object[op](input, {id:'local'});
+      return input.replaced;
+    }
+  }
+  ${south} {
+    canLoad(params) {
+      const shadow = {params};
+      function dispatch(Object) { Object.assign(params, {id:'ok'}); }
+      return params.untouched;
+    }
+    loading(params, next) {
+      const node = next;
+      function f(){ const node = params; return node.inner; }
+      const k = 'params';
+      return [node.params.right, next[k].value];
+    }
+  }`);
+  expect(f.hit('params.|changed')?.read.reason).toMatch(/changes/);
+  expect(f.hit('input.|replaced')?.read.reason).toMatch(/changes/);
+  f.check('params.|untouched', 'untouched', 'params', 'untouched');
+  f.check('node.|inner', 'inner', 'params', 'inner');
+  f.check('node.params.|right', 'right', 'next.params', 'right');
+  f.check('next[k].|value', 'value', 'next.params', 'value');
+}, 60_000);

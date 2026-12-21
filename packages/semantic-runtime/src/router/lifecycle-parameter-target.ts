@@ -3,7 +3,7 @@ import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission as App } from '../configuration/app-world-project-pass.js';
 import { imperativeOwner, imperativeSource, navigationProgram } from './imperative-owners.js';
 import { readString } from './imperative-values.js';
-import { receiverWrites } from './imperative-writes.js';
+import { navigationMutation, receiverSymbol, receiverWrites } from './imperative-writes.js';
 import { hookImplementation } from './lifecycle-hook.js';
 import { hookArguments } from './lifecycle-parameter-syntax.js';
 import { routeConfigContextsByComponentDefinition } from './route-topology-index.js';
@@ -67,8 +67,11 @@ function indexFor(app: App): HookIndex {
       const active = checker.readProgramNode(fn);
       const site = checker.readProgramNode(member);
       if (!active || !site) continue;
-      const slots = hookArguments(site, active, name => checker.readProgramSymbolAtLocation(name)?.valueDeclaration,
-        node => readString(app, node));
+      const slots = hookArguments(site, active, {
+        declaration: name => receiverSymbol(app, checker, name)?.valueDeclaration,
+        key: node => readString(app, node),
+        mutation: (call, write) => navigationMutation(app, checker, call, write),
+      });
       if (!slots.length) continue;
       const write = !ts.isBinaryExpression(site) && (writes ??= receiverWrites(app, admitted)).has(site);
       const problem = write ? 'The component can replace this hook. Verify the callback in use.'

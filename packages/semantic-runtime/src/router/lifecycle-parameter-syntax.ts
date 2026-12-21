@@ -5,8 +5,11 @@ import { hookImplementation } from './lifecycle-hook.js';
 
 type Channel = 'params' | 'next.params';
 type Slot = Channel | 'next';
-type Lookup = (name: ts.Identifier) => ts.Declaration | string | undefined;
-type Key = (node: ts.Expression) => string | null;
+interface HookAuthority {
+  declaration(name: ts.Identifier): ts.Declaration | undefined;
+  key(expression: ts.Expression): string | null;
+  mutation(call: ts.CallExpression, write: (target: ts.Expression, keys: readonly string[] | null) => void): void;
+}
 
 interface Token {
   readonly node: ts.Node;
@@ -26,16 +29,21 @@ interface Argument {
 export function hookArguments(
   member: NonNullable<ReturnType<typeof hookImplementation>>['member'],
   fn: ts.FunctionLikeDeclaration,
-  lookup?: Lookup,
-  readKey?: Key,
+  authority?: HookAuthority,
 ): readonly Argument[] {
   const bindings = new Map<ts.Declaration | string, Slot>();
+  const possibleNodes = new Set<string>();
   const slots = new Map<Channel, Argument>();
   const parameters = fn.parameters.filter(p => !ts.isIdentifier(p.name) || p.name.text !== 'this');
-  const role = (name: ts.Identifier) => lookup ? lookup(name) : name.text;
+  const role = (name: ts.Identifier) => authority ? authority.declaration(name) : name.text;
   const property = (node: ts.PropertyAccessExpression | ts.ElementAccessExpression) =>
     ts.isPropertyAccessExpression(node) ? node.name : unwrapExpression(node.argumentExpression);
-  const nameOf = (token: ts.Expression) => ts.isStringLiteralLike(token) ? token.text : readKey?.(token) ?? null;
+  const nameOf = (token: ts.Expression) => ts.isStringLiteralLike(token) ? token.text : authority?.key(token) ?? null;
+
+  function possibleNode(expression: ts.Expression): boolean {
+    const node = unwrapExpression(expression);
+    return !authority && ts.isIdentifier(node) && possibleNodes.has(node.text);
+  }
 
   function origin(value: ts.Expression): Slot | null {
     const node = unwrapExpression(value);
@@ -45,7 +53,8 @@ export function hookArguments(
     }
     if (!ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return null;
     const name = ts.isPropertyAccessExpression(node) ? node.name.text : nameOf(property(node));
-    return name === 'params' && origin(node.expression) === 'next' ? 'next.params' : null;
+    return (name === 'params' || !authority && name == null) && (possibleNode(node.expression) || origin(node.expression) === 'next')
+      ? 'next.params' : null;
   }
 
   function record(slot: Slot, token: ts.Node, key: string | null): void {
@@ -56,8 +65,13 @@ export function hookArguments(
     argument.uses.push({ node: token, key });
   }
 
-  function bind(local: ts.Identifier, declaration: ts.Declaration, slot: Slot) {
-    bindings.set(lookup ? declaration : local.text, slot);
+  function bind(local: ts.Identifier, declaration: ts.Declaration, slot: Slot, source?: ts.Expression) {
+    // A shadow in another scope must not erase a possible cursor hit before the checker can disambiguate it.
+    if (!authority && (slot === 'next' || source && possibleNode(source))) {
+      possibleNodes.add(local.text);
+      if (slot === 'next' && bindings.has(local.text)) return;
+    }
+    bindings.set(authority ? declaration : local.text, slot);
   }
 
   function destructure(name: ts.BindingName, slot: Slot): void {
@@ -97,7 +111,7 @@ export function hookArguments(
     if (ts.isVariableDeclaration(node) && node.initializer) {
       const slot = origin(node.initializer);
       if (slot) {
-        if (ts.isIdentifier(node.name)) bind(node.name, node, slot);
+        if (ts.isIdentifier(node.name)) bind(node.name, node, slot, node.initializer);
         else destructure(node.name, slot);
       }
     }
@@ -113,19 +127,16 @@ export function hookArguments(
         if (typescriptAccessModeForExpression(node) !== TypeScriptAccessMode.Read) {
           if (slot !== 'next' || key === 'params' || key == null) changed(slot, slot !== 'next');
         } else if (slot === 'next') {
-          if (key === 'params') record('next.params', token, null);
-        } else if (key != null || !lookup && ts.isIdentifier(token)) {
+          if (key === 'params' || !authority && key == null) record('next.params', token, null);
+        } else if (key != null || !authority && ts.isIdentifier(token)) {
           record(slot, token, key);
         }
       }
-    } else if (ts.isCallExpression(node) && node.arguments[0] && ts.isPropertyAccessExpression(node.expression)) {
-      const slot = origin(node.arguments[0]);
-      const access = node.expression;
-      if (slot && ts.isIdentifier(access.expression)
-        && (access.expression.text === 'Object' || access.expression.text === 'Reflect')
-        && ['assign', 'defineProperty', 'defineProperties', 'set', 'deleteProperty'].includes(access.name.text)) {
-        changed(slot, slot !== 'next');
-      }
+    } else if (ts.isCallExpression(node)) {
+      authority?.mutation(node, (target, keys) => {
+        const slot = origin(target);
+        if (slot && (slot !== 'next' || !keys || keys.includes('params'))) changed(slot, slot !== 'next');
+      });
     }
     ts.forEachChild(node, visit);
   }

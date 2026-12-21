@@ -24,6 +24,32 @@ export function receiverSymbol(
   return types.readProgramSymbolAtLocation(ts.isPropertyAccessExpression(expression) ? expression.name : expression);
 }
 
+/** Shared built-in mutation destinations for both service fields and lifecycle arguments. */
+export function navigationMutation(
+  app: AureliaAppWorldProjectEmission, types: TypeSystemProject, call: ts.CallExpression,
+  recordKeys: (target: ts.Expression, keys: readonly string[] | null) => void,
+): void {
+  const method = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(method) && !ts.isElementAccessExpression(method)) return;
+  const object = unwrapExpression(method.expression);
+  if (!ts.isIdentifier(object) || object.text !== 'Object' && object.text !== 'Reflect') return;
+  const key = ts.isPropertyAccessExpression(method) ? method.name.text
+    : readString(app, method.argumentExpression);
+  const [target, operand] = call.arguments;
+  if (!key || !target || !operand || ts.isSpreadElement(target)) return;
+  if (!types.readProgramSymbolAtLocation(object)?.declarations?.some(declaration =>
+    isDefaultLibrarySourceFile(normalizeTypeSystemPath(declaration.getSourceFile().fileName)))) return;
+  if (object.text === 'Object' && (key === 'assign' || key === 'defineProperties')) {
+    for (const bag of key === 'assign' ? call.arguments.slice(1) : [operand]) {
+      recordKeys(target, navigationAssignmentKeys(app, bag));
+    }
+  } else if (key === 'defineProperty' || object.text === 'Reflect' && (key === 'set' || key === 'deleteProperty')) {
+    const field = readString(app, operand);
+    const destination = key === 'set' ? call.arguments[3] ?? target : target;
+    recordKeys(destination, field == null ? null : [field]);
+  }
+}
+
 interface Write {
   initializer: ts.Expression | null;
   /** A lone constructor assignment to inherited storage can affect only its own instances. */
@@ -113,30 +139,8 @@ export function receiverWrites(
       }
     }
 
-    function mutation(call: ts.CallExpression) {
-      const method = unwrapExpression(call.expression);
-      if (!ts.isPropertyAccessExpression(method) && !ts.isElementAccessExpression(method)) return;
-      const object = unwrapExpression(method.expression);
-      if (!ts.isIdentifier(object) || object.text !== 'Object' && object.text !== 'Reflect') return;
-      const key = ts.isPropertyAccessExpression(method) ? method.name.text
-        : ts.isStringLiteralLike(method.argumentExpression) ? method.argumentExpression.text : null;
-      const [target, operand] = call.arguments;
-      if (!key || !target || !operand || ts.isSpreadElement(target)) return;
-      if (!types.readProgramSymbolAtLocation(object)?.declarations?.some(declaration =>
-        isDefaultLibrarySourceFile(normalizeTypeSystemPath(declaration.getSourceFile().fileName)))) return;
-      if (object.text === 'Object' && (key === 'assign' || key === 'defineProperties')) {
-        for (const bag of key === 'assign' ? call.arguments.slice(1) : [operand]) {
-          recordKeys(target, navigationAssignmentKeys(app, bag));
-        }
-      } else if (key === 'defineProperty' || object.text === 'Reflect' && (key === 'set' || key === 'deleteProperty')) {
-        const field = readString(app, operand);
-        const destination = key === 'set' ? call.arguments[3] ?? target : target;
-        recordKeys(destination, field == null ? null : [field]);
-      }
-    }
-
     const visit = (node: ts.Node): void => {
-      if (ts.isCallExpression(node)) mutation(node);
+      if (ts.isCallExpression(node)) navigationMutation(app, types, node, recordKeys);
       const target = ts.isBinaryExpression(node) && isAssignmentOperator(node.operatorToken.kind) ? node.left
         : (ts.isForOfStatement(node) || ts.isForInStatement(node)) && !ts.isVariableDeclarationList(node.initializer)
           ? node.initializer

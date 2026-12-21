@@ -341,6 +341,9 @@ function isTypeScriptAssignmentTargetCarrier(
   if (ts.isPropertyAssignment(parent) && parent.initializer === child) {
     return true;
   }
+  if (ts.isShorthandPropertyAssignment(parent) && parent.name === child) {
+    return true;
+  }
   if (
     (ts.isSpreadAssignment(parent) || ts.isSpreadElement(parent))
     && parent.expression === child
