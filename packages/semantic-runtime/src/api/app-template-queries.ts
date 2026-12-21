@@ -5,6 +5,7 @@ import { attributeRenameUseConflict, resourceRenameDestinationConflict } from '.
 import { incompleteExpressionReads } from './incomplete-expression-reads.js';
 import { templateStructuralKeys } from './template-structural-keys.js';
 import { notificationRename } from './notification-rename.js';
+import { dependencyRefusal, dependencyRename } from './dependency-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
 import { letAccessMayParticipate, letDeclarationRename, uncertainLetMembers } from './let-authority.js';
@@ -354,7 +355,12 @@ export class SemanticAppTemplateQueries {
           context.selectedMemberName,
           context.targetSource,
         );
-    const allRows = [...uniqueTemplateReferenceRows([...context.rows, ...tsUsageRows])]
+    const dependencies = relatedMemberRead && isBindablePropertyRenameSurface(context.renameSurface)
+      ? dependencyRename(this.emission, context.targetSource, relatedMemberRead.family, context.selectedMemberName, null)
+      : null;
+    const candidateRows = uniqueSortedTemplateReferenceRows([...context.candidateRows, ...dependencies?.candidates ?? []]);
+    const editBlocker = context.referenceBlocker?.editBlocker ?? (dependencies?.blocker ? 'observation-target-unverified' : null);
+    const allRows = [...uniqueTemplateReferenceRows([...context.rows, ...tsUsageRows, ...dependencies?.rows ?? []])]
       .sort((left, right) =>
         (left.source?.path ?? '').localeCompare(right.source?.path ?? '')
         || (left.source?.start ?? -1) - (right.source?.start ?? -1)
@@ -372,13 +378,14 @@ export class SemanticAppTemplateQueries {
           + (limitation == null ? '' : ' ' + limitation)
           + (relatedMemberRead?.family?.rename.state === TypeSystemRelatedMemberRenameState.Incomplete
             ? ' ' + relatedMemberRead.family.rename.reason : '')
-          + (context.referenceBlocker?.coverage === SemanticRuntimeAnswerCoverage.Open ? ' ' + context.referenceBlocker.summary : ''),
+          + (context.referenceBlocker?.coverage === SemanticRuntimeAnswerCoverage.Open ? ' ' + context.referenceBlocker.summary : '')
+          + (dependencies?.blocker ? ' ' + dependencyRefusal(dependencies.blocker, context.selectedMemberName, null) : ''),
         origin: context.origin ?? 'template',
-        ...(context.referenceBlocker?.editBlocker ? { editBlocker: context.referenceBlocker.editBlocker } : {}),
+        ...(editBlocker ? { editBlocker } : {}),
         selectedMemberName: context.selectedMemberName,
         targetSource: context.targetSource,
         rows: paged.rows,
-        candidateRows: context.candidateRows,
+        candidateRows,
       },
       {
         page: paged.page,
@@ -386,7 +393,7 @@ export class SemanticAppTemplateQueries {
         coverage: limitation != null ? SemanticRuntimeAnswerCoverage.Truncated : context.forceOpen
           || context.referenceBlocker?.coverage === SemanticRuntimeAnswerCoverage.Open
           || relatedMemberRead?.family?.rename.state === TypeSystemRelatedMemberRenameState.Incomplete
-          || context.candidateRows.length > 0
+          || candidateRows.length > 0
           || (relatedMemberRead != null && relatedMemberRead.state !== TypeSystemRelatedMemberFamilyReadState.Complete)
           ? SemanticRuntimeAnswerCoverage.Open
           : SemanticRuntimeAnswerCoverage.Complete,
@@ -406,7 +413,7 @@ export class SemanticAppTemplateQueries {
     if (read.uncertain) {
       const { name, reason, summary, source, coverage, editBlocker } = read.uncertain;
       return templateRenameUnavailable(reason, summary, name, null, source,
-        SemanticTemplateRenameStatus.NotAvailable, coverage, { editBlocker });
+        SemanticTemplateRenameStatus.NotAvailable, coverage, { editBlocker, blockingSource: source });
     }
     return this.planTemplateRename(query, read.contexts);
   }
@@ -692,6 +699,26 @@ export class SemanticAppTemplateQueries {
     activeSource: SemanticSourceReference | null,
   ) {
     const { selectedMemberName: name, targetSource } = context;
+    const dependencies = dependencyRename(this.emission, targetSource, read.family, name, newName);
+    const selected = dependencies.blocker;
+    if (selected) {
+      const capture = selected.state === 'capture';
+      return {
+        refusal: templateRenameUnavailable(
+          capture ? SemanticTemplateRenameUnavailableReason.NameConflict : SemanticTemplateRenameUnavailableReason.UnresolvedCandidates,
+          dependencyRefusal(selected, name, newName), name, targetSource, activeSource,
+          SemanticTemplateRenameStatus.NotAvailable, capture ? SemanticRuntimeAnswerCoverage.Complete : SemanticRuntimeAnswerCoverage.Open,
+          {
+            blockingSource: selected.source,
+            ...(!capture && { editBlocker: 'observation-target-unverified' as const }),
+            candidateRows: uniqueSortedTemplateReferenceRows([...context.candidateRows, ...dependencies.candidates]),
+            templateReferenceCount: context.templateUsageRows.length,
+            typeScriptReferenceCount: relatedMemberReferenceCount(read),
+          },
+        ),
+        callbacks: [], edits: [], participates: true,
+      };
+    }
     const refuse = (message: string, open = false) => ({
       refusal: templateRenameUnavailable(
         open ? SemanticTemplateRenameUnavailableReason.UnresolvedCandidates : SemanticTemplateRenameUnavailableReason.NameConflict,
@@ -702,10 +729,15 @@ export class SemanticAppTemplateQueries {
     });
     const controller = controllerRenameConflict(this.store, this.emission, name, newName, targetSource, read.family);
     if (controller) return refuse(controller.message, controller.uncertain);
+    for (const row of dependencies.rows) {
+      if (!row.source || !semanticEditSourceIsEditable(this.emission, row.source) || this.authoredTextForSource(row.source) !== name) {
+        return refuse(`The dependency at ${row.source?.label ?? name} has no exact editable key. Check its owner and spelling.`, true);
+      }
+    }
     const notifications = notificationRename(this.store, this.emission, targetSource, read.family, name, newName);
     if (notifications.conflict) return refuse(notifications.conflict);
     if (notifications.uncertain) return refuse(notifications.uncertain, true);
-    const edits: SemanticTemplateRenameEditRow[] = [];
+    const edits = dependencies.edits;
     for (const key of notifications.keys) {
       if (!semanticEditSourceIsEditable(this.emission, key) || this.authoredTextForSource(key) !== name) {
         return refuse(`The @watch expression for '${name}' has no exact editable key.`, true);
@@ -721,6 +753,10 @@ export class SemanticAppTemplateQueries {
       const next = newName == null ? null : `${newName}Changed`;
       const method = typeScriptRelatedMemberFamilyRead(this.emission, source, next ?? undefined);
       callbacks.push(method);
+      const companion = dependencyRename(this.emission, source, method.family, callback, next);
+      if (companion.blocker || companion.rows.length) {
+        return refuse(`The callback '${callback}' is itself observed at ${companion.blocker?.source.label ?? companion.rows[0]?.source?.label}. Review that dependency before renaming.`, true);
+      }
       const controller = controllerRenameConflict(this.store, this.emission, callback, next, source, method.family);
       if (controller) return refuse(controller.message, controller.uncertain);
       if (notifications.callbacks.some(item => sourceReferencesMatchExactSpan(item, source))) {
@@ -734,7 +770,8 @@ export class SemanticAppTemplateQueries {
         return refuse(`The callback '${callback}' also participates in template expressions. Review those uses before renaming.`, true);
       }
     }
-    return { refusal: null, callbacks, edits, participates: notifications.participates };
+    return { refusal: null, callbacks, edits, participates: notifications.participates || dependencies.rows.length > 0,
+      dependencyReceiver: dependencies.receiver };
   }
 
   private unappliedScopeRefusal(
@@ -787,7 +824,7 @@ export class SemanticAppTemplateQueries {
       const { reason, summary, coverage, editBlocker } = bindingUncertainty(risk);
       return templateRenameUnavailable(
         reason, summary, context.selectedMemberName, context.targetSource, activeSource,
-        SemanticTemplateRenameStatus.NotAvailable, coverage, { editBlocker },
+        SemanticTemplateRenameStatus.NotAvailable, coverage, { editBlocker, blockingSource: destination?.source ?? write?.source },
       );
     }
     // In particular, a missing consumer is not authority for a TypeScript-only fallback.
@@ -943,7 +980,7 @@ export class SemanticAppTemplateQueries {
     const owns = (source: SemanticSourceReference | null) =>
       context.observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target));
     const retainReceiver = scriptOnly && query.retainDormantListeners && (
-      conditionalListenerReceiver(this.store, this.emission, placeholder, owns)
+      effects.dependencyReceiver || conditionalListenerReceiver(this.store, this.emission, placeholder, owns)
       || templateReceiverNeedsRenameCheck(this.store, this.emission, placeholder, owns)
     );
     if (scriptOnly && !retainReceiver) {
@@ -3079,6 +3116,7 @@ function templateRenameUnavailable(
   coverage: SemanticRuntimeAnswerCoverage = SemanticRuntimeAnswerCoverage.Complete,
   evidence: {
     readonly editBlocker?: SemanticTemplateRenameResult['editBlocker'];
+    readonly blockingSource?: SemanticSourceReference | null;
     readonly candidateRows?: readonly SemanticTemplateReferenceRow[];
     readonly templateReferenceCount?: number;
     readonly typeScriptReferenceCount?: number;
@@ -3092,6 +3130,7 @@ function templateRenameUnavailable(
       status,
       reason,
       ...(evidence.editBlocker == null ? {} : { editBlocker: evidence.editBlocker }),
+      ...(evidence.blockingSource == null ? {} : { blockingSource: evidence.blockingSource }),
       selectedMemberName,
       placeholder: selectedMemberName,
       targetSource,

@@ -197,7 +197,7 @@ function readDecoratorWatches(
         if (!ts.isCallExpression(call)) continue;
         const types = (source ?? context).typeSystem;
         const kind = types && notificationDecorator(types, call.expression);
-        if (kind === 'other' || kind === 'observable' || kind === 'wrapped-observable') continue;
+        if (kind != null && kind !== 'watch' && kind !== 'wrapped-watch' && kind !== 'open') continue;
         if (kind == null && !decoratorCallNamed(decorator, 'watch')) continue;
         if (inherited && member && (!ts.isMethodDeclaration(member) || hasStaticModifier(member))) continue;
         if (!source || kind === 'open' || kind === 'wrapped-watch' || (kind == null && inherited)) {

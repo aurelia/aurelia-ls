@@ -6,8 +6,8 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import { AURELIA_OBSERVABLE_DECORATOR_MODULES } from './observable-decorator-recognition.js';
 
 const watchModules = new Set(['aurelia', '@aurelia/runtime-html']);
-type Notification = 'watch' | 'observable';
-type DecoratorKind = Notification | 'wrapped-watch' | 'wrapped-observable' | 'open' | 'other' | null;
+type Notification = 'watch' | 'observable' | 'computed' | 'astTrack';
+type DecoratorKind = Notification | `wrapped-${Notification}` | 'open' | 'other' | null;
 
 /** Keep the value import's identity through a barrel. A local decorator
  * spelled watch or observable does not create an Aurelia rename edge. */
@@ -28,7 +28,7 @@ export function notificationDecorator(
     const fromHtml = checkerValueImportName(node, checker, watchModules);
     const fromRuntime = checkerValueImportName(node, checker, AURELIA_OBSERVABLE_DECORATOR_MODULES);
     if (fromHtml === 'watch') return classify('watch');
-    if (fromRuntime === 'observable') return classify('observable');
+    if (fromRuntime === 'observable' || fromRuntime === 'computed' || fromRuntime === 'astTrack') return classify(fromRuntime);
     if (fromHtml || fromRuntime) return 'other';
 
     const binding = project.readProgramSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
@@ -40,7 +40,9 @@ export function notificationDecorator(
         if (project.readProgramExportedSymbol(specifier, 'watch') === target) return classify('watch');
       }
       for (const specifier of AURELIA_OBSERVABLE_DECORATOR_MODULES) {
-        if (project.readProgramExportedSymbol(specifier, 'observable') === target) return classify('observable');
+        for (const name of ['observable', 'computed', 'astTrack'] as const) {
+          if (project.readProgramExportedSymbol(specifier, name) === target) return classify(name);
+        }
       }
     }
 
