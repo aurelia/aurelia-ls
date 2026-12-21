@@ -746,6 +746,8 @@ export interface SemanticNativeProjectConfigurationRow {
   readonly acceptedVersion: AureliaProjectConfigurationVersion | null;
   readonly frameworkProfile: SemanticFrameworkProfile;
   readonly applicationState: SemanticExistingProjectConfigurationApplicationState;
+  /** Rejected configuration or invalid source settings; unrelated policy warnings alone do not set this. */
+  readonly unappliedSourceScope: boolean;
   /** Complete normalized native exclusions that survived validation and currently contribute to authored-source membership. */
   readonly appliedExcludedSourceRootDirs: readonly string[];
   /** Complete known finding policy after configured overrides and deterministic defaults are composed. */

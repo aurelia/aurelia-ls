@@ -311,6 +311,7 @@ describe('native project configuration', () => {
     expect(runtime.nativeProjectConfigurations().value.rows).toEqual([expect.objectContaining({
       acceptedVersion: 1,
       applicationState: 'partial',
+      unappliedSourceScope: false,
       appliedExcludedSourceRootDirs: [path.resolve(workspaceRoot, 'golden')],
       effectiveFindingPolicies: [{
         ruleId: SemanticProjectFindingRuleId.DynamicRegistrationSpread,
@@ -561,6 +562,7 @@ describe('native project configuration', () => {
       acceptedVersion: 1,
       applicationState: 'applied',
       frameworkProfile: 'installed',
+      unappliedSourceScope: false,
       appliedExcludedSourceRootDirs: [
         path.join(workspaceRoot, 'golden'),
         path.join(workspaceRoot, 'future-output'),
@@ -637,6 +639,7 @@ describe('native project configuration', () => {
     expect(runtime.nativeProjectConfigurations().value.rows).toEqual([expect.objectContaining({
       acceptedVersion: 1,
       applicationState: 'rejected',
+      unappliedSourceScope: true,
       appliedExcludedSourceRootDirs: [],
       effectiveFindingPolicies: [{
         ruleId: SemanticProjectFindingRuleId.DynamicRegistrationSpread,
@@ -693,6 +696,10 @@ describe('native project configuration', () => {
 
     expect(project.projectConfiguration.diagnostics).toHaveLength(3);
     expect(project.projectConfiguration.applicationState).toBe(SemanticProjectConfigurationApplicationState.Partial);
+    expect(runtime.nativeProjectConfigurations().value.rows).toMatchObject([{
+      applicationState: 'partial', unappliedSourceScope: true,
+      appliedExcludedSourceRootDirs: [path.resolve(workspaceRoot, 'golden')],
+    }]);
     expect(new Set(project.projectConfiguration.diagnostics.map((row) => row.diagnosticKind))).toEqual(
       new Set(['aurelia-project-config-invalid-excluded-root']),
     );

@@ -1257,6 +1257,7 @@ export class SemanticRuntime {
             acceptedVersion: project.projectConfiguration.acceptedVersion,
             frameworkProfile: project.projectConfiguration.frameworkProfile,
             applicationState: project.projectConfiguration.requireExistingApplicationState(),
+            unappliedSourceScope: project.projectConfiguration.unappliedSourceScope,
             appliedExcludedSourceRootDirs: project.projectConfiguration.excludedSourceRootDirs,
             effectiveFindingPolicies: project.projectConfiguration.effectiveFindingPolicies,
             diagnosticCount: project.projectConfiguration.diagnostics.length,
