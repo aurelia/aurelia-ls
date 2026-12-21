@@ -1,6 +1,7 @@
 import type { CancellationToken, Disposable, QuickPickItem } from "vscode";
 import { expect, test, vi } from "vitest";
 import type { ActiveFileCheckParams, ActiveFileCheckResponse } from "@aurelia-ls/language-server/protocol";
+import { aureliaWorkspaceEditContentRevision } from "@aurelia-ls/language-server/protocol";
 import { UserCommandsFeature } from "../../../out/features/commands/user-commands.js";
 import { AureliaCommand } from "../../../out/product-contract.js";
 import type { VscodeApi } from "../../../out/vscode-api.js";
@@ -59,7 +60,7 @@ function harness() {
     await vi.waitFor(() => expect(recorded.quickPicks[n]?.visible).toBe(true));
     return recorded.quickPicks[n]!;
   };
-  return { vscode, recorded, doc, peer, foreign, editor, watcher, sessions, session, sessionForUri,
+  return { vscode, recorded, doc, peer, foreign, editor, watcher, sessions, session, sessionForUri, buffer,
     checkActiveFile, run, picker, progress, dispose: () => contributions.forEach(item => item.dispose()) };
 }
 
@@ -145,7 +146,10 @@ test.each([
   const picker = await h.picker();
   expect(picker.title).toContain(title);
   expect(JSON.stringify(picker.items)).not.toContain("0 findings");
-  if (value.status === "ambiguous") expect(JSON.stringify(picker.items)).toContain("shop, other");
+  if (value.status === "ambiguous") expect(picker.items).toMatchObject([
+    { detail: "Not checked · 2 possible projects" },
+    { label: "Show owning projects", detail: "shop · other" },
+  ]);
   picker.hide();
   await pending;
 });
@@ -162,9 +166,108 @@ test.each([
   const pending = h.run();
   const picker = await h.picker();
   expect(picker.title).toContain(title);
+  if (_name === "authoring") expect(picker.placeholder).toContain("registers");
+  expect(JSON.stringify(picker.items)).toContain("1 finding");
   picker.hide();
   await pending;
 });
+
+test("the same Worker-local key and filename still identify the actual root and role", async () => {
+  const h = harness();
+  h.vscode.workspace.workspaceFolders = ["east", "west"].map((side, index) => ({
+    name: "shop", index, uri: h.vscode.Uri.parse(`file:///private/${side}/shop`),
+  }));
+  for (const [index, side] of ["east", "west"].entries()) {
+    h.checkActiveFile.mockResolvedValue({ ...checked, owner: { ...owner, rootUri: `file:///private/${side}/shop` } });
+    const pending = h.run();
+    const picker = await h.picker(index);
+    const [recheck] = picker.items as QuickPickItem[];
+    expect(recheck?.description).toBe(`${side}/shop · queue.html · shop · template`);
+    expect(recheck?.detail).toMatch(/1 other unsaved.*editor v3/u);
+    expect(recheck?.alwaysShow).toBe(true);
+    picker.hide();
+    await pending;
+  }
+});
+
+test("deeply colliding folder hints keep Explorer order without exposing private ancestors", async () => {
+  const h = harness();
+  h.vscode.workspace.workspaceFolders = ["east", "west"].map((side, index) => ({
+    name: "shop", index, uri: h.vscode.Uri.parse(`file:///private/${side}/apps/shop`),
+  }));
+  h.checkActiveFile.mockResolvedValue({ ...checked, owner: { ...owner, rootUri: "file:///private/west/apps/shop" } });
+  const pending = h.run();
+  const picker = await h.picker();
+  expect((picker.items as QuickPickItem[])[0]?.description).toBe("apps/shop (folder 2) · queue.html · shop · template");
+  picker.hide();
+  await pending;
+});
+
+test("unmatched template zero and unsaved workspace context stay distinct from a repair", async () => {
+  const h = harness();
+  h.checkActiveFile.mockResolvedValue({ ...checked, count: 0, findings: [],
+    templateScope: { ...checked.templateScope, representation: "unrepresented", appResources: 0 } });
+  const pending = h.run();
+  const picker = await h.picker();
+  expect(picker.items).toMatchObject([{ detail: expect.stringMatching(/^No template checked · 1 other unsaved/u) }]);
+  picker.hide();
+  await pending;
+});
+
+test("an ambiguous check can explain the project paths without choosing a winner", async () => {
+  const h = harness();
+  h.vscode.workspace.workspaceFolders = [{ name: "work", index: 0, uri: h.vscode.Uri.parse("file:///private") }];
+  const owners = [
+    { ...owner, rootUri: "file:///private/north/apps/shop" },
+    { ...owner, rootUri: "file:///private/south/apps/shop", role: "root-document" as const },
+  ];
+  h.checkActiveFile.mockResolvedValue({ status: "ambiguous", ...params, owners });
+  const notice = vi.spyOn(h.vscode.window, "showInformationMessage");
+  const pending = h.run();
+  const picker = await h.picker();
+  expect(picker.items).toMatchObject([{ alwaysShow: true }, { detail: "north/apps/shop · south/apps/shop" }]);
+  picker.accept(1);
+  await pending;
+  expect(notice).toHaveBeenCalledWith("Multiple projects own this file", {
+    modal: true, detail: "north/apps/shop · queue.html · shop · template\nsouth/apps/shop · queue.html · shop · root document",
+  });
+  expect(h.editor.revealRange).not.toHaveBeenCalled();
+});
+
+test.each(["current", "changed", "wrong project", "wrong bytes"])(
+  "a rejected source setting is separate from the finding and its destination is revalidated: %s", async mode => {
+    const h = harness();
+    const settings = "file:///repo/aurelia.project.json";
+    const target = h.buffer(settings, "jsonc");
+    target.text = '{"version":1,"authoredSource":{}}';
+    const source = { uri: settings, range: null, documentVersion: null, contentRevision: aureliaWorkspaceEditContentRevision(target.text) };
+    const configuration = { rootUri: mode === "wrong project" ? "file:///another" : owner.rootUri,
+      projectKey: "shop", source, applicationState: "rejected" as const, diagnosticCount: 1, unappliedSourceScope: true };
+    h.checkActiveFile.mockResolvedValue({ ...checked, configuration });
+    const open = vi.spyOn(h.vscode.workspace, "openTextDocument").mockResolvedValue(target);
+    const show = vi.spyOn(h.vscode.window, "showTextDocument");
+    const pending = h.run();
+    const picker = await h.picker();
+    expect(picker.title).toContain("Config rejected");
+    expect(picker.items).toMatchObject([
+      { label: "Recheck", detail: expect.stringContaining("1 finding") },
+      { label: "Open aurelia.project.json", detail: expect.stringContaining("defaults in use") },
+      { label: "1:6 · Missing member price" },
+    ]);
+    if (mode === "changed") h.checkActiveFile.mockResolvedValueOnce(checked);
+    if (mode === "wrong bytes") target.text = '{"version":1}';
+    picker.accept(1);
+    await pending;
+    expect(h.checkActiveFile).toHaveBeenCalledTimes(2);
+    if (mode === "current") expect(show).toHaveBeenCalledWith(target, { preview: true });
+    else {
+      expect(show).not.toHaveBeenCalled();
+      expect(h.recorded.infoMessages.at(-1)).toContain("changed");
+      if (mode !== "wrong bytes") expect(open).not.toHaveBeenCalled();
+    }
+    expect(h.editor.revealRange).not.toHaveBeenCalled();
+  },
+);
 
 test("invisible unsaved changes and an absent service are not no-owner replies", async () => {
   const h = harness();

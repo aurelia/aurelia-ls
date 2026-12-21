@@ -1,5 +1,6 @@
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { ActiveFileCheckResponse } from "@aurelia-ls/language-server/protocol";
+import type { ActiveFileCheckConfiguration, ActiveFileCheckResponse, SourceOwnershipOwner } from "@aurelia-ls/language-server/protocol";
 import { DiagnosticSeverity } from "vscode-languageserver-protocol";
 import type { CancellationToken, Disposable, QuickPickItem, TextDocument } from "vscode";
 import { AureliaSemanticSessionState } from "../../client-core.js";
@@ -7,11 +8,14 @@ import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "../../client-languag
 import type { ClientContext } from "../../core/context.js";
 import type { OwnContribution } from "../../core/feature.js";
 import { sameDocumentUri } from "../../core/uri-identity.js";
+import { workspaceFolderContainsUri } from "../../workspace-activation.js";
 import { unsynchronizedReviewInput } from "../project-inputs.js";
+import { resourceProjectRootScent } from "../resource-discovery/presentation.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 
 interface Choice extends QuickPickItem {
   readonly finding?: number;
+  readonly action?: "configuration" | "owners";
 }
 
 const unavailable = "Aurelia could not check this file. See Aurelia LS (Client) in Output and try again.";
@@ -35,8 +39,10 @@ function outcome(result: ActiveFileCheckResponse) {
 
 function limit(result: ActiveFileCheckResponse) {
   switch (result.status) {
-    case "ambiguous": return "No single project selected. Check the project roots.";
-    case "unowned": return "Not checked. Check project roots and exclusions in aurelia.project.json.";
+    case "ambiguous": return "No single project selected. Compare the project roots and file roles.";
+    case "unowned": return result.configuration?.excludedRoot
+      ? `Not checked · Excluded by aurelia.project.json: ${line(result.configuration.excludedRoot)}`
+      : "Not checked. Check project roots and exclusions in aurelia.project.json.";
     case "unavailable": return unavailable;
     case "stale": return stale;
     case "checked": {
@@ -46,6 +52,7 @@ function limit(result: ActiveFileCheckResponse) {
       if (scope.request === "template-file" && scope.representation !== "represented") {
         return "Check the component's template import, naming and registration.";
       }
+      if (!scope.appResources && scope.authoringResources) return "Check where the app registers this component.";
       return "";
     }
   }
@@ -67,15 +74,64 @@ function severity(value?: DiagnosticSeverity) {
   }
 }
 
+/** A key can be local to a Worker. Identify the root inside the visible workspace too. */
+function projectLabel(ctx: ClientContext, owner: Pick<SourceOwnershipOwner, "rootUri" | "projectKey">) {
+  const { vscode } = ctx;
+  const root = vscode.Uri.parse(owner.rootUri, true);
+  const folders = vscode.workspace.workspaceFolders ?? [];
+  const folder = folders.filter(item => workspaceFolderContainsUri(item, root))
+    .sort((a, b) => b.uri.path.length - a.uri.path.length)[0];
+  if (!folder) return line(owner.projectKey);
+  const nested = path.relative(folder.uri.fsPath, root.fsPath).replaceAll("\\", "/");
+  const aliases = folders.filter(item => item.name === folder.name);
+  let name = folder.name;
+  if (aliases.length > 1) {
+    const peers = aliases.map(item => item.uri.toString());
+    name = resourceProjectRootScent(folder.uri.toString(), peers);
+    // Keep the Explorer's folder number if even the two-part hints collide, rather than
+    // disclosing ever longer private parent paths outside the open workspace.
+    if (peers.filter(peer => resourceProjectRootScent(peer, peers) === name).length > 1) {
+      name += ` (folder ${folder.index + 1})`;
+    }
+  }
+  return line(nested && folders.length === 1 ? nested : [name, nested].filter(Boolean).join("/"));
+}
+
+function ownerLabel(ctx: ClientContext, owner: SourceOwnershipOwner) {
+  const root = projectLabel(ctx, owner);
+  const role = owner.role.replaceAll("-", " ");
+  return [root, line(owner.projectPath), root === owner.projectKey ? null : line(owner.projectKey), role]
+    .filter(Boolean).join(" · ");
+}
+
+function settingNotice(config: ActiveFileCheckConfiguration) {
+  if (config.applicationState === "rejected") return "Configuration rejected · defaults in use";
+  if (config.unappliedSourceScope) return "Some source settings were not applied";
+  if (config.applicationState === "partial") return "Configuration partly applied";
+  return config.diagnosticCount ? "Check configuration warnings" : "Check the configured exclusions";
+}
+
 function choices(ctx: ClientContext, document: TextDocument, result: ActiveFileCheckResponse, inputs: string) {
   const { vscode } = ctx;
   const file = vscode.workspace.asRelativePath(document.uri, true);
-  const scope = result.status === "checked" ? `${result.owner.projectKey} · ${result.owner.projectPath}` : file;
+  const scope = result.status === "checked" ? ownerLabel(ctx, result.owner) : file;
   const label = (count: number) => `${count} finding${count === 1 ? "" : "s"} in this check`;
-  const detail = result.status === "checked" ? `${label(result.count)} · ${inputs}`
-    : result.status === "ambiguous" ? `Not checked · ${result.owners.map(owner => owner.projectKey).join(", ")}` : limit(result);
-  const items: Choice[] = [{ label: "Recheck", description: scope, detail }];
+  const detail = result.status === "checked"
+    ? [result.count === 0 && result.templateScope.representation === "unrepresented"
+        ? "No template checked" : label(result.count), inputs].join(" · ")
+    : result.status === "ambiguous" ? `Not checked · ${result.owners.length} possible projects` : limit(result);
+  const items: Choice[] = [{ label: "Recheck", description: scope, detail, alwaysShow: true }];
   const title: string[] = [];
+  if (result.status === "ambiguous") {
+    items.push({ action: "owners", label: "Show owning projects",
+      detail: result.owners.map(owner => projectLabel(ctx, owner)).join(" · ") });
+  }
+  const config = "configuration" in result ? result.configuration : undefined;
+  if (config?.diagnosticCount) title.push(config.applicationState === "rejected" ? "Config rejected" : "Check settings");
+  if (config?.source) {
+    items.push({ action: "configuration", label: "Open aurelia.project.json", alwaysShow: true,
+      description: projectLabel(ctx, config), detail: settingNotice(config) });
+  }
   if (result.status === "checked") {
     if (result.templateScope.representation === "partial" || result.templateScope.discoveryTruncated || result.limits.length) {
       title.push("Limited");
@@ -94,7 +150,8 @@ function choices(ctx: ClientContext, document: TextDocument, result: ActiveFileC
   title.push(name.length > 26 ? "…" + name.slice(-25).join("") : name.join(""), outcome(result));
   return {
     title: title.join(" · "),
-    placeholder: result.status === "checked" || result.status === "ambiguous"
+    placeholder: config && !config.source ? `${settingNotice(config)} · aurelia.project.json`
+      : result.status === "checked" || result.status === "ambiguous"
       ? limit(result) || (items.length > 1 ? "Select a finding to go to its source" : "Editor analysis · separate from Problems and builds")
       : "",
     items,
@@ -187,11 +244,29 @@ export function createActiveFileCheck(ctx: ClientContext, own: OwnContribution) 
         const peers = vscode.workspace.textDocuments.filter(d => d !== document && d.isDirty && !d.isClosed
           && ctx.languageClient.sessionForUri(d.uri)?.client === client).length;
         const inputs = [
-          `editor v${document.version}`, document.isDirty ? "unsaved" : "saved tab",
           peers && `${peers} other unsaved file${peers === 1 ? "" : "s"} in workspace`,
+          document.isDirty ? "unsaved tab" : "saved tab", `editor v${document.version}`,
         ].filter(Boolean).join(" · ");
         const selection = await select(ctx, document, token, result, inputs, update => { withdraw = update; });
         if (!selection || !session.sameOrigin()) return false;
+        if (selection.action) {
+          const fresh = await read();
+          if (ready() && isDeepStrictEqual(fresh, result)) {
+            if (selection.action === "owners" && result.status === "ambiguous") {
+              await vscode.window.showInformationMessage("Multiple projects own this file", {
+                modal: true, detail: result.owners.map(owner => ownerLabel(ctx, owner)).join("\n"),
+              });
+              return true;
+            }
+            const config = "configuration" in result ? result.configuration : undefined;
+            if (selection.action === "configuration" && config?.source) {
+              const guard = session.guard({ projectRootUri: config.rootUri, documentVersion: params.documentVersion }, [config.source]);
+              if (await guard?.navigate(config.source, watch)) return true;
+            }
+          }
+          if (session.sameOrigin()) await vscode.window.showInformationMessage(stale);
+          return false;
+        }
         if (selection.finding == null) continue;
         const row = result.status === "checked" && result.findings[selection.finding];
         const fresh = await read();
