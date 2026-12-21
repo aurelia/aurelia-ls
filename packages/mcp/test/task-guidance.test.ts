@@ -51,6 +51,7 @@ test('default-server guidance pages documents, patterns and duplicate headings w
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [server] }));
     const navigation = await ask<{ cautions: string[] }>(read, { documentPath: 'router/navigating.md', maxChars: 600 });
     expect(navigation.cautions[0]).toContain('Aurelia 2.0 preview (5ca34bb1f0, unreleased): href strings are paths, not route IDs');
+    expect(navigation.cautions[0]).toContain('Aurelia 2.0 candidate (5e3888dfe6, unreleased)');
     expect(navigation.text).toContain(navigation.cautions[0]);
     expect(navigation.text).toContain('Neither compareTo nor frameworkProfile switches these docs.');
     const query = 'aurelia component template form bind if event router list';

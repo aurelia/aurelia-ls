@@ -15,7 +15,7 @@ export const AURELIA_TASK_INSTRUCTIONS = [
   'Use aurelia_map when the project or feature is unclear. If several projects match, confirm the projectKey rather than picking the first.',
   'Positions are zero-based UTF-16. A file check reports that file only. Check scope and omissions before interpreting an empty result.',
   'Check result, selection and coverage. A project chooser, a refusal or a partial page of edits is not a rename plan.',
-  'For offline docs or examples, use aurelia_find_guidance without a workspace.',
+  'Use aurelia_find_guidance without a workspace. Check the returned docs revision; project settings do not switch guides.',
 ].join(' ');
 
 const guide = [
@@ -53,7 +53,8 @@ const guide = [
     + 'After saving, restart paging and discard old row and site IDs.',
   '## Is this advice for my version?',
   'Call `aurelia_find_guidance` with a query for offline docs or `view="patterns"` to browse examples. '
-    + 'Pass a returned `patternId` alone or a `documentPath` and optional `sectionAnchor` to `aurelia_read_guidance`.',
+    + 'Pass a returned `patternId` alone or a `documentPath` and optional `sectionAnchor` to `aurelia_read_guidance`. '
+    + 'Read `source.revision` and `cautions` before using guide code. The online page can differ from the offline copy.',
   'Inspect active rules with `aurelia_framework`. A comparison in `aurelia_migration` does not switch them. '
     + 'Use `view="packages"` for importer and build evidence, or `view="rules"` for the active project rules even when no sites were observed. '
     + `The unreleased 2.0 candidate (${CANDIDATE_PROFILE}) and earlier 2.0 preview (${FREEZE_PROFILE}) both advertise RC.2. Verify each importer, not just its label. `
@@ -114,6 +115,7 @@ export function registerAureliaTaskOrientation(server: McpServer): void {
       ? `Requested compareTo: ${JSON.stringify(compareTo)}. If it is not listed, show the available targets and ask.`
       : 'Show the available targets and ask which to compare before proceeding.',
     'Once a listed target is confirmed, use aurelia_migration with the selected projectKey, the same workspaceRoot, hints and exclusions, and that exact compareTo.',
+    'The comparison does not select a matching guide. If using offline docs, check their source revision and cautions separately.',
     'Record the current installation, source and observed app result before changing them. Rechecking compares the latest saved source under two interpretations, not the earlier app. Verify the operation and its saved output on both ends, including rollback.',
     'Review the whole project before filtering by area, file or status. Use area="routing" for release rule sites.',
     `For the unreleased candidate (${CANDIDATE_PROFILE}) or earlier 2.0 preview (${FREEZE_PROFILE}), start with view="rules" and follow navigationCall for the separate inventory. Keep view="navigation" on its site, placement and proof calls. Do not add the two counts.`,

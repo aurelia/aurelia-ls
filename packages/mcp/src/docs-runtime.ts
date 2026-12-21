@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FREEZE_PROFILE, semanticFrameworkProfileLabel } from '@aurelia-ls/semantic-runtime';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE, semanticFrameworkProfileLabel } from '@aurelia-ls/semantic-runtime';
 import {
   AURELIA_USER_DOCS_SNAPSHOT_ROOT,
   AURELIA_USER_DOCS_MANIFEST_FILE,
@@ -23,6 +23,7 @@ export interface DocsSource {
 let cached: { corpus: DocsCorpus; source: DocsSource } | undefined;
 
 const quickStart = 'getting-started/quick-start-guide/bonus.md';
+const portal = 'getting-to-know-aurelia/portalling-elements.md';
 const extensionId = 'AureliaEffect.aurelia-2';
 const correction = 'Aurelia LS correction: ';
 
@@ -50,9 +51,25 @@ function editorGuidance(document: MarkdownDocument): MarkdownDocument {
   return { ...document, sections, codeFences: document.codeFences.filter(fence => !replaced.has(fence.fenceId)) };
 }
 
-function readDocs(root: string): DocsCorpus {
+// Only correct multi-binding keys in this guide's HTML. Do not rename
+// callbackContext or renderContext in the JS, bindings' values or API.
+function portalGuidance(document: MarkdownDocument): MarkdownDocument {
+  if (document.relativePath !== portal) return document;
+  const codeFences = document.codeFences.map(fence => {
+    if (fence.language !== 'html') return fence;
+    const code = fence.code.replace(/\bportal="[^"]*"/gu, attribute =>
+      attribute.replace(/(;\s*)(render|callback)Context(?=(?:\.bind)?:)/gu, '$1$2-context'));
+    return { ...fence, code };
+  });
+  const sections = document.sections.map(section => ({
+    ...section, prose: section.prose.replaceAll('`renderContext.bind`', '`render-context.bind`'),
+  }));
+  return { ...document, sections, codeFences };
+}
+
+export function readMcpDocsCorpus(root: string): DocsCorpus {
   const corpus = readDocsCorpusFromFileSystem(root);
-  return { ...corpus, markdownDocuments: corpus.markdownDocuments.map(editorGuidance) };
+  return { ...corpus, markdownDocuments: corpus.markdownDocuments.map(doc => portalGuidance(editorGuidance(doc))) };
 }
 
 export function fetchMcpDocs(corpus: DocsCorpus, input: AureliaDocsFetchInput): AureliaDocsFetchResult {
@@ -61,7 +78,17 @@ export function fetchMcpDocs(corpus: DocsCorpus, input: AureliaDocsFetchInput): 
   // the source excerpt intact and label the different rule explicitly.
   if (result.documentPath === 'router/navigating.md') {
     return { ...result, cautions: [
-      `Aurelia LS note for ${semanticFrameworkProfileLabel(FREEZE_PROFILE)}: href strings are paths, not route IDs. Check old examples against the selected router before adapting.`,
+      `Aurelia LS note for ${semanticFrameworkProfileLabel(CANDIDATE_PROFILE)} and ${semanticFrameworkProfileLabel(FREEZE_PROFILE)}: href strings are paths, not route IDs. Check old examples against the selected router before adapting.`,
+      ...result.cautions,
+    ] };
+  }
+  if (result.documentPath === portal) {
+    return { ...result, cautions: [
+      correction + 'Use render-context and callback-context in portal markup, not JS property spelling. '
+        + 'For strict targets put #destination inside #scope.',
+      `In ${CANDIDATE_PROFILE} (unreleased), null or undefined callbackContext selects the current receiver on each call. `
+        + 'Attaching does not fill an empty callback-context.two-way source. Explicit changes still propagate. '
+        + `On RC.0–RC.2 and ${FREEZE_PROFILE}, attaching can fill it with the first receiver. Check both this and the bound value after reopening on another record.`,
       ...result.cautions,
     ] };
   }
@@ -83,7 +110,7 @@ export function readAureliaDocsForMcp(): { corpus: DocsCorpus; source: DocsSourc
     const revision = fs.existsSync(path.join(packageRoot, AURELIA_USER_DOCS_MANIFEST_FILE))
       ? readBundledAureliaUserDocsManifest(packageRoot).source.sourceRevision ?? null : null;
     return cached = {
-      corpus: readDocs(bundledDocsRoot),
+      corpus: readMcpDocsCorpus(bundledDocsRoot),
       source: { kind: 'bundled', revision },
     };
   }
@@ -91,7 +118,7 @@ export function readAureliaDocsForMcp(): { corpus: DocsCorpus; source: DocsSourc
   const devDocsRoot = path.resolve(packageRoot, '..', '..', 'aurelia', 'docs', 'user-docs');
   if (fs.existsSync(devDocsRoot)) {
     return cached = {
-      corpus: readDocs(devDocsRoot),
+      corpus: readMcpDocsCorpus(devDocsRoot),
       source: { kind: 'checkout', revision: null },
     };
   }
