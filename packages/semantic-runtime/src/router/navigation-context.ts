@@ -280,7 +280,7 @@ function readPlacement(
 
 /** A reverse inspection lists only source-backed examples landing on
  * the selected read in this app. A method hover never runs this scan. */
-function readContext(
+export function readContext(
   store: KernelStore, app: AureliaAppWorldProjectEmission, target: ParameterTarget, incoming: boolean, signal?: AbortSignal,
 ): SemanticNavigationContext {
   const { selection, reads, key } = target;

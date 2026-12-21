@@ -39,7 +39,8 @@ export interface SemanticNavigationParameterResult {
   readonly reason: string | null;
 }
 
-/** One getRouteParameters call in source. A generic does not create any values. */
+/** A helper invocation or a view-model lifecycle input. An authored read
+ * is not a prediction of which hooks will run or which instance is reused. */
 export interface SemanticNavigationParameterRead {
   readonly source: Source;
   /** Exact method token when available for a follow-up inspection. */
@@ -47,7 +48,13 @@ export interface SemanticNavigationParameterRead {
   readonly owner: string | null;
   readonly label: string | null;
   readonly ownership: 'direct' | 'inherited' | 'unmatched';
-  readonly mergeStrategy: 'child-first' | 'parent-first' | 'append' | 'by-route' | 'unknown';
+  /** Present together only for view-model hook arguments. */
+  readonly hook?: 'canLoad' | 'loading';
+  readonly channel?: 'params' | 'next.params';
+  /** Keys statically accessed in source, not a claim that the code executed. */
+  readonly usedKeys?: readonly string[];
+  /** Local hook inputs never inherit parent path parameters. */
+  readonly mergeStrategy: 'child-first' | 'parent-first' | 'append' | 'by-route' | 'local' | 'unknown';
   /** Explicit option, null for a default or an unproved option. */
   readonly includeQueryParams: boolean | null;
   readonly declaredKeys: readonly string[];
