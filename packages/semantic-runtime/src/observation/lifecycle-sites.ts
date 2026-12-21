@@ -257,19 +257,21 @@ function portalCanMove(
 // Conversely, an arrow can receive a different argument on a move but its
 // lexical this cannot be changed by the portal's call receiver.
 function portalCallbacks(store: ProductDetailReadView, controller: HydrateTemplateControllerInstruction) {
+  // Instruction targets are open strings, not necessarily portal bindables.
+  const callbackContext = String(PortalBindableName.CallbackContext);
   let leaving = false;
   let receivesContext = false;
   let leavesWithContext = false;
   let receiver: 'default' | 'explicit' | 'clearable' | 'write' = 'default';
   for (const handle of controller.bindingInstructionProductHandles) {
     const binding = store.readProductDetail(TemplateProductDetails.Instruction, handle);
-    if (binding instanceof InterpolationInstruction && binding.target === PortalBindableName.CallbackContext
-      || binding instanceof SetPropertyInstruction && binding.targetProperty === PortalBindableName.CallbackContext) {
+    if (binding instanceof InterpolationInstruction && binding.target === callbackContext
+      || binding instanceof SetPropertyInstruction && binding.targetProperty === callbackContext) {
       receiver = 'explicit';
     }
     if (!(binding instanceof PropertyBindingInstruction)) continue;
     const property = binding.targetProperty;
-    if (property === PortalBindableName.CallbackContext) {
+    if (property === callbackContext) {
       const ast = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
       if (!ast || receiver !== 'default') {
         receiver = 'explicit'; // Neither malformed nor competing inputs establish an implicit receiver.
@@ -287,9 +289,9 @@ function portalCallbacks(store: ProductDetailReadView, controller: HydrateTempla
       }
       continue;
     }
-    const exit = property === PortalBindableName.Deactivating || property === PortalBindableName.Deactivated;
+    const exit = property === String(PortalBindableName.Deactivating) || property === String(PortalBindableName.Deactivated);
     if (binding.bindingMode === TemplateBindingMode.FromView
-      || (!exit && property !== PortalBindableName.Activating && property !== PortalBindableName.Activated)) continue;
+      || (!exit && property !== String(PortalBindableName.Activating) && property !== String(PortalBindableName.Activated))) continue;
     const ast = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
     if (!ast) continue;
     const callback = unwrapExpressionAstNodeParens(ast);
