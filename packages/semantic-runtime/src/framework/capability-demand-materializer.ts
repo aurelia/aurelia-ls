@@ -86,13 +86,13 @@ import {
 import type { RegistrationAdmissionProduct } from '../registration/registration-admission.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import {
+  AttributeClassificationKind,
   compileAttributePatternDefinition,
   isBetterAttributePatternScore,
   type AttributePatternScore,
   type AttributeSyntax,
 } from '../template/attribute-syntax.js';
 import {
-  BuiltInBindingCommandName,
   BuiltInSyntaxGroup,
   findUniqueBuiltInBindingCommandByName,
   parseBuiltInAttributeSyntax,
@@ -115,9 +115,7 @@ import {
   HtmlElementAttributeOwner,
   htmlElementAttributeOwnersByAttributeProduct,
   htmlElementLookupName,
-  type HtmlAttribute,
 } from '../template/html-ir.js';
-import { runtimeAttributeName } from '../template/runtime-dom-name.js';
 import type {
   TemplateCompilationProjectEmission,
   TemplateResourceRuntimeAnalysisEmission,
@@ -1087,7 +1085,6 @@ function resourceCapabilityDemandSites(
   resource: TemplateResourceRuntimeAnalysisEmission,
   admissionContext: TemplateCapabilityAdmissionContext,
 ): readonly CapabilityDemandSite[] {
-  const attributesByProduct = new Map(resource.compilation.html.attributes.map((attribute) => [attribute.productHandle, attribute]));
   const ownersByAttributeProduct = htmlElementAttributeOwnersByAttributeProduct(
     resource.compilation.html.nodes,
     resource.compilation.html.attributes,
@@ -1105,8 +1102,6 @@ function resourceCapabilityDemandSites(
     ...attributeResourceCapabilityDemandSites(
       publication,
       resource,
-      attributesByProduct,
-      ownersByAttributeProduct,
       compilerReachableAttributes,
       admissionContext,
     ),
@@ -1150,34 +1145,36 @@ function elementResourceCapabilityDemandSites(
 function attributeResourceCapabilityDemandSites(
   publication: KernelPublicationContext,
   resource: TemplateResourceRuntimeAnalysisEmission,
-  attributesByProduct: ReadonlyMap<string, HtmlAttribute>,
-  ownersByAttributeProduct: ReadonlyMap<string, HtmlElementAttributeOwner>,
   compilerReachableAttributes: ReadonlySet<ProductHandle>,
   admissionContext: TemplateCapabilityAdmissionContext,
 ): readonly CapabilityDemandSite[] {
-  return resource.compilation.attributeSyntax.syntaxes.flatMap((syntax) => {
+  const { attributeSyntax, attributeClassification, compilerWorld } = resource.compilation;
+  const classified = new Map(attributeClassification.classifications.map(row => [row.syntaxProductHandle, row]));
+  return attributeSyntax.syntaxes.flatMap((syntax) => {
     if (
       syntax.attribute.productHandle == null
       || !compilerReachableAttributes.has(syntax.attribute.productHandle)
     ) {
       return [];
     }
-    const attribute = syntax.attribute.productHandle == null
-      ? null
-      : attributesByProduct.get(syntax.attribute.productHandle) ?? null;
-    const owner = syntax.attribute.productHandle == null
-      ? null
-      : ownersByAttributeProduct.get(syntax.attribute.productHandle) ?? null;
-    const selected = resource.compilation.compilerWorld.resourceResolver.attr(syntax.target);
-    const builtIn = selected == null
-      ? builtInAttributeResourceForSyntax(syntax, attribute, owner)
-      : readBuiltInVisibleTemplateResource(publication, selected);
-    if (
-      builtIn == null
-      || suppressBuiltInAttributeResourceDemand(builtIn, syntax, attribute, owner)
-    ) {
-      return [];
+    // A visible resource isn't necessarily the target. An element's bindable
+    // can win, and commands such as load.trigger bypass attributes altogether.
+    const row = classified.get(syntax.productHandle);
+    if (row == null) return [];
+    const selected = row.classificationKind === AttributeClassificationKind.CustomAttribute
+      || row.classificationKind === AttributeClassificationKind.TemplateController;
+    let builtIn: BuiltInResource | null;
+    if (selected) {
+      builtIn = readBuiltInVisibleTemplateResource(publication, row.resource);
+    } else {
+      const looksUpAttribute = row.classificationKind === AttributeClassificationKind.Plain
+        || (row.classificationKind === AttributeClassificationKind.BindingCommand
+          && row.bindingCommand != null
+          && compilerWorld.bindingCommandResolver.get(row.bindingCommand.name)?.ignoreAttr === false);
+      if (!looksUpAttribute) return [];
+      builtIn = missingAttributeCandidate(syntax.target);
     }
+    if (builtIn == null) return [];
     const demand = capabilityForBuiltInResource(builtIn);
     if (demand == null) {
       return [];
@@ -1186,7 +1183,7 @@ function attributeResourceCapabilityDemandSites(
       resource,
       syntax,
       demand,
-      admissionContext.forResource(resource, builtIn, demand, selected != null),
+      admissionContext.forResource(resource, builtIn, demand, selected),
     )];
   });
 }
@@ -1524,48 +1521,12 @@ function builtInResourceFor(
   ) ?? null;
 }
 
-function builtInAttributeResourceForSyntax(
-  syntax: AttributeSyntax,
-  attribute: HtmlAttribute | null,
-  owner: HtmlElementAttributeOwner | null,
-): BuiltInResource | null {
-  const builtIn = builtInResourceFor(ResourceDefinitionKind.TemplateController, syntax.target)
-    ?? builtInResourceFor(ResourceDefinitionKind.CustomAttribute, syntax.target);
-  if (builtIn == null || suppressBuiltInAttributeResourceDemand(builtIn, syntax, attribute, owner)) {
-    return null;
-  }
-  return builtIn;
-}
-
-function suppressBuiltInAttributeResourceDemand(
-  resource: BuiltInResource,
-  syntax: AttributeSyntax,
-  attribute: HtmlAttribute | null,
-  owner: HtmlElementAttributeOwner | null,
-): boolean {
-  if (resource.packageId !== BuiltInResourcePackage.Router || resource.name !== 'href') {
-    return false;
-  }
-  const explicitExternal = owner?.attributes.some((candidate) =>
-    runtimeAttributeName(candidate.rawName, owner.element.namespace) === 'external'
-    || runtimeAttributeName(candidate.rawName, owner.element.namespace) === 'data-external'
-  ) ?? false;
-  if (explicitExternal) {
-    return true;
-  }
-  return !routerHrefHasRouterOwnershipCue(syntax, attribute);
-}
-
-function routerHrefHasRouterOwnershipCue(
-  syntax: AttributeSyntax,
-  attribute: HtmlAttribute | null,
-): boolean {
-  return syntax.command === BuiltInBindingCommandName.Bind
-    || syntax.command === BuiltInBindingCommandName.ToView
-    || syntax.command === BuiltInBindingCommandName.OneTime
-    || attribute?.rawValue.includes('route.bind') === true
-    || attribute?.rawValue.includes('params.bind') === true
-    || attribute?.rawValue.includes('context.bind') === true;
+function missingAttributeCandidate(target: string): BuiltInResource | null {
+  // href works without the router. Its custom attribute disallows multiple
+  // bindings, so even "route.bind" in the URL isn't evidence of router use.
+  if (target === 'href') return null;
+  return builtInResourceFor(ResourceDefinitionKind.TemplateController, target)
+    ?? builtInResourceFor(ResourceDefinitionKind.CustomAttribute, target);
 }
 
 function elementOwnersForResource(
@@ -1800,11 +1761,7 @@ function uniquePackageEvidence(
 }
 
 function packageNameForSpecifier(specifier: string): string {
-  const parts = specifier.split('/');
-  if (specifier.startsWith('@')) {
-    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : specifier;
-  }
-  return parts[0] ?? specifier;
+  return specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/');
 }
 
 function isAureliaPackageSpecifier(specifier: string): boolean {

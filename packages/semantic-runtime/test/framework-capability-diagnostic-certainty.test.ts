@@ -90,6 +90,66 @@ describe('framework capability diagnostic certainty', () => {
     )).toBe(false);
   }, 30_000);
 
+  test('ordinary links and load events do not request the router, even beside a routed app', async () => {
+    const workspaceRoot = await createWorkspace({
+      'src/main.ts': [
+        "import { Aurelia, StandardConfiguration, bindable, customElement } from '@aurelia/runtime-html';",
+        "import { RouterConfiguration } from '@aurelia/router';",
+        "import plain from './plain.html';",
+        "import routed from './routed.html';",
+        "@customElement({ name: 'doc-card', template: '' })",
+        "export class DocCard { @bindable href = ''; @bindable load = false; }",
+        "@customElement({ name: 'plain-app', template: plain, dependencies: [DocCard] })",
+        "export class PlainApp { url = '/file'; ready = false; }",
+        "@customElement({ name: 'routed-app', template: routed, dependencies: [DocCard] })",
+        "export class RoutedApp { url = '/file'; ready = false; }",
+        'new Aurelia().register(StandardConfiguration).app({ host: document.body, component: PlainApp }).start();',
+        'new Aurelia().register(StandardConfiguration, RouterConfiguration).app({ host: document.body, component: RoutedApp }).start();',
+      ].join('\n'),
+      'src/plain.html': [
+        '<a href.bind="url">Download</a>',
+        '<a href.to-view="url">View</a>',
+        '<a href.one-time="url">Copy</a>',
+        '<a href="/reference?example=route.bind">Help</a>',
+        '<a href.bind="missingUrl">Typo</a>',
+        '<img load.trigger="ready = true">',
+        '<doc-card href.bind="url" load.bind="ready"></doc-card>',
+        '<a load="orders">Orders</a>',
+        '<a load.bind="url">Page</a>',
+        '<au-viewport></au-viewport>',
+      ].join('\n'),
+      'src/routed.html': [
+        '<a href.bind="url">Download</a>',
+        '<a href.attr="url">Plain attribute</a>',
+        '<img load.trigger="ready = true">',
+        '<doc-card href.bind="url" load.bind="ready"></doc-card>',
+      ].join('\n'),
+    });
+    const runtime = await createSemanticRuntime({ workspaceRoot });
+    const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+    const demands = app.ask({
+      kind: SemanticAppQueryKind.FrameworkCapabilityDemands, page: { size: 200 },
+    }).value.rows.filter(row => row.requiredCapability === 'router.default-resources');
+    const diagnostics = app.ask({
+      kind: SemanticAppQueryKind.AppDiagnostics,
+      sourceFile: { filePath: 'src/plain.html' },
+      diagnosticProjection: 'type-projection',
+      page: { size: 100 },
+    }).value.rows;
+    expect(demands.filter(row => row.admissionState === 'not-admitted')
+      .map(row => row.authoredName).sort()).toEqual(['au-viewport', 'load', 'load.bind']);
+    expect(demands.filter(row => row.admissionState === 'admitted')
+      .map(row => row.authoredName)).toEqual(['href.bind']);
+    const missingRouter = diagnostics.filter(row => row.diagnosticKind === 'framework-capability-not-registered');
+    expect(missingRouter.map(row => row.summary)).toEqual([
+      expect.stringContaining('Attribute "load"'),
+      expect.stringContaining('Attribute "load.bind"'),
+      expect.stringContaining('Element "au-viewport"'),
+    ]);
+    expect(diagnostics.some(row => row.diagnosticKind === 'missing-expression-member'
+      && row.summary.includes('missingUrl'))).toBe(true);
+  }, 30_000);
+
   test('scopes arbitrary and resource-only open registrations to their exact app chains', async () => {
     const workspaceRoot = await createWorkspace({
       'src/main.ts': [
