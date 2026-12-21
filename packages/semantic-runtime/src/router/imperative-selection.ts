@@ -113,7 +113,7 @@ export function maybeImperativeNavigationTarget(filePath: string, text: string, 
       const hook = (node: ts.ClassLikeDeclarationBase) => hookCandidates(node, token);
       if (!file.isDeclarationFile) {
         if (parameters) parameterCandidates(file, (_node, key) => token(key), navigation ? call : undefined,
-          undefined, hooks ? hook : undefined);
+          hooks ? hook : undefined);
         else {
           const visit = (node: ts.Node): void => {
             if (navigation && ts.isCallExpression(node)) call(node);

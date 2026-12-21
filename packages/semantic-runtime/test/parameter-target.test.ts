@@ -276,6 +276,48 @@ test.each(['ts', 'js'])('an early context alias in .%s stays uninitialized throu
   for (const marker of failures) expect(f.problem(marker), marker).toMatch(/initializ/);
 }, 90_000);
 
+test('a template-only alias in a second script keeps its actual backing field and concrete owner', async () => {
+  const app = linkedRouterReviewApp();
+  const source = `import {Aurelia, StandardConfiguration, customElement} from '@aurelia/runtime-html';
+    import {route, RouterConfiguration} from '@aurelia/router';
+    import {Common} from './common';
+    @customElement({name:'north-entry',template:'North'}) class North extends Common {
+      preview = this.shared;
+    }
+    @customElement({name:'south-entry',template:'South'}) class South extends Common {
+      preview = this.shared;
+    }
+    @route({routes:[{path:'north/:id', component:North},{path:'south/:id', component:South}]})
+    @customElement({name:'root-app',template:'<au-viewport></au-viewport>'}) class App {}
+    new Aurelia().register(StandardConfiguration,RouterConfiguration).app({component:App, host:document.body});`;
+  app.save('common.ts', `import { resolve } from '@aurelia/kernel'; import { IRouteContext } from '@aurelia/router';
+    export class Common { shared = resolve(IRouteContext).getRouteParameters<{id:string}>(); }`);
+  app.save('app.ts', source);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root, projectDiscovery: 'single-root' });
+  try {
+    for (const change of ['', "override shared = {id:'local'};", "reset(){this.preview={id:'local'};}", '']) {
+      app.save('app.ts', source.replace('preview =', change + ' preview ='));
+      const { emission } = await runtime.openApp({ analysisDepth: 'runtime-topology' });
+      const reads = emission.routeContextParameterReads.readRouteContextParameterReads();
+      expect(reads).toHaveLength(2);
+      const file = emission.typeSystem.readProgramSourceFileByHostPath(path.join(app.root, 'app.ts'))!;
+      for (const component of file.statements.filter(ts.isClassDeclaration).slice(0, 2)) {
+        const field = component.members.filter(ts.isPropertyDeclaration).find(x => x.name.getText() === 'preview')!;
+        for (const read of reads) {
+          const owner = (read.component?.resolvedIdentityHandle ?? read.component?.identityHandle)!;
+          const hit = parameterStorageReads(emission, field, owner);
+          const name = component.name!.text;
+          if (name !== read.component?.localName || change && name === 'North') expect(hit).toBeNull();
+          else {
+            expect(hit?.reads[0]).toBe(read);
+            expect(hit?.storageMembers).toEqual(['preview', 'shared']);
+          }
+        }
+      }
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+}, 90_000);
+
 test('inherited consumers consult the selected member on each concrete routed owner', async () => {
   const app = linkedRouterReviewApp();
   const filePath = path.join(app.root, 'app.ts');
@@ -307,8 +349,15 @@ test('inherited consumers consult the selected member on each concrete routed ow
       expect(declaration.reads).toHaveLength(2);
       expect(declaration.reads.map(read => parameterReadProblem(emission, read))).toEqual([null, null]);
       expect(hit('this.other.|id').reads).toHaveLength(2);
+      const file = emission.typeSystem.readProgramSourceFileByHostPath(filePath)!;
+      const base = file.statements.find(ts.isClassDeclaration)!;
+      const [shared, other] = base.members.filter(ts.isPropertyDeclaration);
       for (const read of declaration.reads) {
-        expect(parameterReadKeys(emission, read)).toEqual(change && read.component?.localName === 'North' ? [] : ['id']);
+        const owner = (read.component?.resolvedIdentityHandle ?? read.component?.identityHandle)!;
+        const masked = !!change && read.component?.localName === 'North';
+        expect(parameterReadKeys(emission, read)).toEqual(masked ? [] : ['id']);
+        expect(parameterStorageReads(emission, shared!, owner)?.reads[0]).toBe(masked ? undefined : read);
+        expect(parameterStorageReads(emission, other!, owner)?.reads[0]?.label).toBe('other');
       }
       expect(consumed.reads.map(read => read.component?.localName).sort()).toEqual(change ? ['South'] : ['North', 'South']);
       expect(!!consumed.partial).toBe(!!change);
