@@ -58,6 +58,17 @@ const renamed = before => ({
   [view]: before[view].replace("labelText", "headlineText"),
 });
 
+async function reviewTitle(page, name) {
+  await command(page, "Aurelia: Preview Rename");
+  const picker = page.locator(".quick-input-widget:visible").first();
+  const input = picker.locator("input:visible").first();
+  await until("review title", async () => await input.isVisible() && await input.inputValue() === "title");
+  await input.fill(name);
+  await input.press("Enter");
+  await picker.getByText("3 replacements in 3 files", { exact: true }).waitFor();
+  return picker;
+}
+
 // Unlike the explicit alias in the other journeys, this public name changes
 // in the caller, the class and its template. Start with only the caller up.
 function cardRename(mode) {
@@ -79,13 +90,7 @@ function cardRename(mode) {
         await page.keyboard.insertText(draft);
         await page.keyboard.press("ArrowRight");
         before[caller] = before[caller].replace("title.bind", draft + "title.bind");
-        await command(page, "Aurelia: Preview Rename");
-        const picker = page.locator(".quick-input-widget:visible").first();
-        const input = picker.locator("input:visible").first();
-        await until("review title", async () => await input.isVisible() && await input.inputValue() === "title");
-        await input.fill("cardTitle");
-        await input.press("Enter");
-        await picker.getByText("3 replacements in 3 files", { exact: true }).waitFor();
+        const picker = await reviewTitle(page, "cardTitle");
         await picker.getByText("Continue to Confirmation", { exact: true }).click();
         const apply = page.locator(".monaco-dialog-box:visible").getByText("Apply Rename", { exact: true });
         await apply.waitFor();
@@ -117,6 +122,16 @@ function cardRename(mode) {
       for (const file of [model, view]) await dirtyTab(file).waitFor();
       assert.deepEqual(current(read), { ...after, [caller]: before[caller] });
       await snap("caller-saved");
+      if (mode === "f2") {
+        // While disk is split, can a fresh review see both restored buffers?
+        // Cancelling that review must not consume the pending Redo.
+        const picker = await reviewTitle(page, "heading");
+        assert.equal(await picker.getByText("title → heading", { exact: true }).count(), 3);
+        await snap("restored-plan");
+        await page.keyboard.press("Escape");
+        await picker.waitFor({ state: "hidden" });
+        assert.deepEqual(current(read), { ...after, [caller]: before[caller] });
+      }
       await check(before, "title.bind", "undone");
       await page.keyboard.press("Control+y");
       await check(after, "card-title.bind", "redone");
