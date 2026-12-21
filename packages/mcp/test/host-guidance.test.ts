@@ -256,13 +256,25 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
     const select = await explain('lead');
     expect(select.answer.value).toMatchObject({
       formWrite: {
-        effect: 'assignment', converters: ['minutes'], controlText: true,
+        effect: 'assignment', converters: ['minutes'], fromView: 'present', controlText: true,
         writeType: 'number', destinationType: 'number',
         fromViewSource: { path: 'app.ts', start: source.indexOf('fromView') },
       },
     });
     expect(select.text).toContain('Control: text. Write type: number. Property type: number.');
     expect(select.text).toContain('fromView: app.ts@');
+
+    // Same option labels and the same template. Only the reverse method
+    // disappears. Its former link must not survive in the saved session.
+    app.save('app.ts', source.replace('fromView(v:', 'parse(v:'));
+    const unchangedTemplate = await explain('lead');
+    expect(unchangedTemplate.answer.value).toMatchObject({
+      formWrite: { fromView: 'absent', textWrite: true, destinationType: 'number', mismatch: true },
+    });
+    expect(unchangedTemplate.text).not.toContain('fromView: app.ts@');
+    expect(unchangedTemplate.text).toContain('has no fromView');
+    app.save('app.ts', source);
+    expect((await explain('lead')).text).toContain('fromView: app.ts@');
   } finally {
     await sessions.disposeAll();
     app.dispose();
