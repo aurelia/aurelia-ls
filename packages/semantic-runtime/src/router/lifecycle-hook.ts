@@ -1,0 +1,60 @@
+import ts from 'typescript';
+import { hasModifier, hasStaticModifier, isNestedExecutionBoundary, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
+
+export type HookName = 'loading' | 'canLoad';
+
+export function instanceHookName(member: ts.ClassElement, hook: HookName): boolean {
+  if (member.name == null || hasStaticModifier(member) || hasModifier(member, ts.SyntaxKind.DeclareKeyword)) return false;
+  const name = ts.isComputedPropertyName(member.name) && ts.isStringLiteralLike(member.name.expression)
+    ? member.name.expression.text : readPropertyName(member.name);
+  return name === hook;
+}
+
+/** A write to the instance supersedes the prototype, even a derived prototype method.
+ * Only an unconditional direct assignment supplies a callable implementation. */
+function constructorHook(node: ts.ConstructorDeclaration, hook: HookName): ts.BinaryExpression | null {
+  let write: ts.BinaryExpression | null = null;
+  const visit = (child: ts.Node): void => {
+    if (isNestedExecutionBoundary(child)) return;
+    if (ts.isBinaryExpression(child) && child.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const lhs = unwrapExpression(child.left);
+      if ((ts.isPropertyAccessExpression(lhs) || ts.isElementAccessExpression(lhs))
+        && lhs.expression.kind === ts.SyntaxKind.ThisKeyword
+        && (ts.isPropertyAccessExpression(lhs) ? lhs.name.text === hook
+          : ts.isStringLiteralLike(lhs.argumentExpression) && lhs.argumentExpression.text === hook)) {
+        write = child;
+      }
+    }
+    ts.forEachChild(child, visit);
+  };
+  if (node.body != null) visit(node.body);
+  return write;
+}
+
+function instanceHook(type: ts.ClassLikeDeclarationBase, hook: HookName): ts.PropertyDeclaration | ts.BinaryExpression | null {
+  const constructor = type.members.find((member): member is ts.ConstructorDeclaration =>
+    ts.isConstructorDeclaration(member) && member.body != null);
+  const assignment = constructor == null ? null : constructorHook(constructor, hook);
+  return assignment ?? type.members.find((member): member is ts.PropertyDeclaration =>
+    ts.isPropertyDeclaration(member) && instanceHookName(member, hook)) ?? null;
+}
+
+export function hookImplementation(chain: readonly ts.ClassLikeDeclarationBase[], hook: HookName, lifecycle = false) {
+  const members = chain.flatMap(type => type.members.filter(member => instanceHookName(member, hook)));
+  const prototype = members.find(member => !ts.isPropertyDeclaration(member)
+    && (!ts.isMethodDeclaration(member) || member.body != null));
+  // LifecycleHooksDefinition enumerates prototype property names. ComponentAgent
+  // instead tests the hook in the view model instance, including arrow fields.
+  if (lifecycle && prototype == null) return;
+  const field = chain.map(type => instanceHook(type, hook)).find(row => row != null);
+  const member = field ?? prototype;
+  if (member == null) return;
+  const initializer = field == null ? null : ts.isBinaryExpression(field)
+    ? ts.isExpressionStatement(field.parent) && ts.isBlock(field.parent.parent)
+      && ts.isConstructorDeclaration(field.parent.parent.parent) ? unwrapExpression(field.right) : null
+    : field.initializer == null ? null : unwrapExpression(field.initializer);
+  const fn = ts.isMethodDeclaration(member) ? member
+    : initializer != null && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) ? initializer : null;
+
+  return { member, fn };
+}

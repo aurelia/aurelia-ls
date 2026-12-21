@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import type { ImperativeReceiver } from './imperative-types.js';
 import { parameterCandidates } from './parameter-syntax.js';
+import { hookCandidates } from './lifecycle-parameter-syntax.js';
 
 const routerMethods = new Set(['load', 'generatePath', 'isActive', 'createViewportInstructions']);
 const contextMethods = new Set(['generateRelativePath', 'generateRootedPath', 'createViewportInstructions']);
@@ -101,18 +102,22 @@ export function maybeImperativeNavigationTarget(filePath: string, text: string, 
     const escaped = /\\[ux]/.test(text);
     const navigation = methodText.test(text) || escaped;
     const parameters = text.includes('getRouteParameters') || escaped;
-    if (navigation || parameters) {
-      const file = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, false);
+    const hooks = /\b(?:loading|canLoad)\b/.test(text) || escaped;
+    if (navigation || parameters || hooks) {
+      const file = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, hooks);
       const call = (node: ts.CallExpression) => {
         const token = imperativeNavigationToken(node, file);
         if (token) spans.push(token);
       };
+      const token = (node: ts.Node) => spans.push({ start: node.getStart(file), end: node.end });
+      const hook = (node: ts.ClassLikeDeclarationBase) => hookCandidates(node, token);
       if (!file.isDeclarationFile) {
-        if (parameters) parameterCandidates(file,
-          (_node, key) => spans.push({ start: key.getStart(file), end: key.end }), navigation ? call : undefined);
+        if (parameters) parameterCandidates(file, (_node, key) => token(key), navigation ? call : undefined,
+          undefined, hooks ? hook : undefined);
         else {
           const visit = (node: ts.Node): void => {
-            if (ts.isCallExpression(node)) call(node);
+            if (navigation && ts.isCallExpression(node)) call(node);
+            if (hooks && ts.isClassLike(node)) hook(node);
             ts.forEachChild(node, visit);
           };
           visit(file);

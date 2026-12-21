@@ -33,12 +33,14 @@ export function parameterCandidates(
   accept: (node: ts.CallExpression | ParameterAccess | ts.BindingElement, key: ts.Expression, receiver?: ts.Expression) => void,
   onCall?: (node: ts.CallExpression) => void,
   onStorage?: (field: ts.PropertyDeclaration) => void,
+  onClass?: (node: ts.ClassLikeDeclarationBase) => void,
 ) {
   const names = new Set<string>();
   const aliases = new Map<string, string[]>();
   const sites: Consumption[] = [];
   const fields: ts.PropertyDeclaration[] = [];
   function visit(node: ts.Node): void {
+    if (onClass && ts.isClassLike(node)) onClass(node);
     if (ts.isCallExpression(node)) {
       onCall?.(node);
       const method = parameterMethod(node);

@@ -1,9 +1,8 @@
 import ts from 'typescript';
 
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import {
-  hasModifier, hasStaticModifier, isNestedExecutionBoundary, readPropertyName, unwrapExpression,
-} from '../evaluation/ts-syntax.js';
+import { isNestedExecutionBoundary, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { hookImplementation, instanceHookName } from './lifecycle-hook.js';
 import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { RegistrationAdmissionKind } from '../registration/registration-admission.js';
@@ -166,42 +165,6 @@ export function collectGuardNavigation(
   return inputs;
 }
 
-function instanceGuardName(member: ts.ClassElement): boolean {
-  if (member.name == null || hasStaticModifier(member) || hasModifier(member, ts.SyntaxKind.DeclareKeyword)) return false;
-  const name = ts.isComputedPropertyName(member.name) && ts.isStringLiteralLike(member.name.expression)
-    ? member.name.expression.text : readPropertyName(member.name);
-  return name === 'canLoad';
-}
-
-/** A write to the instance supersedes the prototype, even a derived prototype method.
- * Only an unconditional direct assignment supplies a callable implementation. */
-function constructorGuard(node: ts.ConstructorDeclaration): ts.BinaryExpression | null {
-  let write: ts.BinaryExpression | null = null;
-  const visit = (child: ts.Node): void => {
-    if (isNestedExecutionBoundary(child)) return;
-    if (ts.isBinaryExpression(child) && child.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-      const lhs = unwrapExpression(child.left);
-      if ((ts.isPropertyAccessExpression(lhs) || ts.isElementAccessExpression(lhs))
-        && lhs.expression.kind === ts.SyntaxKind.ThisKeyword
-        && (ts.isPropertyAccessExpression(lhs) ? lhs.name.text === 'canLoad'
-          : ts.isStringLiteralLike(lhs.argumentExpression) && lhs.argumentExpression.text === 'canLoad')) {
-        write = child;
-      }
-    }
-    ts.forEachChild(child, visit);
-  };
-  if (node.body != null) visit(node.body);
-  return write;
-}
-
-function instanceGuard(type: ts.ClassLikeDeclarationBase): ts.PropertyDeclaration | ts.BinaryExpression | null {
-  const constructor = type.members.find((member): member is ts.ConstructorDeclaration =>
-    ts.isConstructorDeclaration(member) && member.body != null);
-  const assignment = constructor == null ? null : constructorGuard(constructor);
-  return assignment ?? type.members.find((member): member is ts.PropertyDeclaration =>
-    ts.isPropertyDeclaration(member) && instanceGuardName(member)) ?? null;
-}
-
 function appendGuard(
   inputs: ImperativeNavigationInput[],
   app: AureliaAppWorldProjectEmission,
@@ -218,26 +181,14 @@ function appendGuard(
   // A base from a package can declare a guard even when its implementation
   // is outside this review. Read only the contract; never inventory that body.
   if (ancestry.length !== chain.length && ancestry.some(type => !chain.includes(type)
-    && type.members.some(member => instanceGuardName(member) && (!lifecycle || ts.isMethodDeclaration(member))))) {
+    && type.members.some(member => instanceHookName(member, 'canLoad') && (!lifecycle || ts.isMethodDeclaration(member))))) {
     markGuarded?.(guardRoots);
   }
-  const members = chain.flatMap(type => type.members.filter(instanceGuardName));
-  const prototype = members.find(member => !ts.isPropertyDeclaration(member)
-    && (!ts.isMethodDeclaration(member) || member.body != null));
-  // LifecycleHooksDefinition enumerates prototype property names. ComponentAgent
-  // instead tests 'canLoad' in the view model instance, including arrow fields.
-  if (lifecycle && prototype == null) return;
-  const field = chain.map(instanceGuard).find(row => row != null);
-  const member = field ?? prototype;
-  if (member == null) return;
+  const selected = hookImplementation(chain, 'canLoad', lifecycle);
+  if (!selected) return;
+  const { member, fn } = selected;
   markGuarded?.(guardRoots);
   const file = member.getSourceFile();
-  const initializer = field == null ? null : ts.isBinaryExpression(field)
-    ? ts.isExpressionStatement(field.parent) && ts.isBlock(field.parent.parent)
-      && ts.isConstructorDeclaration(field.parent.parent.parent) ? unwrapExpression(field.right) : null
-    : field.initializer == null ? null : unwrapExpression(field.initializer);
-  const fn = ts.isMethodDeclaration(member) ? member
-    : initializer != null && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer)) ? initializer : null;
 
   function record(node: ts.Node, expression: ts.Expression | null, limitation: string | null): void {
     const value = expression == null ? { kind: 'unknown' as const, reason: limitation! } : readNavigationValue(app, expression);
