@@ -14,7 +14,6 @@ import type {
   SemanticRuntimeAnswerLoan,
 } from './analysis-receipt.js';
 import {
-  compareReceiptReadKeys,
   semanticRuntimeAnswerLoanFor,
   semanticRuntimeAnalysisReceiptFor,
 } from './analysis-receipt.js';
@@ -33,7 +32,7 @@ import {
   type FreshBootRequiredSemanticSourceWorldResult,
   type SemanticSourceWorldCurrentnessResult,
 } from '../boot/source-world.js';
-import { SemanticRuntimeProjectInputAuthority } from '../kernel/project-input.js';
+import { hasReceiptRead, SemanticRuntimeProjectInputAuthority } from '../kernel/project-input.js';
 import {
   isSemanticRuntimeAnalysisCurrentnessError,
   semanticRuntimeAnalysisCurrentnessFailure,
@@ -132,19 +131,7 @@ export class ManagedSemanticWorkspaceOperationReceipt {
   /** Whether this sealed operation consumed an exact input, including presentation-only mapping reads. */
   observesProjectInput(readKey: string): boolean {
     const reads = managedSemanticWorkspaceAnalysisReceipts.get(this)?.projectInputReads;
-    if (reads == null) return false;
-    // The receipt builder seals reads in readKey order. Avoid a second retained
-    // index for every cached diagnostic report.
-    let first = 0;
-    let end = reads.length;
-    while (first < end) {
-      const middle = first + Math.floor((end - first) / 2);
-      const order = compareReceiptReadKeys(reads[middle]!.readKey, readKey);
-      if (order === 0) return true;
-      if (order < 0) first = middle + 1;
-      else end = middle;
-    }
-    return false;
+    return reads != null && hasReceiptRead(reads, readKey);
   }
 
   dispose(): void {
@@ -164,12 +151,11 @@ type ChangedSemanticSourceWorldResult =
 interface ManagedSemanticWorkspaceIncarnation {
   readonly runtime: SemanticRuntime;
   sourceWorld: ResolvedSemanticSourceWorld;
-  acceptingOperations: boolean;
   activeOperationCount: number;
   invalidation: ChangedSemanticSourceWorldResult | null;
-  forceFreshReplacement: boolean;
-  retirementClearRequired: boolean;
-  drainPromise: Promise<void> | null;
+  // Only a retained cache needs a final clear. A failed clear is terminal, even for an equivalent world.
+  cache: 'retained' | 'cleared' | 'poisoned';
+  // Writers are serialized: at most the head of the queue can be waiting on these readers.
   resolveDrain: (() => void) | null;
 }
 
@@ -262,8 +248,7 @@ export class ManagedSemanticWorkspaceReentrantOperationError extends Error {
  */
 export class ManagedSemanticWorkspaceSession {
   private readonly descriptor: SemanticWorkspaceDescriptor;
-  private readonly projectInputAuthority: SemanticRuntimeProjectInputAuthority;
-  private readonly ownsInputAuthority: boolean;
+  private readonly inputs: ReturnType<typeof SemanticRuntimeProjectInputAuthority.forManagedSession>;
   private readonly sessionSequence = allocateManagedSessionSequence();
   private nextIncarnationSequence = 0n;
   private activeIncarnation: ManagedSemanticWorkspaceIncarnation | null = null;
@@ -278,17 +263,18 @@ export class ManagedSemanticWorkspaceSession {
       throw new Error('Managed semantic workspace sessions own their private store namespace; do not supply storeKey.');
     }
     this.descriptor = semanticWorkspaceDescriptorForRuntimeOptions(options);
-    this.ownsInputAuthority = options.projectInputAuthority == null;
-    this.projectInputAuthority = options.projectInputAuthority ?? new SemanticRuntimeProjectInputAuthority();
+    this.inputs = SemanticRuntimeProjectInputAuthority.forManagedSession(options.projectInputAuthority);
   }
 
   /** A value-only change can affect an authored file or a dependency consumed by the retained workspace. */
   mayDependOnFileContent(fileName: string): boolean {
-    const current = this.activeIncarnation;
-    if (current == null || !current.acceptingOperations || current.activeOperationCount > 0
-      || current.invalidation != null || this.queuedTransitionCount > 0) return true;
-    return current.runtime.workspace.projects.some(project => project.sourceOwnership.admissionForHostPath(fileName) != null)
-      || this.projectInputAuthority.hasCapturedFileContent(fileName, current.runtime.workspace);
+    const runtime = this.idleRuntime();
+    if (runtime == null) return true;
+    // A broad event drops the generation tables, but the pinned plan can still consume an exact input
+    // (for example an external tsconfig base) before the next answer acquires a new project generation.
+    const key = this.inputs.authority.fileContentReadKey(fileName);
+    return this.inputs.hasCapturedRead(key) || hasReceiptRead(runtime.workspace.sourceWorld.receipt.reads, key)
+      || runtime.workspace.projects.some(project => project.sourceOwnership.admissionForHostPath(fileName) != null);
   }
 
   /**
@@ -376,19 +362,17 @@ export class ManagedSemanticWorkspaceSession {
     this.idleRuntime()?.trimIdleAppEpochs(limit);
   }
 
+  /** One admission predicate, sampled again after any reentrant host callbacks. Queued writers close it
+   * immediately; a failed clear cannot reopen it even when the final writer fails. */
+  private admittedIncarnation(): ManagedSemanticWorkspaceIncarnation | null {
+    const current = this.activeIncarnation;
+    return !this.isClosing && this.queuedTransitionCount === 0 && current != null
+      && current.invalidation == null && current.cache !== 'poisoned' ? current : null;
+  }
+
   private idleRuntime(): SemanticRuntime | null {
-    const incarnation = this.activeIncarnation;
-    if (
-      this.isClosing
-      || incarnation == null
-      || !incarnation.acceptingOperations
-      || incarnation.activeOperationCount > 0
-      || incarnation.invalidation != null
-      || this.queuedTransitionCount > 0
-    ) {
-      return null;
-    }
-    return incarnation.runtime;
+    const current = this.admittedIncarnation();
+    return current?.activeOperationCount === 0 ? current.runtime : null;
   }
 
   /**
@@ -416,11 +400,9 @@ export class ManagedSemanticWorkspaceSession {
       return this.disposal;
     }
     this.isClosing = true;
-    this.stopReaderAdmission();
     const disposal = this.enqueueTransition(
       'dispose',
-      () => this.disposeSession(),
-      true,
+      () => this.retireIncumbent(),
     );
     this.disposal = disposal;
     return disposal;
@@ -436,13 +418,14 @@ export class ManagedSemanticWorkspaceSession {
   ): Promise<ManagedSemanticWorkspaceOperationResult<TResult>> {
     this.assertNotReentrant(action);
     const incarnation = await this.acquireIncarnation(mayPopulateAnalysisCache);
-    const receiptBuilder = incarnation.runtime.createAnalysisReceiptBuilder();
-    const context = new ManagedSemanticWorkspaceOperationContextScope(
-      incarnation.runtime,
-      receiptBuilder,
-      incarnation.sourceWorld.sourceWorldRevision,
-    );
+    // The reader is already pinned. Setup failures must let a queued writer drain too.
     try {
+      const receiptBuilder = incarnation.runtime.createAnalysisReceiptBuilder();
+      const context = new ManagedSemanticWorkspaceOperationContextScope(
+        incarnation.runtime,
+        receiptBuilder,
+        incarnation.sourceWorld.sourceWorldRevision,
+      );
       let result!: TResult;
       try {
         const operationScope = new ManagedSemanticWorkspaceOperationScope(this, incarnation.runtime.workspace.store);
@@ -470,7 +453,7 @@ export class ManagedSemanticWorkspaceSession {
         context.close();
         let staleSourceWorld: ChangedSemanticSourceWorldResult | null = null;
         try {
-          staleSourceWorld = this.operationSourceWorldStaleness(incarnation);
+          staleSourceWorld = this.observeIncarnationCurrentness(incarnation);
         } catch {
           throw error;
         }
@@ -482,14 +465,12 @@ export class ManagedSemanticWorkspaceSession {
         }
         throw error;
       }
-      context.close();
       const analysisReceipt = this.completeOperationEgress(incarnation, receiptBuilder);
       return Object.freeze({
         value: result,
         receipt: managedSemanticWorkspaceOperationReceipt(analysisReceipt),
       });
     } finally {
-      context.close();
       this.releaseIncarnation(incarnation);
     }
   }
@@ -499,27 +480,12 @@ export class ManagedSemanticWorkspaceSession {
   ): Promise<ManagedSemanticWorkspaceIncarnation> {
     for (;;) {
       this.assertOpen();
-      const incarnation = this.activeIncarnation;
-      if (
-        incarnation?.acceptingOperations === true
-        && this.queuedTransitionCount === 0
-      ) {
-        const currentness = incarnation.sourceWorld.resolveCurrent();
-        if (
-          currentness.kind === SemanticSourceWorldCurrentnessKind.Current
-          && incarnation === this.activeIncarnation
-          && incarnation.acceptingOperations
-          && this.queuedTransitionCount === 0
-        ) {
-          incarnation.activeOperationCount += 1;
-          if (mayPopulateAnalysisCache) {
-            incarnation.retirementClearRequired = true;
-          }
-          return incarnation;
-        }
-        if (currentness.kind !== SemanticSourceWorldCurrentnessKind.Current) {
-          this.invalidateIncarnation(incarnation, currentness);
-        }
+      const incarnation = this.admittedIncarnation();
+      if (incarnation != null && this.observeIncarnationCurrentness(incarnation) == null
+        && this.admittedIncarnation() === incarnation) {
+        incarnation.activeOperationCount += 1;
+        if (mayPopulateAnalysisCache) incarnation.cache = 'retained';
+        return incarnation;
       }
       if (this.reconciliation != null) {
         await this.reconciliation;
@@ -541,7 +507,7 @@ export class ManagedSemanticWorkspaceSession {
     const receipt = builder.seal();
     try {
       const validation = receipt.validate(() => {
-        const staleSourceWorld = this.operationSourceWorldStaleness(incarnation);
+        const staleSourceWorld = this.observeIncarnationCurrentness(incarnation);
         if (staleSourceWorld != null) throw sourceWorldStaleError(staleSourceWorld);
       });
       if (!validation.isCurrent) throw analysisBasisStaleError(receipt, validation);
@@ -549,33 +515,6 @@ export class ManagedSemanticWorkspaceSession {
     } catch (error) {
       receipt.dispose();
       throw error;
-    }
-  }
-
-  private operationSourceWorldStaleness(
-    incarnation: ManagedSemanticWorkspaceIncarnation,
-  ): ChangedSemanticSourceWorldResult | null {
-    if (incarnation.invalidation != null) {
-      return incarnation.invalidation;
-    }
-    const currentness = incarnation.sourceWorld.resolveCurrent();
-    if (currentness.kind === SemanticSourceWorldCurrentnessKind.Current) {
-      return null;
-    }
-    this.invalidateIncarnation(incarnation, currentness);
-    return currentness;
-  }
-
-  private invalidateIncarnation(
-    incarnation: ManagedSemanticWorkspaceIncarnation,
-    currentness: ChangedSemanticSourceWorldResult,
-  ): void {
-    if (incarnation.invalidation == null) {
-      incarnation.invalidation = currentness;
-    }
-    incarnation.acceptingOperations = false;
-    if (!this.isClosing && incarnation === this.activeIncarnation) {
-      void this.startReconciliation(currentness.sourceWorld);
     }
   }
 
@@ -588,18 +527,10 @@ export class ManagedSemanticWorkspaceSession {
       () => this.reconcileSourceWorld(candidate),
     );
     this.reconciliation = reconciliation;
-    void reconciliation.then(
-      () => {
-        if (this.reconciliation === reconciliation) {
-          this.reconciliation = null;
-        }
-      },
-      () => {
-        if (this.reconciliation === reconciliation) {
-          this.reconciliation = null;
-        }
-      },
-    );
+    const release = () => {
+      if (this.reconciliation === reconciliation) this.reconciliation = null;
+    };
+    void reconciliation.then(release, release);
     return reconciliation;
   }
 
@@ -625,13 +556,12 @@ export class ManagedSemanticWorkspaceSession {
       }
       if (
         incumbent != null
-        && !incumbent.forceFreshReplacement
+        && incumbent.cache !== 'poisoned'
         && candidate.sourceWorldRevision === incumbent.sourceWorld.sourceWorldRevision
       ) {
         incumbent.runtime.rebindEquivalentSourceWorld(candidate);
         incumbent.sourceWorld = candidate;
         incumbent.invalidation = null;
-        incumbent.forceFreshReplacement = false;
         return;
       }
 
@@ -644,15 +574,7 @@ export class ManagedSemanticWorkspaceSession {
           const currentness = world.resolveCurrent();
           if (currentness.kind === SemanticSourceWorldCurrentnessKind.Current) {
             const replacement = createIncarnation(runtime, world);
-            if (incumbent != null) {
-              try {
-                retireIncarnation(incumbent);
-              } finally {
-                // Retirement closes the incumbent before fallible cleanup.
-                // Never re-enter or retire a partially cleared instance again.
-                if (this.activeIncarnation === incumbent) this.activeIncarnation = null;
-              }
-            }
+            this.retireIncumbent();
             this.activeIncarnation = replacement;
             return;
           }
@@ -680,7 +602,7 @@ export class ManagedSemanticWorkspaceSession {
   private resolveSourceWorld(): ResolvedSemanticSourceWorld {
     return resolveSemanticSourceWorld(
       semanticRuntimeOptionsForWorkspaceDescriptor(this.descriptor, {
-        projectInputAuthority: this.projectInputAuthority,
+        projectInputAuthority: this.inputs.authority,
       }),
     );
   }
@@ -693,21 +615,18 @@ export class ManagedSemanticWorkspaceSession {
   private enqueueTransition<TResult>(
     kind: ManagedSemanticWorkspaceTransitionKind,
     transition: () => TResult | PromiseLike<TResult>,
-    allowWhileClosing = false,
   ): Promise<TResult> {
     this.queuedTransitionCount += 1;
-    this.stopReaderAdmission();
     const predecessor = this.transitionTail;
     const result = predecessor.then(async () => {
-      if (!allowWhileClosing) {
+      if (kind !== 'dispose') {
         this.assertOpen();
       }
       const incumbent = this.activeIncarnation;
       if (incumbent != null) {
-        incumbent.acceptingOperations = false;
         await waitForIncarnationDrain(incumbent);
       }
-      if (!allowWhileClosing) {
+      if (kind !== 'dispose') {
         this.assertOpen();
       }
       return transition();
@@ -717,14 +636,9 @@ export class ManagedSemanticWorkspaceSession {
       if (this.queuedTransitionCount < 0) {
         throw new Error(`Managed semantic workspace transition '${kind}' settled more than once.`);
       }
-      // Pull-only hosts can lose or rename a project without ever sending
-      // a structural event. Drop obsolete captures only after readers drain.
-      // A caller-supplied authority can still serve other live workspaces.
-      if (this.ownsInputAuthority && this.queuedTransitionCount === 0) {
-        if (this.activeIncarnation == null) this.projectInputAuthority.advance();
-        else this.projectInputAuthority.retainProjects(this.activeIncarnation.sourceWorld.projects);
-      }
-      this.reopenReaderAdmission();
+      // Pull-only hosts can lose or rename a project without an explicit event. Keep only the selected
+      // admission after readers drain, including on an unsuccessful boot, failed retirement or disposal.
+      if (this.queuedTransitionCount === 0) this.inputs.retain(this.activeIncarnation?.sourceWorld ?? null);
     });
     this.transitionTail = settled.then(
       () => undefined,
@@ -737,10 +651,7 @@ export class ManagedSemanticWorkspaceSession {
     request: SemanticRuntimeSessionAnalysisCacheClearRequest,
     project: ManagedSemanticWorkspaceAnalysisCacheClearProjector<TResult>,
   ): Promise<TResult> {
-    if (this.activeIncarnation == null) {
-      await this.reconcileSourceWorld();
-    }
-    if (this.activeIncarnation?.forceFreshReplacement === true) {
+    if (this.activeIncarnation == null || this.activeIncarnation.cache === 'poisoned') {
       // A prior partially failed clear terminally poisoned its incumbent. Recover inside this writer so a clear that
       // was already queued ahead of the recovery transition cannot touch that incarnation a second time.
       await this.reconcileSourceWorld();
@@ -754,12 +665,11 @@ export class ManagedSemanticWorkspaceSession {
     try {
       // Process-owned retention is controlled once through the process authority, never once per workspace session.
       answer = incarnation.runtime.sessionAnalysisCacheClear(request);
-      incarnation.retirementClearRequired = false;
+      incarnation.cache = 'cleared';
     } catch (error) {
       // Raw clear advances the runtime lifetime before its first mutation. Once it throws, the incarnation has an
       // unknown partial cache state and must never reopen or be cleared a second time during retirement.
-      incarnation.forceFreshReplacement = true;
-      incarnation.retirementClearRequired = false;
+      incarnation.cache = 'poisoned';
       void this.startReconciliation();
       throw error;
     }
@@ -782,30 +692,16 @@ export class ManagedSemanticWorkspaceSession {
       return incarnation.invalidation;
     }
     const currentness = incarnation.sourceWorld.resolveCurrent();
+    // A nested host callback can already have invalidated this reader. The first observation wins.
+    if (incarnation.invalidation != null) return incarnation.invalidation;
     if (currentness.kind === SemanticSourceWorldCurrentnessKind.Current) {
       return null;
     }
-    this.invalidateIncarnation(incarnation, currentness);
+    incarnation.invalidation = currentness;
+    if (!this.isClosing && incarnation === this.activeIncarnation) {
+      void this.startReconciliation(currentness.sourceWorld);
+    }
     return currentness;
-  }
-
-  private stopReaderAdmission(): void {
-    if (this.activeIncarnation != null) {
-      this.activeIncarnation.acceptingOperations = false;
-    }
-  }
-
-  private reopenReaderAdmission(): void {
-    if (
-      this.queuedTransitionCount !== 0
-      || this.isClosing
-      || this.activeIncarnation == null
-      || this.activeIncarnation.invalidation != null
-      || this.activeIncarnation.forceFreshReplacement
-    ) {
-      return;
-    }
-    this.activeIncarnation.acceptingOperations = true;
   }
 
   private releaseIncarnation(incarnation: ManagedSemanticWorkspaceIncarnation): void {
@@ -816,24 +712,16 @@ export class ManagedSemanticWorkspaceSession {
     if (incarnation.activeOperationCount === 0 && incarnation.resolveDrain != null) {
       const resolveDrain = incarnation.resolveDrain;
       incarnation.resolveDrain = null;
-      incarnation.drainPromise = null;
       resolveDrain();
     }
   }
 
-  private disposeSession(): void {
-    const incarnation = this.activeIncarnation;
-    if (incarnation == null) {
-      return;
-    }
-    incarnation.acceptingOperations = false;
-    try {
-      retireIncarnation(incarnation);
-    } finally {
-      if (this.activeIncarnation === incarnation) {
-        this.activeIncarnation = null;
-      }
-    }
+  private retireIncumbent(): void {
+    const incumbent = this.activeIncarnation;
+    if (incumbent == null) return;
+    // Unpublish before fallible cleanup. A partially cleared runtime cannot be re-entered or retired twice.
+    this.activeIncarnation = null;
+    retireRuntime(incumbent.runtime, incumbent.cache);
   }
 
   private assertOpen(): void {
@@ -1090,12 +978,9 @@ function createIncarnation(
   return {
     runtime,
     sourceWorld,
-    acceptingOperations: false,
     activeOperationCount: 0,
     invalidation: null,
-    forceFreshReplacement: false,
-    retirementClearRequired: true,
-    drainPromise: null,
+    cache: 'retained',
     resolveDrain: null,
   };
 }
@@ -1104,12 +989,9 @@ function waitForIncarnationDrain(incarnation: ManagedSemanticWorkspaceIncarnatio
   if (incarnation.activeOperationCount === 0) {
     return Promise.resolve();
   }
-  if (incarnation.drainPromise == null) {
-    incarnation.drainPromise = new Promise<void>((resolve) => {
-      incarnation.resolveDrain = resolve;
-    });
-  }
-  return incarnation.drainPromise;
+  return new Promise<void>((resolve) => {
+    incarnation.resolveDrain = resolve;
+  });
 }
 
 async function stabilizeSourceWorld(
@@ -1138,20 +1020,9 @@ function yieldToSourceWorldChanges(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }
 
-function retireIncarnation(incarnation: ManagedSemanticWorkspaceIncarnation): void {
-  incarnation.acceptingOperations = false;
-  incarnation.runtime.retireWorkspaceIncarnation();
-  if (!incarnation.retirementClearRequired) {
-    return;
-  }
-  // Clear at most once after retirement. A failure leaves this terminal incarnation closed rather than retryable.
-  incarnation.retirementClearRequired = false;
-  incarnation.runtime.sessionAnalysisCacheClear();
-}
-
-function retireRuntime(runtime: SemanticRuntime): void {
+function retireRuntime(runtime: SemanticRuntime, cache: ManagedSemanticWorkspaceIncarnation['cache'] = 'retained'): void {
   runtime.retireWorkspaceIncarnation();
-  runtime.sessionAnalysisCacheClear();
+  if (cache === 'retained') runtime.sessionAnalysisCacheClear();
 }
 
 function analysisCacheClearOutcome(

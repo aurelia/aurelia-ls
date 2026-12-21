@@ -82,6 +82,31 @@ class MutableProjectInputHost implements SemanticRuntimeProjectInputHost {
 }
 
 describe('SemanticRuntimeProjectInputAuthority', () => {
+  test('an unchanged pull cannot validate or rebase a witness revoked during that pull', () => {
+    const host = new MutableProjectInputHost();
+    const file = path.resolve('project-input', 'review.ts');
+    host.write(file, 'unchanged');
+    const authority = new SemanticRuntimeProjectInputAuthority(host);
+    const read = host.readFile.bind(host);
+    const revokeDuringPull = () => vi.spyOn(host, 'readFile').mockImplementationOnce(name => {
+      const value = read(name);
+      authority.advance();
+      return value;
+    });
+    const validating = authority.captureExactFileContentRead(file);
+    revokeDuringPull();
+    expect(validating.validate()).toEqual({
+      isCurrent: false, currentRevision: 'event:1', changedFacets: ['file-content'],
+    });
+    const rebasing = authority.captureExactFileContentRead(file);
+    revokeDuringPull();
+    expect(rebasing.tryRebaseCurrent()).toBeNull();
+    // A later observed-value comparison is not transferring a revoked generation.
+    expect(rebasing.validateObservedValue().isCurrent).toBe(true);
+    const current = authority.captureExactFileContentRead(file);
+    expect(current.tryRebaseCurrent()).toBe(current);
+  });
+
   test('operation probes borrow shared facts and carry positive and negative reads only in the answer', () => {
     const rootDir = normalize('C:/workspace/review');
     const selected = rootDir + '/selected.js';
@@ -494,6 +519,52 @@ describe('SemanticRuntimeProjectInputAuthority', () => {
       expect(authority.capture({ projectKey, rootDir })).not.toBe(project);
       expect(project.isCurrent()).toBe(false);
     }
+  });
+
+  test('the host fans out notifications, not a single capture even for identical project and workspace descriptors', () => {
+    const host = new MutableProjectInputHost();
+    const dependency = normalize('C:/shared/driver.ts');
+    const rootDir = normalize('C:/workspace/app');
+    const project = { projectKey: 'app', rootDir };
+    const descriptor = { workspaceInputKey: 'app', rootDir };
+    host.write(dependency, 'old');
+    const source = new SemanticRuntimeProjectInputAuthority(host, pushObservedFileContentPolicy(dependency));
+    const a = SemanticRuntimeProjectInputAuthority.forManagedSession(source);
+    const b = SemanticRuntimeProjectInputAuthority.forManagedSession(source);
+    const aProject = a.authority.capture(project), bProject = b.authority.capture(project);
+    const aDiscovery = a.authority.captureWorkspace(descriptor), bDiscovery = b.authority.captureWorkspace(descriptor);
+    expect(aProject.host.readFile(dependency)).toBe('old');
+    expect(aDiscovery.host.readFile(dependency)).toBe('old');
+    expect(bProject.host.fileExists(dependency)).toBe(true);
+    expect(b.hasCapturedRead(source.fileContentReadKey(dependency))).toBe(false);
+    expect(bProject.revision).not.toBe(aProject.revision);
+    expect(bDiscovery.revision).not.toBe(aDiscovery.revision);
+
+    host.write(dependency, 'new');
+    source.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, dependency)]);
+    expect(aProject.isCurrent()).toBe(false);
+    expect(b.authority.capture(project)).toBe(bProject);
+    // Discovery keeps its generation until exact value validation. The other discovery was never subscribed.
+    expect(aDiscovery.isCurrent()).toBe(true);
+    expect(aDiscovery.validateRegisteredInputValues().isCurrent).toBe(false);
+    expect(a.authority.captureWorkspace(descriptor).host.readFile(dependency)).toBe('new');
+    expect(aDiscovery.isCurrent()).toBe(false);
+    expect(b.authority.captureWorkspace(descriptor)).toBe(bDiscovery);
+    const replacement = a.authority.capture(project);
+    expect(replacement.host.readFile(dependency)).toBe('new');
+    a.retain(null);
+    expect(replacement.isCurrent()).toBe(false);
+    expect(source.hasCapturedFileContent(dependency)).toBe(false);
+    expect(bProject.isCurrent()).toBe(true);
+    expect(bDiscovery.isCurrent()).toBe(true);
+
+    source.advance();
+    expect(bProject.isCurrent()).toBe(false);
+    expect(bDiscovery.isCurrent()).toBe(false);
+    const reentered = b.authority.capture(project);
+    expect(reentered.host.readFile(dependency)).toBe('new');
+    source.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, dependency)]);
+    expect(reentered.isCurrent()).toBe(false);
   });
 
   test('invalidates exact workspace values when a later validation callback publishes a relevant event', () => {

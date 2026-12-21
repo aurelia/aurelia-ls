@@ -407,6 +407,16 @@ them. Exact per-file source values are ordinary file-content and file-existence 
 do not wrap them in a second source-snapshot authority. `source-text-revision.ts` hashes text only when a semantic
 product must retain a compact content identity beyond an exact project-input read. These technical lifecycle products
 do not replace semantic claims, materialization records, evidence, or provenance.
+
+Two managed sessions may see the same host and even resolve the same project keys. They share notifications and
+host policy, not capture ownership. Each session has a private set of generation slots. A slot pairs its generation
+with the clock that revokes it; replacing the slot or dropping it after a drained handoff cannot revoke a sibling's
+proof. File-value events still reach every project that owns the path or sampled the dependency, including a sample
+in progress. Discovery checks exact values instead. Structural changes revoke all slots on the stream. The host can
+inspect the union of captured file reads; an idle session answers from its own admission, not that union. This
+includes the pinned source-world receipt: a broad notification can empty the generation tables while a plan still
+depends on the same external configuration. Receipt membership does not reinstate a revoked generation.
+
 Each project-input generation also owns the memoized immutable value table used to rebase independently admitted
 consumer read scopes. Equivalent consumers must re-capture retained reads through that target generation rather than
 constructing private retained-value hosts or rereading the live host independently. One operation-local

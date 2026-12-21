@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, onTestFinished, test, vi } from 'vitest';
 import { ManagedSemanticWorkspaceSession, type ManagedSemanticWorkspaceOperationContext } from '../src/api/managed-workspace-session.js';
-import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import {
+  SemanticRuntimeProjectInputAuthority,
+  SemanticRuntimeProjectInputChange,
+  SemanticRuntimeProjectInputChangeKind,
+} from '../src/kernel/project-input.js';
 import { deferred } from './support/deferred.js';
 
 // Base configurations live outside the discovered roots. No watcher or
@@ -81,6 +85,63 @@ test('each managed workspace observes only its own active inputs without retirin
       expect(other.mayDependOnFileContent(neighbor.config('old'))).toBe(true);
     } finally { live.receipt.dispose(); }
   } finally { await Promise.all([release.dispose(), other.dispose()]); }
+});
+
+test('one host routes dependencies to both workspaces even when their project names collide', async () => {
+  const host = new SemanticRuntimeProjectInputAuthority();
+  const north = board(), south = board();
+  const a = new ManagedSemanticWorkspaceSession({ workspaceRoot: north.root, projectInputAuthority: host });
+  const b = new ManagedSemanticWorkspaceSession({ workspaceRoot: south.root, projectInputAuthority: host });
+  const raw = host.capture({ projectKey: 'shift', rootDir: path.dirname(south.root) });
+  const rawFile = south.config('new');
+  raw.host.readFile(rawFile);
+  const interest = (session: ManagedSemanticWorkspaceSession) =>
+    [north.config('old'), south.config('old'), rawFile].map(file => session.mayDependOnFileContent(file));
+  try {
+    const expected = [['counter', 'counter'], ['shift', 'night']];
+    expect(await a.run(projects)).toEqual(expected);
+    expect(await b.run(projects)).toEqual(expected);
+    expect(interest(a)).toEqual([true, false, false]);
+    expect(interest(b)).toEqual([false, true, false]);
+    expect(raw.isCurrent()).toBe(true);
+
+    host.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, north.config('old'))]);
+    expect(await a.run(projects)).toEqual(expected);
+    expect(interest(b)).toEqual([false, true, false]);
+    expect(raw.isCurrent()).toBe(true);
+    await b.dispose();
+    expect(host.hasCapturedFileContent(south.config('old'))).toBe(false);
+    expect(host.hasCapturedFileContent(north.config('old'))).toBe(true);
+    expect(interest(a)).toEqual([true, false, false]);
+    await a.dispose();
+    expect(host.hasCapturedFileContent(north.config('old'))).toBe(false);
+    expect(raw.isCurrent()).toBe(true);
+    expect(host.hasCapturedFileContent(rawFile)).toBe(true);
+  } finally { await Promise.all([a.dispose(), b.dispose()]); }
+});
+
+test.each(['shift', 'relief'])('after a broad event only the plan selected for %s keeps its exact dependencies', async name => {
+  const { root, config, project } = board();
+  const host = new SemanticRuntimeProjectInputAuthority();
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: root, projectInputAuthority: host });
+  const checkPlan = async (active: string, retired: string) => {
+    host.advance();
+    expect(host.hasCapturedFileContent(config(active))).toBe(false);
+    // Validate the admission but don't ask for an answer that would repopulate the generation tables.
+    await session.run(({ hasProject }) => expect(hasProject('counter')).toBe(true));
+    expect(host.hasCapturedFileContent(config(active))).toBe(false);
+    expect(session.mayDependOnFileContent(config(active))).toBe(true);
+    expect(session.mayDependOnFileContent(config(retired))).toBe(false);
+    expect(session.mayDependOnFileContent(config('stable'))).toBe(true);
+  };
+  try {
+    await session.run(projects);
+    await checkPlan('old', 'new');
+    // Identical options under another base allow an equivalent handoff; a renamed project forces replacement.
+    project('night', name, 'new');
+    expect(await session.run(projects)).toEqual([['counter', 'counter'], [name, 'night']]);
+    await checkPlan('new', 'old');
+  } finally { await session.dispose(); }
 });
 
 test('an in-flight project claim cannot move to another root under the same name', async () => {

@@ -5,6 +5,7 @@ import type {
   SourceLanguage,
 } from '../kernel/address.js';
 import {
+  orderedReceiptReads,
   SemanticRuntimeProjectInputAuthority,
   SemanticRuntimeProjectInputRead,
   SemanticRuntimeProjectInputReadKind,
@@ -111,8 +112,7 @@ export class SemanticSourceWorldInputReceipt {
       }
       byKey.set(read.readKey, read);
     }
-    this.reads = Object.freeze([...byKey.values()].sort((left, right) =>
-      left.readKey.localeCompare(right.readKey)));
+    this.reads = Object.freeze(orderedReceiptReads(byKey.values()));
     Object.freeze(this);
   }
 

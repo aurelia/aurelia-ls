@@ -3,7 +3,8 @@ import { expect, test, vi } from 'vitest';
 import { ManagedSemanticWorkspaceSession } from '../src/api/managed-workspace-session.js';
 import { SemanticRuntime } from '../src/api/runtime.js';
 import { semanticRuntimeAnalysisReceiptFor as proof } from '../src/api/analysis-receipt.js';
-import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { SemanticSourceWorldInputReceipt } from '../src/boot/source-world.js';
+import { hasReceiptRead, NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { routerReviewApp } from './support/router-review-app.js';
 import { deferred } from './support/deferred.js';
 
@@ -23,6 +24,11 @@ test('receipt membership distinguishes exact input identities that sort together
   expect(keyA).not.toBe(keyB);
   expect(keyA.localeCompare(keyB)).toBe(0);
   try {
+    const source = new SemanticSourceWorldInputReceipt(inputs, [
+      inputs.captureExactFileContentRead(a), inputs.captureExactFileContentRead(b),
+    ]);
+    expect(hasReceiptRead(source.reads, keyA)).toBe(true);
+    expect(hasReceiptRead(source.reads, keyB)).toBe(true);
     const { receipt } = await session.runWithReceipt(ctx => ctx.readSourceText(a));
     expect(receipt.observesProjectInput(keyA)).toBe(true);
     expect(receipt.observesProjectInput(keyB)).toBe(false);
@@ -80,6 +86,43 @@ test.each([false, true])('cancellation between open and publication retires the 
     expect(open).toHaveBeenCalledTimes(2);
     expect(consumer).toHaveBeenCalledTimes(1);
   } finally { armed = false; await session.dispose(); vi.restoreAllMocks(); fixture.dispose(); }
+});
+
+test('a writer queued by a host pull closes admission before the reader is pinned', async () => {
+  const fixture = setup();
+  const order: string[] = [];
+  let armed = false;
+  const writers: Promise<void>[] = [];
+  const inputs = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(null, () => {
+    if (!armed) return;
+    armed = false;
+    writers.push(session.clearAnalysisCache({}, () => { order.push('clear'); }));
+  }));
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: fixture.root, projectInputAuthority: inputs });
+  try {
+    await session.run(() => 'ready');
+    armed = true;
+    await session.run(() => { order.push('read'); });
+    await Promise.all(writers);
+    expect(order).toEqual(['clear', 'read']);
+  } finally { armed = false; await session.dispose(); fixture.dispose(); }
+});
+
+test('reader setup failure does not strand a writer behind a lease the callback never received', async () => {
+  const fixture = setup();
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: fixture.root });
+  const failure = new Error('injected receipt setup failure');
+  const consumer = vi.fn(() => 'accepted');
+  try {
+    await session.run(() => 'ready');
+    vi.spyOn(SemanticRuntime.prototype, 'createAnalysisReceiptBuilder').mockImplementationOnce(() => { throw failure; });
+    const reader = session.run(consumer);
+    const writer = session.clearAnalysisCache({}, (_answer, outcome) => outcome.status);
+    await expect(reader).rejects.toBe(failure);
+    expect(consumer).not.toHaveBeenCalled();
+    await expect(writer).resolves.toBe('current');
+    expect(await session.run(consumer)).toBe('accepted');
+  } finally { await session.dispose(); vi.restoreAllMocks(); fixture.dispose(); }
 });
 
 test.each(['README.md', 'new.ts'])('revalidates membership changed by %s before the first managed callback', async name => {

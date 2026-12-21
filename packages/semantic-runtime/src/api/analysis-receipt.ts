@@ -7,6 +7,7 @@ import {
   type ComputationRead,
 } from '../kernel/computation-lifecycle.js';
 import {
+  orderedReceiptReads,
   SemanticRuntimeProjectInputRead,
   SemanticRuntimeProjectInputReadKind,
   type SemanticRuntimeProjectInputAuthority,
@@ -28,13 +29,6 @@ import {
 } from './contracts.js';
 
 export const SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND = 'semantic-runtime-analysis-receipt/1' as const;
-
-/** Match receipt membership by the exact read key. Collation can tie two
- * distinct host paths (for example precomposed and combining accents). */
-export function compareReceiptReadKeys(left: string, right: string): number {
-  if (left === right) return 0;
-  return left.localeCompare(right) || (left < right ? -1 : 1);
-}
 
 const PORTABLE_SEMANTIC_FACT_DOMAINS = new Set([
   'project-compiler-options-environment',
@@ -430,7 +424,7 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
       this.projectInputAuthority,
       this.lifetimeAuthority,
       this.lifetimeWitness,
-      [...this.projectInputReadsByKey.values()].sort((left, right) => compareReceiptReadKeys(left.readKey, right.readKey)),
+      orderedReceiptReads(this.projectInputReadsByKey.values()),
       [...this.semanticFactReadsByKey.values()].sort((left, right) =>
         semanticFactKey(left).localeCompare(semanticFactKey(right))),
     );

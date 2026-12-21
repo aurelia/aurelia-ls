@@ -15,7 +15,6 @@ import {
   type ComputationReadValidation,
 } from './computation-lifecycle.js';
 import {
-  combineGenerationCurrentnessWitnesses,
   GenerationCurrentnessClock,
   requireGenerationCurrentness,
   type GenerationAuthority,
@@ -292,84 +291,54 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
   }
 
   validate(): ComputationReadValidation {
-    if (!this.currentnessWitness.isCurrent()) {
-      return {
-        isCurrent: false,
-        currentRevision: `event:${this.authority.currentEventSequence}`,
-        changedFacets: [this.kind],
-      };
-    }
-    if (this.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated) {
-      return {
-        isCurrent: true,
-        currentRevision: this.observedRevision,
-        changedFacets: [],
-      };
-    }
-    const currentValue = freezeProjectInputReadValue(this.readCurrent());
-    const isCurrent = sameProjectInputReadValue(this.value, currentValue);
-    const currentRevision = isCurrent ? this.observedRevision : projectInputValueRevision(currentValue);
+    if (!this.currentnessWitness.isCurrent()) return this.revoked();
+    const result = this.compareValue(this.currentnessAuthority);
+    // A pull can synchronously publish an event while returning identical bytes.
+    return this.currentnessWitness.isCurrent() ? result : this.revoked();
+  }
+
+  /**
+   * Source-world receipts may survive retirement of the originating generation. Reclassify the exact descriptor
+   * and compare only its observation. Unlike rebasing, this does not carry forward a mutable push capability.
+   */
+  validateObservedValue(): ComputationReadValidation {
+    const sequence = this.authority.currentEventSequence;
+    const currentness = this.authority.currentnessForRead(this.descriptor);
+    if (currentness.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
+      && this.currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
+      && this.authority.mayHaveChanged(this.descriptor, this.observedEventSequence)) return this.revoked();
+    const result = this.compareValue(currentness);
+    return this.authority.currentEventSequence !== sequence && this.authority.mayHaveChanged(this.descriptor, sequence)
+      ? this.revoked()
+      : result;
+  }
+
+  private revoked(): ComputationReadValidation {
+    return {
+      isCurrent: false, currentRevision: `event:${this.authority.currentEventSequence}`, changedFacets: [this.kind],
+    };
+  }
+
+  /** Once the caller has checked its required witness, pull only mutable defaults or changes of evidence. */
+  private currentValue(currentness: SemanticRuntimeProjectInputReadCurrentness): ProjectInputReadValue {
+    return currentness.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated
+      && sameProjectInputReadCurrentness(this.currentnessAuthority, currentness)
+      ? this.value
+      : freezeProjectInputReadValue(this.readCurrent());
+  }
+
+  private compareValue(currentness: SemanticRuntimeProjectInputReadCurrentness): ComputationReadValidation {
+    const current = this.currentValue(currentness);
+    const isCurrent = sameProjectInputReadValue(this.value, current);
     return {
       isCurrent,
-      currentRevision,
+      currentRevision: isCurrent ? this.observedRevision : projectInputValueRevision(current),
       changedFacets: isCurrent ? [] : [this.kind],
     };
   }
 
-  /**
-   * Validate the exact observed value independently from the computation generation that first consumed it.
-   *
-   * Source-world receipts use this boundary because an unrelated project event may retire a computation generation
-   * without changing a directory, marker, native exclusion, or source-membership read. Pull-owned values remain exact;
-   * push-owned values use the declared read-level event coverage; immutable snapshots use their explicit identity.
-   */
-  validateObservedValue(): ComputationReadValidation {
-    const currentnessAuthority = this.authority.currentnessForRead(this.descriptor);
-    if (!sameProjectInputReadCurrentness(this.currentnessAuthority, currentnessAuthority)) {
-      const currentValue = freezeProjectInputReadValue(this.readCurrent());
-      const isCurrent = sameProjectInputReadValue(this.value, currentValue);
-      return {
-        isCurrent,
-        currentRevision: isCurrent ? this.observedRevision : projectInputValueRevision(currentValue),
-        changedFacets: isCurrent ? [] : [this.kind],
-      };
-    }
-    switch (currentnessAuthority.mode) {
-      case SemanticRuntimeProjectInputCurrentnessMode.PullValidated: {
-        const currentValue = freezeProjectInputReadValue(this.readCurrent());
-        const isCurrent = sameProjectInputReadValue(this.value, currentValue);
-        return {
-          isCurrent,
-          currentRevision: isCurrent ? this.observedRevision : projectInputValueRevision(currentValue),
-          changedFacets: isCurrent ? [] : [this.kind],
-        };
-      }
-      case SemanticRuntimeProjectInputCurrentnessMode.PushObserved: {
-        const isCurrent = !this.authority.mayHaveChanged(this.descriptor, this.observedEventSequence);
-        return {
-          isCurrent,
-          currentRevision: isCurrent ? this.observedRevision : `event:${this.authority.currentEventSequence}`,
-          changedFacets: isCurrent ? [] : [this.kind],
-        };
-      }
-      case SemanticRuntimeProjectInputCurrentnessMode.SessionSnapshot:
-        return {
-          isCurrent: true,
-          currentRevision: this.observedRevision,
-          changedFacets: [],
-        };
-    }
-  }
-
   tryRebaseCurrent(): SemanticRuntimeProjectInputRead | null {
-    if (!this.currentnessWitness.isCurrent()) {
-      return null;
-    }
-    if (this.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated) {
-      return this;
-    }
-    const currentValue = freezeProjectInputReadValue(this.readCurrent());
-    return sameProjectInputReadValue(this.value, currentValue) ? this : null;
+    return this.validate().isCurrent ? this : null;
   }
 
   /** Re-capture this exact input under a specific current project generation. */
@@ -381,19 +350,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     if (!this.canAttemptRebaseForGeneration(currentnessAuthority)) {
       return null;
     }
-    const canReuseObservedValue = sameProjectInputReadCurrentness(
-      this.currentnessAuthority,
-      currentnessAuthority,
-    ) && (
-      currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.SessionSnapshot
-      || (
-        currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
-        && !this.authority.mayHaveChanged(this.descriptor, this.observedEventSequence)
-      )
-    );
-    const currentValue = canReuseObservedValue
-      ? this.value
-      : freezeProjectInputReadValue(this.readCurrent());
+    const currentValue = this.currentValue(currentnessAuthority);
     return sameProjectInputReadValue(this.value, currentValue)
       ? new SemanticRuntimeProjectInputRead(
           this.authority,
@@ -428,6 +385,30 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
   belongsTo(authority: SemanticRuntimeProjectInputAuthority): boolean {
     return this.authority === authority;
   }
+}
+
+/** Keep presentation order but never equate distinct keys that collate together, e.g. combining accents. */
+function compareReceiptReadKeys(left: string, right: string): number {
+  if (left === right) return 0;
+  return left.localeCompare(right) || (left < right ? -1 : 1);
+}
+
+/** Source-world and analysis receipts share an exact lookup without retaining a second membership index. */
+export function orderedReceiptReads(reads: Iterable<SemanticRuntimeProjectInputRead>): SemanticRuntimeProjectInputRead[] {
+  return [...reads].sort((left, right) => compareReceiptReadKeys(left.readKey, right.readKey));
+}
+
+export function hasReceiptRead(reads: readonly SemanticRuntimeProjectInputRead[], readKey: string): boolean {
+  let first = 0;
+  let end = reads.length;
+  while (first < end) {
+    const middle = first + Math.floor((end - first) / 2);
+    const order = compareReceiptReadKeys(reads[middle]!.readKey, readKey);
+    if (order === 0) return true;
+    if (order < 0) first = middle + 1;
+    else end = middle;
+  }
+  return false;
 }
 
 /** Stable consumer host whose captured generation may advance only after exact-read validation. */
@@ -918,18 +899,18 @@ abstract class SemanticRuntimeInputGeneration implements GenerationAuthority {
       throw new Error(`Project-input read scope ${scope.key} belongs to another generation.`);
     }
     this.activeReadScopes.push(scope);
+    let active: SemanticRuntimeInputReadScope | undefined;
+    let value: TValue;
     try {
-      const value = read();
+      value = read();
       if (value != null && typeof (value as { readonly then?: unknown }).then === 'function') {
         throw new Error(`Project-input read scope ${scope.key} cannot cross an asynchronous boundary.`);
       }
-      return value;
     } finally {
-      const active = this.activeReadScopes.pop();
-      if (active !== scope) {
-        throw new Error(`Project-input read scope ${scope.key} closed out of order.`);
-      }
+      active = this.activeReadScopes.pop();
     }
+    if (active !== scope) throw new Error(`Project-input read scope ${scope.key} closed out of order.`);
+    return value;
   }
 
   /** Internal host callback that fans one memoized read into every active owner scope. */
@@ -1003,17 +984,30 @@ export class SemanticRuntimeWorkspaceInputGeneration extends SemanticRuntimeInpu
   }
 }
 
+interface InputGenerationSlot<T extends SemanticRuntimeInputGeneration> {
+  readonly generation: T;
+  readonly clock: GenerationCurrentnessClock;
+}
+
+interface AdmittedInputs {
+  readonly semanticWorkspaceKey: string;
+  readonly projects: readonly SemanticRuntimeProjectInputScope[];
+}
+
+/** One host notification stream, including reads made directly on the host as well as managed admissions. */
+class ProjectInputEvents {
+  readonly owners = new Set<SemanticRuntimeProjectInputAuthority>();
+  readonly currentness = new GenerationCurrentnessClock();
+  readonly fileChanges = new Map<string, number>();
+  lastBroadChange = 0;
+  nextGenerationOrdinal = 1;
+}
+
 /** Runtime-owned authority for capturing coherent project source/config generations. */
 export class SemanticRuntimeProjectInputAuthority {
-  private readonly generationsByProjectKey = new Map<string, SemanticRuntimeProjectInputGeneration>();
-  private readonly generationCurrentnessByProjectKey = new Map<string, GenerationCurrentnessClock>();
-  private readonly workspaceGenerationsByKey = new Map<string, SemanticRuntimeWorkspaceInputGeneration>();
-  private readonly workspaceGenerationCurrentnessByKey = new Map<string, GenerationCurrentnessClock>();
-  private readonly eventCurrentness = new GenerationCurrentnessClock();
-  private readonly structuralCurrentness = new GenerationCurrentnessClock();
-  private readonly fileContentChangeSequenceByPathKey = new Map<string, number>();
-  private lastBroadChangeSequence = 0;
-  private nextGenerationOrdinal = 1;
+  private readonly projects = new Map<string, InputGenerationSlot<SemanticRuntimeProjectInputGeneration>>();
+  private readonly workspaces = new Map<string, InputGenerationSlot<SemanticRuntimeWorkspaceInputGeneration>>();
+  private events = new ProjectInputEvents();
 
   constructor(
     /** Uncaptured host used for workspace topology before project generations exist. */
@@ -1021,6 +1015,20 @@ export class SemanticRuntimeProjectInputAuthority {
     /** Exact-read evidence supplied by the host; every unclassified mutable read remains pull-validated. */
     readonly currentnessPolicy: SemanticRuntimeProjectInputCurrentnessPolicy | null = null,
   ) {}
+
+  /**
+   * @internal Share host observations, never a project-key namespace. Both private and supplied hosts use
+   * the same session lifetime. A broad notification revokes every owner; a drained handoff affects only us.
+   */
+  static forManagedSession(host?: SemanticRuntimeProjectInputAuthority) {
+    const authority = new SemanticRuntimeProjectInputAuthority(host?.host, host?.currentnessPolicy);
+    if (host != null) authority.events = host.events;
+    return {
+      authority,
+      hasCapturedRead: (readKey: string) => authority.hasLocalRead(readKey),
+      retain: (admitted: AdmittedInputs | null) => authority.retain(admitted),
+    };
+  }
 
   /**
    * Synchronously revoke captured generations after owner-declared changes.
@@ -1031,42 +1039,37 @@ export class SemanticRuntimeProjectInputAuthority {
    * fallback for hosts that cannot classify an event.
    */
   advance(changes: readonly SemanticRuntimeProjectInputChange[] | null = null): number {
-    const sequence = this.eventCurrentness.advance();
+    const sequence = this.events.currentness.advance();
     if (changes == null || changes.some(change => change.kind === SemanticRuntimeProjectInputChangeKind.StructuralMembership)) {
-      this.lastBroadChangeSequence = sequence;
-      // The broad watermark supersedes every earlier path-local watermark. Reads captured before it are already
-      // rejected by lastBroadChangeSequence; reads captured at or after it cannot be affected by an older exact event.
-      this.fileContentChangeSequenceByPathKey.clear();
-      // Revoke first. Outstanding capabilities keep their own old witness and
-      // cannot be revived by later re-admission of the same workspace or key.
-      this.structuralCurrentness.advance();
-      this.generationsByProjectKey.clear();
-      this.generationCurrentnessByProjectKey.clear();
-      this.workspaceGenerationsByKey.clear();
-      this.workspaceGenerationCurrentnessByKey.clear();
+      // Any older read is revoked by the broad watermark. Discard local watermarks and every capture,
+      // including workspace discovery. A later admission starts with entirely new witnesses.
+      this.events.lastBroadChange = sequence;
+      this.events.fileChanges.clear();
+      for (const owner of this.events.owners) owner.retain(null);
       return sequence;
     }
-    for (const change of changes) {
-      this.fileContentChangeSequenceByPathKey.set(change.pathKey, sequence);
-    }
-    for (const [key, generation] of this.generationsByProjectKey) {
-      const root = projectInputPathKey(generation.rootDir);
-      const prefix = root.endsWith('/') ? root : root + '/';
-      if (changes.some(change => change.pathKey === root || change.pathKey.startsWith(prefix)
-        || generation.hasCapturedRead(this.fileContentReadKey(change.path)))) {
-        this.generationCurrentnessByProjectKey.get(key)!.advance();
+    const files = changes.map(change => {
+      this.events.fileChanges.set(change.pathKey, sequence);
+      return { path: change.pathKey, read: this.fileContentReadKey(change.path) };
+    });
+    for (const owner of this.events.owners) {
+      for (const { generation, clock } of owner.projects.values()) {
+        const root = projectInputPathKey(generation.rootDir);
+        const prefix = root.endsWith('/') ? root : root + '/';
+        if (files.some(file => file.path === root || file.path.startsWith(prefix)
+          || generation.hasCapturedRead(file.read))) clock.advance();
       }
     }
     return sequence;
   }
 
   get currentEventSequence(): number {
-    return this.eventCurrentness.currentOrdinal;
+    return this.events.currentness.currentOrdinal;
   }
 
   /** Number of exact file-value event watermarks not yet subsumed by a broad structural watermark. */
   readRetainedFileValueChangePathCount(): number {
-    return this.fileContentChangeSequenceByPathKey.size;
+    return this.events.fileChanges.size;
   }
 
   /** Whether an explicit event since one captured read could have changed that read's value. */
@@ -1074,12 +1077,12 @@ export class SemanticRuntimeProjectInputAuthority {
     descriptor: SemanticRuntimeProjectInputReadDescriptor,
     observedEventSequence: number,
   ): boolean {
-    if (this.lastBroadChangeSequence > observedEventSequence) {
+    if (this.events.lastBroadChange > observedEventSequence) {
       return true;
     }
     switch (descriptor.kind) {
       case SemanticRuntimeProjectInputReadKind.FileContent:
-        return (this.fileContentChangeSequenceByPathKey.get(projectInputPathKey(descriptor.fileName)) ?? 0)
+        return (this.events.fileChanges.get(projectInputPathKey(descriptor.fileName)) ?? 0)
           > observedEventSequence;
       case SemanticRuntimeProjectInputReadKind.FileExistence:
       case SemanticRuntimeProjectInputReadKind.Realpath:
@@ -1112,38 +1115,45 @@ export class SemanticRuntimeProjectInputAuthority {
     );
   }
 
-  /** Check the retained input manifests without re-reading a changed dependency from disk. */
-  hasCapturedFileContent(fileName: string, workspace?: {
-    readonly semanticWorkspaceKey: string;
-    readonly projects: readonly SemanticRuntimeProjectInputScope[];
-  }): boolean {
+  /** Inspect retained manifests across this host, not just its direct captures. No live reads. */
+  hasCapturedFileContent(fileName: string, workspace?: AdmittedInputs): boolean {
     const key = this.fileContentReadKey(fileName);
-    if (workspace) {
-      if (this.workspaceGenerationsByKey.get(workspace.semanticWorkspaceKey)?.hasCapturedRead(key)) return true;
+    for (const owner of this.events.owners) {
+      if (owner.hasLocalRead(key, workspace)) return true;
+    }
+    return false;
+  }
+
+  private hasLocalRead(key: string, workspace?: AdmittedInputs): boolean {
+    if (workspace != null) {
+      if (this.workspaces.get(workspace.semanticWorkspaceKey)?.generation.hasCapturedRead(key)) return true;
       return workspace.projects.some(project => {
-        const generation = this.generationsByProjectKey.get(project.projectKey);
+        const generation = this.projects.get(project.projectKey)?.generation;
         return generation?.rootDir === resolveProjectInputPath(project.rootDir) && generation.hasCapturedRead(key);
       });
     }
-    for (const generation of this.generationsByProjectKey.values()) {
+    for (const { generation } of this.projects.values()) {
       if (generation.hasCapturedRead(key)) return true;
     }
-    for (const generation of this.workspaceGenerationsByKey.values()) {
+    for (const { generation } of this.workspaces.values()) {
       if (generation.hasCapturedRead(key)) return true;
     }
     return false;
   }
 
-  /** @internal For an exclusively owned authority at the end of a topology transition. */
-  retainProjects(projects: readonly SemanticRuntimeProjectInputScope[]): void {
-    const active = new Map(projects.map(project => [project.projectKey, resolveProjectInputPath(project.rootDir)]));
-    for (const [key, generation] of this.generationsByProjectKey) {
-      if (active.get(key) === generation.rootDir) continue;
-      // Reusing a name must never revive the retired generation's witness.
-      this.generationCurrentnessByProjectKey.get(key)!.advance();
-      this.generationCurrentnessByProjectKey.delete(key);
-      this.generationsByProjectKey.delete(key);
+  private retain(admitted: AdmittedInputs | null): void {
+    const roots = admitted == null ? null : new Map(admitted.projects.map(p => [p.projectKey, resolveProjectInputPath(p.rootDir)]));
+    for (const [key, { generation, clock }] of this.projects) {
+      if (roots?.get(key) === generation.rootDir) continue;
+      clock.advance();
+      this.projects.delete(key);
     }
+    for (const [key, { clock }] of this.workspaces) {
+      if (key === admitted?.semanticWorkspaceKey) continue;
+      clock.advance();
+      this.workspaces.delete(key);
+    }
+    if (this.projects.size === 0 && this.workspaces.size === 0) this.events.owners.delete(this);
   }
 
   /**
@@ -1161,7 +1171,7 @@ export class SemanticRuntimeProjectInputAuthority {
     );
     const readKey = projectInputReadKey(descriptor);
     const observedEventSequence = this.currentEventSequence;
-    const currentnessWitness = this.eventCurrentness.capture(
+    const currentnessWitness = this.events.currentness.capture(
       `project-input-operation-read:${readKey}`,
     );
     const currentnessAuthority = this.currentnessForRead(descriptor);
@@ -1183,80 +1193,52 @@ export class SemanticRuntimeProjectInputAuthority {
     scope: SemanticRuntimeProjectInputScope,
     validationScope: ComputationReadValidationScope = new ComputationReadValidationScope(),
   ): SemanticRuntimeProjectInputGeneration {
-    const rootDir = resolveProjectInputPath(scope.rootDir);
-    const current = this.generationsByProjectKey.get(scope.projectKey);
-    if (
-      current != null
-      && current.rootDir === rootDir
-      && current.validate(validationScope).isCurrent
-    ) {
-      return current;
-    }
-    let projectCurrentness = this.generationCurrentnessByProjectKey.get(scope.projectKey);
-    if (projectCurrentness == null) {
-      projectCurrentness = new GenerationCurrentnessClock();
-      this.generationCurrentnessByProjectKey.set(scope.projectKey, projectCurrentness);
-    }
-    projectCurrentness.advance();
-    const currentnessGuardKey = `project-input-generation:${scope.projectKey}`;
-    const generation = new SemanticRuntimeProjectInputGeneration(
-      this,
-      scope.projectKey,
-      rootDir,
-      this.currentEventSequence,
-      this.nextGenerationOrdinal++,
-      combineGenerationCurrentnessWitnesses([
-        this.structuralCurrentness.capture(currentnessGuardKey),
-        projectCurrentness.capture(currentnessGuardKey),
-      ]),
-    );
-    this.generationsByProjectKey.set(scope.projectKey, generation);
-    return generation;
+    return this.acquire(this.projects, scope.projectKey, scope.rootDir, 'project',
+      generation => generation.validate(validationScope).isCurrent, SemanticRuntimeProjectInputGeneration);
   }
 
-  currentRevision(projectKey: string): string {
-    return this.generationsByProjectKey.get(projectKey)?.revision ?? 'absent';
-  }
-
-  /** Capture a real workspace-discovery lane without manufacturing a project key before discovery runs. */
+  /** Recheck discovery by exact observation: file events need not retire the workspace lane. */
   captureWorkspace(scope: SemanticRuntimeWorkspaceInputScope): SemanticRuntimeWorkspaceInputGeneration {
-    const rootDir = resolveProjectInputPath(scope.rootDir);
-    const current = this.workspaceGenerationsByKey.get(scope.workspaceInputKey);
-    if (
-      current != null
-      && current.rootDir === rootDir
-      && current.isCurrent()
-      && current.validateRegisteredInputValues().isCurrent
-      && current.isCurrent()
-    ) {
-      return current;
-    }
-    let workspaceCurrentness = this.workspaceGenerationCurrentnessByKey.get(scope.workspaceInputKey);
-    if (workspaceCurrentness == null) {
-      workspaceCurrentness = new GenerationCurrentnessClock();
-      this.workspaceGenerationCurrentnessByKey.set(scope.workspaceInputKey, workspaceCurrentness);
-    }
-    workspaceCurrentness.advance();
-    const currentnessGuardKey = `workspace-input-generation:${scope.workspaceInputKey}`;
-    const generation = new SemanticRuntimeWorkspaceInputGeneration(
-      this,
-      scope.workspaceInputKey,
-      rootDir,
-      this.currentEventSequence,
-      this.nextGenerationOrdinal++,
-      combineGenerationCurrentnessWitnesses([
-        this.structuralCurrentness.capture(currentnessGuardKey),
-        workspaceCurrentness.capture(currentnessGuardKey),
-      ]),
+    return this.acquire(this.workspaces, scope.workspaceInputKey, scope.rootDir, 'workspace',
+      generation => generation.validateRegisteredInputValues().isCurrent, SemanticRuntimeWorkspaceInputGeneration);
+  }
+
+  private acquire<T extends SemanticRuntimeInputGeneration>(
+    slots: Map<string, InputGenerationSlot<T>>,
+    key: string,
+    root: string,
+    lane: 'project' | 'workspace',
+    validate: (generation: T) => boolean,
+    Generation: new (
+      authority: SemanticRuntimeProjectInputAuthority, key: string, root: string, event: number, ordinal: number,
+      witness: GenerationCurrentnessWitness,
+    ) => T,
+  ): T {
+    const rootDir = resolveProjectInputPath(root);
+    const current = slots.get(key)?.generation;
+    if (current?.rootDir === rootDir && current.isCurrent() && validate(current) && current.isCurrent()) return current;
+
+    // Validation may have synchronously changed the selection. Always revoke the actual incumbent, not a
+    // previously sampled clock. Keep each witness inseparable from the one generation entitled to use it.
+    slots.get(key)?.clock.advance();
+    const clock = new GenerationCurrentnessClock();
+    const generation = new Generation(
+      this, key, rootDir, this.currentEventSequence, this.events.nextGenerationOrdinal++,
+      clock.capture(`${lane}-input-generation:${key}`),
     );
-    this.workspaceGenerationsByKey.set(scope.workspaceInputKey, generation);
+    slots.set(key, { generation, clock });
+    this.events.owners.add(this);
     return generation;
+  }
+
+  /** Revisions belong to this admission, not to other sessions sharing its event stream. */
+  currentRevision(projectKey: string): string {
+    return this.projects.get(projectKey)?.generation.revision ?? 'absent';
   }
 
   currentWorkspaceRevision(workspaceInputKey: string): string {
-    return this.workspaceGenerationsByKey.get(workspaceInputKey)?.revision ?? 'absent';
+    return this.workspaces.get(workspaceInputKey)?.generation.revision ?? 'absent';
   }
-
 }
 
 type ProjectInputFileReadKind =
@@ -1275,7 +1257,7 @@ function projectInputFileDescriptor(
   return Object.freeze({
     kind,
     fileName: resolveProjectInputPath(fileName),
-  }) as Extract<SemanticRuntimeProjectInputReadDescriptor, { readonly fileName: string }>;
+  });
 }
 
 function projectInputDirectoryDescriptor(
@@ -1285,7 +1267,7 @@ function projectInputDirectoryDescriptor(
   return Object.freeze({
     kind,
     directoryName: resolveProjectInputPath(directoryName),
-  }) as Extract<SemanticRuntimeProjectInputReadDescriptor, { readonly directoryName: string }>;
+  });
 }
 
 function projectInputMatchedFilesDescriptor(
