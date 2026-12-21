@@ -4,6 +4,7 @@ import type {
   SemanticNavigationParameterLevel as Level,
   SemanticNavigationParameterProjection as Projection,
   SemanticNavigationParameterReader as Reader,
+  SemanticNavigationParameterRead as Read,
   SemanticNavigationParameterResult as Result,
   SemanticNavigationParameters,
   SemanticRouterMigrationSource as Source,
@@ -46,10 +47,11 @@ function supplies(chain: readonly Level[], root?: string, key?: string | null) {
 
 // The issuer already determined which route contributes and in which
 // order. Never merge by spelling or derive a winner from a type argument.
-function resultText({ key, values, reason }: Result, chain: readonly Level[], strategy: Projection['mergeStrategy']) {
+function resultText({ key, values, reason, ownUndefined }: Result, chain: readonly Level[], strategy: Projection['mergeStrategy']) {
   const title = show(key) + ': ';
   const why = reason ? ' (' + show(reason) + ')' : '';
   if (values == null) return title + 'not established' + why;
+  if (ownUndefined) return title + 'undefined (own path property)' + why;
   if (!values.length) return title + 'not supplied' + why;
   if (sensitiveRoutingParameterKey(key)) return title + 'value hidden' + why;
   const entries = values.map(entry => ({
@@ -75,13 +77,32 @@ function resultText({ key, values, reason }: Result, chain: readonly Level[], st
   return title + show(literal) + ' from ' + sources.join(', ') + why;
 }
 
+// Hook inputs are local to the node being entered. A helper called
+// inside loading remains a helper; the containing method isn't evidence.
+function routeLevels(read: Read, chain: readonly Level[], depth = chain.at(-1)?.depth) {
+  return depth == null ? [] : chain.filter(level => read.hook ? level.depth === depth : level.depth <= depth);
+}
+
+function semantics(read: Read, includesQuery: boolean | null) {
+  if (read.channel === 'next.params') return 'own path only';
+  if (read.hook && includesQuery) return 'own path over query';
+  const query = includesQuery == null ? 'query inclusion unknown' : includesQuery ? 'includes query' : 'excludes query';
+  return read.hook ? 'own path · ' + query : query;
+}
+
+function readLabel(read: Read) {
+  if (read.hook) return read.hook + ' · ' + read.channel;
+  return read.label ? show(read.label) + ' · getRouteParameters' : 'getRouteParameters';
+}
+
 function reading(read: Projection, chain: readonly Level[], root?: string, key?: string | null, selected = false) {
-  const entries = read.results.filter(entry => key != null ? key === entry.key
-    : entry.values?.length !== 0 || read.declaredKeys.includes(entry.key));
-  const title = [read.owner, read.label, read.mergeStrategy].filter((part): part is string => !!part).map(show).join(' · ');
+  const entries = read.results.filter(entry => key != null ? key === entry.key : entry.values?.length !== 0
+    || entry.ownUndefined || read.declaredKeys.includes(entry.key) || read.usedKeys?.includes(entry.key));
+  const title = [read.owner, readLabel(read), read.hook ? null : read.mergeStrategy]
+    .filter((part): part is string => !!part).map(show).join(' · ');
   const site = location(root, read.method ?? read.source);
-  const query = read.includesQuery == null ? ' · query inclusion unknown' : read.includesQuery ? ' · includes query'
-    : entries.some(entry => entry.values?.length === 0) ? ' · excludes query' : '';
+  const query = read.hook || read.includesQuery !== false || entries.some(entry => entry.values?.length === 0)
+    ? ' · ' + semantics(read, read.includesQuery) : '';
   const result = entries.map(entry => resultText(entry, chain, read.mergeStrategy)).join('; ');
   const detail = (result || 'no result established')
     + (read.reason && !entries.some(entry => entry.reason === read.reason) ? ' · ' + show(read.reason) : '');
@@ -106,6 +127,8 @@ export function parameterLines(parameters: SemanticNavigationParameters, root?: 
   const { chain, query, reads, reason } = parameters;
   return bounded([
     'Fresh parameter reads for this instruction only. A reused component may retain older values.',
+    ...(reads.some(read => read.hook)
+      ? ['Hook inputs if called. These are available values, not proof the hook or a use ran.'] : []),
     ...(reason ? ['  ' + show(reason)] : []),
     ...supplies(chain, root),
     ...(query?.length ? ['  Query: ' + query.map(supplied).join(', ')] : []),
@@ -119,8 +142,9 @@ export function readerLines(
   reader: Reader, root: string | undefined, count: number | null, selection?: Source | null,
 ) {
   const { read, key, owners, incoming, reason } = reader;
-  const title = 'Route parameter read' + (read.label ? ' · ' + show(read.label) : '') + (key == null ? '' : ' · ' + show(key))
-    + ' · ' + show(read.mergeStrategy);
+  const label = readLabel(read);
+  const title = 'Route parameter read · ' + label + (key == null ? '' : ' · ' + show(key))
+    + (read.hook ? ' · if called' : ' · ' + show(read.mergeStrategy));
   const known = read.method ?? read.source;
   const header = [
     title,
@@ -132,25 +156,25 @@ export function readerLines(
   ];
   const details = [
     ...(selection && key != null ? ['Selected key: ' + location(root, selection)] : []),
-    'getRouteParameters: ' + location(root, known),
+    (read.hook ? 'Hook input: ' : 'getRouteParameters: ') + location(root, known),
     ...(owners.length > 1 ? [`${owners.length} possible placements shown; no active placement selected.`] : []),
     ...owners.flatMap(owner => {
-      const paths = supplies(owner.chain, root, key);
-      const query = owner.includesQuery == null ? 'query inclusion unknown'
-        : owner.includesQuery ? 'includes query' : 'excludes query';
+      const paths = supplies(routeLevels(read, owner.chain), root, key);
+      const query = semantics(read, owner.includesQuery);
       return [
         'In ' + owner.chain.map(contributor).join(' → ') + ' · active ' + profileName(owner.activeProfile ?? 'unknown') + ' · ' + query,
         ...(owner.reason ? [show(owner.reason)] : []),
         ...paths,
         ...(!paths.length && key != null && !owner.reason ? [
-          '  No path declaration for ' + show(key) + (owner.includesQuery === false ? '.' : '; the query may supply it.'),
+          (read.hook ? '  No local path declaration for ' : '  No path declaration for ') + show(key)
+            + (owner.includesQuery === false || read.channel === 'next.params' ? '.' : '; the query may supply it.'),
         ] : []),
       ];
     }),
   ];
   if (incoming == null) {
     return bounded([...header, ...details, root ? 'Request saved examples to see values at specific inputs.'
-      : 'Use includeIncoming=true on this navigation-context query for saved examples.']);
+      : 'For saved examples use aurelia_app_query with queryKind=navigation-context and includeIncoming=true at this position.']);
   }
   const lines = bounded(header);
   lines.push(!count ? 'No matching saved inputs were established. Other callers may exist.'
@@ -166,7 +190,7 @@ export function readerLines(
       'For ' + location(root, selection ?? source) + ' → ' + reading(example.read, chain, root, key, true),
       '  ' + (hidden ? '[input value hidden]' : show(example.text)) + (row.placement ? ' · ' + show(row.placement) : '')
         + ' · active ' + profileName(row.activeProfile ?? 'unknown'),
-      ...supplies(chain.filter(level => level.depth <= example.read.depth), root, key),
+      ...supplies(routeLevels(example.read, chain, example.read.depth), root, key),
     ]));
   }
   return [...lines, ...bounded(details)];

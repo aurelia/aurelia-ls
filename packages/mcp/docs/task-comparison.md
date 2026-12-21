@@ -308,6 +308,12 @@ is initialized. For example, if line 12 starts with that return statement,
 {"name":"aurelia_explain","arguments":{"workspaceRoot":"/work/store","filePath":"src/detail.ts","line":12,"character":20}}
 ```
 
+For a direct template read like `${routeParams.itemId}`, select
+`itemId` to inspect that key or `routeParams` to inspect the field.
+The ordinary answer keeps the template token, binding and diagnostics.
+A same-named repeat local, a member of a generic type and an unrelated
+object don’t establish a parameter source.
+
 An ordinary read shows the merge strategy and possible route owners.
 `navigationContext.reader.incoming: null` means the tool **hasn’t
 searched** for saved examples. In a retained session, send the returned
@@ -344,6 +350,32 @@ Some parameter summaries say **value hidden** for names such as
 `access_token`. This isn’t redaction. Source snippets, URLs, other
 readings and structured results can still contain the original values.
 Check them before sharing a report.
+
+### When the hook and helper disagree
+
+An app opens `items/42?itemId=99&ref=nav`. The page shows **99** but
+the button saves **42**. Both can come from the same visit.
+
+With `items/:itemId` and `treatQueryAsParameters: true`, compare these
+inputs on the saved link and at the actual script reads:
+
+| Read | Fresh result for this link |
+|---|---|
+| `loading(params, next)` → `params.itemId` | `"42"` · the route’s own path takes priority over query |
+| `params.ref` | `"nav"` · no same-named path parameter |
+| `next.params.itemId` | `"42"` · this node’s own path, no query |
+| `context.getRouteParameters().itemId` | `"99"` · child-first helper with query included |
+
+On the hook side, select the argument or its consumed key. A verified
+`canLoad` or `loading` input is local to the node being entered.
+An ancestor’s `:itemId` alone doesn’t supply it. A helper **inside**
+`loading` still follows the helper’s merge rules.
+
+These are hook inputs **if called**. Changing only the query can leave
+an existing instance and its stored fields intact. Check which read
+feeds the button, then observe a fresh visit and a change on the
+existing page. Verify the record that was actually saved. See
+[the lifecycle contrast](../../../docs/routing-context.md#what-if-the-page-uses-loadingparams).
 
 ## Explain and rename a token
 

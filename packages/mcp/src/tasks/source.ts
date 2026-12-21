@@ -296,18 +296,28 @@ export async function explainTask(context: Context, projectKey: string, input: E
     ...defaults, projectKey, kind: Query.NavigationContext, cursor,
     ...(input.view === 'navigation' ? { includeIncoming: true } : {}),
   }) as SemanticRuntimeAnswer<SemanticNavigationContext>;
+  // A verified template reader and its script counterpart share the
+  // same saved-input review. Keep the initiating token, not a guessed
+  // declaration/name, when opening examples for this exact access.
+  const inspect = (value: SemanticNavigationContext, basis: SemanticRuntimeAnswer<unknown>['analysisBasis']) => {
+    const review = navigationReview(value, basis, { ...location, page: input.page });
+    const incomingCall = value.reader?.incoming === null && input.view == null
+      ? { name: 'aurelia_explain', arguments: { ...selector, projectKey } } : null;
+    return {
+      page: value.reader?.incoming === null && !review.page.cursorProblem ? null : review.page,
+      fields: { navigationContext: review.context, ...(incomingCall ? { incomingCall } : {}) },
+      lines: review.lines,
+      actions: incomingCall ? ['Incoming examples: ' + JSON.stringify(incomingCall)] : [],
+    };
+  };
   const standalone = (answer: SemanticRuntimeAnswer<SemanticNavigationContext>) => {
     if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer);
-    const review = navigationReview(answer.value, answer.analysisBasis, { ...location, page: input.page });
+    const review = inspect(answer.value, answer.analysisBasis);
     const { page } = review;
-    if (page.cursorProblem) return finishSourceTask('aurelia_explain', input, projectKey,
+    if (page?.cursorProblem) return finishSourceTask('aurelia_explain', input, projectKey,
       invalidProjection(answer, page.cursorProblem.message, {}, page));
-    const incomingCall = answer.value.reader?.incoming === null && input.view == null
-      ? { name: 'aurelia_explain', arguments: { ...selector, projectKey } } : null;
-    const displayed = { ...answer, page: answer.value.reader?.incoming === null ? null : page };
-    return finishSourceTask('aurelia_explain', selector, projectKey, displayed,
-      { navigationContext: review.context, ...(incomingCall ? { incomingCall } : {}) },
-      incomingCall ? [...review.lines, 'Incoming examples: ' + JSON.stringify(incomingCall)] : review.lines);
+    return finishSourceTask('aurelia_explain', selector, projectKey, { ...answer, page }, review.fields,
+      [...review.lines, ...review.actions]);
   };
   if (input.view === 'navigation') return standalone(await navigation());
   const answer = await context.runtime.answerAppQuery({
@@ -325,9 +335,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
     const call = await navigation();
     if (call.result === Result.Answered && call.value.selection) return standalone(call);
   }
-  const route = answer.value.navigationContext && navigationReview(
-    answer.value.navigationContext, answer.analysisBasis, location,
-  );
+  const route = answer.value.navigationContext && inspect(answer.value.navigationContext, answer.analysisBasis);
   const bindablesCall = bindableTarget(answer) && {
     name: 'aurelia_explain', arguments: { ...input, projectKey, view: 'bindables' },
   };
@@ -370,8 +378,9 @@ export async function explainTask(context: Context, projectKey: string, input: E
     details.push(`${sourceLocation(row.source)} [${row.severity}] ${diagnosticMessage(row.summary)}`);
   }
   if (shown.length < diagnostics.length) details.push(`Showing ${shown.length} of ${diagnostics.length} cursor diagnostics.`);
+  if (route) details.push(...route.actions);
   return finishSourceTask('aurelia_explain', route ? selector : input, projectKey, route ? { ...answer, page: route.page } : answer, {
-    ...(route ? { navigationContext: route.context } : {}),
+    ...route?.fields,
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
     ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
     ...(bindablesCall ? { bindablesCall } : {}),

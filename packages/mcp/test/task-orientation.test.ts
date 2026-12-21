@@ -53,6 +53,7 @@ test('discovery works without a project and recommends only tools on the connect
   expect(guide).toContain('templateScope');
   expect(guide).toContain('getRouteParameters');
   expect(guide).toContain('incomingCall');
+  expect(guide).toContain('Hook inputs are local to the receiving route');
   expect(guide).toContain('display-label.bind');
   expect(guide).toContain('view="bindables"');
   expect(guide).toContain('view="serve"');

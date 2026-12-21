@@ -31,9 +31,9 @@ const guide = [
     + 'Check `navigationContext` for each placement, not just the first. The containing route, origin and first lookup table can differ. '
     + 'An href does not verify a click or reload. These are active rules, not a version comparison.',
   '## Which record does this read?',
-  'On a saved `getRouteParameters` call or a consumed key, inspect the merge strategy and possible owners. '
+  'At a template key, `getRouteParameters` or `loading`/`canLoad` input, inspect the read and possible owners. '
     + 'Use `incomingCall` for saved examples. Compare path contributions and query fields separately for each input and placement. '
-    + 'A generic type does not supply a value. Neither a saved example nor a later click tells you which value a reused instance kept.',
+    + 'Hook inputs are local to the receiving route. A type doesn’t supply a value; a saved input can’t prove a hook ran or what a reused instance kept.',
   '## Which name am I changing?',
   'In `display-label.bind="aliasLabel"`, the public attribute `display-label` can map to a property called `labelText`. '
     + 'The expression `aliasLabel` is a different token. Ask `aurelia_explain` at the token you mean, or use `view="bindables"` on the component tag to inspect its public attributes. '

@@ -98,6 +98,34 @@ test('a parent read does not attribute a descendant key to itself or reprint a s
   expect(preview.context).toMatchObject({ reader: { incoming: [{ text: input.text }] } });
 });
 
+test('conditional hook input, own undefined parameter, absent key and fresh helper retain different meanings', () => {
+  const local: SemanticNavigationParameterProjection = {
+    ...projection, mergeStrategy: 'local', hook: 'loading', channel: 'params', label: 'input',
+    declaredKeys: [], usedKeys: ['id', 'missing'],
+    results: [{ key: 'id', values: [], ownUndefined: true, reason: null }, { key: 'missing', values: [], reason: null }],
+  };
+  const helper = { ...projection, mergeStrategy: 'child-first' as const, label: 'fresh',
+    results: [{ key: 'id', values: [{ value: '99', depth: 2, routeId: 'detail', origin: 'query' as const }], reason: null }],
+  };
+  const text = parameterLines({ ...parameters, reads: [local, helper, {
+    ...local, hook: 'canLoad', channel: 'next.params', includesQuery: false,
+  }] }).join('\n');
+  expect(text).toContain('Hook inputs if called');
+  expect(text).toContain('loading · params · own path over query');
+  expect(text).toContain('id: undefined (own path property); missing: not supplied');
+  expect(text).toContain('canLoad · next.params · own path only');
+  expect(text).toMatch(/fresh · getRouteParameters · child-first.*id: "99" from query/);
+  const localReader = navigationReview({ ...operation, rows: [], kind: null, operation: 'loading', reader: {
+    read: local, key: 'id', owners: [{ activeProfile: '2.0.0-rc.2', registration: null, chain: parameters.chain,
+      includesQuery: true, reason: null }], incoming: null, reason: null,
+  } }, undefined).lines.join('\n');
+  expect(localReader).toContain('loading · params · id · if called');
+  expect(localReader).toContain('Hook input: detail.ts@18..36');
+  expect(localReader).toContain('details/:id');
+  expect(localReader).not.toContain('accounts/:id');
+  expect(localReader).not.toContain('getRouteParameters');
+});
+
 test('read detail limits do not erase the selected navigation or turn an oversized input into a missing caller', () => {
   const oversized = { ...parameters, reads: Array(50).fill(projection) as SemanticNavigationParameterProjection[] };
   const full = { ...row, parameters: oversized };

@@ -565,8 +565,14 @@ it's not an offset-paged query.
 the original template evidence. `routerComparison` is still an explicit
 comparison on a template, not an input to `navigation-context`.
 
-The same source query selects a `getRouteParameters` call or the
-first-level key on its result. At a reader, `reader.incoming: null`
+`navigation-context` also selects a `getRouteParameters` call, a
+first-level key on its result, a direct template read of a verified
+field, or a `canLoad` or `loading` input. For a template token,
+`template-cursor-info` can retain the ordinary binding evidence and
+include `navigationContext.reader`. Request examples separately with
+`navigation-context` at the same position, not with `template-cursor-info`.
+
+At a reader, `reader.incoming: null`
 means no reverse search was requested. Add `includeIncoming: true` for
 examples at concrete saved inputs. Use it on the **child query** in
 a batch. The reader’s selection and each input’s placement are separate:
@@ -579,10 +585,15 @@ node packages/mcp/out/query.js --expert app-query --workspaceRoot /work/store --
 See [Which record does this read?](task-comparison.md#which-record-does-this-read-source-build)
 for that position. At a link, each `rows[].parameters.reads` item
 retains its own result for that input. For a key, `values: null` means
-unresolved; `[]` means absent. A contributor with `value: null`
+unresolved; `[]` means absent unless `ownUndefined: true`, where the
+matched path supplied an own property with value `undefined`. That
+property can mask a query value. A contributor with `value: null`
 represents a retained value that the instruction alone cannot establish.
 A repeated query field can contribute a single array. Use the supplied
 order and route IDs, not the order of properties in a type declaration.
+A local `hook` input has a `channel` of `params` or `next.params`.
+Neither inherits parent path keys. `usedKeys` records static accesses,
+not executed lines. Never infer invocation from an available input.
 Check `omitted` and counts: expert previews are bounded, not an exhaustive
 list of callers.
 

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -10,6 +10,7 @@ import type {
 } from '@aurelia-ls/semantic-runtime';
 import { parameterFixture } from '../../../scripts/application-histories/parameters.mjs';
 import { cli, server } from './support/entries.js';
+import { linkRoutingFixture } from './support/routing.js';
 
 type Call = { name: string; arguments: Record<string, unknown> };
 type Detail = SemanticRuntimeAnswer<{
@@ -19,20 +20,7 @@ type Detail = SemanticRuntimeAnswer<{
 }>;
 
 function account(language: 'js' | 'ts', challenge = false) {
-  const app = parameterFixture({ language, challenge });
-  try {
-    const modules = path.join(app.root, 'node_modules/@aurelia');
-    mkdirSync(modules, { recursive: true });
-    for (const name of ['router', 'runtime-html', 'kernel']) {
-      const installed = realpathSync(path.resolve(import.meta.dirname, '../../semantic-runtime/node_modules/@aurelia', name));
-      symlinkSync(installed, path.join(modules, name), process.platform === 'win32' ? 'junction' : 'dir');
-    }
-    const at = (id: string) => app.cases.find((entry: { id: string }) => entry.id === id)!;
-    return { ...app, at };
-  } catch (error) {
-    app.dispose();
-    throw error;
-  }
+  return linkRoutingFixture(parameterFixture({ language, challenge }));
 }
 
 test('stdio: start from one record read, inspect saved examples, add a caller and return to the same spelling', async () => {

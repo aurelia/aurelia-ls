@@ -1,6 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, realpathSync, symlinkSync } from 'node:fs';
-import path from 'node:path';
 import { expect, test } from 'vitest';
 import type { SemanticNavigationContext, SemanticRuntimeAnswer } from '@aurelia-ls/semantic-runtime';
 import { navigationFixture } from '../../../scripts/application-histories/navigation.mjs';
@@ -8,6 +6,7 @@ import { declarations, linkedRouterReviewApp } from '../../semantic-runtime/test
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
 import { cli } from './support/entries.js';
+import { linkRoutingFixture } from './support/routing.js';
 
 type Inspection = SemanticRuntimeAnswer<{
   navigationContext?: SemanticNavigationContext & { placementCount: number };
@@ -59,16 +58,8 @@ new Aurelia().register(StandardConfiguration,RouterConfiguration).app({host:docu
 }, 120_000);
 
 test('JavaScript CLI: distinguish a parent path, an ancestor ID, a bad child link, overrides and a local namesake', () => {
-  const app = navigationFixture({ language: 'js', profile: 'freeze-5ca34bb1f0' });
+  const app = linkRoutingFixture(navigationFixture({ language: 'js', profile: 'freeze-5ca34bb1f0' }));
   try {
-    // Keep an actual package boundary for each service. A declarations-only
-    // alias or a workspace-level node_modules link doesn't prove the provider.
-    const modules = path.join(app.root, 'node_modules/@aurelia');
-    mkdirSync(modules, { recursive: true });
-    for (const name of ['router', 'runtime-html', 'kernel']) {
-      const installed = realpathSync(path.resolve(import.meta.dirname, '../../semantic-runtime/node_modules/@aurelia', name));
-      symlinkSync(installed, path.join(modules, name), process.platform === 'win32' ? 'junction' : 'dir');
-    }
     const cases = ['profile-sibling', 'profile-id', 'profile-bare', 'profile-root', 'profile-override',
       'profile-dynamic', 'profile-tab', 'dispatch-call', 'dispatch-link'];
     const requests = cases.map(id => {
