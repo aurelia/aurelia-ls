@@ -50,7 +50,7 @@
     {
       "id": "alpha-entrypoint",
       "destination": "host-corpus/entrypoints",
-      "generatorVersion": "resource-discovery-alpha-entrypoint/1",
+      "generatorVersion": "resource-discovery-alpha-entrypoint/2",
       "lanes": [
         "current-stable",
         "minimum"
@@ -1060,10 +1060,10 @@
         "headerOnly": 5,
         "visibilityOnly": 0,
         "localTemplates": 5,
-        "excludedCompilerSyntax": 60,
+        "excludedCompilerSyntax": 61,
         "unnamedDefinitions": 0,
         "unresolvedModules": 0,
-        "openVisibility": 2
+        "openVisibility": 1
       },
       "first": {
         "identityKey": "typescript-resource:v1:uUlPN8dTsbnF50cz40Wrk9",
@@ -1260,14 +1260,14 @@
               ],
               "rows": [],
               "completeness": {
-                "fullDefinitions": 30,
-                "headerOnly": 0,
+                "fullDefinitionsByLane": { "current-stable": 601, "minimum": 96 },
+                "headerOnly": 5,
                 "visibilityOnly": 0,
-                "localTemplates": 0,
-                "excludedCompilerSyntax": 19,
+                "localTemplates": 5,
+                "excludedCompilerSyntax": 61,
                 "unnamedDefinitions": 0,
                 "unresolvedModules": 0,
-                "openVisibility": 2
+                "openVisibility": 1
               }
             }
           },
@@ -1367,14 +1367,14 @@
                 { "identityKey": "framework-resource:v1:UFcH3lWbZSCC8WaY_-LROr", "state": "available", "visibilityKind": "local" }
               ],
               "completeness": {
-                "fullDefinitions": 30,
-                "headerOnly": 0,
+                "fullDefinitionsByLane": { "current-stable": 601, "minimum": 96 },
+                "headerOnly": 5,
                 "visibilityOnly": 0,
-                "localTemplates": 0,
-                "excludedCompilerSyntax": 19,
+                "localTemplates": 5,
+                "excludedCompilerSyntax": 61,
                 "unnamedDefinitions": 0,
                 "unresolvedModules": 0,
-                "openVisibility": 2
+                "openVisibility": 1
               }
             }
           }
@@ -1385,16 +1385,16 @@
             "result": "answered",
             "selection": "not-applicable",
             "coverage": "open",
-            "rowCount": 29,
+            "rowCountByLane": { "current-stable": 605, "minimum": 100 },
             "completeness": {
-              "fullDefinitions": 29,
-              "headerOnly": 0,
+              "fullDefinitionsByLane": { "current-stable": 600, "minimum": 95 },
+              "headerOnly": 5,
               "visibilityOnly": 0,
-              "localTemplates": 0,
-              "excludedCompilerSyntax": 19,
+              "localTemplates": 5,
+              "excludedCompilerSyntax": 61,
               "unnamedDefinitions": 0,
               "unresolvedModules": 0,
-              "openVisibility": 2
+              "openVisibility": 1
             },
             "removedIdentityKey": "typescript-resource:v1:azpBidTgEqjH8hleJeG8v2",
             "removedIdentityPresent": false
@@ -1424,14 +1424,14 @@
               ],
               "rows": [],
               "completeness": {
-                "fullDefinitions": 29,
-                "headerOnly": 0,
+                "fullDefinitionsByLane": { "current-stable": 600, "minimum": 95 },
+                "headerOnly": 5,
                 "visibilityOnly": 0,
-                "localTemplates": 0,
-                "excludedCompilerSyntax": 19,
+                "localTemplates": 5,
+                "excludedCompilerSyntax": 61,
                 "unnamedDefinitions": 0,
                 "unresolvedModules": 0,
-                "openVisibility": 2
+                "openVisibility": 1
               }
             }
           },
@@ -1531,14 +1531,14 @@
                 { "identityKey": "typescript-resource:v1:9FI9Lgdc9qpJlcrJE8OVgA", "state": "available", "visibilityKind": "local" }
               ],
               "completeness": {
-                "fullDefinitions": 29,
-                "headerOnly": 0,
+                "fullDefinitionsByLane": { "current-stable": 600, "minimum": 95 },
+                "headerOnly": 5,
                 "visibilityOnly": 0,
-                "localTemplates": 0,
-                "excludedCompilerSyntax": 19,
+                "localTemplates": 5,
+                "excludedCompilerSyntax": 61,
                 "unnamedDefinitions": 0,
                 "unresolvedModules": 0,
-                "openVisibility": 2
+                "openVisibility": 1
               }
             }
           }

@@ -1223,6 +1223,10 @@ describe("Extension Host support runner", () => {
           baseline: { rows: { visibilityKind: string }[] };
           scopeEdit: { expectedAvailability: { scopeIdentityKey: string } };
           afterRemoval: {
+            inventory: {
+              rowCountByLane: { minimum: number };
+              completeness: { fullDefinitionsByLane: { "current-stable": number } };
+            };
             retiredRightOnlyScopeReproof: { response: { candidates: { scopeIdentityKey: string }[]; selection: string } };
             restartWithoutSelection: { response: {
               selectedTemplate: { scopeIdentityKey: string };
@@ -1275,6 +1279,12 @@ describe("Extension Host support runner", () => {
         ["lookup-owner-replaced", (manifest) => {
           raceOf(manifest).baseline.rows[0]!.visibilityKind = "local";
         }, /owner visibility/u],
+        ["project-count-is-not-template-count", (manifest) => {
+          raceOf(manifest).afterRemoval.inventory.rowCountByLane.minimum = 29;
+        }, /inventory\.rowCountByLane\.minimum/u],
+        ["removed-definition-counted", (manifest) => {
+          raceOf(manifest).afterRemoval.inventory.completeness.fullDefinitionsByLane["current-stable"] = 601;
+        }, /inventory\.completeness\.fullDefinitionsByLane\.current-stable/u],
         ["retired-scope-auto-selected", (manifest) => {
           raceOf(manifest).afterRemoval.retiredRightOnlyScopeReproof.response.selection = "exact";
         }, /retiredRightOnlyScopeReproof\.response\.selection/u],
@@ -1522,6 +1532,7 @@ describe("Extension Host support runner", () => {
       });
       expect(rendered.links.map((link: { relativePath: string }) => link.relativePath)).toEqual([
         "node_modules/@aurelia/router",
+        "node_modules/@aurelia/template-compiler",
         "node_modules/aurelia",
       ]);
       expect(rendered.files.map((file: { relativePath: string }) => file.relativePath)).toEqual([
@@ -1758,6 +1769,7 @@ describe("Extension Host support runner", () => {
         "host-corpus/package-origin/app/node_modules/@acme/linked-resource-kit",
         "host-corpus/package-origin/app/node_modules/@aurelia/runtime-html",
         "node_modules/@aurelia/router",
+        "node_modules/@aurelia/template-compiler",
         "node_modules/aurelia",
       ]);
       expect(rendered.links.every((link: { kind: string }) => (
@@ -1837,6 +1849,7 @@ describe("Extension Host support runner", () => {
         (link: { relativePath: string }) => link.relativePath,
       )).toEqual([
         "node_modules/@aurelia/router",
+        "node_modules/@aurelia/template-compiler",
         "node_modules/aurelia",
       ]);
     } finally {
@@ -1940,12 +1953,14 @@ describe("Extension Host support runner", () => {
         "host-corpus/package-origin/app/node_modules/@acme/linked-resource-kit",
         "host-corpus/package-origin/app/node_modules/@aurelia/runtime-html",
         "node_modules/@aurelia/router",
+        "node_modules/@aurelia/template-compiler",
         "node_modules/aurelia",
       ]);
       expect(minimum.rendered.links.map(
         (link: { relativePath: string }) => link.relativePath,
       )).toEqual([
         "node_modules/@aurelia/router",
+        "node_modules/@aurelia/template-compiler",
         "node_modules/aurelia",
       ]);
 
@@ -1954,6 +1969,10 @@ describe("Extension Host support runner", () => {
       for (const receipt of [current, minimum]) {
         const bootstrapPath = join(receipt.rendered.workspaceRoot, "host-corpus/entrypoints/main.ts");
         const bootstrap = readFileSync(bootstrapPath, "utf8");
+        expect(bootstrap).toContain(".hostRegistrations ?? []");
+        expect(bootstrap).toContain("Aurelia.register(runtimeRegistrations).app(GlobalHelper).start();");
+        expect(realpathSync(join(receipt.rendered.workspaceRoot, "node_modules/@aurelia/template-compiler")))
+          .toBe(realpathSync(resolve(dirname(runnerPath), "../../semantic-runtime/node_modules/@aurelia/template-compiler")));
         const importedPaths = [...bootstrap.matchAll(/^import '(.+)';$/gmu)]
           .map((match) => resolve(dirname(bootstrapPath), `${match[1]}.ts`));
         const alphaPaths = receipt.descriptor.projectTopology.projects[0].sourceInput.files

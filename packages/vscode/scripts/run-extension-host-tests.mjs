@@ -55,7 +55,13 @@ const extensionTestsPath = join(extensionDevelopmentPath, "test", "extension-hos
 const installedDriverRoot = join(extensionDevelopmentPath, "test", "installed-driver");
 const sourceWorkspace = join(repoRoot, "fixtures", "hello-world");
 const semanticRuntimeDependencies = join(repoRoot, "packages", "semantic-runtime", "node_modules");
-const rootWorkspaceDependencySpecifiers = Object.freeze(["aurelia", "@aurelia/router"]);
+// The duplicates and effective-definitions apps import template-compiler directly.
+// Neither their registrations nor inventory coverage may depend on hoisting.
+const rootWorkspaceDependencySpecifiers = Object.freeze([
+  "aurelia",
+  "@aurelia/router",
+  "@aurelia/template-compiler",
+]);
 const disposableTempBoundary = join(repoRoot, ".temp");
 const tempRoot = join(repoRoot, ".temp", "vscode-extension-host");
 const resourceDiscoveryFixtureManifest = join(
@@ -915,7 +921,7 @@ export const resourceDiscoveryGeneratedInputWriters = Object.freeze({
 function generateAlphaEntrypointInput(context) {
   requireGeneratedInputContract(
     context.input,
-    "resource-discovery-alpha-entrypoint/1",
+    "resource-discovery-alpha-entrypoint/2",
     "host-corpus/entrypoints",
     ["current-stable", "minimum"],
   );
@@ -932,7 +938,18 @@ function generateAlphaEntrypointInput(context) {
       ? ["../package-origin/app/src/main", "../page-drain/src/main"]
       : []),
   ];
-  context.write("main.ts", `${modules.map((module) => `import '${module}';`).join("\n")}\n`);
+  // Keep the project inventory genuinely open without making the long-suffix
+  // app's own template scope incomplete. Reuse an existing helper in a separate
+  // app so this host-supplied registration adds no invented inventory rows.
+  context.write("main.ts", [
+    ...modules.map((module) => `import '${module}';`),
+    "import Aurelia from 'aurelia';",
+    "import { GlobalHelper } from '../local-templates/src/global-resources';",
+    "",
+    "const runtimeRegistrations = (globalThis as { hostRegistrations?: unknown[] }).hostRegistrations ?? [];",
+    "Aurelia.register(runtimeRegistrations).app(GlobalHelper).start();",
+    "",
+  ].join("\n"));
 }
 
 function generateLongSuffixDuplicateInputs(context) {
@@ -2482,7 +2499,7 @@ function validateBaselineTreeFacts(value, context, label) {
   const expectedProjects = new Map([
     ["host-alpha", { coverage: "open", rowCount: context.versionLane === "current-stable"
       ? context.fixture.witnesses.pageDrain.rowCount
-      : null }],
+      : 101 }],
   ]);
   validateDefaultAppPublicationProjects(nodes, context.fixture, "host-alpha", label);
   for (const [projectKey, expected] of expectedProjects) {
@@ -2495,9 +2512,7 @@ function validateBaselineTreeFacts(value, context, label) {
       `${label}.${projectKey}.contextValue`,
     );
     requirePositiveInteger(projectNode.event.answerRowCount, `${label}.${projectKey}.answerRowCount`);
-    if (expected.rowCount != null) {
-      requireEqual(projectNode.event.answerRowCount, expected.rowCount, `${label}.${projectKey}.answerRowCount`);
-    }
+    requireEqual(projectNode.event.answerRowCount, expected.rowCount, `${label}.${projectKey}.answerRowCount`);
     const descendants = descendantRecords(nodes, projectNode.event.nodeId);
     const resources = descendants.filter((record) => record.event.nodeKind === "resource");
     requireEqual(resources.length, projectNode.event.answerRowCount, `${label}.${projectKey} resource rows`);
@@ -6225,10 +6240,10 @@ function validatePageDrainWitness(value) {
     headerOnly: 5,
     visibilityOnly: 0,
     localTemplates: 5,
-    excludedCompilerSyntax: 60,
+    excludedCompilerSyntax: 61,
     unnamedDefinitions: 0,
     unresolvedModules: 0,
-    openVisibility: 2,
+    openVisibility: 1,
   });
   for (const [field, expectedName] of [["first", "page-drain-000"], ["last", "page-drain-500"]]) {
     const rowLabel = `${label}.${field}`;
@@ -6429,7 +6444,7 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
       requestedScopeIdentityKey: baseline.scopeIdentityKey,
       selection: "absent",
       rowCount: 0,
-      completeness: availabilityCompleteness(30),
+      completeness: availabilityCompleteness(601, 96),
       selectedTemplate: null,
       candidate: expectedScopeCandidate,
       displayText: "Choose a current template compiler scope before inspecting available resources.",
@@ -6443,7 +6458,7 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
       requestedScopeIdentityKey: null,
       selection: "exact",
       rowCount: 29,
-      completeness: availabilityCompleteness(30),
+      completeness: availabilityCompleteness(601, 96),
       selectedTemplate: expectedScopeCandidate,
       candidate: expectedScopeCandidate,
       displayText: "long-suffix-app: 29 available runtime resource(s).",
@@ -6473,7 +6488,7 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
     "result",
     "selection",
     "coverage",
-    "rowCount",
+    "rowCountByLane",
     "completeness",
     "removedIdentityKey",
     "removedIdentityPresent",
@@ -6482,11 +6497,13 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
   requireEqual(inventory.result, "answered", `${label}.afterRemoval.inventory.result`);
   requireEqual(inventory.selection, "not-applicable", `${label}.afterRemoval.inventory.selection`);
   requireEqual(inventory.coverage, "open", `${label}.afterRemoval.inventory.coverage`);
-  requireEqual(inventory.rowCount, 29, `${label}.afterRemoval.inventory.rowCount`);
+  validateLaneCounts(inventory.rowCountByLane, `${label}.afterRemoval.inventory.rowCountByLane`, {
+    "current-stable": 605, minimum: 100,
+  });
   validateCompleteness(
     inventory.completeness,
     `${label}.afterRemoval.inventory.completeness`,
-    availabilityCompleteness(29),
+    availabilityCompleteness(600, 95),
   );
   requireEqual(
     inventory.removedIdentityKey,
@@ -6514,7 +6531,7 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
       requestedScopeIdentityKey: expected.scopeIdentityKey,
       selection: "absent",
       rowCount: 0,
-      completeness: availabilityCompleteness(29),
+      completeness: availabilityCompleteness(600, 95),
       selectedTemplate: null,
       candidate: afterRemovalCandidateValue,
       displayText: "Choose a current template compiler scope before inspecting available resources.",
@@ -6528,7 +6545,7 @@ function validateAvailabilityRaceWitness(value, label, removedIdentityKey) {
       requestedScopeIdentityKey: null,
       selection: "exact",
       rowCount: 29,
-      completeness: availabilityCompleteness(29),
+      completeness: availabilityCompleteness(600, 95),
       selectedTemplate: afterRemovalCandidateValue,
       candidate: afterRemovalCandidateValue,
       displayText: "long-suffix-app: 29 available runtime resource(s).",
@@ -6577,16 +6594,18 @@ function availabilityCandidateFromSelection(selection) {
   };
 }
 
-function availabilityCompleteness(fullDefinitions) {
+// Even an exact 29-row template answer carries project-wide completeness.
+// Only current-stable includes the page-drain and package-origin apps.
+function availabilityCompleteness(currentStable, minimum) {
   return {
-    fullDefinitions,
-    headerOnly: 0,
+    fullDefinitionsByLane: { "current-stable": currentStable, minimum },
+    headerOnly: 5,
     visibilityOnly: 0,
-    localTemplates: 0,
-    excludedCompilerSyntax: 19,
+    localTemplates: 5,
+    excludedCompilerSyntax: 61,
     unnamedDefinitions: 0,
     unresolvedModules: 0,
-    openVisibility: 2,
+    openVisibility: 1,
   };
 }
 
@@ -6821,20 +6840,22 @@ function requireUniqueIdentityArray(value, label, nonempty) {
   return value;
 }
 
+function validateLaneCounts(value, label, expected) {
+  const counts = exactObject(value, ["current-stable", "minimum"], label);
+  for (const lane of ["current-stable", "minimum"]) {
+    requireEqual(counts[lane], expected[lane], `${label}.${lane}`);
+  }
+}
+
 function validateCompleteness(value, label, expected) {
-  const fields = [
-    "fullDefinitions",
-    "headerOnly",
-    "visibilityOnly",
-    "localTemplates",
-    "excludedCompilerSyntax",
-    "unnamedDefinitions",
-    "unresolvedModules",
-    "openVisibility",
-  ];
+  const fields = Object.keys(expected);
   const completeness = exactObject(value, fields, label);
   for (const field of fields) {
-    requireEqual(completeness[field], expected[field], `${label}.${field}`);
+    if (field === "fullDefinitionsByLane") {
+      validateLaneCounts(completeness[field], `${label}.${field}`, expected[field]);
+    } else {
+      requireEqual(completeness[field], expected[field], `${label}.${field}`);
+    }
   }
 }
 
@@ -7270,10 +7291,9 @@ function approvedMaterializationLinkLeaves(cleanupRoot, workspaceRoot, versionLa
   requireSafeRelativePath(relativeWorkspace, "materialized workspace cleanup path", false);
   const workspaceLinks = [
     // Accept one stale pre-direct-link workspace during disposable cleanup. New materializations authenticate only
-    // the two package leaves below, and this path is still confined to the exact .temp shard workspace.
+    // the direct package leaves below, and this path is still confined to the exact .temp shard workspace.
     "node_modules",
-    "node_modules/aurelia",
-    "node_modules/@aurelia/router",
+    ...rootWorkspaceDependencySpecifiers.map((specifier) => `node_modules/${specifier}`),
   ];
   if (versionLane === "current-stable") {
     workspaceLinks.push(
