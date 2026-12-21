@@ -3,8 +3,11 @@ import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
+import { nullishExpressionKind } from '../evaluation/nullish-expression.js';
 import { readEffectiveObjectProperty, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
+import { unwrapExpressionAstNodeParens } from '../expression/parse-result-inspection.js';
+import { runtimeAssignmentTargetAstForExpression } from '../expression/runtime-assignment.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkSelection } from '../framework/versions.js';
 import { SourceFileRole } from '../kernel/address.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
@@ -13,6 +16,7 @@ import type { KernelStoreReadView } from '../kernel/store.js';
 import { runtimeOperationMayBeReached } from '../runtime-expression/runtime-operation.js';
 import { bindingExpressionAstForProduct, readTemplateExpressionParse } from '../template/expression-parse-product.js';
 import { HydrateTemplateControllerInstruction, InterpolationInstruction, PropertyBindingInstruction, SetPropertyInstruction, TemplateBindingMode } from '../template/instruction-ir.js';
+import { PortalBindableName } from '../template/portal-source.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { IteratorBindingScopeEffect } from '../template/runtime-binding.js';
 import { RuntimeControllerCreationKind, type RuntimeControllerFrame } from '../template/runtime-controller.js';
@@ -88,14 +92,21 @@ export function collectPortalCallbackTypeSites(
   return rows;
 }
 
-function mayHaveNestedViews(config: ts.Expression): boolean {
+// An empty child list rules out nested controller ranges, but not a parent
+// binding in the light DOM of a dashed Web Component. app() is also an
+// adoption entry point, but only report it with an explicit scope option.
+function hydrationTargets(config: ts.Expression, app: boolean, typeSystem: TypeSystemProject): 'none' | 'parent' | 'nested' {
   const object = unwrapExpression(config);
-  if (!ts.isObjectLiteralExpression(object)) return true;
-  const scope = readEffectiveObjectProperty(object, 'ssrScope');
-  if (scope === undefined || scope?.kind === ts.SyntaxKind.NullKeyword) return false;
-  if (!scope || !ts.isObjectLiteralExpression(scope)) return true;
+  if (!ts.isObjectLiteralExpression(object)) return app ? 'none' : 'nested';
+  const property = readEffectiveObjectProperty(object, 'ssrScope');
+  if (property === undefined) return 'none';
+  if (property === null) return app ? 'none' : 'nested';
+  if (nullishExpressionKind(property, typeSystem)) return 'none';
+  const scope = unwrapExpression(property);
+  if (!ts.isObjectLiteralExpression(scope)) return 'nested';
   const children = readEffectiveObjectProperty(scope, 'children');
-  return !children || !ts.isArrayLiteralExpression(children) || children.elements.length !== 0;
+  const list = children && unwrapExpression(children);
+  return list && ts.isArrayLiteralExpression(list) && list.elements.length === 0 ? 'parent' : 'nested';
 }
 
 export function collectHydrationSites(
@@ -104,28 +115,34 @@ export function collectHydrationSites(
   const rows: SemanticFrameworkObservation[] = [];
   const lifecycle = framework.rules.find(rule => rule.id === 'hydrate-lifecycle');
   const nested = framework.rules.find(rule => rule.id === 'hydration-nested-targets');
+  const child = framework.rules.find(rule => rule.id === 'hydration-child-view');
   for (const source of project.sourceFiles) {
     if (source.role !== SourceFileRole.AppSource) continue;
     const file = typeSystem.readProgramSourceFileByProjectPath(source.path);
     if (!file || file.isDeclarationFile || !file.statements.some(statement => ts.isImportDeclaration(statement)
       && ts.isStringLiteralLike(statement.moduleSpecifier) && aureliaInstanceModules.has(statement.moduleSpecifier.text))) continue;
-    const checker = typeSystem.forSourceFile(file.fileName).checker;
+    const projectOwner = typeSystem.forSourceFile(file.fileName);
     const filePath = path.resolve(project.rootDir, file.fileName);
     function visit(node: ts.Node): void {
       if (ts.isCallExpression(node) && node.arguments.length === 1 && ts.isPropertyAccessExpression(node.expression)
-        && node.expression.name.text === 'hydrate') {
-        const owner = aureliaInstanceImport(node.expression.expression, checker);
+        && (node.expression.name.text === 'hydrate' || node.expression.name.text === 'app')) {
+        const app = node.expression.name.text === 'app';
+        const targets = hydrationTargets(node.arguments[0]!, app, projectOwner);
+        const owner = app && targets === 'none' ? null : aureliaInstanceImport(node.expression.expression, projectOwner.checker, app);
         if (owner) {
           const method = node.expression.name;
           const site = { filePath, start: method.getStart(), end: method.end };
-          const open = lifecycle?.basis === 'installed' && !hasRuntimeHtmlOwner(owner, framework)
-            ? 'Check which runtime-html implementation provides this hydrate call.' : undefined;
-          if (lifecycle) rows.push(observeRule(site, lifecycle,
+          const open = (lifecycle ?? child)?.basis === 'installed' && !hasRuntimeHtmlOwner(owner, framework)
+            ? `Check which runtime-html implementation provides this ${method.text} call.` : undefined;
+          if (!app && lifecycle) rows.push(observeRule(site, lifecycle,
             'hydrate activates the root outside start. Calling stop alone leaves it active; await root.deactivate() before root.dispose().',
             'hydrate runs through start and emits au-started. Use await au.stop(true) before au.dispose(); direct root teardown can leave the app running (AUR0771).', open));
-          if (nested && mayHaveNestedViews(node.arguments[0]!)) rows.push(observeRule(site, nested,
-            'If the adopted markup has nested views, a following binding can attach inside the nested view. Editing one input can update another field.',
-            'The target scan skips nested controller marker ranges. Check nested custom elements and the following input independently, especially with as-element.', open));
+          if (nested && targets === 'nested') rows.push(observeRule(site, nested,
+            'If the adopted markup contains a nested template controller, a following binding can attach inside its view.',
+            'The target scan skips nested controller marker ranges before binding the following field.', open));
+          if (child && targets !== 'none') rows.push(observeRule(site, child,
+            'When adopting server HTML, guessing from the tag name can skip a Web Component’s light DOM or attach the next field inside an as-element child.',
+            'Hydration follows the compiled element boundary. Parent bindings can reach light DOM without consuming the child view’s targets.', open));
         }
       }
       ts.forEachChild(node, visit);
@@ -143,14 +160,15 @@ function updatingValue(store: ProductDetailReadView, instruction: HydrateTemplat
 }
 
 // Follow ownership, not markup ancestry. A linked Else borrows the If's
-// cache policy. With forwards detachment but doesn't promise that its own
-// children are retained across releases, so traverse it only for settlement.
+// cache policy. With forwards detachment but doesn't promise retention.
+// The portal case needs both a changing scope here and the reuse rule below.
 function owningIf(
   store: ProductDetailReadView,
   controller: RuntimeControllerFrame,
   resource: TemplateResourceRuntimeAnalysisEmission,
-  throughWith: boolean,
+  edge: 'direct' | 'settlement' | 'portal',
 ): HydrateTemplateControllerInstruction | null {
+  let throughWith = false;
   for (let view = controller.parent; view?.creationKind === RuntimeControllerCreationKind.SyntheticView;) {
     const handle = view.syntheticOwnerInstructionProductHandle;
     const parent = view.parent;
@@ -158,10 +176,13 @@ function owningIf(
     const owner = store.readProductDetail(TemplateProductDetails.Instruction, handle);
     if (!(owner instanceof HydrateTemplateControllerInstruction)) return null;
     const name = frameworkTemplateControllerSemanticsForInstruction(store, owner)?.controllerName;
-    if (name === BuiltInTemplateControllerName.With && throughWith) {
+    if (name === BuiltInTemplateControllerName.With && edge !== 'direct') {
+      if (edge === 'portal' && !hasAttachedInput(store, owner)) return null;
+      throughWith = true;
       view = parent.parent;
       continue;
     }
+    if (edge === 'portal' && !throughWith) return null;
     if (name === BuiltInTemplateControllerName.If) return updatingValue(store, owner) ? owner : null;
     if (name !== BuiltInTemplateControllerName.Else || owner.linkTargetOpen) return null;
     const link = resource.runtimeAnalysis.scopes.templateControllerLinks.find(item => item.sourceController === parent);
@@ -206,36 +227,80 @@ function hasAttachedInput(store: ProductDetailReadView, owner: HydrateTemplateCo
     && !templateControllerCaseHasExactMatchDomain(store, owner);
 }
 
-function portalCanChangeTarget(store: ProductDetailReadView, owner: HydrateTemplateControllerInstruction): boolean {
+// A position change can rerun callbacks without changing the target argument.
+function portalCanMove(
+  store: ProductDetailReadView, owner: HydrateTemplateControllerInstruction, effect: 'target' | 'callback',
+): boolean {
   if (updatingValue(store, owner)) return true;
   const selector = templateControllerStaticValue(store, owner);
   const target = templateControllerValuePropertyBinding(store, owner);
   const canUseContext = !!selector || !!target && target.bindingMode !== TemplateBindingMode.FromView;
+  const canMove = (property: string | null) => property === PortalBindableName.RenderContext && canUseContext
+    || property === PortalBindableName.Position && effect === 'callback';
   return owner.bindingInstructionProductHandles.some(handle => {
     const binding = store.readProductDetail(TemplateProductDetails.Instruction, handle);
     if (binding instanceof InterpolationInstruction
-      && (binding.target === 'target' || (binding.target === 'renderContext' && canUseContext))) {
+      && (binding.target === PortalBindableName.Target || canMove(binding.target))) {
       return binding.expressionProductHandles.some(expression => {
         const ast = bindingExpressionAstForProduct(store, expression);
         return ast != null && ast.$kind !== 'PrimitiveLiteral';
       });
     }
-    if (!canUseContext || !(binding instanceof PropertyBindingInstruction) || binding.targetProperty !== 'renderContext'
+    if (!(binding instanceof PropertyBindingInstruction) || !canMove(binding.targetProperty)
       || (binding.bindingMode !== TemplateBindingMode.ToView && binding.bindingMode !== TemplateBindingMode.TwoWay)) return false;
-    const context = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
-    return context != null && context.$kind !== 'PrimitiveLiteral';
+    const ast = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
+    return ast != null && unwrapExpressionAstNodeParens(ast).$kind !== 'PrimitiveLiteral';
   });
 }
 
-function hasLeavingCallback(store: ProductDetailReadView, controller: HydrateTemplateControllerInstruction): boolean {
-  return controller.bindingInstructionProductHandles.some(handle => {
+// A portal can publish a default through a binding without any callback.
+// Conversely, an arrow can receive a different argument on a move but its
+// lexical this cannot be changed by the portal's call receiver.
+function portalCallbacks(store: ProductDetailReadView, controller: HydrateTemplateControllerInstruction) {
+  let leaving = false;
+  let receivesContext = false;
+  let leavesWithContext = false;
+  let receiver: 'default' | 'explicit' | 'clearable' | 'write' = 'default';
+  for (const handle of controller.bindingInstructionProductHandles) {
     const binding = store.readProductDetail(TemplateProductDetails.Instruction, handle);
-    if (!(binding instanceof PropertyBindingInstruction) || binding.bindingMode === TemplateBindingMode.FromView
-      || (binding.targetProperty !== 'deactivating' && binding.targetProperty !== 'deactivated')) return false;
-    let callback = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
-    while (callback?.$kind === 'Paren') callback = callback.expression;
-    return callback != null && callback.$kind !== 'PrimitiveLiteral';
-  });
+    if (binding instanceof InterpolationInstruction && binding.target === PortalBindableName.CallbackContext
+      || binding instanceof SetPropertyInstruction && binding.targetProperty === PortalBindableName.CallbackContext) {
+      receiver = 'explicit';
+    }
+    if (!(binding instanceof PropertyBindingInstruction)) continue;
+    const property = binding.targetProperty;
+    if (property === PortalBindableName.CallbackContext) {
+      const ast = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
+      if (!ast || receiver !== 'default') {
+        receiver = 'explicit'; // Neither malformed nor competing inputs establish an implicit receiver.
+        continue;
+      }
+      const value = unwrapExpressionAstNodeParens(ast);
+      if (binding.bindingMode === TemplateBindingMode.TwoWay || binding.bindingMode === TemplateBindingMode.FromView) {
+        const target = runtimeAssignmentTargetAstForExpression(value);
+        receiver = target.$kind === 'AccessScope' || target.$kind === 'AccessMember' || target.$kind === 'AccessKeyed'
+          ? 'write' : 'explicit';
+      } else {
+        receiver = binding.bindingMode === TemplateBindingMode.ToView
+          && value.$kind !== 'PrimitiveLiteral' && value.$kind !== 'AccessThis' && value.$kind !== 'AccessBoundary'
+          ? 'clearable' : 'explicit';
+      }
+      continue;
+    }
+    const exit = property === PortalBindableName.Deactivating || property === PortalBindableName.Deactivated;
+    if (binding.bindingMode === TemplateBindingMode.FromView
+      || (!exit && property !== PortalBindableName.Activating && property !== PortalBindableName.Activated)) continue;
+    const ast = bindingExpressionAstForProduct(store, binding.expressionProductHandle);
+    if (!ast) continue;
+    const callback = unwrapExpressionAstNodeParens(ast);
+    if (callback.$kind === 'PrimitiveLiteral') continue;
+    leaving ||= exit;
+    if (callback.$kind !== 'ArrowFunction') {
+      receivesContext = true;
+      leavesWithContext ||= exit;
+    }
+  }
+  return { leaving, receivesContext, leavesWithContext, receiver };
 }
 
 export function collectLifecycleSites(
@@ -261,9 +326,39 @@ export function collectLifecycleSites(
     const site = { filePath: sourceFileAddressHostPath(workspaceRootDir, source.sourceFile), start, end };
     if (kind === BuiltInTemplateControllerName.Portal) {
       const rule = rules?.find(candidate => candidate.id === 'portal-deactivation-target');
-      if (rule && portalCanChangeTarget(store, instruction) && hasLeavingCallback(store, instruction)) rows.push(observeRule(site, rule,
+      const context = rules?.find(candidate => candidate.id === 'portal-callback-context');
+      const callbacks = portalCallbacks(store, instruction);
+      if (rule && callbacks.leaving && portalCanMove(store, instruction, 'target')) rows.push(observeRule(site, rule,
         'When the portal changes targets, deactivating and deactivated receive the destination.',
         'When the portal changes targets, deactivating and deactivated receive the element being left. Moves run one at a time.'));
+      if (!context) continue;
+      if (callbacks.receiver === 'write') {
+        rows.push(observeRule(site, context,
+          'At attachment, the portal fills an empty callbackContext with the binding context. This can write the default back to your model.',
+          'The portal no longer writes a default to callbackContext or back to your model. Callbacks use the current scope when the override is null or undefined.'));
+      } else if (callbacks.receiver === 'clearable' && callbacks.receivesContext
+        && (callbacks.leavesWithContext || portalCanMove(store, instruction, 'callback'))) {
+        rows.push(observeRule(site, context,
+          'If you clear the override while attached, the next callback receives the cleared value as this. The default is set only at attachment.',
+          'If you clear the override to null or undefined, the next callback uses the current binding context as this. An explicit service still wins.'));
+      } else if (callbacks.receiver === 'default' && callbacks.receivesContext) {
+        const cache = controllers.map(controller => {
+          const owner = owningIf(store, controller, resource, 'portal');
+          return owner != null && cachePolicy(store, owner);
+        });
+        if (cache.every(value => value === false)) continue;
+        const reuse = rules?.find(candidate => candidate.id === 'with-view-reattach');
+        const open = !cache.every(Boolean) || !reuse || reuse.state === 'unknown'
+          ? 'Check whether reopening this if reuses the portal under with.' : undefined;
+        // RCs recreate this view. Only reuse combined with a stored default
+        // can leave callbacks on record A after the view switches to B.
+        const fresh = reuse?.state === 'disabled';
+        const row = observeRule(site, context,
+          fresh ? 'Reopening creates a new portal inside with. The default callback receiver comes from the current record.'
+            : 'Reopening reuses the portal inside with. After switching records, callbacks can still use the previous record as this.',
+          'Reopening reuses the portal inside with. Callbacks use the current record as this.', open);
+        rows.push(row.state === 'unknown' ? row : { ...row, value: fresh || context.state === 'enabled' ? 'current-record' : 'previous-record' });
+      }
       continue;
     }
     if (kind === BuiltInTemplateControllerName.If) {
@@ -273,7 +368,8 @@ export function collectLifecycleSites(
         'When this uncached branch closes, the view is disposed after deactivation.'));
       continue;
     }
-    const branches = controllers.map(controller => owningIf(store, controller, resource, kind === BuiltInTemplateControllerName.Promise));
+    const edge = kind === BuiltInTemplateControllerName.Promise ? 'settlement' : 'direct';
+    const branches = controllers.map(controller => owningIf(store, controller, resource, edge));
     if (kind === BuiltInTemplateControllerName.Promise) {
       const rule = rules?.find(candidate => candidate.id === 'promise-after-detach');
       if (rule && branches.some(Boolean) && hasAttachedInput(store, instruction)) rows.push(observeRule(site, rule,
