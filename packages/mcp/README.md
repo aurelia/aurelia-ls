@@ -163,7 +163,11 @@ pnpm --filter @aurelia-ls/mcp build
 node packages/mcp/out/query.js explain --workspaceRoot /work/report-export --filePath src/daily-report.html --line 3 --character 16
 ```
 
-Look for `Mode here`. Use `node packages/mcp/out/query.js list` to see the
+To [trace a navigation](docs/task-comparison.md#where-does-this-navigation-start-source-build)
+in a source build, point `explain` at the link value or the first argument
+of a router call. This uses the active rules; it doesn't run the app.
+
+For the binding above, look for `Mode here`. Use `node packages/mcp/out/query.js list` to see the
 other commands. The [agent walkthrough](../../docs/agent-workflows.md)
 shows how to find the other callers before changing a shared default.
 

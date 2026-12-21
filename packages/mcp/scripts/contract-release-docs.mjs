@@ -213,7 +213,9 @@ const previous = await read('release-notes/mcp-v0.2.0.md');
 assert.ok(previous.includes('aurelia-ls-mcp-0.2.0.tgz'));
 const expertNotes = await read('release-notes/mcp-v0.3.0.md');
 const queryKinds = Object.values(SemanticAppQueryKind);
-assert.equal(new Set(queryKinds).size, 91, 'Update the expert catalog documentation if its surface changes');
+assert.equal(new Set(queryKinds).size, 92, 'Update the expert catalog documentation if its surface changes');
+assert.ok(queryKinds.includes('navigation-context') && expert.includes('`navigation-context`'),
+  'Document the active placement query independently of historical router comparisons');
 const additions = expertNotes.split('73 to 91 query kinds.')[1]?.split('Use `aurelia_app_query_catalog`')[0];
 const previousKinds = [...(additions ?? '').matchAll(/`([a-z-]+)`/g)].map(([, kind]) => kind);
 assert.equal(new Set(previousKinds).size, 18, 'The 0.3 migration list is incomplete');

@@ -477,10 +477,13 @@ with unsaved changes can correctly disagree with this disk-based answer.
 ## App Queries
 
 `aurelia_app_query_catalog` is static, workspace-independent vocabulary. It
-accepts optional `group` and `queryKind` filters and reports all 91 query kinds,
+accepts optional `group` and `queryKind` filters and reports the available query kinds,
 minimum analysis depth, runtime boundary, selector support, paging, detail,
 batching, and continuation affordances. It does not accept `workspaceRoot` or
 create a managed session.
+
+The published 0.4.0 catalog has 91 query kinds. The current source
+build adds `navigation-context`, bringing the count to 92.
 
 The 18 query kinds added in 0.3.0 are:
 
@@ -538,6 +541,29 @@ keeps its own evidence. Invalid cursors must be retried without the cursor.
 
 More than one cause can apply. The field is optional: its absence is
 not proof that an answer is complete.
+
+### Inspect current route context (source build)
+
+Use `aurelia_app_query` with `queryKind: "navigation-context"` and a
+`cursor` on a link value or the first argument of a router call. For
+example, substitute the actual positions from the [worked
+case](task-comparison.md#where-does-this-navigation-start-source-build):
+
+```sh
+node packages/mcp/out/query.js --expert app-query --workspaceRoot /work/store --queryKind navigation-context --cursor src/members.ts:12:24
+```
+
+The result describes the active placement(s), not the live route.
+`origin` is the starting context before path prefixes; `start` is the
+first table consulted; `matched` is the table supplying the match when
+known. Treat a disagreement between targets, an omitted placement or
+an unresolved receiver as a reason to inspect further. Compare
+`placementCount` with the rows shown. The expert preview is bounded;
+it's not an offset-paged query.
+
+`template-cursor-info` can also include `navigationContext` beside
+the original template evidence. `routerComparison` is still an explicit
+comparison on a template, not an input to `navigation-context`.
 
 ### Review a router link (0.4.0)
 

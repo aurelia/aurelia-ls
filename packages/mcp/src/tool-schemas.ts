@@ -80,12 +80,12 @@ const sourceFileSchema = z.object({
 
 const cursorSchema = sourceFileSchema.extend({
   line: z.number().int().nonnegative()
-    .describe('Zero-based source line for a template cursor.'),
+    .describe('Zero-based source line at the selected token.'),
   character: z.number().int().nonnegative()
     .describe('Zero-based character; use member token for member-owner type answers.'),
   offset: z.number().int().nonnegative().nullable().optional()
     .describe('Zero-based offset, if known.'),
-}).strict().describe('Source cursor for template cursor/completion queries.');
+}).strict().describe('Source cursor for navigation-context, template cursor or completion queries.');
 
 const observedDependencyLocusSchema = z.discriminatedUnion('kind', [
   z.object({

@@ -60,7 +60,9 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
           prepared = selected;
         } else {
           prepared = await task(context, selected.projectKey, scope, selected.source);
-          if (name === 'aurelia_migration' || name === 'aurelia_rename'
+          const route = name === 'aurelia_explain' && prepared.answer.value != null
+            && typeof prepared.answer.value === 'object' && 'navigationContext' in prepared.answer.value;
+          if (route || name === 'aurelia_migration' || name === 'aurelia_rename'
             || (name === 'aurelia_framework' && (!('view' in scope) || (scope.view !== 'build' && scope.view !== 'serve')))) {
             if (prepared.answer.result === SemanticRuntimeAnswerResult.Answered) {
               prepared = withConfigurationNotice(selectedConfiguration(context, selected.projectKey), scope, prepared);
@@ -96,10 +98,11 @@ export function aureliaTaskOperations(sessions: SemanticRuntimeSessionRegistry):
         view: z.literal('candidates').optional().describe('Follow candidateCall to page unproven locations separately. Never returns edits or verified references.'),
         expectedText: z.string().min(1).optional().describe('With newName, require this exact spelling under the cursor. Recheck the plan before editing.') },
       run('aurelia_rename', renameTask, validateRename)),
-    operation('aurelia_explain', 'Explain a template token',
-      'Inspect a binding, event, member, custom element, attribute or route at a template cursor. Use view=bindables on a component name for its public attributes.' + atCursor,
-      { ...position, view: z.literal('bindables').optional().describe('Read bindable names, types and modes for the selected resource.'),
-        page: page.describe('Only for view=bindables. Follow nextCall; restart after edits.') },
+    operation('aurelia_explain', 'Explain a template token or navigation',
+      'Inspect a template token or a router call on saved source. For a link or call, see where lookup starts under active rules. Use view=bindables on a component name for its public attributes.' + atCursor,
+      { ...position, view: z.enum(['bindables', 'navigation']).optional()
+        .describe('Bindables: public names, types and modes. Navigation: inspect active placements at this link or call, not a version comparison.'),
+        page: page.describe('Only for view=bindables or view=navigation. Follow nextCall; restart after edits.') },
       run('aurelia_explain', explainTask, validateExplain)),
     operation('aurelia_check', 'Check saved sources',
       'Check a project or file. Omit filePath to include consumers. Use aurelia.project.json for configuration issues, separate from app checks and baselines. Omit page for view=baseline and omit view with since.',

@@ -158,7 +158,7 @@ the selected declaration and scope, not just the spelling.
 | MCP name | CLI command | Main inputs |
 |---|---|---|
 | `aurelia_map` | `map` | Optional `projectKey`, `filePath`, feature `query` or `view: projects\|features\|files` |
-| `aurelia_explain` | `explain` | Template `filePath` and `offset` or `line`, `character`; `view: "bindables"` for public inputs |
+| `aurelia_explain` | `explain` | Template `filePath` and `offset` or `line`, `character`; `view: "bindables"` for public inputs. Source builds also inspect [links and router calls](#where-does-this-navigation-start-source-build) |
 | `aurelia_rename` | `rename` | TypeScript or template position; references unless `newName` requests a plan. Optional `expectedText` with `newName` |
 | `aurelia_check` | `check` | Project or file diagnostics; `view: "summary"` or retained baseline comparison. Check `aurelia.project.json` separately. |
 | `aurelia_framework` | `framework` | Installed packages, active rules and targets; `view: "build"` or `"serve"` for Vite settings |
@@ -243,6 +243,54 @@ A linked library template can be visible through a named consumer without
 being editable or independently checkable there. An empty feature search
 doesn't prove absence from source. Use `view: "files"` for admitted files,
 or ordinary search for arbitrary text.
+
+## Where does this navigation start? (source build)
+
+A user is on **Members**, under **Users**. An Admins link works in the
+layout but fails when moved into the page. The address in the browser
+hasn't changed. The owner of the link has.
+
+With the [source build](../README.md#develop-from-source), use
+`aurelia_explain` on the saved link **value**, or on the **first
+argument** of the router call, not on the method name. For example, if
+line 12 (zero-based) starts with `return this.local.load('../admins');`,
+the first dot inside the string is character 24. Substitute your workspace and actual
+position:
+
+```json
+{"name":"aurelia_explain","arguments":{"workspaceRoot":"/work/store","filePath":"src/members.ts","line":12,"character":24}}
+```
+
+Read `navigationContext` under the **active** rules. On the API freeze,
+given an `IContextRouter` call in Members and an `admins` path registered
+by Users:
+
+- **In**: App → Users → Members. This is the routed placement, not the
+  browser's current screen.
+- **From**: Members. An `IRouter` call without a context starts at the
+  app root instead. Check for an explicit context before assuming either.
+- **Lookup**: Users. The `../` crosses a routing level, not necessarily
+  one URL segment. A bare `admins` from Members doesn't reach its sibling.
+- **Match / Target**: the path in Users selects Admins. For a route ID,
+  the matching table can differ from the starting table. Neither a static
+  target nor a rendered href proves the transition will finish.
+
+Keep each placement separate. The cursor can select one spelling even
+when `placementCount` is greater than one. The range in `selection`
+identifies the token; `source` covers the operation. Check copied links,
+the written address and reload independently. A dynamic instruction
+can leave the destination unknown even when the origin is clear.
+See [Routing context](../../../docs/routing-context.md) for a shared
+route and a layout whose child adds no URL segment.
+
+Use `view: "navigation"` for only
+this evidence. Follow `nextCall` as issued in one retained session. After
+a save, inspect the current position again without the old page.
+
+This read doesn't require a framework comparison. It doesn't select the
+freeze or trace the live app. To ask **what changes** under another version,
+use [migration](#assess-migration) only if those tools are available.
+MCP 0.4.0 doesn't include this inspection.
 
 ## Explain and rename a token
 

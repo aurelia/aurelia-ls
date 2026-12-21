@@ -9,7 +9,9 @@ import {
   type SemanticRuntimeAppQueryBatchResult,
   type SemanticRuntimeSummary,
   type SemanticTemplateCursorInfoResult,
+  type SemanticNavigationContext,
 } from '@aurelia-ls/semantic-runtime';
+import { navigationReview } from './navigation-context.js';
 import { aureliaMcpToolNames as tools } from './tool-contracts.js';
 
 // Only the expert surface offers these tools. Project its advice without
@@ -31,7 +33,25 @@ export function expertCatalog(request?: SemanticAppQueryCatalogRequest) {
     `use ${tools.appQueryBatch} when several related app query rows are needed from one opened app world.`);
 }
 
-export function expertQuery(kind: SemanticAppQuery['kind'], answer: SemanticRuntimeAnswer<unknown>) {
+function activeRoute(kind: SemanticAppQuery['kind'], answer: SemanticRuntimeAnswer<unknown>) {
+  if (answer.result !== Result.Answered) return;
+  const route = kind === Query.NavigationContext ? answer.value as SemanticNavigationContext
+    : kind === Query.TemplateCursorInfo ? (answer.value as SemanticTemplateCursorInfoResult | null)?.navigationContext : null;
+  return route && navigationReview(route, answer.analysisBasis);
+}
+
+export function expertQuery(
+  kind: SemanticAppQuery['kind'], answer: SemanticRuntimeAnswer<unknown>, route = activeRoute(kind, answer),
+) {
+  if (route) {
+    // Comparison hover and active placement evidence answer different
+    // questions. Keep the two authorities separate even in one cursor read.
+    const value = kind === Query.TemplateCursorInfo ? answer.value as SemanticTemplateCursorInfoResult : null;
+    const displayText = [...route.lines, ...(value?.displayText ? [value.displayText] : [])].join('\n');
+    return { ...answer, value: value
+      ? { ...value, navigationContext: route.context, displayText }
+      : { ...route.context, displayText } };
+  }
   switch (kind) {
     case Query.AppDiagnostics:
       return answer.page?.returnedRows ? withHint(answer,
@@ -60,8 +80,15 @@ export function expertBatch(
   let rows: SemanticRuntimeAppQueryBatchResult['rows'][number][] | undefined;
   const comparisons: string[] = [];
   let compared = 0;
+  let reviewed = 0;
   for (const [index, row] of answer.value.rows.entries()) {
-    const child = expertQuery(row.queryKind, row.answer);
+    const route = activeRoute(row.queryKind, row.answer);
+    const child = expertQuery(row.queryKind, row.answer, route);
+    if (route && ++reviewed <= 3) {
+      const text = route.lines.join('\n');
+      comparisons.push(`#${index + 1} ` + (Buffer.byteLength(text) <= 2048 ? text
+        : `${route.context.placementCount} active placements. See structuredContent for the route context.`));
+    }
     // Two targets at the same cursor otherwise have identical batch
     // summaries. Reuse the issuer's bounded hover, not its full proof.
     if (row.queryKind === Query.TemplateCursorInfo && child.result === Result.Answered) {
@@ -72,7 +99,8 @@ export function expertBatch(
     rows ??= answer.value.rows.slice();
     rows[index] = { ...row, answer: child };
   }
-  if (compared > comparisons.length) comparisons.push(`${compared - comparisons.length} more link comparisons in structuredContent.`);
+  if (compared > 3) comparisons.push(`${compared - 3} more link comparisons in structuredContent.`);
+  if (reviewed > 3) comparisons.push(`${reviewed - 3} more active route contexts in structuredContent.`);
   if (!rows && !comparisons.length) return answer;
   const { value } = answer;
   return { ...answer, value: { ...value, rows: rows ?? value.rows,

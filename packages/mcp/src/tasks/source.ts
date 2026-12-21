@@ -1,6 +1,8 @@
 import path from 'node:path';
 import {
   canonicalTypeSystemPath,
+  SourceFileRole,
+  type SemanticNavigationContext,
   SemanticAppQueryKind as Query,
   SemanticRuntimeAnswerResult as Result,
   SemanticRuntimeAnswerCoverage as Coverage,
@@ -21,6 +23,7 @@ import { editNotice, needsCompilerReview, referenceLine, referenceLines, renameL
 import { diagnosticMessage } from '../result-text.js';
 import { bindableTarget, inspectBindables } from './bindables.js';
 import { packageCall } from './framework.js';
+import { navigationReview } from '../navigation-context.js';
 import { invalidProjection, pageCall } from '../continuation.js';
 import { finishSourceTask, type TaskResult } from './result.js';
 import type { SelectedSource } from './selection.js';
@@ -275,18 +278,33 @@ function adjacentAttributeValue(answer: SemanticRuntimeAnswer<SemanticTemplateCu
 }
 
 interface ExplainInput extends PointTask {
-  readonly view?: 'bindables';
+  readonly view?: 'bindables' | 'navigation';
 }
 
 export function validateExplain(input: ExplainInput) {
   validatePoint(input);
-  if (input.page && !input.view) throw new TypeError('Only view=bindables accepts a page.');
+  if (input.page && !input.view) throw new TypeError('Only view=bindables or view=navigation accepts a page.');
 }
 
 export async function explainTask(context: Context, projectKey: string, input: ExplainInput, source?: SelectedSource) {
   const { filePath } = input;
   const cursor = point(context, input, source);
   if ('answer' in cursor) return cursor;
+  const selector = { ...input, view: 'navigation' } as const;
+  const location = { projectKey, workspaceRoot: input.workspaceRoot, cursor };
+  const navigation = async () => await context.runtime.answerAppQuery({
+    ...defaults, projectKey, kind: Query.NavigationContext, cursor,
+  }) as SemanticRuntimeAnswer<SemanticNavigationContext>;
+  const standalone = (answer: SemanticRuntimeAnswer<SemanticNavigationContext>) => {
+    if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer);
+    const review = navigationReview(answer.value, answer.analysisBasis, { ...location, page: input.page });
+    const { page } = review;
+    if (page.cursorProblem) return finishSourceTask('aurelia_explain', input, projectKey,
+      invalidProjection(answer, page.cursorProblem.message, {}, page));
+    return finishSourceTask('aurelia_explain', selector, projectKey, { ...answer, page },
+      { navigationContext: review.context }, review.lines);
+  };
+  if (input.view === 'navigation') return standalone(await navigation());
   const answer = await context.runtime.answerAppQuery({
     ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor,
   }) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
@@ -295,6 +313,16 @@ export async function explainTask(context: Context, projectKey: string, input: E
     const detail = await inspectBindables(context, projectKey, cursor, answer, input.page);
     return finishSourceTask('aurelia_explain', input, projectKey, detail.answer, detail.value, detail.lines);
   }
+  // Inline templates also live in scripts. Keep the token's own diagnostics
+  // and definition; only try the other authority when no template was found.
+  if (source?.owner.role === SourceFileRole.AppSource && answer.selection === Selection.Absent
+    && !answer.value.activeSource && !answer.value.navigationContext) {
+    const call = await navigation();
+    if (call.result === Result.Answered && call.value.selection) return standalone(call);
+  }
+  const route = answer.value.navigationContext && navigationReview(
+    answer.value.navigationContext, answer.analysisBasis, location,
+  );
   const bindablesCall = bindableTarget(answer) && {
     name: 'aurelia_explain', arguments: { ...input, projectKey, view: 'bindables' },
   };
@@ -308,6 +336,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
   if (sharedOwnerContexts?.length) {
     details.unshift(`Multiple template owners: ${sharedOwnerContexts.length}. The cursor preview is not a shared contract.`);
   }
+  if (route) details.unshift(...route.lines);
   if (activeSource) details.push('Source: ' + sourceLocation(activeSource));
   details.push(...review.lines);
   const attributeValueSource = adjacentAttributeValue(answer);
@@ -334,7 +363,8 @@ export async function explainTask(context: Context, projectKey: string, input: E
     details.push(`${sourceLocation(row.source)} [${row.severity}] ${diagnosticMessage(row.summary)}`);
   }
   if (shown.length < diagnostics.length) details.push(`Showing ${shown.length} of ${diagnostics.length} cursor diagnostics.`);
-  return finishSourceTask('aurelia_explain', input, projectKey, answer, {
+  return finishSourceTask('aurelia_explain', route ? selector : input, projectKey, route ? { ...answer, page: route.page } : answer, {
+    ...(route ? { navigationContext: route.context } : {}),
     activeSource, selectedDefinition, selectedBindable, selectedRouteTarget, selectedMember,
     ...(attributeValueSource ? { attributeValueSource, checkCall } : {}),
     ...(bindablesCall ? { bindablesCall } : {}),
@@ -343,5 +373,5 @@ export async function explainTask(context: Context, projectKey: string, input: E
     missingInputs, siteKind, uncertainty, sharedOwnerContexts: owners,
     diagnostics: shown, diagnosticCount: diagnostics.length,
     ownerCount: sharedOwnerContexts?.length,
-  }, details);
+  }, details, route ? `Saved projectKey=${projectKey} · template token=${answer.selection} · coverage=${answer.coverage}.` : undefined);
 }

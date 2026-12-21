@@ -44,6 +44,10 @@ export function describeCommand(operation: AureliaToolOperation, json: boolean, 
     ...(defaultRoot ? { cliDefaults: { workspaceRoot: '.' } } : {}) }, null, 2);
   return [
     `${commandName(name)} (${name}): ${description}`,
+    ...(name === 'aurelia_explain' ? [
+      'Inspect the link value or the first argument of a router call. Lookup is the starting table, not a live trace.',
+      'Use --view navigation for only the route placements. Start --jsonl before paging a shared source.',
+    ] : []),
     ...(name === 'aurelia_check' ? [
       'Inspect templateScope before trusting zero rows. Authoring only? Verify registration. No matching template? Check its import.',
       'This command reads disk. Compare VS Code’s Aurelia: Check Active File after saving the relevant files.',
