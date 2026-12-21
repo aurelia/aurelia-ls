@@ -74,7 +74,7 @@ export class SelectValueObserverChannelDrafts {
 
     const usesCustomMatcher = this.owner.hasCustomMatcherBinding(select, context);
     const multiple = this.selectMultipleMode(select, context);
-    const options = this.owner.optionElementsFor(select);
+    const options = this.owner.optionElementsFor(select, context.input.runtimeBindings);
     if (multiple.kind === 'open') {
       return {
         channelKind: RuntimeBindingValueChannelKind.SelectMultipleOptionValues,

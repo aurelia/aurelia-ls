@@ -759,8 +759,8 @@ than rediscovering those expressions from raw attributes. Class/style command sy
 Option `model/value` bindings on the repeated option element itself are now consumed through the recursive rendering
 emission: the parent select owns the authored option node, while the child synthetic view supplies the option binding
 and its child scope. That closes the common `option repeat.for="..." value.bind="product.id"` DOM stringification case
-without scanning source text. Deeper cases where a nested template controller produces descendant option nodes not
-owned by the parent select's authored children remain recursive rendering topology pressure.
+without scanning source text. The same applies inside optgroups and a rendered `<template repeat.for="...">` wrapper.
+Bare templates are inert; arbitrary controllers or dynamically produced nodes do not establish option ownership.
 
 Listener value channels mirror framework `ListenerBinding.callSource(event)`: the binding expression is evaluated, and
 if the result is a function Aurelia invokes that function with the DOM event. Event-handler invocation typing therefore

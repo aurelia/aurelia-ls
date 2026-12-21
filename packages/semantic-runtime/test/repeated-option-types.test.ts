@@ -89,6 +89,32 @@ test('a writable select reports string writeback through either repeat source, i
   } finally { f.runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
 
+test('a rendered repeat wrapper contributes option bindings but an inert template does not', async () => {
+  const wrapped = '<template repeat.for="size of [5,10]"><option value.bind="size">\${size}</option></template>';
+  const markup = [
+    '<select value.bind="bad">'+wrapped+'</select>',
+    '<select value.bind="ok"><optgroup>'+wrapped.replace('value.bind', 'model.bind')+'</optgroup></select>',
+    '<select value.bind="inert"><option model.bind="5">Five</option><template><option value="skip"></option></template></select>',
+    '<select value.bind="label">'+wrapped.replace(' value.bind="size"','')+'</select>',
+    '<select value.bind="all"><option model.bind="5">Five</option>'+wrapped+'</select>',
+  ].join('\n');
+  const f = await fixture('bad=5; ok=5; inert=5; label=5; all=5;', markup);
+  try {
+    const { diagnostics, selectFlow } = await f.read();
+    expect(selectFlow('bad').targetToSourceAssignable).toBe(false);
+    expect(selectFlow('ok').targetToSourceAssignable).toBe(true);
+    expect(selectFlow('inert')).toMatchObject({targetToSourceValueType:'5',targetToSourceAssignable:true});
+    expect(selectFlow('label')).toMatchObject({targetToSourceValueType:'string',targetToSourceAssignable:false});
+    expect(selectFlow('all').targetToSourceAssignable).toBe(false);
+    expect(diagnostics.filter(row => row.diagnosticKind === 'binding-source-assignment-strictness')
+      .map(row => markup.slice(row.source!.start!,row.source!.end!)).sort()).toEqual(['all','bad','label']);
+    f.writeView(markup.replace(wrapped, wrapped.replace('value.bind','model.bind')));
+    const repaired = await f.read();
+    expect(repaired.selectFlow('bad').targetToSourceAssignable).toBe(true);
+    expect(repaired.selectFlow('all').targetToSourceAssignable).toBe(false);
+  } finally { f.runtime.retireWorkspaceIncarnation(); }
+}, 30_000);
+
 test('only an assigned model property overrides the option value or rendered label', async () => {
   const examples = [
     ['bare', '<option model="5">Six</option>', "'Six'", false],

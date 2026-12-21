@@ -19,7 +19,7 @@ import {
 } from '../template/html-ir.js';
 import { bindingExpressionAstForProduct, readTemplateExpressionParse } from '../template/expression-parse-product.js';
 import { TemplateProductDetails } from '../template/product-details.js';
-import { HydrateAttributeInstruction, TemplateBindingMode } from '../template/instruction-ir.js';
+import { HydrateAttributeInstruction, HydrateTemplateControllerInstruction, TemplateBindingMode } from '../template/instruction-ir.js';
 import { readBuiltInVisibleTemplateResource } from '../template/compiler-resource-lookup.js';
 import {
   ContentBinding,
@@ -32,7 +32,9 @@ import {
 } from '../template/runtime-binding.js';
 import {
   BuiltInTemplateControllerFlowKind,
+  BuiltInTemplateControllerName,
   frameworkTemplateControllerSemanticsForController,
+  frameworkTemplateControllerSemanticsForInstruction,
   type BuiltInTemplateControllerSemantics,
 } from '../template/template-controller-semantics.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
@@ -978,8 +980,18 @@ export class RuntimeBindingValueChannelDraftSupport {
     return bindingExpressionAstForProduct(this.typeProjector.publication, productHandle);
   }
 
-  optionElementsFor(select: HtmlElement): readonly HtmlElement[] {
+  optionElementsFor(select: HtmlElement, rendering: RuntimeRenderingEmission): readonly HtmlElement[] {
     const result: HtmlElement[] = [];
+    // A bare <template> is inert. Only descend through the actual repeat
+    // host in this rendering, not a custom resource with the same spelling.
+    const rendersOptions = (element: HtmlElement) => rendering.controllers.some(controller => {
+      if (controller.instructionProductHandle == null) return false;
+      const read = this.typeProjector.publication;
+      const instruction = read.readProductDetail(TemplateProductDetails.Instruction, controller.instructionProductHandle);
+      return instruction instanceof HydrateTemplateControllerInstruction
+        && instruction.node.productHandle === element.productHandle
+        && frameworkTemplateControllerSemanticsForInstruction(read, instruction)?.controllerName === BuiltInTemplateControllerName.Repeat;
+    });
     const visit = (reference: HtmlNodeReference): void => {
       const element = this.htmlElementFor(reference);
       if (element == null) {
@@ -990,7 +1002,7 @@ export class RuntimeBindingValueChannelDraftSupport {
         result.push(element);
         return;
       }
-      if (tagName === 'OPTGROUP') {
+      if (tagName === 'OPTGROUP' || (tagName === 'TEMPLATE' && rendersOptions(element))) {
         for (const child of element.children) {
           visit(child);
         }
