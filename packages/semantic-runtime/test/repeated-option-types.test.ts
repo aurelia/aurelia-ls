@@ -59,9 +59,10 @@ test('a writable select reports string writeback through either repeat source, i
       const { app, diagnostics, selectFlow } = await f.read();
       expect(selectFlow('pageSize')).toMatchObject({
         sourceType: 'number', sourceToTargetAssignable: true,
-        targetToSourceValueType: 'string', targetToSourceAssignable: false,
+        targetToSourceAssignable: false,
         sourceAssignmentReasonKinds: ['target-to-source-type-mismatch'],
       });
+      expect(selectFlow('pageSize').targetToSourceValueType).toBe(html === literal ? "'5' | '10' | '20'" : 'string');
       const writes = diagnostics.filter(d => d.diagnosticKind === 'binding-source-assignment-strictness');
       expect(diagnostics).toEqual(writes);
       expect(writes).toMatchObject([{
@@ -87,6 +88,30 @@ test('a writable select reports string writeback through either repeat source, i
     expect(restored.selectFlow('pageSize').targetToSourceAssignable).toBe(false);
   } finally { f.runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
+
+test('finite option values convert as a whole domain, never as a literal subset of a wider list', async () => {
+  const html = [
+    select('fits', '[5,10]'),
+    select('tuple', 'digits'),
+    select('extra', '[5,10,20]'),
+    select('mixed', "[5,'10',true]"),
+    select('partial', '[5, wider]'),
+    select('either', "[5, '5']"),
+    select('wrong', '[5,10]', 'model'),
+  ].join('\n');
+  const f = await fixture(`
+    digits = [5,10] as const; fits:'5'|'10'='5'; tuple:'5'|'10'='5'; extra:'5'|'10'='5';
+    mixed:'5'|'10'|'true'='5'; wider=10; partial:'5'='5'; either:'5'='5'; wrong:'5'|'10'='5';`, html);
+  try {
+    const { diagnostics, selectFlow } = await f.read();
+    for (const name of ['fits', 'tuple', 'mixed', 'either']) {
+      expect(selectFlow(name).targetToSourceAssignable, name).toBe(true);
+    }
+    expect(selectFlow('either').targetToSourceValueType).toBe("'5'");
+    expect(selectFlow('partial').targetToSourceValueType).toBe('string');
+    expect(diagnostics.map(row => html.slice(row.source!.start!,row.source!.end!)).sort()).toEqual(['extra','partial','wrong']);
+  } finally { f.runtime.retireWorkspaceIncarnation(); }
+}, 30_000);
 
 test('only the direct option binding selected for a single-select value can explain its contribution', async () => {
   const lines = [

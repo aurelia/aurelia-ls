@@ -87,7 +87,6 @@ import {
   isBooleanLike,
   mapKeyTypeFor,
   mapValueTypeFor,
-  stringLiteralValuesForType,
 } from '../type-system/checker-collection-types.js';
 import {
   expressionProductHandleForBinding,
@@ -402,10 +401,21 @@ export class RuntimeBindingValueChannelTypeSupport {
     return shape.toReference();
   }
 
-  stringLiteralDomainForType(reference: CheckerTypeReference | null): readonly string[] {
-    const shape = this.readTypeShape(reference);
-    const carrier = shape?.carrier ?? null;
-    return carrier == null ? [] : stringLiteralValuesForType(carrier.type) ?? [];
+  domStringLiteralDomainForType(reference: CheckerTypeReference | null): readonly string[] {
+    const type = this.readTypeShape(reference)?.carrier?.type;
+    if (!type) return [];
+    // The setter converts each alternative, not the union display. A
+    // widened or unresolved member must never leave a partial domain.
+    const values: string[] = [];
+    for (const part of type.isUnion() ? type.types : [type]) {
+      if (part.isStringLiteral() || part.isNumberLiteral()) values.push(String(part.value));
+      else {
+        const booleans = booleanLiteralValuesForType(part);
+        if (!booleans?.length) return [];
+        values.push(...booleans.map(String));
+      }
+    }
+    return uniqueStrings(values);
   }
 
   booleanLiteralDomainForType(reference: CheckerTypeReference | null): readonly boolean[] {
@@ -734,7 +744,7 @@ export class RuntimeBindingValueChannelDraftSupport {
     const evaluated = site == null
       ? null
       : this.evaluatedBindingValueExpression(site, context);
-    const evaluatedStringDomain = this.types.stringLiteralDomainForType(evaluated?.valueType ?? null);
+    const evaluatedStringDomain = this.types.domStringLiteralDomainForType(evaluated?.valueType ?? null);
     if (evaluatedStringDomain.length > 0) {
       return this.literalDomainBindingValueExpression(
         `${local}:checker-string-domain`,
