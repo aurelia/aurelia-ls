@@ -252,11 +252,15 @@ and third requests the same key instead.
 
 ### What if the page uses `loading(params)`?
 
-In the [Review queue](delivery-review.md), the page says **Delivery 99**,
-but **Mark reviewed** writes to **42**. The route is `items/:itemId`
-and `treatQueryAsParameters` is on. For the link
-`items/42?itemId=99&ref=nav#details`, look at three inputs during
-the same call to `loading(params, next)`:
+For `items/:itemId`, opening `items/44` gives the page’s `loading`
+hook `params.itemId === "44"`. The same key is available in
+`next.params`. Both belong to this route. Unlike the
+`getRouteParameters()` helper, neither collects a parent’s path values.
+
+In the [Review queue](delivery-review.md), we also turned on
+`treatQueryAsParameters`. What happens if a query uses the same key?
+For `items/42?itemId=99&ref=nav#details`, compare these three reads
+during the same call to `loading(params, next)`:
 
 | Read | `itemId` | `ref` |
 | --- | --- | --- |

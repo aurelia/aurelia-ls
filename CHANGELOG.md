@@ -4,15 +4,17 @@
 
 [Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
 
-### Delivery 99 is on screen. Which record gets marked?
+### Trace a route parameter from a link to the page
 
-In the [Review queue](docs/delivery-review.md), the answer is **42**.
-The heading reads the query value. The button uses the path value
-that `loading` received.
+Start on a link, a `loading` or `canLoad` argument, or a template
+expression like `${routeParams.itemId}`. **Aurelia: Inspect Routing
+Context** and `aurelia_explain` show where the value comes from. See
+[which delivery the button updates](docs/delivery-review.md) and why
+the number in the heading can differ.
 
-Compare both reads for one link with **Aurelia: Inspect Routing Context**
-or `aurelia_explain`. Then try changing only the query. A new read
-can give you a different ID while the page keeps the original one.
+Aurelia also declines a member rename when changing a TypeScript
+annotation and its uses would leave the router supplying the old key.
+You can still find references and rename the local field.
 
 ### Two accounts, one review mark
 

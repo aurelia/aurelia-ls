@@ -1,11 +1,12 @@
-# Delivery 99 is on screen. Which record gets marked?
+# Which delivery does this button update?
 
-You open `items/42?itemId=99&ref=nav#details`. The heading says
-**Delivery 99**. Below it, the page says **Record 42**. Which one
-does **Mark reviewed** update?
+A dispatcher opens `items/44`. The heading says **Delivery 44**, and
+**Mark reviewed** updates delivery 44. But the heading and the button
+get that number from different places.
 
-In this app the button writes **42**. To see why, follow the link
-into the page, then work backward from the number on screen.
+The heading reads a field in the template. The button uses the ID
+that `loading` received when the page opened. You can trace both
+without running the app. Then try a link where the two disagree.
 
 [Inspect the code](#from-the-link-to-the-button) · [Run it in a browser](#try-two-ways-to-get-to-the-same-address)
 
@@ -26,9 +27,19 @@ The sample uses published Aurelia RC.2. The published VS Code extension
 
 ## From the link to the button
 
-1. In `src/app.html`, put the cursor on `42` in the **Open delivery**
-   link. Press **F1**, run **Aurelia: Inspect Routing Context** and
-   choose **Inspect route parameters**.
+In `src/app.html`, put the cursor on `44` in the **Local delivery**
+link. Press **F1**, run **Aurelia: Inspect Routing Context** and
+choose **Inspect route parameters**. Both `params.itemId` in the
+hook and `routeParams.itemId` in the template get `"44"` from the
+path `items/:itemId`. If all you need is the source, select the
+read and open that route declaration.
+
+### When the same key appears in the query
+
+Now try **Open delivery**, `items/42?itemId=99&ref=nav#details`.
+The heading says **Delivery 99**, but the button updates **42**.
+
+1. Put the cursor on `42` and inspect the link as before.
 2. Select **loading · params.itemId**. The path `items/:itemId` supplies
    `"42"`. The query supplies `ref: "nav"`. Why did one query value
    get through but not the other?
