@@ -113,6 +113,37 @@ test('the same receiver and URL text cannot preserve a stale incoming source, va
   expect((await ask(reverse)).value).toEqual(held.value);
 }, 120_000);
 
+test('an explicit reverse search does not turn its bounded sample into proof about unlisted callers', async () => {
+  const { ask, set } = await fixture();
+  const inputs = Array.from({ length: 129 }, (_, index) => link.replace('G1', 'G' + index));
+  const text = inputs.join('\n') + '\n<au-viewport></au-viewport>';
+  set('app.html', text);
+  const localAnswer = await ask(local);
+  expect(localAnswer).toMatchObject({ selection: 'exact', value: { reader: { incoming: null } } });
+  const result = await ask(reverse);
+  expect(result).toMatchObject({ result: 'answered', coverage: 'open', value: {
+    reader: { reason: expect.stringMatching(/limit/i) },
+  } });
+  const entries = (result.value as SemanticNavigationContext).reader!.incoming!;
+  expect(entries).toHaveLength(128);
+  const seen = new Set(entries.map(row => row.source.start));
+  expect(seen.size).toBe(entries.length);
+  for (const example of entries) {
+    const { source, read } = example;
+    const value = read.results.find(row => row.key === 'id')!.values![0]!;
+    expect(text.slice(source.start, source.end)).toContain('garages/' + String(value.value) + '/jobs/');
+  }
+  const omitted = inputs.find(entry => !seen.has(text.indexOf(entry) + entry.indexOf('load=')))!;
+  const route = point('app.html', text, omitted.slice(9));
+  const answer = await ask({ ...forward, cursor: route });
+  expect(answer).toMatchObject({ selection: 'exact', value: {
+    rows: [{ status: 'planned', parameters: { reads: [{ results: expect.arrayContaining([
+      expect.objectContaining({ key: 'id', values: [expect.objectContaining({ value: omitted.split('/')[1] })] }),
+    ]) }] } }],
+  } });
+  expect((await ask(local)).value).toEqual(localAnswer.value);
+}, 90_000);
+
 test('dynamic reader options do not hide a proved navigation or give the old table a silent default', async () => {
   const { ask, set } = await fixture();
   const policy = script.replace("mergeStrategy:'parent-first'", "mergeStrategy:'parent-first', ...this.policy")
