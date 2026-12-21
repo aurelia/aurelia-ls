@@ -1,3 +1,4 @@
+import path from "node:path";
 import {
   DiagnosticSeverity,
   ErrorCodes,
@@ -17,8 +18,9 @@ import {
   SourceLanguage,
 } from "@aurelia-ls/semantic-runtime";
 import type { ServerContext } from "../context.js";
-import type { ActiveFileCheckParams, ActiveFileCheckResponse } from "../protocol.js";
+import type { ActiveFileCheckConfiguration, ActiveFileCheckParams, ActiveFileCheckResponse, SourceOwnershipOwner } from "../protocol.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
+import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 import { stableDigest } from "../utils/stable-digest.js";
 import {
   mapSemanticProjectConfigurationDiagnostics,
@@ -26,6 +28,8 @@ import {
 } from "../mapping/lsp-types.js";
 import { readRequestedDocument, runSemanticRuntimeDiagnosticRequest } from "./request-guard.js";
 import { buildProfileDiagnostics } from "./build-profile.js";
+import { reviewWorkspace } from "./review-project.js";
+import { reviewLocations } from "./review-locations.js";
 
 const DIAGNOSTIC_PRESENTATION_SCHEMA = "lsp-document-diagnostics/v3";
 
@@ -149,6 +153,48 @@ function mapAppFile(
   return { ...mapped, value: [...mapped.value, ...buildProfileDiagnostics(ctx, operation, projectKey, document.uri)] };
 }
 
+/** Ask boot for effective settings, not for the contents of a nearby JSON file.
+ * With no owner, only an applied exclusion under a single project is evidence.
+ * Do not turn that project into an owner or infer that the user meant to exclude the file. */
+async function checkConfiguration(
+  ctx: ServerContext, operation: SemanticRuntimeLspOperation, file: string, owner?: SourceOwnershipOwner,
+): Promise<ActiveFileCheckConfiguration | undefined> {
+  const { documentUris } = ctx;
+  const workspace = documentUris.workspaceRoot;
+  if (!workspace || !isHostPathAtOrUnder(file, workspace)) return;
+  const configUri = (root: string) => documentUris.uriForHostPath(path.join(root, AURELIA_PROJECT_CONFIGURATION_FILE_NAME));
+  const candidates: string[] = [];
+  if (owner) {
+    const root = documentUris.authoredHostPath(owner.rootUri);
+    if (root == null || !isHostPathAtOrUnder(root, workspace)) return;
+    candidates.push(configUri(root));
+  } else {
+    // Exact paths filter the existing configuration inventory. No filesystem walk.
+    for (let root = path.dirname(file); isHostPathAtOrUnder(root, workspace); root = path.dirname(root)) {
+      candidates.push(configUri(root));
+      if (root === path.dirname(root)) break;
+    }
+  }
+  const answer = await operation.nativeProjectConfigurations(candidates);
+  if (answer.result !== SemanticRuntimeAnswerResult.Answered) return;
+  const matches = answer.value.rows.filter(row => owner
+    ? row.projectKey === owner.projectKey && documentUris.sameDocument(row.projectRootDir, owner.rootUri)
+      && row.diagnosticCount > 0
+    : row.appliedExcludedSourceRootDirs.some(root => isHostPathAtOrUnder(file, root)));
+  if (matches.length !== 1) return;
+  const row = matches[0]!;
+  const { projectRootDir, filePath, projectKey, applicationState, unappliedSourceScope, diagnosticCount } = row;
+  if (!isHostPathAtOrUnder(projectRootDir, workspace) || !isHostPathAtOrUnder(file, projectRootDir)
+    || !documentUris.sameDocument(filePath, configUri(projectRootDir))) return;
+  const excluded = !owner && row.appliedExcludedSourceRootDirs.find(root => isHostPathAtOrUnder(file, root));
+  const { directPath } = reviewWorkspace(documentUris);
+  return {
+    projectKey, rootUri: documentUris.uriForHostPath(projectRootDir), applicationState, unappliedSourceScope, diagnosticCount,
+    source: directPath(projectRootDir) && directPath(filePath) ? reviewLocations(ctx, operation)(null, filePath) : null,
+    ...(!excluded ? {} : { excludedRoot: path.relative(projectRootDir, excluded).replaceAll("\\", "/") }),
+  };
+}
+
 /** An explicit check of one open buffer. Project admission alone does not
  * establish that the diagnostic scan represented this template. */
 export async function handleActiveFileCheck(
@@ -158,9 +204,9 @@ export async function handleActiveFileCheck(
     throw new ResponseError(ErrorCodes.InvalidParams, "Check Active File needs an open document URI and version.");
   }
   const { uri, documentVersion } = params;
-  const path = ctx.documentUris.authoredHostPath(uri);
-  if (!path
-    || ![SourceLanguage.Html, SourceLanguage.JavaScript, SourceLanguage.TypeScript].includes(inferSourceLanguage(path))) {
+  const file = ctx.documentUris.authoredHostPath(uri);
+  if (!file
+    || ![SourceLanguage.Html, SourceLanguage.JavaScript, SourceLanguage.TypeScript].includes(inferSourceLanguage(file))) {
     return { status: "unavailable" };
   }
   const source = readRequestedDocument(ctx, operation, params);
@@ -173,13 +219,13 @@ export async function handleActiveFileCheck(
   const owners = membership.value.owners.map(({ projectKey, projectRootDir, projectPath, role }) => ({
     projectKey, rootUri: ctx.documentUris.uriForHostPath(projectRootDir), projectPath, role,
   }));
-  if (owners.length !== 1) {
-    return { uri, documentVersion, status: owners.length ? "ambiguous" : "unowned", owners };
-  }
-  const owner = owners[0]!;
+  if (owners.length > 1) return { uri, documentVersion, status: "ambiguous", owners };
+  const owner = owners[0];
+  const configuration = await checkConfiguration(ctx, operation, file, owner);
+  if (!owner) return { uri, documentVersion, status: "unowned", owners, configuration };
   const answer = await operation.appDiagnostics(document);
   if (answer.result !== SemanticRuntimeAnswerResult.Answered || !answer.analysisBasis?.revision) return { status: "unavailable" };
-  const mapped = mapAppFile(ctx, operation, document, owner.projectKey, path, answer);
+  const mapped = mapAppFile(ctx, operation, document, owner.projectKey, file, answer);
   const { request, representation, appResources, authoringResources, sharedFiles, discoveryTruncated } = answer.value.templateScope;
   const limits: string[] = (answer.diagnosticOmissions ?? []).map(reason => {
     switch (reason) {
@@ -192,7 +238,7 @@ export async function handleActiveFileCheck(
   if (!limits.length && answer.coverage !== SemanticRuntimeAnswerCoverage.Complete) limits.push("The check has incomplete coverage.");
   if (mapped.failures.length) limits.push("Some findings could not be located in the source.");
   const review = {
-    uri, documentVersion, owner, limits,
+    uri, documentVersion, owner, limits, configuration,
     templateScope: { request, representation, appResources, authoringResources, sharedFiles, discoveryTruncated },
     count: mapped.value.length,
     findings: mapped.value.slice(0, 8).map(({ range, code, message, severity }) => ({ range, code, message, severity })),

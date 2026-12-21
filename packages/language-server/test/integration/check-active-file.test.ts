@@ -33,6 +33,7 @@ export class AppRoot { filter = ''; }`;
     openDocument(connection, target, "html", html);
     const before = await check();
     if (before.status !== "checked") throw new Error(JSON.stringify(before));
+    expect(before.configuration).toBeUndefined();
     const at = html.indexOf("includeCustomers");
     expect(before.templateScope).toMatchObject({ request: "template-file", representation: "represented" });
     expect(before.owner.projectPath).toBe("src/views/queue.html");
@@ -114,10 +115,26 @@ export class AppRoot { filter = ''; }`;
     expect(await check()).toEqual({ status: "stale" });
     const settings = fileUri(root, "aurelia.project.json");
     openDocument(connection, settings, "jsonc", '{"version":2,"authoredSources":{"excludedRoots":["src/views"]}}');
-    expect(await check(target, 2)).toMatchObject({ status: "unowned", owners: [] });
+    expect(await check(target, 2)).toMatchObject({
+      status: "unowned", owners: [],
+      configuration: { projectKey: before.owner.projectKey, applicationState: "applied", excludedRoot: "src/views",
+        source: { uri: settings, documentVersion: 1 }, unappliedSourceScope: false },
+    });
     expect(await check(settings)).toEqual({ status: "unavailable" });
-    changeDocument(connection, settings, '{"version":2}', 2);
-    expect(await check(target, 2)).toMatchObject({ status: "checked", documentVersion: 2, findings: before.findings });
+    changeDocument(connection, settings, '{"version":2,"authoredSources":{"excludedRoots":["src/views/"]}}', 2);
+    const invalid = await check(target, 2);
+    expect(invalid).toMatchObject({ status: "checked", count: before.count, findings: before.findings,
+      configuration: { applicationState: "partial", unappliedSourceScope: true, source: { uri: settings, documentVersion: 2 } } });
+    changeDocument(connection, settings, '{"version":2,"authoredSource":{"excludedRoots":["src/views"]}}', 3);
+    const rejected = await check(target, 2);
+    expect(rejected).toMatchObject({ status: "checked", count: before.count, findings: before.findings,
+      configuration: { applicationState: "rejected", unappliedSourceScope: true, source: { uri: settings, documentVersion: 3 } } });
+    if (invalid.status !== "checked" || rejected.status !== "checked") throw new Error("Missing check.");
+    expect(invalid.evidenceKey).not.toBe(rejected.evidenceKey);
+    changeDocument(connection, settings, '{"version":2}', 4);
+    const restored = await check(target, 2);
+    expect(restored).toMatchObject({ status: "checked", documentVersion: 2, findings: before.findings });
+    expect(restored).not.toHaveProperty("configuration");
   } finally {
     dispose();
     child.kill("SIGKILL");

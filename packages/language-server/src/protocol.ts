@@ -23,6 +23,7 @@ import type {
   SemanticFrameworkProfile,
   SemanticMigrationAssessment,
   SemanticMigrationRow,
+  SemanticNativeProjectConfigurationRow,
   SemanticRouterEditTarget,
   SemanticRouterMigrationRequest,
   SemanticRouterMigrationResult,
@@ -1512,9 +1513,18 @@ export interface ActiveFileCheckParams {
   readonly documentVersion: number;
 }
 
+/** A configuration warning or an applied exclusion, never a finding in the active file. */
+export interface ActiveFileCheckConfiguration extends Pick<SemanticNativeProjectConfigurationRow,
+  "projectKey" | "applicationState" | "unappliedSourceScope" | "diagnosticCount"> {
+  readonly rootUri: string;
+  readonly source: ReviewLocation | null;
+  /** One effective project-relative exclusion that actually contains the unowned file. */
+  readonly excludedRoot?: string;
+}
+
 export type ActiveFileCheckResponse =
   | { readonly status: "unavailable" | "stale" }
-  | (ActiveFileCheckParams & (
+  | (ActiveFileCheckParams & { readonly configuration?: ActiveFileCheckConfiguration } & (
     | { readonly status: "unowned" | "ambiguous"; readonly owners: readonly SourceOwnershipOwner[] }
     | {
         readonly status: "checked";
