@@ -2,16 +2,17 @@ import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import { DiClassDependencyProjectView } from '../di/class-dependency-plan.js';
 import { resolveValueAlias } from '../evaluation/import-bindings.js';
-import { unwrapExpression } from '../evaluation/ts-syntax.js';
+import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { ExpressionParser } from '../expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
 import { serviceProviderContradicted } from '../framework/service-provider.js';
+import { closedObservationOptions } from '../observation/rc-observation-authority.js';
 import { expressionCreatesObservationRoot, parameterIsInjectedObservation } from '../observation/runtime-effect-materializer.js';
 import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { typeSystemSourcePathIndex } from '../type-system/source-path-index.js';
-import { memberDependencyOwner, visitDependencyExpression, visitDependencySelector, type DependencyOccurrence, type DependencyOwner } from './dependency-occurrence.js';
+import { dependencyKeyValues, memberDependencyOwner, visitDependencyExpression, visitDependencySelector, type DependencyOccurrence, type DependencyOwner } from './dependency-occurrence.js';
 import { sourceReferenceForProjectTsNode, sourceReferenceForProjectTypeScriptSpan, type SemanticSourceReference } from './source-reference.js';
 
 const locatorKeys = new Set(['getObserver', 'getAccessor', 'getComputedObserver']);
@@ -93,7 +94,6 @@ export function observationRename(
     if (!ts.isPropertyAccessExpression(method) && !ts.isElementAccessExpression(method)) return;
     const [model, argument] = call.arguments;
     if (!model || !argument) return;
-    const key = unwrapExpression(argument);
     const token = name === 'watch' ? 'IObservation' : 'IObserverLocator';
     const types = typeSystem.forSourceFile(call.getSourceFile().fileName);
     const { checker } = types;
@@ -107,55 +107,91 @@ export function observationRename(
     const observed = actual === declared ? root : owner(actual);
     const receiver = root === 'unknown' ? actual : declared;
     const rootOwner = root !== observed && (root === 'selected' || observed === 'selected') ? 'ambiguous' : root;
-    const argumentSource = sourceReferenceForProjectTsNode(project, key);
     const label = `${token}.${name}`;
-    const uncertain = (message: string, source = argumentSource) =>
-      rows.push({ kind: 'observation', source, state: 'uncertain', reason: `${label}: ${message}` });
-    const direct = ts.isStringLiteralLike(key);
-    const keyType = checker.getTypeAtLocation(key);
-    const text = direct ? key.text : keyType.isStringLiteral() ? keyType.value : null;
     const involved = rootOwner === 'selected' || rootOwner === 'ambiguous';
-    const selector = origin(checker, key);
-    if (ts.isArrowFunction(selector) || ts.isFunctionExpression(selector)) {
-      visitDependencySelector(checker, selector, owner, involved, family, oldName, newName, node =>
-        uncertain('Type the selector receiver and use a direct property read before renaming.',
-          sourceReferenceForProjectTsNode(project, node)),
-      node => rows.push({ kind: 'observation', source: sourceReferenceForProjectTsNode(project, node), state: 'receiver' }));
-      return;
-    }
-    if (text == null) {
-      if (involved && !keyType.getCallSignatures().length) uncertain('Check the dynamic observation key before renaming.');
-      return;
-    }
-    const expression = !locatorKeys.has(name);
-    function access(match: DependencyOwner, property: string, start: number, end: number, unsafe?: string) {
-      if (match === 'unrelated' || match === 'unknown') return;
-      if (property !== oldName && property !== newName) {
-        rows.push({ kind: 'observation', source: argumentSource, state: 'receiver' });
-        return;
-      }
-      if (!ts.isStringLiteralLike(key)) return uncertain('Review the shared or indirect observation key at its declaration.');
-      if (key.getText().slice(1, -1) !== key.text || key.text.slice(start, end) !== property) {
-        return uncertain('Verify the escaped observation key before editing the source string.');
-      }
-      const offset = key.getStart() + 1;
-      const source = sourceReferenceForProjectTypeScriptSpan(project, key.getSourceFile().fileName, offset + start, offset + end);
-      if (problem || unsafe) return uncertain(problem ?? unsafe!, source);
-      if (match === 'ambiguous') return uncertain('The observed value may have more than one declaration. Check its receiver.', source);
-      if (property === newName && oldName !== newName) {
-        rows.push({ kind: 'observation', source, state: 'capture', reason: `${label} already reads '${newName}' on this object.` });
-      } else {
-        if (expression && newName != null) {
-          const next = parser.parse(newName, 'IsProperty');
-          if (next.kind !== ExpressionParseResultKind.ExpressionSuccess || next.ast.$kind !== 'AccessScope'
-            || next.ast.name.name !== newName) return uncertain('The new name would not read a property in this expression.', source);
+    checkKey(unwrapExpression(argument), !locatorKeys.has(name));
+
+    // The second operand is the writable property. ControlledComputedObserver additionally
+    // subscribes to expressions from its fourth operand; these are not literal locator keys.
+    const options = call.arguments[3];
+    if (name === 'getComputedObserver' && options) {
+      const config = origin(checker, options);
+      const closed = closedObservationOptions(config);
+      if (!closed && involved) rows.push({
+        kind: 'observation', source: sourceReferenceForProjectTsNode(project, options), state: 'uncertain',
+        reason: 'Check the computed observer options and spell out its dependency list before renaming.',
+      });
+      if (ts.isObjectLiteralExpression(config)) {
+        for (const property of config.properties) {
+          if (!property.name || readPropertyName(property.name) !== 'deps') continue;
+          const list = ts.isPropertyAssignment(property) ? property.initializer
+            : ts.isShorthandPropertyAssignment(property) ? property.name : null;
+          if (!list) continue;
+          const entries = origin(checker, list);
+          if (!ts.isArrayLiteralExpression(entries)) {
+            if (involved && entries.kind !== ts.SyntaxKind.NullKeyword) rows.push({
+              kind: 'observation', source: sourceReferenceForProjectTsNode(project, list), state: 'uncertain',
+              reason: 'Check the computed observer dependency list before renaming.',
+            });
+            continue;
+          }
+          const shared = !closed || config !== unwrapExpression(options) || entries !== unwrapExpression(list);
+          for (const entry of entries.elements) checkKey(unwrapExpression(entry), true, shared);
         }
-        rows.push({ kind: 'observation', source, state: 'exact' });
       }
     }
 
-    if (!expression) { access(rootOwner, text, 0, text.length); return; }
-    visitDependencyExpression(checker, receiver, call, text, owner, access, uncertain, rootOwner);
+    function checkKey(key: ts.Expression, expression: boolean, shared = false) {
+      const argumentSource = sourceReferenceForProjectTsNode(project, key);
+      const uncertain = (message: string, source = argumentSource) =>
+        rows.push({ kind: 'observation', source, state: 'uncertain', reason: `${label}: ${message}` });
+      const keyType = checker.getTypeAtLocation(key);
+      const selector = origin(checker, key);
+      if (ts.isArrowFunction(selector) || ts.isFunctionExpression(selector)) {
+        visitDependencySelector(checker, selector, owner, involved, family, oldName, newName, node =>
+          uncertain('Type the selector receiver and use a direct property read before renaming.',
+            sourceReferenceForProjectTsNode(project, node)),
+        node => rows.push({ kind: 'observation', source: sourceReferenceForProjectTsNode(project, node), state: 'receiver' }));
+        return;
+      }
+      const alternatives = dependencyKeyValues(key, checker);
+      if (!alternatives.length) {
+        if (involved && !keyType.getCallSignatures().length && !(keyType.flags & (ts.TypeFlags.ESSymbolLike | ts.TypeFlags.NumberLike))) {
+          uncertain('Check the dynamic observation key before renaming.');
+        }
+        return;
+      }
+      function access(match: DependencyOwner, property: string, start: number, end: number, unsafe?: string) {
+        if (match === 'unrelated' || match === 'unknown') return;
+        if (property !== oldName && property !== newName) {
+          rows.push({ kind: 'observation', source: argumentSource, state: 'receiver' });
+          return;
+        }
+        if (shared || !ts.isStringLiteralLike(key)) return uncertain('Review the shared or indirect observation key at its declaration.');
+        if (key.getText().slice(1, -1) !== key.text || key.text.slice(start, end) !== property) {
+          return uncertain('Verify the escaped observation key before editing the source string.');
+        }
+        const offset = key.getStart() + 1;
+        const source = sourceReferenceForProjectTypeScriptSpan(project, key.getSourceFile().fileName, offset + start, offset + end);
+        if (problem || unsafe) return uncertain(problem ?? unsafe!, source);
+        if (match === 'ambiguous') return uncertain('The observed value may have more than one declaration. Check its receiver.', source);
+        if (property === newName && oldName !== newName) {
+          rows.push({ kind: 'observation', source, state: 'capture', reason: `${label} already reads '${newName}' on this object.` });
+        } else {
+          if (expression && newName != null) {
+            const next = parser.parse(newName, 'IsProperty');
+            if (next.kind !== ExpressionParseResultKind.ExpressionSuccess || next.ast.$kind !== 'AccessScope'
+              || next.ast.name.name !== newName) return uncertain('The new name would not read a property in this expression.', source);
+          }
+          rows.push({ kind: 'observation', source, state: 'exact' });
+        }
+      }
+
+      for (const text of alternatives) {
+        if (expression) visitDependencyExpression(checker, receiver, call, text, owner, access, uncertain, rootOwner);
+        else access(rootOwner, text, 0, text.length);
+      }
+    }
   }
 
   function visit(node: ts.Node): void {

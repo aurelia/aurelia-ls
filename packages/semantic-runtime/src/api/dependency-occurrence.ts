@@ -1,12 +1,14 @@
 import ts from 'typescript';
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import { resolveValueAlias } from '../evaluation/import-bindings.js';
+import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
 import { ExpressionParser } from '../expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
 import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
-import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import { checkerLocalSymbol, checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import { literalKey } from '../type-system/related-member-keys.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { SemanticSourceReference } from './source-reference.js';
@@ -21,6 +23,35 @@ export interface DependencyOccurrence {
 }
 
 export type DependencyOwner = 'selected' | 'unrelated' | 'ambiguous' | 'unknown';
+
+/** Possible keys for review, not authority to replace a shared declaration or assume the set is closed.
+ * A widened annotation can hide a literal initialization; do not execute getters or application code. */
+export function dependencyKeyValues(expression: ts.Expression, checker: ts.TypeChecker): readonly string[] {
+  const keys = new Set<string>();
+  const seen = new Set<ts.Node>();
+  function collect(input: ts.Expression): void {
+    const node = unwrapExpression(input);
+    if (seen.has(node)) return;
+    seen.add(node);
+    const literal = literalKey(node);
+    if (literal != null) { keys.add(literal); return; }
+    const type = checker.getTypeAtLocation(node);
+    for (const part of type.isUnion() ? type.types : [type]) {
+      if (part.isStringLiteral()) keys.add(part.value);
+    }
+    if (ts.isConditionalExpression(node)) {
+      collect(node.whenTrue);
+      collect(node.whenFalse);
+    } else if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
+      const local = checkerLocalSymbol(checker, ts.isIdentifier(node) ? node : node.name);
+      const source = resolveValueAlias(checker, local)?.valueDeclaration;
+      if (source && (ts.isVariableDeclaration(source) || ts.isPropertyDeclaration(source)
+        || ts.isPropertyAssignment(source) || ts.isParameter(source)) && source.initializer) collect(source.initializer);
+    }
+  }
+  collect(expression);
+  return [...keys];
+}
 
 /**
  * Ask who declares the old member on the actual receiver, including inherited properties. A mixed union
@@ -81,8 +112,12 @@ export function visitDependencyExpression(
   }
   function memberType(type: ts.Type | undefined, property: string): ts.Type | undefined {
     if (!type) return;
-    const symbol = checkerPropertySymbol(checker, checker.getNonNullableType(type), property);
-    return symbol ? checker.getTypeOfSymbolAtLocation(symbol, location) : undefined;
+    const object = checker.getNonNullableType(type);
+    const symbol = checkerPropertySymbol(checker, object, property);
+    if (symbol) return checker.getTypeOfSymbolAtLocation(symbol, location);
+    // A named tuple position wins over the wider numeric index. A string dictionary, in contrast,
+    // can supply the next receiver even though there is no declaration named by this particular key.
+    return (/^(?:0|[1-9]\d*)$/.test(property) ? object.getNumberIndexType() : undefined) ?? object.getStringIndexType();
   }
   function result(type: ts.Type | undefined): ts.Type | undefined {
     const signatures = type && checker.getNonNullableType(type).getCallSignatures();
@@ -97,14 +132,24 @@ export function visitDependencyExpression(
       case 'CallMember': return result(memberType(value(node.object), node.name.name));
       case 'AccessKeyed': {
         const type = value(node.object);
-        if (node.key.$kind === 'PrimitiveLiteral' && typeof node.key.value === 'string') return memberType(type, node.key.value);
-        return type && checker.getNonNullableType(type).getNumberIndexType();
+        if (node.key.$kind === 'PrimitiveLiteral') return memberType(type, String(node.key.value));
+        const object = type && checker.getNonNullableType(type);
+        return object?.getNumberIndexType() ?? object?.getStringIndexType();
       }
       case 'Paren': return value(node.expression);
     }
   }
+  const shorthand = new Set<ExpressionAstNode>();
   let unsafe: string | undefined;
   visitExpressionAstNodes(parsed.ast, node => {
+    if (node.$kind === 'ObjectLiteral') {
+      node.values.forEach((value, i) => {
+        const key = node.keySpans[i];
+        if (value.$kind === 'AccessScope' && key?.start === value.name.span.start && key.end === value.name.span.end) {
+          shorthand.add(value);
+        }
+      });
+    }
     if (node.$kind === 'CallScope' || node.$kind === 'CallMember' || node.$kind === 'CallFunction'
       || node.$kind === 'ArrowFunction' || node.$kind === 'AccessKeyed' && node.key.$kind !== 'PrimitiveLiteral') {
       unsafe = 'Verify the receiver and scope of this computed access before editing the expression.';
@@ -112,7 +157,12 @@ export function visitDependencyExpression(
   });
   visitExpressionAstNodes(parsed.ast, node => {
     if (node.$kind === 'AccessScope' || node.$kind === 'CallScope') {
-      if (involved && node.ancestor === 0) access(rootOwner, node.name.name, node.name.span.start, node.name.span.end, unsafe);
+      if (involved && node.ancestor === 0) {
+        const reason = shorthand.has(node)
+          ? `This shorthand also names a payload key. Write '${node.name.name}: ${node.name.name}' before renaming the value.`
+          : unsafe;
+        access(rootOwner, node.name.name, node.name.span.start, node.name.span.end, reason);
+      }
     } else if (node.$kind === 'AccessMember' || node.$kind === 'CallMember' || node.$kind === 'AccessKeyed') {
       const type = value(node.object);
       const match = type ? owner(type) : 'unknown';

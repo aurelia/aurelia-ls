@@ -108,7 +108,7 @@ function constInitializer(checker: ts.TypeChecker, expression: ts.Expression): t
 
 // JS erases assertions without changing the property being read. Only
 // combine literal strings; don't execute a getter or coerce a user value.
-function literalKey(expression: ts.Expression): string | null {
+export function literalKey(expression: ts.Expression): string | null {
   const node = unwrapExpression(expression);
   if (ts.isStringLiteralLike(node)) return node.text;
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {

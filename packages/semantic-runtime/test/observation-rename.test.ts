@@ -205,6 +205,64 @@ test('same-named methods and shadowing bindings are not framework evidence', asy
   expect(f.evidence('price = 7', null)).toEqual([]);
 }, 60_000);
 
+test('an object shorthand also names the payload; an explicit payload key is never edited', async () => {
+  const f = await fixture(`price = 7; badge = 0;
+  binding() {
+    resolve(IObservation).watch<{ price:number }>(this, '{price}', value => { this.badge = value.price; });
+  }`);
+  const blocked = f.plan(script, 'fare');
+  expect(blocked).toMatchObject({
+    status: 'not-available', reason: 'unresolved-candidates', edits: [], blockingSource: { start: f.start("{price}") + 1 },
+  });
+  expect(blocked.displayText).toMatch(/payload key.*price: price/);
+  await f.change(f.model.replace("'{price}'", "'{price: price}'"));
+  const plan = f.plan(view, 'fare');
+  expect(plan.status, plan.displayText).toBe('available');
+  expect(plan.edits.filter(e => e.source?.path === 'src/app.ts').map(e => e.source?.start)).toEqual([
+    f.start('price = 7'), f.start("price}'"),
+  ]);
+}, 60_000);
+
+test('a dependency path can reach a dictionary value, a tuple slot or an indirect spelling', async () => {
+  const f = await fixture(`rows: Record<string, Item> = { live: new Item() };
+  slots: [Item, Archived] = [new Item(), new Archived()];
+  binding(useLive: boolean) {
+    const watch = resolve(IObservation);
+    watch.watch(this,'rows.live.price', () => {});
+    watch.watch(this,"rows['live'].price", () => {});
+    watch.watch(this,'slots[0].price', () => {});
+    watch.watch(this,'slots[1].price', () => {});
+    const route: string = 'rows.live.' + 'price';
+    const choice = useLive ? 'rows.live.fare' : 'rows.live.tax';
+    watch.watch(this,route, () => {});
+    watch.watch(this,choice, () => {});
+  }`);
+  expect(f.evidence('price = 3').filter(r => r.state !== 'receiver')).toMatchObject([
+    { state: 'exact', start: f.start('rows.live.price') + 'rows.live.'.length },
+    { state: 'exact', start: f.start("rows['live'].price") + "rows['live'].".length },
+    { state: 'exact', start: f.start('slots[0].price') + 'slots[0].'.length },
+    { state: 'uncertain', text: 'route', reason: expect.stringMatching(/indirect/) },
+    { state: 'uncertain', text: 'choice', reason: expect.stringMatching(/indirect/) },
+  ]);
+}, 60_000);
+
+test('getComputedObserver has a writable key and separate dependency expressions', async () => {
+  const f = await fixture(`price = 7; total = 0; item = new Item();
+  binding() {
+    const locator = resolve(IObserverLocator);
+    locator.getComputedObserver(this, 'total', { get: () => this.price * 2 }, { deps: ['price', 'item.price'] });
+  }`);
+  expect(f.evidence('price = 7').filter(r => r.state !== 'receiver')).toMatchObject([
+    { state: 'exact', start: f.start("price', 'item") },
+  ]);
+  expect(f.evidence('price = 3')).toMatchObject([{ state: 'exact', start: f.start('item.price') + 5 }]);
+  expect(f.evidence('total = 0', 'sum', 'total').filter(r => r.state !== 'receiver')).toMatchObject([
+    { state: 'exact', start: f.start("total',") },
+  ]);
+  await f.change(f.model.replace("['price',", "['fare',"));
+  expect(f.plan(script, 'fare')).toMatchObject({ reason: 'name-conflict', edits: [], blockingSource: { start: f.start("fare',") } });
+}, 60_000);
+
 test('typed selectors stay in the checker family; weak aliases and destructuring retain a disputed site', async () => {
   const f = await fixture(`price = 7; peer = new Archived();
   binding() {
