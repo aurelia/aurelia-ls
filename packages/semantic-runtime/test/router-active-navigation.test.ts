@@ -1,5 +1,8 @@
+import { cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
+import type { SemanticTemplateCursorInfoResult } from '../src/api/contracts.js';
 import type { SemanticNavigationContext } from '../src/api/navigation-context.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
@@ -60,7 +63,7 @@ async function fixture(profile: string | null = FREEZE_PROFILE, overrides: Parti
   for (const [file, text] of Object.entries(inputs)) app.save(file, text);
   if (profile) app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: profile }));
   const runtime = await createSemanticRuntime({workspaceRoot: app.root});
-  const read = async (file: keyof typeof files, marker: string, token: string) => {
+  const read = async (file: keyof typeof files, marker: string, token: string, compareCursor = false) => {
     const text = inputs[file];
     const start = text.indexOf(marker);
     expect(start, marker).toBeGreaterThanOrEqual(0);
@@ -68,11 +71,17 @@ async function fixture(profile: string | null = FREEZE_PROFILE, overrides: Parti
     const offset = start + marker.indexOf(token);
     const lines = text.slice(0, offset).split('\n');
     const filePath = path.join(app.root, file);
-    const answer = await runtime.answerAppQuery({
-      kind: 'navigation-context', analysisDepth: 'binding-observation', appRetention: 'retain-app',
+    const request = {
+      analysisDepth: 'binding-observation', appRetention: 'retain-app',
       cursor: { filePath, line: lines.length - 1, character: lines.at(-1)!.length, offset },
-    });
+    } as const;
+    const answer = await runtime.answerAppQuery({ kind: 'navigation-context', ...request });
     const result = answer.value as SemanticNavigationContext;
+    if (compareCursor) {
+      const cursor = await runtime.answerAppQuery({ kind: 'template-cursor-info', ...request });
+      const hover = (cursor.value as SemanticTemplateCursorInfoResult).navigationContext;
+      expect(hover?.selection ?? null, token).toEqual(result.selection);
+    }
     if (result.selection) {
       expect(result.selection.filePath).toBe(filePath);
       expect(text.slice(result.selection.start, result.selection.end)).toContain(token);
@@ -239,14 +248,54 @@ test('a literal id with punctuation beats the prefix retry; a sibling path still
   } finally { close(); }
 }, 90_000);
 
-test('a query and fragment affect address evidence but are not the path hover', async () => {
-  const { read, close } = await fixture(null, {
-    'page.html': '<a load="../security?ref=featured#details">Details</a>',
-  });
+test('the path range follows decoded UTF-16 boundaries without swallowing the query or fragment', async () => {
+  const cases = [
+    ['../security', '?ref=featured#details', '?ref=featured#details'],
+    ['../s&#101;curity', '?ref=featured#details', '?ref=featured#details'],
+    ['../se&#x63;urity', '#details', '#details'],
+    ['../security', '&#63;ref=featured#details', '?ref=featured#details'],
+    ['../security', '?ref=featured&amp;tab=panel#details', '?ref=featured&tab=panel#details'],
+  ] as const;
+  const page = cases.map(([path, tail]) => '📦 <a load="' + path + tail + '">Open</a>').join('\r\n');
+  const { read, close } = await fixture(null, { 'page.html': page });
   try {
-    const link = await read('page.html', '../security', 'security');
-    expect(link.selection?.end).toBe(link.selection!.start + '../security'.length);
-    expect(link.rows[0]?.outcome?.href).toBe('/account/security?ref=featured#details');
-    for (const token of ['ref', 'details']) expect((await read('page.html', token, token)).selection).toBeNull();
+    for (const [path, tail, suffix] of cases) {
+      const link = await read('page.html', path + tail, path, true);
+      expect(page.slice(link.selection!.start, link.selection!.end)).toBe(path);
+      expect(link.rows[0]?.outcome?.href).toBe('/account/security' + suffix);
+      for (const token of [tail, 'ref', 'details']) {
+        if (tail.includes(token)) expect((await read('page.html', path + tail, token, true)).selection).toBeNull();
+      }
+    }
   } finally { close(); }
+}, 90_000);
+
+test('unverified JS authority keeps the path, not its suffix, even with hash routing configured', async () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'active-route-catalog-'));
+  const catalog = path.join(import.meta.dirname, '../fixtures/pressure/app-pattern-routed-catalog-storefront');
+  try {
+    cpSync(catalog, root, {recursive:true});
+    const filePath = path.join(root, 'src/app.html');
+    const page = readFileSync(filePath, 'utf8');
+    const start = page.indexOf('items/item-1?ref=featured#details');
+    expect(start).toBeGreaterThanOrEqual(0);
+    const runtime = await createSemanticRuntime({workspaceRoot: root});
+    try {
+      for (const token of ['item-1', 'ref', 'details']) {
+        const offset = page.indexOf(token, start);
+        const lines = page.slice(0, offset).split('\n');
+        const request = {
+          analysisDepth:'binding-observation', appRetention:'retain-app',
+          cursor:{filePath, offset, line:lines.length - 1, character:lines.at(-1)!.length},
+        } as const;
+        const direct = (await runtime.answerAppQuery({kind:'navigation-context',...request})).value as SemanticNavigationContext;
+        const hover = (await runtime.answerAppQuery({kind:'template-cursor-info',...request})).value as SemanticTemplateCursorInfoResult;
+        expect(hover.navigationContext?.selection ?? null).toEqual(direct.selection);
+        if (token === 'item-1') {
+          expect(direct.selection).toMatchObject({start, end:start + 'items/item-1'.length});
+          expect(direct.rows[0]).toMatchObject({status:'unknown', origin:null, outcome:null});
+        } else expect(direct.selection).toBeNull();
+      }
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  } finally { rmSync(root, {recursive:true, force:true}); }
 }, 90_000);

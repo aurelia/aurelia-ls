@@ -2,7 +2,8 @@ import type { SemanticNavigationContext, SemanticNavigationContextRow, SemanticN
 import type { SemanticRouterMigrationSource as Source } from '../api/router-migration.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
-import type { ProductHandle } from '../kernel/handles.js';
+import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
+import { decodedSubspanSite, sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStore } from '../kernel/store.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
@@ -43,6 +44,26 @@ function contains(source: Source | null | undefined, at: Location): source is So
   return source != null && source.filePath === at.filePath && source.start <= at.offset && at.offset < source.end;
 }
 
+/** A scalar link's suffix is not the path hover, even when the installed
+ * provider cannot be verified. Keep hash routing and leading fragments
+ * intact. Resolve the whole instruction later for actual address evidence. */
+function pathSelection(
+  store: KernelStore, app: AureliaAppWorldProjectEmission, resource: TemplateResourceRuntimeAnalysisEmission,
+  value: Source, address: AddressHandle | null, decoded: string,
+): Source | null {
+  let end = decoded.search(/[?#]/u);
+  if (end < 0 || decoded.includes('${')) return value;
+  if (decoded[end] === '#') {
+    const root = resource.compilation.compilerWorld.world.appRoot;
+    const hash = root == null ? null : app.routerOptions.readRouterOptionsForAppRoot(root)?.useUrlFragmentHash;
+    if (hash || (hash == null && decoded.startsWith('/#'))) end = decoded.indexOf('?', end + 1);
+  }
+  if (end <= 0) return value;
+  const span = sourceSpanAddressForAddress(store, address);
+  const path = span && decodedSubspanSite(span, 0, end);
+  return path && path.start === value.start && path.end <= value.end ? { ...value, end: path.end } : null;
+}
+
 /** Cheap negative path. The syntax only nominates an attribute; the
  * compiler-selected router resource has to own it before we report it. */
 function templateTarget(
@@ -59,13 +80,20 @@ function templateTarget(
     const value = navigationSource(store, app, attr.valueAddressHandle);
     if (!contains(value, at)) continue;
     const segments = bindingCommandLowering.multiBindingSegments.filter(s => s.attribute.productHandle === attr.productHandle);
-    if (!segments.length) return { resource, attribute: attr.productHandle, selection: value, explicitContext: false };
+    if (!segments.length) {
+      const selection = syntax.command == null ? pathSelection(store, app, resource, value, attr.valueAddressHandle, attr.value) : value;
+      if (contains(selection, at)) return { resource, attribute: handle, selection, explicitContext: false };
+      continue;
+    }
     const explicitContext = segments.some(s => s.bindable?.reference.name === 'context');
     for (const segment of segments) {
       const field = segment.bindable?.reference.name;
       if (field !== 'route' && field !== 'path' && !(field == null && /^path(?:\.|$)/u.test(segment.rawName))) continue;
-      const selection = navigationSource(store, app, segment.sourceAddressHandle);
-      if (contains(selection, at)) return { resource, attribute: attr.productHandle, selection, explicitContext };
+      const source = navigationSource(store, app, segment.sourceAddressHandle);
+      if (!contains(source, at)) continue;
+      const selection = field === 'path' && segment.command == null
+        ? pathSelection(store, app, resource, source, segment.sourceAddressHandle, segment.rawValue) : source;
+      if (contains(selection, at)) return { resource, attribute: handle, selection, explicitContext };
     }
   }
   return null;
@@ -74,19 +102,8 @@ function templateTarget(
 /** Bound objects carry several independent strings. The parser supplies
  * authored spans (including any entity decoding); never search raw text
  * for the first occurrence of a decoded route or a parameter value. */
-function templateSelection(value: Source, input: MigrationInput & { readonly targetExpression?: ExpressionAstNode }): Source | null {
-  const expression = input.targetExpression;
-  if (!expression) {
-    // A scalar path hover and F12 exclude the query and fragment. Keep
-    // context prefixes, literal IDs and hash-mode paths, and still resolve
-    // the complete instruction (including the suffix) for address evidence.
-    if (input.value.kind !== 'string' || input.slot === 'route' || input.options?.useUrlFragmentHash !== false) return value;
-    const suffix = input.value.value.search(/[?#]/u);
-    if (suffix <= 0) return value;
-    const raw = input.text.slice(value.start - input.source.start, value.end - input.source.start);
-    if (raw.startsWith(input.value.value.slice(0, suffix))) return { ...value, end: value.start + suffix };
-    return value;
-  }
+function boundSelection(value: Source, expression?: ExpressionAstNode): Source | null {
+  if (!expression) return value;
   let target = expression;
   if (target.$kind === 'ObjectLiteral') {
     const { keys, values } = target;
@@ -149,7 +166,7 @@ function inspect(
   } else {
     for (const target of targets) {
       for (const input of templateMigrationInputs(index, target)) {
-        const selection = templateSelection(target.selection, input);
+        const selection = boundSelection(target.selection, input.targetExpression);
         if (contains(selection, at)) selected.push({ input, selection, explicitContext: target.explicitContext });
       }
     }
