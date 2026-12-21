@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET } from '../src/framework/versions.js';
+import { FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET, frameworkRevision, semanticFrameworkProfileLabel } from '../src/framework/versions.js';
 import { declarations, linkedRouterReviewApp } from './support/router-review-app.js';
 
 const target = FREEZE_PROFILE;
@@ -10,6 +10,13 @@ const rc2 = '2.0.0-rc.2';
 const service = `import { resolve } from '@aurelia/kernel';
 import { IRouter, IRouteContext } from '@aurelia/router';
 `;
+
+test('the 2.0 preview has a user-facing name without changing existing settings or implying publication', () => {
+  expect(target).toBe('freeze-5ca34bb1f0');
+  expect(frameworkRevision(target)).toBe('5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d');
+  expect(semanticFrameworkProfileLabel(target)).toBe('Aurelia 2.0 preview (5ca34bb1f0, unreleased)');
+  expect(semanticFrameworkProfileLabel(rc2)).toBe('Aurelia 2.0.0-rc.2');
+});
 
 test('freeze trials use the target compiler, preserve prior links separately and do not transfer to another target or capture', async () => {
   const app = linkedRouterReviewApp();

@@ -89,7 +89,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(unresolvedTypes ? ['Unresolved type-only references: ' + unresolvedTypes + '.'] : []),
     ...(frozen.size ? ['Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + frozen.size
       + '. The label alone cannot identify this preview.'] : []),
-    ...(different.size ? ['Files missing or different from the API freeze in ' + differentFromFreeze.join(', ') + '.'] : []),
+    ...(different.size ? ['Files missing or different from the Aurelia 2.0 preview in ' + differentFromFreeze.join(', ') + '.'] : []),
     ...(conflicts ? [(frozen.size ? 'Imports differing from the advertised release: ' : 'Implementation conflicts: ') + conflicts + '.'] : []),
     ...(remapped.length ? ['Vite may redirect ' + remapped.join(', ') + '.'] : []),
     ...(mapped.size ? ['TypeScript and bare JavaScript resolution disagree for ' + [...mapped].sort().join(', ') + '.'] : []),

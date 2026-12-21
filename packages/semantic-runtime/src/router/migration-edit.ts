@@ -344,7 +344,7 @@ export function verifyMigrationChange(
   entries: readonly Entry[], current: MigrationEditProof, edited: MigrationEditProof, target: SemanticRouterMigrationTarget,
 ): MigrationEditDecision | string {
   const freeze = target === FREEZE_PROFILE;
-  const name = freeze ? 'freeze 5ca34bb1f0' : 'the #2595 proposal';
+  const name = freeze ? 'the 2.0 preview' : 'the #2595 proposal';
   const trialRules = { before: 'RC.2', after: name, legacy: name + ' with LegacyUrlSyntax' };
   if (!sameHostPath(current.physicalSource, edited.physicalSource)) return 'The physical source changed during review.';
   if (JSON.stringify(current.packageInputs) !== JSON.stringify(edited.packageInputs)) {
@@ -398,7 +398,7 @@ export function verifyMigrationChange(
     });
   }
   return {
-    reason: freeze ? 'Keep the original navigation on RC.2 and freeze 5ca34bb1f0 in every assessed placement.'
+    reason: freeze ? 'Keep the original navigation on RC.2 and the 2.0 preview in every assessed placement.'
       : 'Keep the original navigation on RC.2 and the corrected #2595 proposal in every assessed placement.',
     preserves: ['The planned route, parameters and viewport at every placement.', 'New links and reloads resolve to the planned route for the checked base (project index.html or assumed / unless configured).'],
     tradeoffs: [...tradeoffs],

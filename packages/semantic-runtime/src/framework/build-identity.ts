@@ -246,7 +246,7 @@ export function frameworkBuildReview(inputs: SemanticRuntimeInputReadScope, sign
     if (packages.some(row => row.build?.variantIssues?.length)) {
       summary += ' Entry settings or alternative files differ. Check which entries actually run.';
     }
-    if (packages.some(row => row.freezeDifferences)) summary += ' Some package files differ from the API freeze.';
+    if (packages.some(row => row.freezeDifferences)) summary += ' Some package files differ from the Aurelia 2.0 preview.';
     return { ...selection, packages, summary };
   };
 }

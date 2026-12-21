@@ -296,7 +296,7 @@ function siteEvidence(review: MigrationReview, target: SemanticRouterMigrationTa
       && destinationKey(previous.destination) === destinationKey(compatible.destination)
       && destinationKey(previous.destination) === destinationKey(old.destination)) continue;
     const role = address === old.href ? address === old.address ? 'href and written URL' : 'href' : 'written URL';
-    const name = target === FREEZE_PROFILE ? 'freeze 5ca34bb1f0' : '#2595';
+    const name = target === FREEZE_PROFILE ? '2.0 preview' : '#2595';
     const entry = (effect: Effect, match?: Match | null) => effect.misses?.(address) ? 'no matching route' : describe(match?.destination);
     history.push(`Reopen old ${role} ${address}: active → ${entry(before, previous)}; ${name} → ${entry(after, proposed)}; with LegacyUrlSyntax → ${entry(legacy, compatible)}.`);
   }
@@ -365,7 +365,7 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
       return trial.valid;
     });
     if (valid) accepted.push({ value: candidate.value,
-      preserves: (resolver.index.target === FREEZE_PROFILE ? 'On the freeze only' : 'On #2595 only') + '; not a verified source edit. ' + (dropsViewport
+      preserves: (resolver.index.target === FREEZE_PROFILE ? 'On the 2.0 preview only' : 'On #2595 only') + '; not a verified source edit. ' + (dropsViewport
         ? 'Keeps the planned destination, viewport and parameters in every evaluated placement.'
         : 'Keeps the planned destination, parameters and written address in every evaluated placement.'),
       tradeoff: dropsViewport

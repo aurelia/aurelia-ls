@@ -754,13 +754,13 @@ export function assessFrameworkMigration(
     limitations.push('Entry settings or alternative files differ from the reference build. The comparison uses the analyzer’s selection; check which files the app actually loads.');
   }
   if (installed.differentFromFreeze?.length) limitations.push(
-    'Check the files in ' + installed.differentFromFreeze.join(', ') + ' against the API freeze. Some differ or are missing.',
+    'Check the files in ' + installed.differentFromFreeze.join(', ') + ' against the Aurelia 2.0 preview. Some differ or are missing.',
   );
   if (installed.declarationIssues) limitations.push(
     'Some declaration files differ from the advertised release or are missing. Check which copy TypeScript uses, independently of the JavaScript entry.',
   );
   if (installed.freezeEntries && active.profile !== FREEZE_PROFILE) limitations.push(
-    'Some selected files match only the API freeze, not the advertised release. Check all owners and build conditions before selecting the explicit preview.',
+    'Some selected files match only the Aurelia 2.0 preview, not the advertised release. Check all owners and build conditions before selecting the explicit preview.',
   );
   if (installed.conflicts) limitations.push('Installed implementation does not match the advertised release. Check the resolved entry and its importer.');
   if (installed.unverified) limitations.push('Some package references lack comparable implementation evidence. Check the reported paths.');

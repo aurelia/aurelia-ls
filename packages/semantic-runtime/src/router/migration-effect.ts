@@ -711,7 +711,7 @@ export function evaluate(
   const options = scope.options;
   const rules = routerInterpretation(options.activeProfile);
   if (options.activeProfile === FREEZE_PROFILE && resolver.index.target != null && resolver.index.target !== FREEZE_PROFILE) {
-    return unknown('The freeze is active. The historical router-only overlays require the earlier compiler surface. Compare a release under its original registration.');
+    return unknown('The Aurelia 2.0 preview is active. The historical router-only overlays require the earlier compiler surface. Compare a release under its original registration.');
   }
   const syntax = resolver.index.entrySyntax(options);
   if (syntax.problem) return unknown(syntax.problem);
@@ -759,7 +759,7 @@ export function evaluate(
   if (input.queryParams != null && (input.contract || input.value.kind !== 'string'
     || (options.activeProfile !== FREEZE_PROFILE && publishedFrameworkTarget(options.activeProfile) == null)
     || (inventory && options.installedRouterVersion !== options.activeProfile))) {
-    return unknown('Review queryParams separately. Only a registered release or freeze router loading a string is supported.');
+    return unknown('Review queryParams separately. Only string loads on a registered router from a release or the 2.0 preview are supported.');
   }
   if (input.operation === 'isActive') return unknown(preview
     ? 'Check the proposed active match against the displayed page, including its parameters and nested children. A planned destination is not proof of an active link.'

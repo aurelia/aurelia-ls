@@ -32,7 +32,7 @@ export type SemanticFrameworkProfile = 'installed' | SemanticFrameworkTarget;
 const profiles = {
   installed: { label: 'Installed packages', revision: null },
   ...publishedProfiles,
-  [FREEZE_PROFILE]: { label: 'Aurelia 2 API freeze at 5ca34bb1f0 (unreleased)', revision: freezeRevision },
+  [FREEZE_PROFILE]: { label: 'Aurelia 2.0 preview (5ca34bb1f0, unreleased)', revision: freezeRevision },
   'master-af62886741': { label: 'Development: master at af62886741', revision: 'af62886741e5f4fbf6a7ca386565c163cd03e374' },
   'redesign-2595': { label: 'Router snapshot #2595 at 1f1641b78b (router only)', revision: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423' },
   'redesign-2595-a46dfd2565': { label: 'Router snapshot #2595 at a46dfd2565 (router only)', revision: 'a46dfd25650105672933a1769d71f0c33fce3a5c' },

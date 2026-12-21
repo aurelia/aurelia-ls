@@ -111,7 +111,7 @@ function hoverLine(text: string): string {
 
 function previewHeading(basis: Basis, status: SemanticRouterComparison['status']): string {
   const label = routerInterpretation(basis.activeProfile)?.label ?? 'unresolved';
-  return hoverLine(`Active ${label} → ${basis.target === FREEZE_PROFILE ? 'freeze' : '#2595 preview'} ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${status}.`);
+  return hoverLine(`Active ${label} → ${basis.target === FREEZE_PROFILE ? '2.0 preview' : '#2595 preview'} ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${status}.`);
 }
 
 function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): SemanticRouterComparison {
