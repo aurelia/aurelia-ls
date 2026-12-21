@@ -85,6 +85,8 @@ export interface ImperativeNavigationInput extends ImperativeOwner {
   /** Consulted receiver and explicit context fields on this owner. */
   readonly serviceMembers?: readonly string[];
   readonly source: ImperativeNavigationSource;
+  /** One authored instruction token inside source, never the resolved declaration or an options value. */
+  readonly selection?: ImperativeNavigationSource;
   readonly text: string;
   readonly kind: 'imperative' | 'guard';
   /** App roots providing this global lifecycle hook, if not every placement. */
@@ -99,6 +101,8 @@ export interface ImperativeNavigationInput extends ImperativeOwner {
   readonly reason: string | null;
   readonly receiver: ImperativeReceiver['receiver'] | 'guard' | null;
   readonly context: 'root' | 'owner' | 'parent' | 'unknown';
+  /** A context operand was supplied, even if it happens to select the receiver's default start. */
+  readonly explicitContext?: true;
   readonly value: ImperativeNavigationValue;
   /** A closed load option, separate from instruction parameters. An empty bag is still present. */
   readonly queryParams?: Readonly<Record<string, string>>;
