@@ -5750,6 +5750,18 @@ export interface SemanticFormWrite {
   /** Direct, source-backed member paths only; never inferred from literal or interpolation text. */
   readonly valueName?: string;
   readonly matcherName?: string;
+  readonly getterSource?: SemanticSourceReference;
+  readonly setterSource?: SemanticSourceReference;
+  /** One resolved, directly applied converter. Its presence does not imply a method invocation. */
+  readonly converterSource?: SemanticSourceReference;
+  readonly fromViewSource?: SemanticSourceReference;
+  /** Only on an assignment: receiving type and value after conversion. */
+  readonly destinationType?: string;
+  readonly writeType?: string;
+  /** The entire assigned domain is known to be text, not just one example. */
+  readonly textWrite?: true;
+  /** The control supplies text before any scalar writeback conversion. */
+  readonly controlText?: true;
   readonly summary: string;
   readonly detail: string | null;
 }

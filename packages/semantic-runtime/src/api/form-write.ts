@@ -10,9 +10,11 @@ import {
   type RuntimeBindingDataFlow, type RuntimeBindingValueChannel,
   RuntimeBindingDataFlowDirection as Direction, RuntimeBindingDataFlowSourceAssignmentKind as Assignment,
   RuntimeBindingValueChannelAuthority as Authority, RuntimeBindingValueChannelKind as Channel,
+  RuntimeBindingPrimitiveValueKind as Primitive,
 } from '../observation/runtime-binding-observation.js';
 import { RuntimeOperationReachability } from '../runtime-expression/runtime-operation.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
+import { readVisibleTemplateResourceDefinition } from '../template/compiler-resource-lookup.js';
 import { HtmlAttribute, HtmlElement, HtmlNamespaceKind } from '../template/html-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { PropertyBinding, InterpolationBinding, RuntimeBindingTargetAccessStrategy as Strategy, RuntimeBindingTargetKind } from '../template/runtime-binding.js';
@@ -20,6 +22,7 @@ import { resourceLocalBindingDataFlows, resourceLocalRuntimeBindingExpressionAcc
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import { isRuntimeArrayInstanceType, namedTypeSymbolName } from '../type-system/checker-collection-types.js';
 import { readCheckerTypeShape } from '../type-system/checker-type-shape-access.js';
+import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { TypeSystemHotDetails } from '../type-system/product-details.js';
 import type { SemanticFormWrite } from './contracts.js';
 import { describeAddress, semanticExactSourceReference, sourceReferenceForProjectTsNode, type SemanticSourceReference } from './source-reference.js';
@@ -88,10 +91,12 @@ export function formWriteAtCursor(
     ? store.readHotDetail(TypeSystemHotDetails.TypeMember, link.targetTypeMemberHandle) : null;
   const declarations = member?.carrier?.declarations ?? [];
   const setter = declarations.find(ts.isSetAccessorDeclaration);
-  const getter = declarations.some(ts.isGetAccessorDeclaration);
-  const declarationSource = setter ? sourceReferenceForProjectTsNode(emission.project, setter.name)
-    : exact ? semanticExactSourceReference(describeAddress(store, link.declarationSourceAddressHandle)) : null;
-  const converters = runtimeAssignmentValueConverterChainForExpression(ast).map(c => c.name.name).reverse();
+  const getter = declarations.find(ts.isGetAccessorDeclaration);
+  const getterSource = getter && sourceReferenceForProjectTsNode(emission.project, getter.name);
+  const setterSource = setter && sourceReferenceForProjectTsNode(emission.project, setter.name);
+  const declarationSource = setterSource ?? (exact ? semanticExactSourceReference(describeAddress(store, link.declarationSourceAddressHandle)) : null);
+  const chain = runtimeAssignmentValueConverterChainForExpression(ast);
+  const converters = chain.map(c => c.name.name).reverse();
   const direction = flow.direction === Direction.SourceRead ? 'open' : flow.direction;
   const companion = (name: string) => flows.find(row => {
     if (row.targetAccess?.targetKind !== RuntimeBindingTargetKind.Node || row.targetAccess.targetProperty !== name) return false;
@@ -124,6 +129,17 @@ export function formWriteAtCursor(
   const supplied = supplier(selected);
   const matcherBinding = matcher?.binding.productHandle && rendering.readBinding(matcher.binding.productHandle);
   const comparison = compares && matcherBinding instanceof PropertyBinding ? supplier(matcherBinding) : null;
+  const applications = resource.runtimeAnalysis.expressionResourcePlan.converterEntries.filter(entry =>
+    entry.binding.productHandle === flow.binding.productHandle && entry.expressionProductHandle === flow.expressionProductHandle);
+  const converter = chain.length === 1 && applications.length === 1 && applications[0]!.expression === chain[0]
+    ? readVisibleTemplateResourceDefinition(store, applications[0]!.resource) : null;
+  const converterSource = semanticExactSourceReference(describeAddress(store, converter?.target.addressHandle ?? null));
+  const converterType = readCheckerTypeShape(store, converter?.target.targetType)?.carrier;
+  const fromView = converterType && checkerPropertySymbol(converterType.checker, converterType.type, 'fromView')?.valueDeclaration;
+  const fromViewSource = effect === 'assignment' && converterSource && fromView && ts.isMethodDeclaration(fromView)
+    ? sourceReferenceForProjectTsNode(emission.project, fromView.name) : null;
+  const destination = effect === 'assignment' && exact ? flow.sourceAssignmentTargetType?.display : null;
+  const write = effect === 'assignment' ? flow.targetToSourceValueType : null;
   const facts: Facts = {
     control, direction, effect,
     setter: effect === 'unknown' ? 'unknown' : effect === 'assignment' ? 'possible' : 'bypassed',
@@ -136,9 +152,27 @@ export function formWriteAtCursor(
     matcherSource: comparison?.source ?? null,
     ...(supplied?.name ? {valueName:supplied.name} : {}),
     ...(comparison?.name ? {matcherName:comparison.name} : {}),
+    ...(getterSource ? {getterSource} : {}),
+    ...(setterSource ? {setterSource} : {}),
+    ...(converterSource ? {converterSource} : {}),
+    ...(fromViewSource ? {fromViewSource} : {}),
+    ...(destination ? {destinationType:destination} : {}),
+    ...(write?.display ? {writeType:write.display} : {}),
+    ...(write && isText(store, write, flow.valueConverterWritebackStages.length ? null : channel) ? {textWrite:true} : {}),
+    ...(write && isText(store, channel.runtimeValueType, channel) ? {controlText:true} : {}),
   };
-  return explain(facts, flow, getter, !!setter, !!matcher,
+  return explain(facts, flow, !!getter, !!setter, !!matcher,
     selected instanceof PropertyBinding && selected.target === 'model');
+}
+
+function isText(store: KernelStore, value: RuntimeBindingDataFlow['targetToSourceValueType'], channel: RuntimeBindingValueChannel | null): boolean {
+  const type = readCheckerTypeShape(store, value)?.carrier?.type;
+  if (type) return (type.isUnion() ? type.types : [type]).every(t => (t.flags & ts.TypeFlags.StringLike) !== 0);
+  // A synthetic, all-string literal domain has no hot checker type.
+  // Static literals can be just one subset of a mixed domain, so never
+  // let them override a checker-backed union or a converter result.
+  return channel != null && channel.primitiveValueDomain.length > 0
+    && channel.primitiveValueDomain.every(value => value.kind === Primitive.String);
 }
 
 function writeEffect(
@@ -220,7 +254,8 @@ function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, se
       if (reverseOnly && (facts.control === 'checkbox' || facts.control === 'radio' || facts.control === 'select')) {
         parts.push(`This binding doesn't read ${name} first. It can write undefined at startup.`);
       }
-      if (converted) parts.push('Writeback uses fromView when available.');
+      if (facts.fromViewSource) parts.push('The converter defines fromView for writeback.');
+      else if (converted) parts.push('Writeback uses fromView when available.');
       if (setter) parts.push('A changed value can reach the setter.');
       if (hasMatcher && facts.control === 'checkbox') parts.push('Boolean assignment does not use the matcher.');
       break;

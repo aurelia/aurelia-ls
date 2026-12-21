@@ -10,6 +10,27 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = 'src/my-app.html';
 const script = 'src/my-app.ts';
 
+test('text hints describe the whole transfer without guessing from a union display', async () => {
+  const html = [
+    '<select value.bind="lead"><option repeat.for="size of [5,10,20]" value.bind="size"></option></select>',
+    '<select value.bind="title"><option value=""></option><option model.bind="2"></option></select>',
+    '<input value.bind="managed">',
+    '<select value.bind="id | minutes | minutes"><option value="5"></option></select>',
+  ].join('\n');
+  const f = await fixture(html);
+  try {
+    expect(f.at('lead')).toMatchObject({textWrite:true,controlText:true,destinationType:'number'});
+    expect(f.at('title')?.textWrite).toBeUndefined();
+    expect(f.at('title')?.controlText).toBeUndefined();
+    expect(f.at('managed')).toMatchObject({textWrite:true,destinationType:'boolean'});
+    const chain = f.at('id |');
+    expect(chain?.converters).toEqual(['minutes','minutes']);
+    expect(chain?.converterSource).toBeUndefined();
+    expect(chain?.fromViewSource).toBeUndefined();
+  } finally { f.dispose(); }
+},60_000);
+
+
 test('the item and the scalar branch have separate types, converter paths and diagnostics', async () => {
   const scriptText = model.replace('@customElement({', `
     @valueConverter('ids') class Ids {
@@ -161,6 +182,8 @@ test('membership, assignment and conversion are scoped to one authored form writ
       control:'checkbox',effect:'array-membership',direction:'two-way',setter:'bypassed',matcher:'custom',
       sourceName:'selected',sourceType:'Area[]',converters:[],valueName:'area',matcherName:'same',
       declarationSource:{path:script,start:model.indexOf('set selected')+4},
+      getterSource:{path:script,start:model.indexOf('get selected')+4},
+      setterSource:{path:script,start:model.indexOf('set selected')+4},
     });
     expect(row!.summary).toMatch(/array returned by 'selected'.*setter/i);
     expect(row!.detail).toMatch(/first match/i);
@@ -176,7 +199,13 @@ test('membership, assignment and conversion are scoped to one authored form writ
     }
     expect(f.at('enabled')).toMatchObject({effect:'assignment',matcher:'unused',setter:'possible',valueType:'boolean'});
     expect(f.at('managed')).toMatchObject({effect:'none',direction:'source-to-target',setter:'bypassed'});
-    expect(f.at('lead')).toMatchObject({control:'select',effect:'assignment',converters:['minutes'],sourceName:'lead'});
+    expect(f.at('lead')).toMatchObject({
+      control:'select',effect:'assignment',converters:['minutes'],sourceName:'lead',controlText:true,
+      converterSource:{path:script,start:model.indexOf('class Minutes')+6},
+      fromViewSource:{path:script,start:model.indexOf('fromView(s:')},
+      writeType:'number',destinationType:'number',
+    });
+    expect(f.at('lead')?.textWrite).toBeUndefined();
     expect(f.at('lead')!.detail).toContain('fromView');
     const before = f.app;
     await f.change(view,html.replace('selected"', 'selected | copy"'));
@@ -186,6 +215,9 @@ test('membership, assignment and conversion are scoped to one authored form writ
     expect(copy.summary).toContain("array after 'copy'");
     expect(copy.summary).toContain("setter for 'selected'");
     expect(copy.detail).toMatch(/copy.*bypasses fromView/i);
+    expect(copy.converterSource?.start).toBe(model.indexOf('class Copy')+6);
+    expect(copy.fromViewSource).toBeUndefined();
+    expect(copy.destinationType).toBeUndefined();
     await f.change(view,html);
     expect(f.at('selected')).toEqual(row);
   } finally { f.dispose(); }
