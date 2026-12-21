@@ -22,20 +22,46 @@ doesn't establish that either executable in that archive works.
 - `au-mcp.js` remains the only npm bin (`au-mcp`). `au-query.js` is a
   separate Node entry point. Both launchers use shared bundled code.
   Install and test the **whole archive**, not a copy of one entry file.
-- The package contains an offline docs snapshot from `aurelia/docs/user-docs`
-  and a manifest at `docs/aurelia-user-docs.manifest.json`. Check the
-  source revision and hashes. To package another checkout, supply
-  `AURELIA_DOCS_USER_DOCS_ROOT`. Set `AURELIA_DOCS_SOURCE_REVISION` only
-  to identify the actual docs source used. The local pack log shows the
-  actual path; the archive identifies the corpus root as `.`.
-- CI sets `SOURCE_DATE_EPOCH` to the release commit time (Unix seconds).
-  To repeat that locally with the same inputs and tooling, set
-  `$env:SOURCE_DATE_EPOCH = git log -1 --format=%ct` before packing.
-  Otherwise the manifest uses the current time. Always compare actual
+- [The docs pin](docs-source.json) selects the offline guides, independently
+  of the compiler checkout. The archive records the revision and hashes in
+  `docs/aurelia-user-docs.manifest.json`, with no local paths.
+- The manifest timestamp defaults to the LS commit time. CI sets the
+  equivalent `SOURCE_DATE_EPOCH` (Unix seconds). Always compare actual
   archive hashes, even for builds from the same commit.
 - `AURELIA_MCP_RELEASE_DIR` selects another staging directory.
   `AURELIA_MCP_RELEASE_VERSION` overrides the packaged version for rehearsals.
   Neither changes the published install links.
+
+## Choose the offline guides
+
+The packer reads Git blobs at the pinned Aurelia commit, **not** files
+from the working tree. Uncommitted edits and checkout line endings won't
+change the package. By default the objects come from the `aurelia` submodule.
+If that checkout lacks the commit, supply an absolute
+`AURELIA_DOCS_USER_DOCS_ROOT` pointing to `docs/user-docs` in a separate
+Aurelia checkout that has it. Do not move the compiler submodule.
+`AURELIA_DOCS_SOURCE_REVISION`, if set, must agree with the pin.
+
+To inspect a candidate, run this from the LS root after building. In
+this example, `$revision` is the full commit ID selected for review.
+
+```powershell
+node packages/mcp/scripts/release-docs.mjs $revision
+```
+
+Compare its inventory and aggregate SHA-256 with the intended change.
+Update `sourceRevision` and `sha256` in the pin and choose a short
+`sample.contains` from the changed prose or code in a public, readable
+section. It must fit in the requested 4,000-character excerpt. Keep that
+page and section anchor in the pin. The archive probe checks the installed
+files and reads this section through both the installed server and CLI.
+
+For a local comparison before changing the tracked pin, pass the same
+`--docs-pin <absolute-json-file>` to `node packages/mcp/esbuild.mjs` and
+`node packages/mcp/scripts/probe-release-tarball.mjs` after building.
+Use separate staging directories. A local override is not the release
+input: commit the reviewed pin and ensure its Git objects are available
+in the release job.
 
 ## Verify the archived bytes
 

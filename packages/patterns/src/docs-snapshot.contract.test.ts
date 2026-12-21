@@ -71,6 +71,30 @@ void test('the same docs produce an identical manifest across checkout roots in 
   }
 });
 
+void test('selected blobs use the same ordinal manifest and cannot escape the snapshot root', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'patterns-blobs-'));
+  try {
+    const sourceRootDir = path.join(root, 'input');
+    const sourceFiles = new Map([
+      ['guide/pixel.png', Buffer.from([0, 10, 255, 13])],
+      ['guide/index.md', Buffer.from('# Guide\n')],
+      ['TOC.md', Buffer.from('- [Guide](guide/index.md)\n')],
+    ]);
+    fs.mkdirSync(path.join(sourceRootDir, 'guide'), { recursive: true });
+    for (const [file, bytes] of sourceFiles) fs.writeFileSync(path.join(sourceRootDir, file), bytes);
+    const options = { generatedAt: '2026-01-01T00:00:00.000Z', outputRootDir: path.join(root, 'out') };
+    const control = createAureliaUserDocsSnapshot({ ...options, sourceRootDir });
+    assert.deepEqual(createAureliaUserDocsSnapshot({ ...options, sourceFiles }), control);
+    for (const bad of ['../foreign', '/absolute', 'folder/../other', 'C:drive', 'folder\\entry']) {
+      assert.throws(() => createAureliaUserDocsSnapshot({
+        ...options, sourceFiles: new Map([[bad, Buffer.alloc(0)]]),
+      }), /Invalid snapshot-relative path/);
+    }
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 void test('docs snapshot copies corpus files and writes a manifest', () => {
   const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'patterns-docs-snapshot-'));
   try {

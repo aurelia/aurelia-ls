@@ -1,0 +1,9 @@
+{
+  "sourceRevision": "4ff60906593bdedc9f9dc6003606ba138df87f0e",
+  "sha256": "0b73d98dcd31c6885746fdcdb56fba5d7fed739e1e415841a27721db5ddf58bc",
+  "sample": {
+    "documentPath": "router/route-parameters.md",
+    "sectionAnchor": "3-work-with-query-parameters-alongside-path-params",
+    "contains": "return this.router.load(this.current.path, {"
+  }
+}

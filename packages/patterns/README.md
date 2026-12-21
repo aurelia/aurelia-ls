@@ -139,9 +139,9 @@ docs/aurelia-user-docs
 docs/aurelia-user-docs.manifest.json
 ```
 
-`packages/mcp` calls the same package-owned writer during `release:pack`, so
-release tarballs fail loudly when the local docs checkout is missing and include
-the copied corpus plus manifest when packaging succeeds. The v1 manifest
+`packages/mcp` uses the same writer during `release:pack`, but supplies
+[pinned Git blobs](../mcp/RELEASE.md#choose-the-offline-guides) instead of
+the current working files. The v1 manifest
 identifies the corpus root as `.`, not the local checkout path. The file
 list and aggregate digest use ordinal order of normalized relative paths,
 independent of directory traversal and system locale.

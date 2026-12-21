@@ -51,18 +51,17 @@ export interface DocsSnapshotFile {
   readonly sha256: string;
 }
 
-export function createAureliaUserDocsSnapshot(options: DocsSnapshotOptions): DocsSnapshotManifest {
-  const sourceRootDir = path.resolve(options.sourceRootDir);
+/** Already selected bytes (for example Git blobs), independent of checkout line endings. */
+type SelectedDocsSnapshotOptions = Omit<DocsSnapshotOptions, 'sourceRootDir'> & {
+  readonly sourceFiles: ReadonlyMap<string, Uint8Array>;
+};
+
+export function createAureliaUserDocsSnapshot(options: DocsSnapshotOptions | SelectedDocsSnapshotOptions): DocsSnapshotManifest {
   const outputRootDir = path.resolve(options.outputRootDir);
   const snapshotRootDir = path.join(outputRootDir, AURELIA_USER_DOCS_SNAPSHOT_ROOT);
   const manifestPath = path.join(outputRootDir, AURELIA_USER_DOCS_MANIFEST_FILE);
 
-  if (!fs.existsSync(sourceRootDir)) {
-    throw new Error(`Aurelia docs source root does not exist: ${sourceRootDir}`);
-  }
-  if (!fs.statSync(sourceRootDir).isDirectory()) {
-    throw new Error(`Aurelia docs source root is not a directory: ${sourceRootDir}`);
-  }
+  const source = 'sourceFiles' in options ? options.sourceFiles : directorySource(path.resolve(options.sourceRootDir));
 
   ensureDirectoryContains(outputRootDir, snapshotRootDir, 'docs snapshot root');
   ensureDirectoryContains(outputRootDir, manifestPath, 'docs snapshot manifest');
@@ -73,7 +72,7 @@ export function createAureliaUserDocsSnapshot(options: DocsSnapshotOptions): Doc
   }
 
   // The aggregate digest must not depend on the machine's directory collation.
-  const relativePaths = discoverCorpusFiles(sourceRootDir).sort();
+  const relativePaths = [...source.keys()].sort();
   const files: DocsSnapshotFile[] = [];
   let totalBytes = 0;
   let markdownFileCount = 0;
@@ -82,9 +81,11 @@ export function createAureliaUserDocsSnapshot(options: DocsSnapshotOptions): Doc
   const aggregateHash = createHash('sha256');
 
   for (const relativePath of relativePaths) {
-    const sourcePath = path.join(sourceRootDir, relativePath);
+    if (/[\\:\0]/u.test(relativePath) || relativePath.split('/').some(part => !part || part === '.' || part === '..')) {
+      throw new Error(`Invalid snapshot-relative path: ${relativePath}`);
+    }
     const targetPath = path.join(snapshotRootDir, relativePath);
-    const bytes = fs.readFileSync(sourcePath);
+    const bytes = source.get(relativePath)!;
     const kind = classifyFileKind(relativePath);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
 
@@ -140,6 +141,15 @@ export function createAureliaUserDocsSnapshot(options: DocsSnapshotOptions): Doc
   fs.mkdirSync(path.dirname(manifestPath), { recursive: true });
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
   return manifest;
+}
+
+function directorySource(root: string) {
+  if (!fs.existsSync(root)) throw new Error(`Aurelia docs source root does not exist: ${root}`);
+  if (!fs.statSync(root).isDirectory()) throw new Error(`Aurelia docs source root is not a directory: ${root}`);
+  return {
+    keys: () => discoverCorpusFiles(root),
+    get: (relativePath: string) => fs.readFileSync(path.join(root, relativePath)),
+  };
 }
 
 export function readBundledAureliaUserDocsCorpus(packageRoot = defaultPackageRoot()) {

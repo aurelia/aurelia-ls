@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDocsPin, readDocsPin } from './release-docs.mjs';
 
 const packageName = '@aurelia-ls/mcp';
 const hash = data => createHash('sha256').update(data).digest('hex');
@@ -68,10 +69,13 @@ export function inspectInstall(cwd, archive) {
   return { root, entry, cli, bin, cwd, version: pkg.version, scripts };
 }
 
-export function verifyDocs(root) {
+export function verifyDocs(root, pin = readDocsPin()) {
   const snapshotRoot = 'docs/aurelia-user-docs';
   const manifest = readJson(path.join(root, snapshotRoot + '.manifest.json'));
   const { snapshot, files } = manifest;
+  checkDocsPin(manifest, pin);
+  assert.equal(manifest.schemaVersion, 1);
+  assert.equal(snapshot.manifestRelativePath, snapshotRoot + '.manifest.json');
   assert.equal(manifest.corpusId, 'aurelia-user-docs');
   assert.equal(manifest.source.sourceRootDir, '.', 'The release must not include the build machine path');
   assert.equal(snapshot.rootRelativePath, snapshotRoot);
@@ -98,5 +102,5 @@ export function verifyDocs(root) {
   }
   assert.equal(total, snapshot.totalBytes);
   assert.equal(aggregate.digest('hex'), snapshot.sha256);
-  return { files: files.length, sha256: snapshot.sha256, revision: manifest.source.sourceRevision ?? null };
+  return { files: files.length, sha256: snapshot.sha256, revision: pin.sourceRevision, sample: pin.sample };
 }

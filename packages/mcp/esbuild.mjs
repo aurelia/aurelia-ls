@@ -1,10 +1,12 @@
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
 import * as esbuild from 'esbuild';
+import { readDocsPin, writeReleaseDocs } from './scripts/release-docs.mjs';
 
 const packageRoot = path.dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = path.resolve(packageRoot, '../..');
@@ -18,7 +20,8 @@ const stageDir = path.join(releaseRoot, 'package');
 const bundlePath = path.join(stageDir, 'au-mcp.js');
 // Keep one npm bin for npx. The adjacent CLI shares the same implementation.
 const cliPath = path.join(stageDir, 'au-query.js');
-const patternsSnapshotModulePath = path.join(workspaceRoot, 'packages/patterns/out/corpus/docs-snapshot.js');
+const { values } = parseArgs({ options: { 'docs-pin': { type: 'string' } } });
+const pin = readDocsPin(values['docs-pin']);
 
 ensureDirectoryContains(releaseRoot, stageDir, 'release staging directory');
 
@@ -30,31 +33,16 @@ if (!existsSync(serverEntry)) {
 await fs.rm(stageDir, { recursive: true, force: true });
 await fs.mkdir(stageDir, { recursive: true });
 
-const {
-  createAureliaUserDocsSnapshot,
-  readGitRevisionForPath,
-} = await import(pathToFileURL(patternsSnapshotModulePath).href).catch((error) => {
-  throw new Error([
-    `Failed to load patterns docs snapshot module: ${patternsSnapshotModulePath}`,
-    'Run pnpm --filter @aurelia-ls/patterns build before packaging the MCP release.',
-    error instanceof Error ? error.message : String(error),
-  ].join('\n'));
-});
-
-const docsSourceRoot = path.resolve(
-  process.env.AURELIA_DOCS_USER_DOCS_ROOT ?? path.join(workspaceRoot, 'aurelia/docs/user-docs'),
-);
-const docsSourceRevision = process.env.AURELIA_DOCS_SOURCE_REVISION ?? readGitRevisionForPath(docsSourceRoot);
-const epoch = process.env.SOURCE_DATE_EPOCH;
-const timestamp = epoch === undefined ? undefined : new Date(Number(epoch) * 1000);
-if (timestamp && (!/^\d+$/u.test(epoch) || !Number.isFinite(timestamp.getTime()))) {
+const epoch = process.env.SOURCE_DATE_EPOCH ?? execFileSync('git', ['-C', workspaceRoot, 'log', '-1', '--format=%ct'],
+  { encoding: 'utf8', windowsHide: true }).trim();
+const timestamp = new Date(Number(epoch) * 1000);
+if (!/^\d+$/u.test(epoch) || !Number.isFinite(timestamp.getTime())) {
   throw new Error('SOURCE_DATE_EPOCH must be a nonnegative Unix timestamp in seconds within the Date range.');
 }
-const docsManifest = createAureliaUserDocsSnapshot({
-  sourceRootDir: docsSourceRoot,
+const { docsRoot: docsSourceRoot, manifest: docsManifest } = await writeReleaseDocs({
+  pin,
   outputRootDir: stageDir,
-  ...(timestamp ? { generatedAt: timestamp.toISOString() } : {}),
-  ...(docsSourceRevision !== undefined ? { sourceRevision: docsSourceRevision } : {}),
+  generatedAt: timestamp.toISOString(),
 });
 
 await esbuild.build({

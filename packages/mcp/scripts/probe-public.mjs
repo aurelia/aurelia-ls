@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
@@ -87,7 +88,7 @@ export async function probeDefault(client, workspaceRoot) {
   return { tools: tools.map(t => t.name), prompts: names, orientation };
 }
 
-export async function probeGuidance(client, docs) {
+export async function probeGuidance(client, docs, launch) {
   const find = async query => (await invoke(client, 'aurelia_find_guidance', { query, page: { size: 5 } })).answer;
   const read = async args => (await invoke(client, 'aurelia_read_guidance', args)).answer;
   const result = await find('route parameters loading');
@@ -104,6 +105,23 @@ export async function probeGuidance(client, docs) {
   assert(example.source.files.length > 0);
   assert(example.support.followUp.some(row => row.tool === 'aurelia_check'));
   assert(example.support.followUp.every(row => tasks.includes(row.tool)));
+
+  if (!docs?.sample) return;
+  const { documentPath, sectionAnchor, contains } = docs.sample;
+  const page = await read({ documentPath, sectionAnchor, maxChars: 4000 });
+  assert.deepEqual(page.source, { kind: 'bundled', revision: docs.revision });
+  assert.equal(page.documentPath, documentPath);
+  const section = page.sections.find(row => row.sectionAnchor === sectionAnchor);
+  assert(section && [section.prose, ...section.codeFences.map(fence => fence.code)]
+    .some(text => text.includes(contains)), 'Installed server did not return the reviewed docs sample');
+  const response = cli(launch, ['read-guidance', '--documentPath', documentPath,
+    '--sectionAnchor', sectionAnchor, '--maxChars', '4000', '--json']);
+  assert.equal(response.tool, 'aurelia_read_guidance');
+  assert.deepEqual(response.value, page, 'Installed CLI and MCP disagree about the reviewed page');
+  return {
+    documentPath: page.documentPath, sectionAnchor: section.sectionAnchor,
+    sectionSha256: createHash('sha256').update(JSON.stringify(section)).digest('hex'),
+  };
 }
 
 function cli({ cli, cwd }, args) {
