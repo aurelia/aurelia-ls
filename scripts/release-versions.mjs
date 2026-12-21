@@ -9,13 +9,13 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { stageVersionApp, stageVersionWorkspace, versionPackages } from './release-workspace.mjs';
 import { assertRuns, checkVersionPackage, nativePlan, published, revisions } from './release-versions-matrix.mjs';
-import { freezeIdentity, freezeOverrides, readFreeze } from './release-versions-freeze.mjs';
+import { freezeIdentity, freezeOverrides, localInput } from './release-versions-freeze.mjs';
 
 const { values } = parseArgs({ options: {
   offline: { type: 'boolean' },
   browser: { type: 'boolean' },
   census: { type: 'string' },
-  freeze: { type: 'string' },
+  freeze: { type: 'string' }, candidate: { type: 'string' },
   master: { type: 'string' },
   redesign: { type: 'string' },
   corrected: { type: 'string' },
@@ -26,8 +26,8 @@ const relative = (root, file) => path.relative(root, file).split(path.sep).join(
 const census = values.census ?? new URL('./release-census.json', import.meta.url);
 const censusSha256 = sha256(census);
 const previews = Object.keys(revisions).filter(label => values[label] !== undefined);
-const freeze = values.freeze !== undefined ? readFreeze(values.freeze) : null;
-const plan = nativePlan(read(census), previews, freeze?.pin);
+const local = localInput(values);
+const plan = nativePlan(read(census), previews, local?.pin);
 const historical = new Map(previews.map(label => [label, candidate(label, values[label])]));
 
 // Check the explicitly supplied test artifacts, not a way of identifying installed releases.
@@ -126,7 +126,7 @@ function inspect(label, workspace, root, version, { preview, skew, shadow, overr
   } else {
     assert.equal(Object.keys(packages).length, versionPackages.length, 'Duplicate framework instance');
   }
-  const revision = label === 'freeze' ? plan.freeze.rev : preview?.rev ?? null;
+  const revision = label === plan.local ? plan.pin.rev : preview?.rev ?? null;
   return { workspace, root, revision, version, lockSha256: sha256(lockFile), direct, packages };
 }
 
@@ -155,11 +155,11 @@ for (const label of plan.labels) {
   const preview = historical.get(label);
   const skew = label === 'skew';
   const shadow = label === 'shadow';
-  const localFreeze = label === 'freeze' || label === 'freezeTools';
+  const localFreeze = plan.local && (label === plan.local || label === plan.local + 'Tools');
   const version = published[label] ?? (shadow ? published.rc1 : published.rc2);
   const overrides = skew ? { '@aurelia/router': published.rc1 }
     : shadow ? { '@aurelia/template-compiler': published.rc2, '@aurelia/plugin-conventions': published.rc2 }
-    : localFreeze ? freezeOverrides(freeze, label) : preview?.overrides;
+    : localFreeze ? freezeOverrides(local, label) : preview?.overrides;
   const root = stageVersionApp(path.join(base, label), { version, overrides });
   install(root, localFreeze);
   apps[label] = inspect(label, root, root, version, { preview, skew, shadow, overrides });
@@ -167,7 +167,7 @@ for (const label of plan.labels) {
 assertRuns(plan, apps);
 const receipt = path.join(base, 'installed.json');
 assert.equal(sha256(census), censusSha256, 'Release census changed during installation');
-const identity = { censusSha256, ...(freeze && { freeze: freezeIdentity(freeze.pin) }) };
+const identity = { censusSha256, ...(local && { [plan.local]: freezeIdentity(local.pin) }) };
 writeFileSync(receipt, JSON.stringify({ node: process.version, ...identity, missing, apps }, null, 2) + '\n');
 console.log('Verified', Object.keys(apps).join(', '), receipt);
 if (values.browser) {

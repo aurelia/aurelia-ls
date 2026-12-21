@@ -1,3 +1,4 @@
+import { fullEndpoint } from './release-versions-freeze.mjs';
 // Compare the *server*, not a build or a fake HMR API. This opt-in matrix
 // installs private fixtures, starts a loopback listener and launches Chromium.
 import assert from 'node:assert/strict';
@@ -74,10 +75,10 @@ async function observe(version, label) {
     const { default: aurelia } = await import(plugin);
     assert.equal(calls.get('@aurelia/plugin-conventions'), conventions);
     const dep = version === published.rc2 ? '@typescript/typescript6' : 'typescript';
-    if (label === 'freeze') {
+    if (fullEndpoint(label)) {
       assert.equal(calls.get('@aurelia/plugin-conventions/node'), new URL('./node.mjs', conventions).href);
     }
-    assert.equal(calls.size, label === 'freeze' ? 3 : 2);
+    assert.equal(calls.size, fullEndpoint(label) ? 3 : 2);
     const compiler = fileURLToPath(calls.get(dep));
     const api = (await import(calls.get(dep))).default.version;
     const from = path.relative(process.cwd(), realpathSync.native(compiler)).split(path.sep).join('/');

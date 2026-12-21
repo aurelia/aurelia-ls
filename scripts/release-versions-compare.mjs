@@ -9,7 +9,8 @@ import { parseArgs } from 'node:util';
 import { digest, fixtureInputs, read, sha, write } from './release-hosts/install.mjs';
 import { checkShift, checkStops, stageDispatch } from './release-versions-dispatch.mjs';
 import { assertRuns, checkVersionPackage, nativeMatrix, nativePlan, revisions, targetKey } from './release-versions-matrix.mjs';
-import { freezeIdentity, freezeProfile, freezeReference } from './release-versions-freeze.mjs';
+import { candidateReference, freezeIdentity, freezeProfile, freezeReference, fullEndpoint } from './release-versions-freeze.mjs';
+import { candidateProfile } from './release-versions-targets.mjs';
 import { versionPackages } from './release-workspace.mjs';
 
 const watch = 'observation-watch-immediate';
@@ -126,7 +127,7 @@ export function checkDirections(pairs, nativePairs) {
   assert.deepEqual(keys(pairs), keys(nativePairs), 'Missing or unexpected comparison');
   const self = new Map(pairs.filter(p => p.from === p.to).map(p => [p.from, p]));
   const fields = { watch: 'dispatch.original.edited.badge', repeat: 'dispatch.original.payload' };
-  if (self.has(freezeProfile)) fields.firstStop = 'stops.itinerary.states';
+  if (self.has(freezeProfile) || self.has(candidateProfile)) fields.firstStop = 'stops.itinerary.states';
   for (const [i, pair] of pairs.entries()) {
     for (const [key, effect] of Object.entries(fields)) {
       assert.ok(pair[key]?.active && pair[key].proposed, 'Missing ' + key + ' evidence');
@@ -149,7 +150,12 @@ export function checkOwners(rule, packages, endpoint, parent) {
       assert.equal(edge.version, endpoint.version, name);
       assert.equal(edge.runtimeFile, path.join(parent, 'node_modules', name, 'dist/esm/index.mjs'), name);
       assert.equal(edge.build?.state, endpoint.profile ? 'conflict' : 'matched', name);
-      if (endpoint.profile) assert.deepEqual(edge.build.matches, [freezeProfile], name);
+      if (endpoint.profile) {
+        // The compiler and parser are identical in both previews. The
+        // app runtime is not. Never verify the wrong runtime by overlap.
+        const shared = name === compiler || name === '@aurelia/expression-parser';
+        assert.deepEqual(edge.build.matches, shared ? [freezeProfile, candidateProfile] : [endpoint.profile], name);
+      }
       else assert.ok(edge.build.matches.includes(endpoint.version), name);
     }
   }
@@ -308,8 +314,11 @@ async function compareEndpoint(endpoint, inputs, sr) {
       assert.equal(assessment.installed.unverified, 0);
       checkOwners(rule, report.active.packages, endpoint, parent);
       if (endpoint.profile) {
-        assert.ok(assessment.installed.conflicts > 0 && assessment.installed.freezeEntries > 0);
-        assert.deepEqual(assessment.installed.differentFromFreeze ?? [], [], 'Unexpectedly mixed frozen installation');
+        const { installed } = assessment;
+        const candidate = endpoint.profile === candidateProfile;
+        assert.ok(installed.conflicts > 0 && (candidate ? installed.candidateEntries : installed.freezeEntries) > 0);
+        assert.deepEqual((candidate ? installed.differentFromCandidate : installed.differentFromFreeze) ?? [], [],
+          'Unexpectedly mixed preview installation');
       } else {
         assert.equal(assessment.installed.conflicts, 0);
       }
@@ -370,7 +379,7 @@ async function compareEndpoint(endpoint, inputs, sr) {
     sameSources(history.linked);
     assert.deepEqual(join(repeat, target), contrast.repeat, 'The static site did not return');
     assert.deepEqual(join(watch, watchTarget), subscription.watch, 'The watch did not return');
-    const firstStop = plan.freeze && compareFirstStop(app, sameSources, review, runs, label, pairs, endpoints);
+    const firstStop = plan.pin && compareFirstStop(app, sameSources, review, runs, label, pairs, endpoints);
     const snapshot = ({ edited, payload }) => ({ edited, payload });
     return {
       pairs,
@@ -392,7 +401,7 @@ async function compareEndpoint(endpoint, inputs, sr) {
 // from the freeze. Compare the next reversal, not the initial reattachment.
 function compareFirstStop(app, sameSources, review, runs, label, pairs, endpoints) {
   const history = runs[label].stops;
-  const returned = key => checkStops(runs[key].stops.itinerary.states, { frozen: key === 'freeze', continuous: false });
+  const returned = key => checkStops(runs[key].stops.itinerary.states, { frozen: fullEndpoint(key), continuous: false });
   const installed = returned(label);
   app.save('itinerary');
   sameSources(history.itinerary);
@@ -406,7 +415,7 @@ function compareFirstStop(app, sameSources, review, runs, label, pairs, endpoint
   const target = endpoints[contrast];
   app.save('continuous');
   sameSources(history.continuous);
-  const continuous = checkStops(history.continuous.states, { frozen: label === 'freeze', continuous: true });
+  const continuous = checkStops(history.continuous.states, { frozen: fullEndpoint(label), continuous: true });
   const { report } = review(index, target);
   for (const side of [report.active, report.proposed]) {
     assert.ok(!side.observations.some(row => row.rule === index), 'Continuous read reported as a detached subscription');
@@ -419,10 +428,11 @@ function compareFirstStop(app, sameSources, review, runs, label, pairs, endpoint
   return { target: targetKey(target), installed, continuous };
 }
 
-async function main(file, requireFreeze) {
+async function main(file, requireFreeze, requireCandidate) {
   const browser = read(file);
   assert.equal(browser.verified, true, 'Require a completed native run');
   if (requireFreeze) assert.ok(browser.freeze, 'Expected a browser run with --freeze');
+  if (requireCandidate) assert.ok(browser.candidate, 'Expected a browser run with --candidate');
   const install = path.join(path.dirname(file), 'installed.json');
   assert.equal(sha(install), browser.installedSha256);
   const installed = read(install);
@@ -431,10 +441,12 @@ async function main(file, requireFreeze) {
   assert.equal(installed.censusSha256, browser.censusSha256);
   const census = read(ledger);
   const previews = Object.keys(revisions).filter(key => Object.hasOwn(installed.apps, key));
-  const freeze = installed.freeze && freezeReference();
-  if (freeze) assert.deepEqual(installed.freeze, freezeIdentity(freeze));
+  assert.ok(!(installed.freeze && installed.candidate), 'Cannot combine independent preview runs');
+  const pin = installed.candidate ? candidateReference() : installed.freeze ? freezeReference() : null;
+  if (pin) assert.deepEqual(installed.candidate ?? installed.freeze, freezeIdentity(pin));
   assert.deepEqual(browser.freeze, installed.freeze);
-  const plan = nativePlan(census, previews, freeze);
+  assert.deepEqual(browser.candidate, installed.candidate);
+  const plan = nativePlan(census, previews, pin);
   assertRuns(plan, installed.apps);
   assert.deepEqual(nativeMatrix(plan, browser.runs), browser.matrix);
   const { endpoints } = browser.matrix;
@@ -469,7 +481,9 @@ async function main(file, requireFreeze) {
 }
 
 if (process.argv[1] && pathToFileURL(realpathSync(process.argv[1])).href === import.meta.url) {
-  const { positionals, values } = parseArgs({ options: { 'require-freeze': { type: 'boolean' } }, allowPositionals: true });
+  const { positionals, values } = parseArgs({ options: {
+    'require-freeze': { type: 'boolean' }, 'require-candidate': { type: 'boolean' },
+  }, allowPositionals: true });
   assert.equal(positionals.length, 1, 'Provide browser.json from release-versions.mjs --browser');
-  await main(positionals[0], values['require-freeze']);
+  await main(positionals[0], values['require-freeze'], values['require-candidate']);
 }

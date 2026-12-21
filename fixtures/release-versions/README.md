@@ -12,6 +12,32 @@ and prints its path. Run host tests on your own copy. See `installed.json` for t
 workspace-relative package instances, dependency edges, npm origins and integrity values.
 Staging alone is **not** a browser or migration pass.
 
+## Compare the unreleased candidate
+
+The [candidate ledger](../../scripts/framework-candidate.json) is tied to
+`5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48`, not a moving branch or a
+published release. Use the separately verified candidate packet with these commands:
+
+```sh
+node scripts/release-versions.mjs --offline --browser --candidate "$PACKET/preview.json"
+node scripts/release-versions-compare.mjs "$RUN/browser.json" --require-candidate
+node scripts/release-versions-vite.mjs --offline --candidate "$PACKET/preview.json"
+node scripts/release-versions-webpack.mjs --offline --candidate "$PACKET/preview.json"
+```
+
+Set `RUN` to the new directory printed by the first command. Check
+`installed.json` for the candidate revision, full manifest hash and distinct
+`apps.candidate` and `apps.candidateTools`. Only the former is a comparison
+endpoint. The matrix compares all three RCs and `candidate-5e3888dfe6`
+in both directions, including each self-comparison. It tests the selected
+fixture behaviors, not every change in the framework or every application.
+
+Run the older `--freeze` option **separately**. The two local inputs
+advertise RC.2 and share the compiler and parser. Their runtime, runtime-html,
+fetch-client and router archives differ. Neither an RC.2 label nor a shared
+compiler file is evidence of which runtime was installed. An assessment of a
+candidate over existing RC artifacts is not an install or a rollback.
+
 ## Include the frozen preview
 
 The published run remains RC.0, RC.1 and RC.2 only. To add the full

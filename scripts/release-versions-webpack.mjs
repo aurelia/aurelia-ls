@@ -1,3 +1,4 @@
+import { fullEndpoint } from './release-versions-freeze.mjs';
 // Isolate webpack's hot application path. No dev-server fallback reload masks an aborted update.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
@@ -18,7 +19,7 @@ function stage(dir, label, version, loaderVersion) {
   // its build-time dependencies may come from the older release.
   const runtime = matrix.census.releases[version].packages.aurelia.manifest.dependencies;
   const dependencies = { aurelia: version, ...runtime, [loader]: loaderVersion, ...tools };
-  if (label === 'freeze') {
+  if (fullEndpoint(label)) {
     for (const name of ['aurelia', ...Object.keys(runtime), loader, '@aurelia/plugin-conventions']) {
       dependencies[name] = matrix.dependency(label, name, version);
     }
@@ -36,7 +37,7 @@ function stage(dir, label, version, loaderVersion) {
     assert.equal(entry.version, browserPackage ? version : loaderVersion);
   }
   const conventions = createRequire(path.join(dir, 'node_modules', loader, 'dist/cjs/index.cjs')).resolve('@aurelia/plugin-conventions');
-  if (label === 'freeze') {
+  if (fullEndpoint(label)) {
     assert.equal(conventions, path.join(dir, 'node_modules/@aurelia/plugin-conventions/dist/cjs/index.cjs'));
   } else {
     assert.equal(sha(conventions), matrix.census.releases[loaderVersion].packages['@aurelia/plugin-conventions'].files['dist/cjs/index.cjs']);
@@ -168,7 +169,7 @@ try {
       const edits = await probe(page, dir, loaderVersion);
       assert.equal(sha(path.join(dir, 'package-lock.json')), lockSha256);
       const loaded = {};
-      if (label === 'freeze') {
+      if (fullEndpoint(label)) {
         const require = createRequire(path.join(dir, 'index.ts'));
         for (const file of ['webpack-loader/dist/cjs/index.cjs',
           'plugin-conventions/dist/cjs/index.cjs', 'plugin-conventions/dist/cjs/node.cjs']) {

@@ -3,30 +3,30 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { install, npm, read, sha } from './release-hosts/install.mjs';
-import { freezeIdentity, readFreeze } from './release-versions-freeze.mjs';
+import { freezeIdentity, localInput } from './release-versions-freeze.mjs';
 import { checkVersionPackage, nativePlan, published } from './release-versions-matrix.mjs';
 
 export function toolingMatrix() {
   const { values } = parseArgs({ options: {
-    offline: { type: 'boolean' }, freeze: { type: 'string' },
+    offline: { type: 'boolean' }, freeze: { type: 'string' }, candidate: { type: 'string' },
   } });
   const censusFile = new URL('./release-census.json', import.meta.url);
   const census = read(censusFile);
-  const freeze = values.freeze !== undefined ? readFreeze(values.freeze) : null;
-  const plan = nativePlan(census, [], freeze?.pin);
+  const local = localInput(values);
+  const plan = nativePlan(census, [], local?.pin);
   return {
     census, censusFile,
-    versions: { ...published, ...(freeze && { freeze: published.rc2 }) },
-    identity: { census: sha(censusFile), ...(freeze && { freeze: freezeIdentity(freeze.pin) }) },
+    versions: { ...published, ...(local && { [plan.local]: published.rc2 }) },
+    identity: { census: sha(censusFile), ...(local && { [plan.local]: freezeIdentity(local.pin) }) },
     dependency(label, name, fallback) {
-      if (label !== 'freeze') return fallback;
-      const specifier = freeze.overrides[name];
+      if (label !== plan.local) return fallback;
+      const specifier = local.overrides[name];
       assert.match(specifier, /^file:/, name);
       return specifier;
     },
     install(dir, label) {
       const flags = ['--strict-peer-deps'];
-      if (label === 'freeze') {
+      if (label === plan.local) {
         // Use the same clean, lockfile-based replay as the production fixture.
         for (let i = 0; i < 2; i++) install(dir, values.offline, [...flags, '--package-lock-only']);
         const file = path.join(dir, 'package-lock.json');
@@ -42,7 +42,7 @@ export function toolingMatrix() {
       for (const [id, entry] of Object.entries(packages)) {
         const name = id.split('node_modules/').at(-1);
         if (!name.startsWith('@aurelia/') && name !== 'aurelia') continue;
-        if (label === 'freeze') assert.equal(id, 'node_modules/' + name, 'Unexpected nested framework: ' + id);
+        if (label === plan.local) assert.equal(id, 'node_modules/' + name, 'Unexpected nested framework: ' + id);
         const directory = path.join(dir, id);
         checkVersionPackage(plan, label, directory, {
           name, ...entry, esmSha256: sha(path.join(directory, 'dist/esm/index.mjs')),

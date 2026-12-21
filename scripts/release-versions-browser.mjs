@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { activeControls, assertRuns, checkVersionPackage, nativeMatrix, published, revisions } from './release-versions-matrix.mjs';
-import { frozenOwner } from './release-versions-freeze.mjs';
+import { frozenOwner, fullEndpoint, toolsEndpoint } from './release-versions-freeze.mjs';
 import { checkShift, editShift, reviewStops, stageDispatch } from './release-versions-dispatch.mjs';
 
 const controls = fileURLToPath(new URL('../fixtures/release-versions/controls/', import.meta.url));
@@ -192,7 +192,7 @@ async function itineraryHistory(browser, app, label) {
       dispatch.save(phase === 'restored' ? 'itinerary' : phase);
       const { output, proof } = await bundle(app, { dispatch });
       const states = await visit(browser, output, page => reviewStops(page, {
-        frozen: label === 'freeze', continuous: phase === 'continuous',
+        frozen: fullEndpoint(label), continuous: phase === 'continuous',
       }));
       history[phase] = { proof, states };
     }
@@ -207,7 +207,7 @@ function verifyNative(label, { active, disabled, excluded }) {
   const legacy = label === 'rc0' || label === 'rc1' || label === 'shadow';
   // The actual proposal archive is based on master. This does not imply a
   // router-only LS comparison should also switch unrelated compiler behavior.
-  const post = label === 'master' || label === 'redesign' || label === 'corrected' || label === 'freeze';
+  const post = label === 'master' || label === 'redesign' || label === 'corrected' || fullEndpoint(label);
   const steps = (...values) => ({ steps: values, calls: 0 });
   const inert = { names: ['static-card'], text: ['Peer'], title: 'Controls' };
   assert.deepEqual(disabled.conventions, inert);
@@ -215,7 +215,7 @@ function verifyNative(label, { active, disabled, excluded }) {
   assert.deepEqual(active.conventions, {
     names: legacy ? ['plain-card', 'static-card'] : ['plain-card', 'static-card', 'instance-card', 'string-card'],
     text: legacy ? ['Plain', 'Static', 'Peer'] : ['Plain', 'Static', 'Instance', 'String', 'Peer'],
-    title: post || label === 'freezeTools' ? 'Controls' : 'Stamped',
+    title: post || toolsEndpoint(label) ? 'Controls' : 'Stamped',
   });
   assert.equal(active.route, legacy ? null : 'plain-child');
   assert.deepEqual(active.lazy.steps, [['home', post ? 0 : 1], ['admin', 1]]);
@@ -237,7 +237,7 @@ function verifyNative(label, { active, disabled, excluded }) {
   if (!Object.hasOwn(revisions, label)) {
     // RC.2 detaches the count observer (#2439) but misses the first change
     // back to the count it cached before detachment. Not a stale app model.
-    const first = { rc0: '2/2/2', rc1: '2/2/2', rc2: '3/3/3', shadow: '2/2/2', freezeTools: '3/3/3', freeze: '2/2/2' }[label];
+    const first = { rc0: '2/2/2', rc1: '2/2/2', rc2: '3/3/3', shadow: '2/2/2', freezeTools: '3/3/3', freeze: '2/2/2', candidateTools: '3/3/3', candidate: '2/2/2' }[label];
     assert.deepEqual(active.counts, [
       [2, 2, 2, '2/2/2', '2'], [2, 2, 2, null, '2'], [3, 3, 3, null, '3'],
       [3, 3, 3, '3/3/3', '3'], [2, 2, 2, first, '2'], [1, 1, 1, '1/1/1', '1'],
@@ -248,7 +248,7 @@ function verifyNative(label, { active, disabled, excluded }) {
 
 async function routed(browser, app, label, edit, issued) {
   const legacy = label === 'rc0' || label === 'rc1' || label === 'shadow';
-  const redesign = label === 'redesign' || label === 'corrected' || label === 'freeze';
+  const redesign = label === 'redesign' || label === 'corrected' || fullEndpoint(label);
   const { output, proof } = await bundle(app);
   const rendered = await visit(browser, output, async page => {
     await page.locator('home-route').waitFor();
@@ -259,7 +259,7 @@ async function routed(browser, app, label, edit, issued) {
       globalThis.document.querySelector('#edit').value,
     ]);
     const panel = [await page.locator('#panel').textContent(), await page.title()];
-    const stamp = edit === 'export' || edit === 'repair' || !(label === 'master' || redesign || label === 'freezeTools');
+    const stamp = edit === 'export' || edit === 'repair' || !(label === 'master' || redesign || toolsEndpoint(label));
     assert.deepEqual(panel, ['Review', stamp ? 'Stamped' : 'Release review']);
     const states = [await snapshot()];
     await page.locator('#edit').fill('typed');
@@ -404,8 +404,8 @@ async function observeBuild(app, run, freeze) {
 }
 
 function verifyInstall(label, app, plan) {
-  assert.equal(app.revision, label === 'freeze' ? plan.freeze.rev : revisions[label] ?? null, label);
-  if (published[label] || label === 'freeze' || label === 'freezeTools') {
+  assert.equal(app.revision, fullEndpoint(label) ? plan.pin.rev : revisions[label] ?? null, label);
+  if (published[label] || fullEndpoint(label) || toolsEndpoint(label)) {
     assert.equal(app.version, published[label] ?? published.rc2, label);
     assert.deepEqual(new Set(Object.values(app.packages).map(pkg => pkg.version)), new Set([app.version]), label);
   }
@@ -426,12 +426,12 @@ export async function verifyVersions(apps, receipt, plan, identity) {
       console.log('Chromium:', label);
       const row = results.runs[label] = { revision: app.revision };
       verifyInstall(label, app, plan);
-      if (published[label] || label === 'freeze') {
+      if (published[label] || fullEndpoint(label)) {
         const tsc = localTool(app, 'typescript/bin/tsc');
         execFileSync(process.execPath, [tsc, '--noEmit'], { cwd: app.root, windowsHide: true, stdio: 'inherit' });
         row.typecheck = { version: createRequire(tsc)('typescript/package.json').version, exit: 0 };
       }
-      const tools = frozenOwner(label, '@aurelia/vite-plugin') ? plan.freeze : null;
+      const tools = frozenOwner(label, '@aurelia/vite-plugin') ? plan.pin : null;
       const { result, build } = await observeBuild(app, () => routed(browser, app, label), tools);
       row.build = build;
       row.routed = result;
@@ -444,13 +444,13 @@ export async function verifyVersions(apps, receipt, plan, identity) {
         assert.equal(row[mode].proof.sourceSha256, controlSource);
       }
       verifyNative(label, row);
-      if (plan.freeze && (published[label] || label === 'freeze' || label === 'freezeTools')) {
+      if (plan.pin && (published[label] || fullEndpoint(label) || toolsEndpoint(label))) {
         row.stops = await itineraryHistory(browser, app, label);
         const sources = Object.values(row.stops).map(phase => phase.proof.sourceSha256);
         itinerarySources ??= sources;
         assert.deepEqual(sources, itinerarySources);
       }
-      if (published[label] || label === 'freeze') {
+      if (published[label] || fullEndpoint(label)) {
         row.dispatch = await dispatchHistory(browser, app, label);
         const sources = Object.values(row.dispatch).map(phase => phase.proof.sourceSha256);
         dispatchSources ??= sources;
@@ -465,18 +465,18 @@ export async function verifyVersions(apps, receipt, plan, identity) {
           return typo;
         });
       }
-      if (label === 'master' || label === 'freeze') {
+      if (label === 'master' || fullEndpoint(label)) {
         row.export = await revise(path.join(src, 'review-panel.ts'), 'class StampCustomAttribute', 'export class StampCustomAttribute',
           () => routed(browser, app, label, 'export'));
       }
-      if (label === 'redesign' || label === 'corrected' || label === 'freeze') {
+      if (label === 'redesign' || label === 'corrected' || fullEndpoint(label)) {
         row.disabledHref = await disabledHref(browser, app, label !== 'redesign');
       }
-      if (label === 'rc2' || label === 'redesign' || label === 'corrected' || label === 'freeze') {
+      if (label === 'rc2' || label === 'redesign' || label === 'corrected' || fullEndpoint(label)) {
         row.rename = await revise(path.join(src, 'app.ts'), "id: 'reports'", "id: 'records'",
           () => routed(browser, app, label, 'rename'));
       }
-      if (plan.freeze && ['freeze', 'freezeTools', 'rc2'].includes(label)) {
+      if (plan.pin && [plan.local, plan.local + 'Tools', 'rc2'].includes(label)) {
         // The user wants Archive. Keep the same repaired application usable
         // on the frozen install, a tooling-only switch and a real RC.2 fallback.
         const html = path.join(src, 'app.html');

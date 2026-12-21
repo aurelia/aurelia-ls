@@ -102,12 +102,12 @@ export async function editShift(page, onDemand = true) {
 }
 
 export function checkShift(label, phase, { initial, edited, payload }) {
-  assert.ok(['rc0', 'rc1', 'rc2', 'freeze'].includes(label), 'Missing dispatch expectations: ' + label);
+  assert.ok(['rc0', 'rc1', 'rc2', 'freeze', 'candidate'].includes(label), 'Missing dispatch expectations: ' + label);
   const tracks = label !== 'rc0' || phase !== 'original';
   const explicit = phase === 'explicit';
   // RC.2 projects the row into a local. A changed input is not evidence
   // of a write to the source object. Read the actual review payload below.
-  const readsRow = label === 'rc2' || label === 'freeze' || explicit;
+  const readsRow = label === 'rc2' || label === 'freeze' || label === 'candidate' || explicit;
   assert.deepEqual(initial, {
     driver: 'Alex', badge: 'Driver saved', stops: readsRow ? ['North', 'South'] : ['Central', 'Central'],
   });

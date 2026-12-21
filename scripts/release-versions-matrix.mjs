@@ -5,7 +5,7 @@ import { readdirSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { checkCensus, entryPath, published } from './release-versions-targets.mjs';
-import { checkFrozenPackage, freezeProfile, freezeRevision, frozenOwner } from './release-versions-freeze.mjs';
+import { checkFrozenPackage, frozenOwner, localLabel } from './release-versions-freeze.mjs';
 
 export { published };
 export const revisions = {
@@ -14,16 +14,13 @@ export const revisions = {
   corrected: 'a46dfd25650105672933a1769d71f0c33fce3a5c',
 };
 
-export function nativePlan(census, previews = [], freeze = null) {
+export function nativePlan(census, previews = [], pin = null) {
   checkCensus(census);
   for (const label of previews) assert.ok(Object.hasOwn(revisions, label), label);
   const labels = [...Object.keys(published), 'skew', 'shadow', ...previews];
-  if (freeze) {
-    assert.equal(freeze.rev, freezeRevision);
-    assert.equal(freeze.label, freezeProfile);
-    labels.push('freeze', 'freezeTools');
-  }
-  return { census, freeze, labels };
+  const local = localLabel(pin);
+  if (local) labels.push(local, local + 'Tools');
+  return { census, pin, local, labels };
 }
 
 // For published endpoints the target key is the package version. A separate
@@ -38,7 +35,8 @@ export function assertRuns(plan, runs) {
 
 export function checkVersionPackage(plan, label, directory, record) {
   if (frozenOwner(label, record.name)) {
-    checkFrozenPackage(plan.freeze, directory, record);
+    assert.ok(plan.local && (label === plan.local || label === plan.local + 'Tools'), 'Different local package set');
+    checkFrozenPackage(plan.pin, directory, record);
   } else if (Object.hasOwn(revisions, label)) {
     const bytes = readFileSync(path.join(directory, 'dist/esm/index.mjs'));
     assert.equal(createHash('sha256').update(bytes).digest('hex'), record.esmSha256, directory);
@@ -107,31 +105,32 @@ export function nativeMatrix(plan, runs) {
   const endpoints = Object.entries(published).map(([label, version]) => ({
     label, version, revision: plan.census.releases[version].revision,
   }));
-  if (plan.freeze) {
+  if (plan.pin) {
+    const full = runs[plan.local];
+    const mixed = runs[plan.local + 'Tools'];
     observations.push('stops.itinerary.states', 'stops.continuous.states');
-    assert.equal(runs.freeze.revision, plan.freeze.rev);
-    assert.equal(runs.freezeTools.revision, null);
-    endpoints.push({ label: 'freeze', version: published.rc2, profile: plan.freeze.label, revision: plan.freeze.rev });
+    assert.equal(full.revision, plan.pin.rev);
+    assert.equal(mixed.revision, null);
+    endpoints.push({ label: plan.local, version: published.rc2, profile: plan.pin.label, revision: plan.pin.rev });
     // Same labels everywhere. The Node transform follows the tool pair,
     // but browser delivery must follow the actual runtime implementation.
-    const mixed = runs.freezeTools;
-    assert.notDeepEqual(runs.freeze.active.conventions, runs.rc2.active.conventions);
-    assert.notDeepEqual(runs.freeze.active.counts, runs.rc2.active.counts);
-    assert.deepEqual(mixed.active.conventions, runs.freeze.active.conventions);
-    assert.deepEqual(mixed.routed.panel, runs.freeze.routed.panel);
+    assert.notDeepEqual(full.active.conventions, runs.rc2.active.conventions);
+    assert.notDeepEqual(full.active.counts, runs.rc2.active.counts);
+    assert.deepEqual(mixed.active.conventions, full.active.conventions);
+    assert.deepEqual(mixed.routed.panel, full.routed.panel);
     assert.deepEqual(mixed.active.counts, runs.rc2.active.counts);
     assert.deepEqual(mixed.routed.links, runs.rc2.routed.links);
     assert.deepEqual(mixed.stops.itinerary.states, runs.rc2.stops.itinerary.states);
-    assert.notDeepEqual(mixed.stops.itinerary.states, runs.freeze.stops.itinerary.states);
+    assert.notDeepEqual(mixed.stops.itinerary.states, full.stops.itinerary.states);
     const issued = runs.rc2.routed.links.Bare.href;
     assert.equal(issued, '/reports');
-    for (const run of [runs.freeze, mixed, runs.rc2]) {
-      assert.equal(run.repair.proof.sourceSha256, runs.freeze.repair.proof.sourceSha256, 'Different fallback inputs');
+    for (const run of [full, mixed, runs.rc2]) {
+      assert.equal(run.repair.proof.sourceSha256, full.repair.proof.sourceSha256, 'Different fallback inputs');
       assert.deepEqual(run.repair.direct, ['/archive', 'Archive']);
       assert.deepEqual(run.repair.bookmark, {
-        issued, arrival: run === runs.freeze ? ['/reports', 'Report'] : ['/archive', 'Archive'],
+        issued, arrival: run === full ? ['/reports', 'Report'] : ['/archive', 'Archive'],
       });
-      assert.deepEqual(run.repair.links, runs.freeze.repair.links);
+      assert.deepEqual(run.repair.links, full.repair.links);
       assert.deepEqual(run.repair.panel, ['Review', 'Stamped']);
       assert.deepEqual(run.restored, run.routed);
     }

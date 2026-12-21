@@ -7,8 +7,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { activeControls, assertRuns, checkPublishedPackage, nativeMatrix, nativePlan } from './release-versions-matrix.mjs';
 import { checkConsumer, inspectPacket } from './release-versions-intake.mjs';
-import { checkCensus, checkEntries, checkFreeze, published } from './release-versions-targets.mjs';
-import { checkFrozenPackage, freezeOverrides, freezeProfile, freezeReference, readFreeze } from './release-versions-freeze.mjs';
+import { candidateProfile, checkCensus, checkEntries, checkFreeze, packageDelta, published } from './release-versions-targets.mjs';
+import {
+  candidateReference, checkFrozenPackage, freezeOverrides, freezeProfile, freezeReference, localInput, readFreeze,
+} from './release-versions-freeze.mjs';
 import { checkShift, stageDispatch } from './release-versions-dispatch.mjs';
 import { checkComparison, checkDirections, checkMutableWatch, checkOwners } from './release-versions-compare.mjs';
 
@@ -161,6 +163,9 @@ test('the packet needs an independent digest before any path in it can be used',
   const renamed = JSON.stringify({ ...pin, kind: 'local-unreleased-framework-preview', rev: '5'.repeat(40) });
   writeFileSync(path.join(dir, 'manifest.json'), renamed);
   assert.throws(() => inspectPacket(dir, digest(renamed)), /reuse the freeze/);
+  const repurposed = JSON.stringify({ ...JSON.parse(renamed), label: candidateProfile });
+  writeFileSync(path.join(dir, 'manifest.json'), repurposed);
+  assert.throws(() => inspectPacket(dir, digest(repurposed)), /reuse the candidate/);
   const different = JSON.stringify({ ...JSON.parse(renamed), label: 'private-test' });
   writeFileSync(path.join(dir, 'manifest.json'), different);
   assert.throws(() => inspectPacket(dir, digest(different), pin), /Different reviewed source rev/);
@@ -305,6 +310,34 @@ test('freeze adds seven directed cells, never RC.2 again, a historical overlay o
   assert.throws(() => nativeMatrix(plan, runs));
   delete runs.freeze;
   assert.throws(() => nativeMatrix(plan, runs), /Incomplete/);
+});
+
+test('a candidate must carry its own identity, archives, runtime and mixed tooling controls', t => {
+  const previous = freezeReference(), candidate = candidateReference();
+  const changed = ['@aurelia/fetch-client', '@aurelia/router', '@aurelia/runtime', '@aurelia/runtime-html'];
+  const delta = packageDelta(previous.packages, candidate.packages);
+  assert.deepEqual(delta.changed, changed);
+  assert.deepEqual(delta.changedExports, []);
+  assert.deepEqual(delta.changedDeclarations, {});
+  assert.deepEqual(Object.keys(delta.changedJavaScript), changed);
+  for (const files of Object.values(delta.changedJavaScript)) assert.equal(files.length, 4);
+  const plan = nativePlan(census(), [], candidate);
+  assert.deepEqual(plan.labels.slice(-2), ['candidate', 'candidateTools']);
+  const prior = nativePlan(census(), [], previous);
+  assert.throws(() => assertRuns(plan, Object.fromEntries(prior.labels.map(label => [label, {}]))), /Incomplete/);
+  const overrides = Object.fromEntries(Object.keys(candidate.packages).map(name => [name, 'file:' + name]));
+  assert.deepEqual(Object.keys(freezeOverrides({ overrides }, 'candidateTools')).sort(),
+    ['@aurelia/plugin-conventions', '@aurelia/vite-plugin']);
+  const dir = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'version-candidate-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'preview.json');
+  writeFileSync(file, JSON.stringify(candidate));
+  assert.throws(() => localInput({ freeze: file }), /Wrong preview label/);
+  writeFileSync(file, JSON.stringify(previous));
+  assert.throws(() => localInput({ candidate: file }), /Wrong preview label/);
+  assert.throws(() => localInput({ freeze: file, candidate: file }), /separate runs/);
+  const forged = { ...candidate, packages: { ...candidate.packages, [changed[0]]: previous.packages[changed[0]] } };
+  assert.throws(() => nativePlan(census(), [], forged), /candidate ledger/);
 });
 
 test('a linked JS edit can be isolated from the row fix, and both can be undone', t => {
@@ -465,8 +498,12 @@ test('one verified compiler edge cannot vouch for a missing parser or a second r
   check([...other, parser, runtime]);
   assert.throws(() => check([...other, { ...parser, kind: 'type' }]), /Missing dispatch dependency/);
   assert.throws(() => check([...other, parser, { ...runtime, runtimeFile: 'other/index.mjs' }]), /@aurelia\/runtime/);
-  const preview = [...other, parser].map(input => ({ ...input, build: { state: 'conflict', matches: [freezeProfile] } }));
+  const preview = [...other, parser].map(input => ({
+    ...input, build: { state: 'conflict', matches: input === runtime || input.name === '@aurelia/runtime-html'
+      ? [freezeProfile] : [freezeProfile, candidateProfile] },
+  }));
   checkOwners(rule, preview, { version, profile: freezeProfile }, parent);
+  assert.throws(() => checkOwners(rule, preview, { version, profile: candidateProfile }, parent), /@aurelia\/runtime/);
   preview[0].build.matches = [version];
   assert.throws(() => checkOwners(rule, preview, { version, profile: freezeProfile }, parent), /@aurelia\/runtime/);
 });

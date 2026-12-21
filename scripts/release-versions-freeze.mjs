@@ -6,13 +6,21 @@ import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { filesUnder } from './release-hosts/install.mjs';
 import { versionPackages } from './release-workspace.mjs';
-import { checkFreeze, freezeProfile, freezeRevision } from './release-versions-targets.mjs';
+import { candidateProfile, checkCandidate, checkFreeze, freezeProfile, freezeRevision } from './release-versions-targets.mjs';
 
 export { freezeProfile, freezeRevision };
 const tooling = ['@aurelia/vite-plugin', '@aurelia/plugin-conventions'];
 
+export function fullEndpoint(label) {
+  return label === 'freeze' || label === 'candidate';
+}
+
+export function toolsEndpoint(label) {
+  return label === 'freezeTools' || label === 'candidateTools';
+}
+
 export function frozenOwner(label, name) {
-  return label === 'freeze' || (label === 'freezeTools' && tooling.includes(name));
+  return fullEndpoint(label) || (toolsEndpoint(label) && tooling.includes(name));
 }
 
 export function freezeReference() {
@@ -21,13 +29,35 @@ export function freezeReference() {
   return pin;
 }
 
+export function candidateReference() {
+  const pin = JSON.parse(readFileSync(new URL('./framework-candidate.json', import.meta.url), 'utf8'));
+  checkCandidate(pin);
+  return pin;
+}
+
+export function localInput({ freeze, candidate }) {
+  assert.ok(freeze === undefined || candidate === undefined, 'Use --candidate and --freeze in separate runs');
+  if (candidate !== undefined) return readFreeze(candidate, candidateReference());
+  return freeze === undefined ? null : readFreeze(freeze);
+}
+
+export function localLabel(pin) {
+  if (!pin) return null;
+  if (pin.label === candidateProfile) {
+    checkCandidate(pin);
+    return 'candidate';
+  }
+  checkFreeze(pin);
+  return 'freeze';
+}
+
 export function freezeIdentity(pin) {
   return { profile: pin.label, revision: pin.rev, manifestSha256: pin.manifestSha256 };
 }
 
-export function readFreeze(file) {
+export function readFreeze(file, pin = freezeReference()) {
   const preview = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-  const pin = freezeReference();
+  localLabel(pin);
   for (const key of ['schema', 'label', 'rev', 'tree', 'lockBlob']) {
     assert.equal(preview[key], pin[key], 'Wrong preview ' + key);
   }

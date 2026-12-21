@@ -8,7 +8,8 @@ import { parseArgs } from 'node:util';
 import { inspectArchive } from './release-versions-archive.mjs';
 import { freezeReference } from './release-versions-freeze.mjs';
 import {
-  checkCensus, family, freezeManifest, freezeProfile, freezeRevision, packageDelta, published, sha256,
+  candidateManifest, candidateProfile, candidateRevision, checkCensus, family, freezeManifest, freezeProfile, freezeRevision,
+  packageDelta, published, sha256,
 } from './release-versions-targets.mjs';
 
 const read = bytes => JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/, ''));
@@ -150,6 +151,9 @@ export function inspectPacket(directory, expectedManifest, expectedSource) {
   for (const key of ['rev', 'tree', 'lockBlob']) assert.match(manifest[key], /^[a-f0-9]{40}$/);
   if (manifest.rev === freezeRevision || manifest.label === freezeProfile) {
     assert.equal(expectedManifest, freezeManifest, 'Refusing to reuse the freeze identity');
+  }
+  if (manifest.rev === candidateRevision || manifest.label === candidateProfile) {
+    assert.equal(expectedManifest, candidateManifest, 'Refusing to reuse the candidate identity');
   }
   // A consistent set of self-reports is not an independent source check.
   if (expectedSource !== undefined) {
