@@ -5,7 +5,7 @@ Debugging the app you have now? In a source build you can
 without comparing versions.
 
 Moving between RC.0, RC.1 and RC.2? [Check the published routers](#moving-between-published-rcs).
-For the [unreleased 2.0 preview](#comparing-with-the-20-preview), use the
+For the [unreleased 2.0 candidate](#comparing-with-the-20-preview), use the
 separate target in a source build of the language tools.
 The booking example below compares RC.2 with a **pre-merge snapshot**,
 not another published release.
@@ -206,7 +206,7 @@ you get Support.
 
 This example compares RC.2 with the **historical router proposal**
 `a46dfd2565`. For other targets, see [published RCs](#moving-between-published-rcs)
-or [the 2.0 preview](#comparing-with-the-20-preview).
+or [the 2.0 candidate](#comparing-with-the-20-preview).
 
 Suppose you filter for changes under North and find this link in a
 template shared with South:
@@ -391,7 +391,8 @@ with itself.
 
 | Comparison target | What it selects |
 | --- | --- |
-| `freeze-5ca34bb1f0` | **Source builds only.** The [Aurelia 2.0 preview](#comparing-with-the-20-preview), including the merged router. |
+| `candidate-5e3888dfe6` | **Source builds only.** The [unreleased Aurelia 2.0 candidate](#comparing-with-the-20-preview), including the merged router. |
+| `freeze-5ca34bb1f0` | **Source builds only.** The earlier 2.0 preview. [Check listeners that navigate during a redirect](#did-the-retry-work). |
 | `redesign-2595-a46dfd2565` | The [later snapshot](https://github.com/aurelia/aurelia/tree/a46dfd25650105672933a1769d71f0c33fce3a5c), including the [disabled href fix](https://github.com/aurelia/aurelia/commit/00469d984e). The default for the #2595 command. |
 | `redesign-2595` | The [original snapshot](https://github.com/aurelia/aurelia/commit/1f1641b78b), read-only. This older setting still means the same revision. |
 
@@ -433,42 +434,67 @@ After correcting the installation, request a new proposal.
 ## Comparing with the 2.0 preview
 
 Use the [source build](freeze-upgrades.md#compare-while-the-rc-is-still-installed).
-Leave your RC active. The target is the unreleased Aurelia 2.0 preview
-at `5ca34bb1f0`. The #2595 command still starts with the older target.
+Leave your RC active. The 2.0 command now compares with the unreleased
+**2.0 candidate** at `5e3888dfe6`. The #2595 command still starts with
+the pre-merge router snapshot.
 
 - **At a link or call:** run **Aurelia: Inspect Routing Context** and
   choose [**Review for Aurelia 2.0**](routing-context.md#can-vs-code-change-the-link-for-me)
   when offered. Check all placements of that operation.
 - **Across the app:** run **Aurelia: Review Router Migration to 2.0**.
   From either starting point, **Review Change** can check for one
-  proposed edit with RC.2 installed and active.
+  proposed edit with RC.2 installed and active. To revisit the earlier
+  preview at `5ca34bb1f0`, use **Choose App or Target…**.
 - **Across the framework:** run **Aurelia: Review Framework Version**.
   Its **Review Router Sites** option opens a read-only comparison.
 
 With `aurelia_migration`, keep the same app and
-`compareTo: "freeze-5ca34bb1f0"`. Use `view: "rules"` for the full review
+`compareTo: "candidate-5e3888dfe6"`. Use `view: "rules"` for the full review
 or `view: "navigation"` for the [site review](#compare-on-hover-or-from-an-agent).
 Keep the view and target on subsequent calls. Don't resume a review
-started against one of the snapshots.
+started against the earlier preview or one of the snapshots.
+
+### Did the retry work?
+
+You're on `/archive`. Your app tries to open a missing route.
+An `au:router:navigation-cancel` listener immediately calls
+`router.load('retry')`. That call resolves to `true`. Where do you end up?
+
+| With `restorePreviousRouteTreeOnError: true` | What we saw in the browser |
+| --- | --- |
+| RC.0, RC.1 and RC.2 | The retry succeeded, **then** the router restored `/archive`. |
+| Earlier preview and candidate | The router restored `/archive` **first**. The retry left us on `/retry`. |
+
+The original call rejected with AUR3401 in both cases. Check the page
+and address after the retry **and** the restoration finish. When we
+waited until after restoration to retry, all builds ended on `/retry`.
+
+A **redirect** can also trigger a cancellation, but it's a different
+case. Our guard redirected to `/other`. The cancellation listener
+started `/slow`, where another guard had to finish first. On the RCs
+and the candidate, `/slow` opened, then `/other`. Both calls succeeded.
+Only the earlier preview let the redirect overtake the listener's
+navigation. That call failed with AUR3352. All builds ended on
+`/other`, so check both promises as well as the page.
 
 ### Does the old address still work?
 
-Try the [booking example](#one-name-two-destinations) on the preview
+Try the [booking example](#one-name-two-destinations) on the candidate
 with its default URL syntax. Before you upgrade, **copy** the Partner
 terms link (`/offers`), then **click** it and bookmark `/contracts`.
 Both addresses open Agent fares on RC.2.
 
 After the [two edits](#preview-one-change-in-vs-code), **Partner terms**
-and **Review invoice** both open Agent fares on the preview. So does
-`/contracts`. But open the old `/offers` in a new tab and you get
-**Public offers**. Test the original
-addresses again on rollback, not just the links the repaired app produces.
+and **Review invoice** should both open Agent fares on the candidate.
+So should `/contracts`. But open the old `/offers` in a new tab and you
+get **Public offers**. Test the original addresses again on rollback,
+not just the links the repaired app produces.
 
 Keep `{ component: 'offers' }` in `review()` if you need that rollback.
-The preview also accepts `{ route: 'offers' }` in the call. In this example
+The candidate also accepts `{ route: 'offers' }` in the call. In this example
 the latter passed TypeScript on the RCs too, but clicking **Review invoice**
 failed with AUR3400. That's a different spelling choice from the link's
-`load="route: offers"`, which worked on all four builds.
+`load="route: offers"`, which worked on the RCs and the earlier preview.
 
 ### Can the Members page open Admins?
 
@@ -482,19 +508,19 @@ Members page has no child routes and no `<au-viewport>`. At
 
 The link can render `/users/members/admins`. Clicking it doesn't open
 Admins. Both `admins` and `./admins` start the lookup in Members.
-Even if the root has a `fallback`, the preview doesn't try to put it
+Even if the root has a `fallback`, the candidate doesn't try to put it
 inside Members. An attempt that failed with AUR3174 on the RCs with
 that fallback now fails with AUR3401.
 
-For this lookup in a development build of the preview, AUR3401 suggests
+For this lookup in a development build of the candidate, AUR3401 suggests
 writing `../admins` instead. It doesn't retry the navigation. Change the link to
 `load="../admins"` to start at Users. Click it, then reload the address:
-both should open Admins at `/users/admins` on the RCs and the preview.
+both should open Admins at `/users/admins` on the RCs and the candidate.
 In the **Users layout** itself, `load="admins"` already works. Don't
 change every occurrence of the string.
 
 For a return to a published RC, [compare with that release](freeze-upgrades.md#can-i-switch-back).
-The preview inventory isn't a reverse edit plan. Comparing the preview
+The candidate inventory isn't a reverse edit plan. Comparing the candidate
 with itself doesn't offer an upgrade edit.
 
 ## Moving between published RCs
@@ -649,8 +675,8 @@ For a comparison with another router:
    `evidenceKey` before navigating. For stale results, start over
    without keys or cursors.
 4. **Request a proposal** only for `redesign-2595-a46dfd2565` or, with
-   the source build, `freeze-5ca34bb1f0`. Start from the verified RC.2
-   installation, not an active preview. Send
+   the source build, `candidate-5e3888dfe6` or `freeze-5ca34bb1f0`.
+   Start from the verified RC.2 installation, not an active preview. Send
    `aurelia/routerMigrationEdit` with `uri`, `documentVersion`, `target`,
    the inventory's `revision` and `reviewKey`, and the selected `siteId`.
    Don't supply a project, filter, path, range or replacement.

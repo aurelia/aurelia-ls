@@ -124,7 +124,8 @@ install packages, register plugins, choose a Vite build or enable AOT.
 | `frameworkProfile` | Rules to use |
 | --- | --- |
 | `"installed"` | The resolved packages. Same as omitting the field. |
-| `"freeze-5ca34bb1f0"` | **Source builds only.** The [unreleased 2.0 preview](freeze-upgrades.md#if-you-have-the-preview-build), including the merged router. Not the published RC.2 packages, despite the matching version number. |
+| `"candidate-5e3888dfe6"` | **Source builds only.** The [unreleased 2.0 candidate](freeze-upgrades.md#if-you-have-the-preview-build). Verify the build first. Its packages still say RC.2. |
+| `"freeze-5ca34bb1f0"` | **Source builds only.** The [earlier 2.0 preview](freeze-upgrades.md#if-you-tried-the-earlier-preview). Same compiler as the candidate, different runtime and router. |
 | `"master-af62886741"` | The development changes modeled at [af62886741](https://github.com/aurelia/aurelia/commit/af62886741e5f4fbf6a7ca386565c163cd03e374). |
 | `"redesign-2595"` | The original router snapshot at [1f1641b78b](https://github.com/aurelia/aurelia/commit/1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423). |
 | `"redesign-2595-a46dfd2565"` | The router snapshot at [a46dfd2565](https://github.com/aurelia/aurelia/commit/a46dfd25650105672933a1769d71f0c33fce3a5c), which leaves `href` values alone when `useHref` is false. |
@@ -134,17 +135,19 @@ release number like `"2.0.0-rc.2"` is a valid profile.
 
 Setting either `redesign-2595` profile in the file uses installed packages
 for everything else. [Comparing against a router snapshot](router-migration.md)
-leaves the current profile in effect for non-router rules. The 2.0 preview
-is a full framework profile, not a router-only override.
+leaves the current profile in effect for non-router rules. The 2.0 candidate
+and earlier preview are full framework profiles, not router-only overrides.
 
 ## Sharing a configuration and rolling back
 
 **Check the profile name as well as the file version.** VS Code extension
-0.6.0 and MCP 0.4.0 accept version 2 but don't recognize
-`freeze-5ca34bb1f0`. They report an error and use `installed` while
-keeping valid exclusions and findings. The [CLI check](#check-what-took-effect)
+0.6.0 and MCP 0.4.0 accept version 2 but recognize neither
+`candidate-5e3888dfe6` nor `freeze-5ca34bb1f0`. They report an error and
+use `installed` while keeping valid exclusions and findings. Updating
+the extension doesn't update the MCP server your agent uses. Check each
+one separately. The [CLI check](#check-what-took-effect)
 can exit successfully with a `partial` configuration. Read the effective
-profile. If you're returning to these downloads from the preview, remove
+profile. If you're returning to these downloads, remove
 the unsupported field; the file can stay at version 2.
 
 **Version 1 is enough for exclusions and findings.** You can upgrade the

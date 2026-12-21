@@ -15,9 +15,9 @@ Here’s the same app, with matching Aurelia packages at each release:
 
 [Run this example](#run-the-shipping-screen) or [choose checks for your app](#choose-checks-for-your-app).
 
-Comparing with the **unreleased** [Aurelia 2.0 preview](freeze-upgrades.md)?
-Its packages also say RC.2. Use the separate comparison target in a
-source build of the tools.
+Comparing with the **unreleased** [Aurelia 2.0 candidate](freeze-upgrades.md)?
+Its packages also say RC.2. Choose `candidate-5e3888dfe6` in a source
+build of the tools, not the earlier preview or published RC.2.
 
 ## Which change are you making?
 
@@ -426,9 +426,9 @@ All three releases show **3**. Now remove that item. You see two rows.
 RC.0 and RC.1 show **2**. RC.2 still shows **3**. Remove another and
 all three show **1**.
 
-On the [2.0 preview](freeze-upgrades.md#what-else-should-i-try), the count
-went back to **2** on the first removal. A direct RC.0 → preview comparison
-would miss the RC.2 regression.
+On the [earlier 2.0 preview](freeze-upgrades.md#what-else-should-i-try)
+at `5ca34bb1f0`, the count went back to **2** on the first removal.
+A direct RC.0 → preview comparison would miss the RC.2 regression.
 
 The missed update takes the count back to its value before the cart
 closed. You can also see it with `Map.size` and `Set.size`. A header

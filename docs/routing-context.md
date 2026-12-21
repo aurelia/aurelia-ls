@@ -5,7 +5,7 @@ On the Profile page at `/accounts/42`, **Sign-in methods** works.
 Copy either link and you get `/accounts/42/security`. Paste that address
 into a new tab and the sign-in methods appear.
 
-That’s what we saw in a browser with the [unreleased Aurelia 2.0 preview](freeze-upgrades.md)
+That’s what we saw in a browser with the [earlier Aurelia 2.0 preview](freeze-upgrades.md)
 at `5ca34bb1f0`. On published RC.2, **Check access** also fails,
 but the broken link has a clue in its address: `/accounts/42//security`.
 Start by finding the template that owns each link.
@@ -241,8 +241,9 @@ localStorage.setItem('record:' + this.record, this.saved);
 ```
 
 We tried the three links in order on RC.0, RC.1, RC.2 and the
-[2.0 preview](freeze-upgrades.md). For each build we kept the browser
-storage between visits but started each visit on a fresh page.
+[earlier 2.0 preview](freeze-upgrades.md) at `5ca34bb1f0`. For each build
+we kept the browser storage between visits but started each visit on a
+fresh page.
 
 The first two clicks on **Mark reviewed** wrote **the same key and
 value**: `record:detail-1` → `detail-1`. Only the third added a second
@@ -312,21 +313,22 @@ normally from the installed packages. You can leave
 supported template link, [choose a comparison for hover](../packages/vscode/README.md#review-a-router-link).
 That doesn’t change the active rules.
 
-**Why does the editor say 2.0 preview when my package says RC.2?**
+**Why does the editor say 2.0 candidate when my package says RC.2?**
 Choose **Why these rules?** in the routing inspector. Look for the
 `@aurelia/router` import in the file that registers your router.
-The preview still advertises RC.2. The selected JavaScript can match the
-preview but not the published RC.2 file, even when both manifests agree.
+Both the candidate and the earlier preview advertise RC.2. The selected
+router file can match only the candidate, even when all three manifests
+agree. That match doesn't turn on the candidate rules.
 
-The reverse is possible too: you can select preview rules in
+The reverse is possible too: you can select candidate rules in
 `aurelia.project.json` while the app still loads RC.2. Check the
 [package evidence](framework-versions.md#which-version-is-the-app-using)
 and the bundle your app serves before changing the link.
 
-Already on the preview? **Review Router Migration to 2.0** then checks
-the same rules on both sides. To see how a published RC would interpret
-this source, run **Aurelia: Review Framework Version** and choose that
-release. This won’t change the active profile.
+Already using the candidate rules? **Review Router Migration to 2.0**
+then checks the same rules on both sides. To see how a published RC
+would interpret this source, run **Aurelia: Review Framework Version**
+and choose that release. This won’t change the active profile.
 
 ## Can VS Code change the link for me?
 
@@ -335,19 +337,19 @@ manual edit. Here’s a case where the editor can help.
 
 In a warehouse app, `<a load="reports">Archive</a>` opens Archive
 on RC.2 because its route has the ID `reports` and path `archive`.
-On the 2.0 preview, the path `reports` opens Reports instead.
+On the 2.0 candidate, the path `reports` opens Reports instead.
 
 1. Put the cursor on `reports` and run **Aurelia: Inspect Routing Context**.
    Choose **Review for Aurelia 2.0**. This compares that exact link
    across **all** its placements, even if you selected just one.
-   The target is the unreleased preview at `5ca34bb1f0`, regardless
+   The target is the unreleased candidate at `5e3888dfe6`, regardless
    of the hover setting.
 2. With RC.2 installed and active, choose **Review Change**. This asks
    for a proposal, not an edit. If you see **Review only**, read why
    the editor can’t propose one replacement across all placements.
    On RC.0 and RC.1 the comparison is read-only.
 3. Here the proposal is `load="route: reports"`. It keeps the click
-   on Archive, but on the preview the link now copies as `/archive`.
+   on Archive, but on the candidate the link now copies as `/archive`.
    Someone who copied `/reports` on RC.2 will still get Reports after
    the upgrade, not Archive.
 4. Choose **Preview Change**, inspect the diff and close it. Confirm
