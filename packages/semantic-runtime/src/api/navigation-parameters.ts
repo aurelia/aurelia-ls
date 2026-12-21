@@ -32,9 +32,12 @@ export interface SemanticNavigationParameterValue {
 
 export interface SemanticNavigationParameterResult {
   readonly key: string;
+  /** A matched optional path populated the hook's own property with
+   * undefined. It can shadow a query value even though values is empty. */
+  readonly ownUndefined?: true;
   /** Flat strategies have one winner. Append is in return order.
    * For by-route, use each entry's routeId as its record key.
-   * Null indicates insufficient evidence; [] is an absent key. */
+   * Null indicates insufficient evidence; [] is absent unless ownUndefined. */
   readonly values: readonly SemanticNavigationParameterValue[] | null;
   readonly reason: string | null;
 }
