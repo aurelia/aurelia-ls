@@ -32,7 +32,7 @@ This snapshot records observed language-server behavior. Operator verdicts live 
   "outcome": "result",
   "result": {
     "contentsKind": "markdown",
-    "markdownCodePoints": 28,
+    "markdownCodePoints": 131,
     "range": {
       "end": {
         "character": 63,
@@ -54,6 +54,9 @@ This snapshot records observed language-server behavior. Operator verdicts live 
 ```ts
 searchText: string
 ```
+
+Writes text to 'state.items.searchText'.
+With the text cursor here: F1 · `Aurelia: Inspect Binding`
 ````
 
 ## template-member-onlyInStock
@@ -82,7 +85,7 @@ searchText: string
   "outcome": "result",
   "result": {
     "contentsKind": "markdown",
-    "markdownCodePoints": 30,
+    "markdownCodePoints": 143,
     "range": {
       "end": {
         "character": 68,
@@ -104,6 +107,9 @@ searchText: string
 ```ts
 onlyInStock: boolean
 ```
+
+Writes true or false to 'state.items.onlyInStock'.
+With the text cursor here: F1 · `Aurelia: Inspect Binding`
 ````
 
 ## template-getter-visibleItems
