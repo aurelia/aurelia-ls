@@ -231,6 +231,39 @@ test('a string index into a dictionary still selects the dependency on the value
   } finally { q.dispose(); }
 }, 60_000);
 
+test('a branching expression must agree on the owner of the property after the branch', async () => {
+  const q = await quote(`
+    active = true; line = new Line(); peer = new Peer(); other = new Peer(); second = new Line();
+    maybe: Line | undefined = this.line; opaque: any = this.peer;
+    @calc('(active ? line : peer).price') get total() { return this.line.price; }
+  `, '<p>${line.price} ${total}</p>', 'class Line { price = 3; } class Peer { price = 5; }');
+  try {
+    for (const [branch, kind] of [
+      ['active ? line : peer', 'uncertain'],
+      ['maybe ?? peer', 'uncertain'],
+      ['active ? line : opaque', 'uncertain'],
+      ['active ? peer : other', 'unrelated'],
+      ['active ? line : second', 'exact'],
+    ] as const) {
+      const current = q.model.replace('active ? line : peer', branch);
+      await q.change(script, current);
+      const start = current.indexOf("price'");
+      for (const [file, marker] of [[view, 'price}'], [script, 'price = 3']] as const) {
+        const plan = q.plan(file, marker, 'fare');
+        if (kind === 'uncertain') {
+          expect.soft(plan, branch).toMatchObject({
+            status: 'not-available', editBlocker: 'observation-target-unverified', edits: [], blockingSource: { start },
+          });
+        } else {
+          expect.soft(plan.status, branch).toBe('available');
+          const edits = plan.edits.filter(edit => edit.editKind === 'computed-dependency');
+          expect.soft(edits.map(edit => edit.source?.start), branch).toEqual(kind === 'exact' ? [start] : []);
+        }
+      }
+    }
+  } finally { q.dispose(); }
+}, 60_000);
+
 test('one inherited decorator cannot be rewritten for just one descendant', async () => {
   const q = await quote('price = 7;', '<p>${price}</p><p>${total}</p>', `
     class Base { @calc('price') get total() { return 1; } }

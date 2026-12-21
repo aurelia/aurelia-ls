@@ -156,6 +156,17 @@ test('watch follows the parsed receiver path; getObserver uses one whole propert
   ]);
 }, 60_000);
 
+test('a branching listener can capture an observed destination on just one arm', async () => {
+  const f = await fixture(`active = true; item = new Item(); peer = new Archived(); other = new Archived();
+  binding() {
+    resolve(IObservation).watch(this, '(active ? item : peer).fare', () => {});
+    resolve(IObservation).watch(this, '(active ? peer : other).fare', () => {});
+  }`);
+  expect(f.evidence('price = 3').filter(hit => hit.state !== 'receiver'))
+    .toMatchObject([{ state: 'uncertain', start: f.start("fare',"), text: 'fare' }]);
+  expect(f.evidence('price = 3', 'amount').filter(hit => hit.state !== 'receiver')).toEqual([]);
+}, 60_000);
+
 test('a dormant lookup captures only on its actual receiver, and recovers after editing the call', async () => {
   const f = await fixture(`price = 7; item = new Item(); peer = new Archived();
   private readonly listener = resolve(IObservation);

@@ -163,21 +163,28 @@ export function visitDependencyExpression(
     const signatures = type && checker.getNonNullableType(type).getCallSignatures();
     return signatures?.length === 1 ? signatures[0]!.getReturnType() : undefined;
   }
-  function value(node: ExpressionAstNode): ts.Type | undefined {
+  // Keep the alternatives separate: forming a TypeScript union with an
+  // opaque branch can erase the one receiver known to use this member.
+  function values(node: ExpressionAstNode): (ts.Type | undefined)[] {
     switch (node.$kind) {
-      case 'AccessScope': return node.ancestor === 0 ? memberType(receiver, node.name.name) : undefined;
-      case 'AccessThis': return node.ancestor === 0 ? receiver : undefined;
-      case 'AccessMember': return memberType(value(node.object), node.name.name);
-      case 'CallScope': return node.ancestor === 0 ? result(memberType(receiver, node.name.name)) : undefined;
-      case 'CallMember': return result(memberType(value(node.object), node.name.name));
-      case 'AccessKeyed': {
-        const type = value(node.object);
+      case 'AccessScope': return [node.ancestor === 0 ? memberType(receiver, node.name.name) : undefined];
+      case 'AccessThis': return [node.ancestor === 0 ? receiver : undefined];
+      case 'AccessMember': return values(node.object).map(type => memberType(type, node.name.name));
+      case 'CallScope': return [node.ancestor === 0 ? result(memberType(receiver, node.name.name)) : undefined];
+      case 'CallMember': return values(node.object).map(type => result(memberType(type, node.name.name)));
+      case 'AccessKeyed': return values(node.object).map(type => {
         if (node.key.$kind === 'PrimitiveLiteral') return memberType(type, String(node.key.value));
         const object = type && checker.getNonNullableType(type);
         return object?.getNumberIndexType() ?? object?.getStringIndexType();
-      }
-      case 'Paren': return value(node.expression);
+      });
+      case 'Paren': return values(node.expression);
+      case 'Conditional': return [...values(node.yes), ...values(node.no)];
+      case 'Binary':
+        if (node.operation === '??' || node.operation === '||' || node.operation === '&&') {
+          return [...values(node.left), ...values(node.right)];
+        }
     }
+    return [undefined];
   }
   const shorthand = new Set<ExpressionAstNode>();
   let unsafe: string | undefined;
@@ -204,10 +211,9 @@ export function visitDependencyExpression(
         access(rootOwner, node.name.name, node.name.span.start, node.name.span.end, reason);
       }
     } else if (node.$kind === 'AccessMember' || node.$kind === 'CallMember' || node.$kind === 'AccessKeyed') {
-      const type = value(node.object);
-      const match = type ? owner(type) : 'unknown';
-      const selected = match === 'unknown' && involved ? 'ambiguous' : match;
-      if (selected !== 'selected' && selected !== 'ambiguous') return;
+      const matches = values(node.object).map(type => type ? owner(type) : 'unknown');
+      if (!matches.includes('selected') && !matches.includes('ambiguous') && !(involved && matches.includes('unknown'))) return;
+      const selected = matches.every(match => match === 'selected') ? 'selected' : 'ambiguous';
       if (node.$kind !== 'AccessKeyed') {
         access(selected, node.name.name, node.name.span.start, node.name.span.end, unsafe);
       } else if (node.key.$kind === 'PrimitiveLiteral' && typeof node.key.value === 'string') {
