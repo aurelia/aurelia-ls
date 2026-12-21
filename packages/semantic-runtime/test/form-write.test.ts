@@ -10,6 +10,40 @@ const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern
 const view = 'src/my-app.html';
 const script = 'src/my-app.ts';
 
+test('the same control text may pass through or feed a real reverse method; never infer invocation from type equality', async () => {
+  const scriptText = model.replace('@customElement({', `
+    @valueConverter('clock') class Clock { toView(n:number) { return String(n); } }
+    @valueConverter('same') class Same { toView(n:number) { return String(n); } fromView<T>(v:T):T{return v;} }
+    @valueConverter('open') class Open { toView(n:number) { return String(n); } fromView?: (v:string) => number; }
+    @customElement({`).replace('Copy,Minutes','Copy,Minutes,Clock,Same,Open')
+    .replace('areas =','direct=5; reminder=5; exact=5; unchecked=5; areas =');
+  const html = ['direct','lead | minutes','reminder | clock','exact | same','unchecked | open']
+    .map(expression => '<select value.bind="'+expression+'"><option value="5">Five</option></select>').join('\n');
+  const f = await fixture(html, scriptText);
+  try {
+    expect(f.at('direct')).toMatchObject({textWrite:true,mismatch:true,destinationType:'number'});
+    expect(f.at('direct')?.fromView).toBeUndefined();
+    expect(f.at('lead')).toMatchObject({controlText:true,fromView:'present',writeType:'number',destinationType:'number'});
+    expect(f.at('lead')?.mismatch).toBeUndefined();
+    expect(f.at('lead')?.textWrite).toBeUndefined();
+    const absent = f.at('reminder')!;
+    expect(absent).toMatchObject({controlText:true,fromView:'absent',textWrite:true,destinationType:'number',mismatch:true});
+    expect(absent.summary).toContain('has no fromView');
+    expect(absent.detail).toMatch(/write text.*expects number/);
+    expect(absent.fromViewSource).toBeUndefined();
+    expect(f.at('exact')).toMatchObject({fromView:'present',textWrite:true,mismatch:true});
+    expect(f.at('unchecked')).toMatchObject({fromView:'unknown'});
+    expect(f.at('unchecked')!.summary).not.toContain('through');
+    await f.change(script,scriptText.replace('class Clock {','class Clock { fromView(s:string) {return Number(s);}'));
+    const repaired = f.at('reminder')!;
+    expect(repaired).toMatchObject({fromView:'present',controlText:true,writeType:'number'});
+    expect(repaired.mismatch).toBeUndefined();
+    await f.change(script,scriptText);
+    expect(f.at('reminder')).toEqual(absent);
+  } finally { f.dispose(); }
+},60_000);
+
+
 test('a shared cursor has no privileged write even when a member itself was selected', async () => {
   const html = '<input type="checkbox" checked.bind="selected" value="x">';
   const shared = `import {customElement} from 'aurelia'; import template from './my-app.html';

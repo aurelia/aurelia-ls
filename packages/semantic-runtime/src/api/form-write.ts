@@ -11,6 +11,7 @@ import {
   RuntimeBindingDataFlowDirection as Direction, RuntimeBindingDataFlowSourceAssignmentKind as Assignment,
   RuntimeBindingValueChannelAuthority as Authority, RuntimeBindingValueChannelKind as Channel,
   RuntimeBindingPrimitiveValueKind as Primitive,
+  RuntimeBindingDataFlowSourceAssignmentReasonKind as AssignmentReason,
 } from '../observation/runtime-binding-observation.js';
 import { RuntimeOperationReachability } from '../runtime-expression/runtime-operation.js';
 import { bindingExpressionAstForProduct } from '../template/expression-parse-product.js';
@@ -23,6 +24,8 @@ import type { TemplateResourceRuntimeAnalysisEmission } from '../template/templa
 import { isRuntimeArrayInstanceType, namedTypeSymbolName } from '../type-system/checker-collection-types.js';
 import { readCheckerTypeShape } from '../type-system/checker-type-shape-access.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import { checkerTypeShapeHasUnresolvedBase } from '../type-system/checker-related-types.js';
+import { RuntimeValueConverterWritebackStageState } from '../type-system/value-converter-writeback.js';
 import { TypeSystemHotDetails } from '../type-system/product-details.js';
 import type { SemanticFormWrite } from './contracts.js';
 import { describeAddress, semanticExactSourceReference, sourceReferenceForProjectTsNode, type SemanticSourceReference } from './source-reference.js';
@@ -137,12 +140,29 @@ export function formWriteAtCursor(
   const converter = chain.length === 1 && applications.length === 1 && applications[0]!.expression === chain[0]
     ? readVisibleTemplateResourceDefinition(store, applications[0]!.resource) : null;
   const converterSource = semanticExactSourceReference(describeAddress(store, converter?.target.addressHandle ?? null));
-  const converterType = readCheckerTypeShape(store, converter?.target.targetType)?.carrier;
-  const fromView = converterType && checkerPropertySymbol(converterType.checker, converterType.type, 'fromView')?.valueDeclaration;
-  const fromViewSource = effect === 'assignment' && converterSource && fromView && ts.isMethodDeclaration(fromView)
-    ? sourceReferenceForProjectTsNode(emission.project, fromView.name) : null;
+  const converterShape = readCheckerTypeShape(store, converter?.target.targetType);
+  const converterType = converterShape?.carrier;
+  const method = converterType && checkerPropertySymbol(converterType.checker, converterType.type, 'fromView');
+  const declaration = method?.declarations?.find(d => ts.isMethodDeclaration(d) && !!d.body);
+  const fromViewSource = effect === 'assignment' && converterSource && declaration && ts.isMethodDeclaration(declaration)
+    ? sourceReferenceForProjectTsNode(emission.project, declaration.name) : null;
+  const stage = flow.valueConverterWritebackStages.length === 1 ? flow.valueConverterWritebackStages[0] : null;
+  // An equal input/output type does not imply a missing method. A generic
+  // identity method also preserves it. Only trust pass-through on a closed
+  // class, with the actual projector stage and no corresponding member.
+  const absent = !method && converterSource && converterType?.type.isClass()
+    && !checkerTypeShapeHasUnresolvedBase(converterShape)
+    && stage?.projectionState === RuntimeValueConverterWritebackStageState.Type
+    && stage.inputType?.productHandle != null && stage.inputType.productHandle === stage.outputType?.productHandle
+    && converterType.type.symbol?.declarations?.some(d => ts.isClassDeclaration(d) && !d.getSourceFile().isDeclarationFile
+      && !d.members.some(m => ts.isConstructorDeclaration(m) || (m.name && ts.isComputedPropertyName(m.name))));
+  const fromView = !converters.length ? null : effect === 'unknown' ? 'unknown' : effect !== 'assignment' ? 'bypassed'
+    : fromViewSource ? 'present' : absent ? 'absent' : 'unknown';
   const destination = effect === 'assignment' && exact ? flow.sourceAssignmentTargetType?.display : null;
   const write = effect === 'assignment' ? flow.targetToSourceValueType : null;
+  const preservesInput = flow.valueConverterWritebackStages.every(s =>
+    s.projectionState === RuntimeValueConverterWritebackStageState.Type && s.inputType?.productHandle != null
+    && s.inputType.productHandle === s.outputType?.productHandle);
   const facts: Facts = {
     control, direction, effect,
     setter: effect === 'unknown' ? 'unknown' : effect === 'assignment' ? 'possible' : 'bypassed',
@@ -159,9 +179,12 @@ export function formWriteAtCursor(
     ...(setterSource ? {setterSource} : {}),
     ...(converterSource ? {converterSource} : {}),
     ...(fromViewSource ? {fromViewSource} : {}),
+    ...(fromView ? {fromView} : {}),
+    ...(effect === 'assignment' && flow.sourceAssignmentReasonKinds.includes(AssignmentReason.TargetToSourceTypeMismatch)
+      ? {mismatch:true} : {}),
     ...(destination ? {destinationType:destination} : {}),
     ...(write?.display ? {writeType:write.display} : {}),
-    ...(write && isText(store, write, flow.valueConverterWritebackStages.length ? null : channel) ? {textWrite:true} : {}),
+    ...(write && isText(store, write, preservesInput ? channel : null) ? {textWrite:true} : {}),
     ...(write && isText(store, channel.runtimeValueType, channel) ? {controlText:true} : {}),
   };
   return explain(facts, flow, !!getter, !!setter, !!matcher,
@@ -244,7 +267,7 @@ function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, se
       } else {
         parts.push(`Checking adds the ${model ? 'model' : 'value'} if none matches. Unchecking removes the first match.`);
       }
-      if (facts.matcher === 'custom') parts.push('A match need not be the same object.');
+      if (facts.matcher === 'custom') parts.push('The matcher can accept a different object.');
       break;
     }
     case 'assignment': {
@@ -252,21 +275,30 @@ function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, se
         : facts.control === 'radio' ? model ? 'its model' : 'its value'
         : facts.control === 'select' ? 'the selected option value'
         : flow.targetAccess?.targetProperty === 'valueAsNumber' ? 'a number' : 'text';
-      const through = converted ? ` through ${facts.converters.map(c => `'${c}'`).reverse().join(' then ')}` : '';
-      summary = facts.control === 'radio'
-        ? `Selecting this radio writes ${supplied}${through} to ${name}.`
-        : `Writes ${supplied}${through} to ${name}.`;
+      const input = facts.controlText && facts.control !== 'radio' ? 'text' : supplied;
+      const through = facts.fromView === 'present' ? ` through '${facts.converters[0]!}.fromView'` : '';
+      summary = facts.fromView === 'unknown'
+        ? `Check how the converter chain writes back to ${name}.`
+        : facts.control === 'radio'
+          ? `Selecting this radio writes ${input}${through} to ${name}.`
+          : `Writes ${input}${through} to ${name}.`;
+      if (facts.fromView === 'absent') {
+        summary = `'${facts.converters[0]!}' has no fromView. ${summary}`;
+      }
+      if (facts.mismatch && facts.destinationType) {
+        parts.push(`The binding can write ${facts.textWrite ? 'text' : facts.writeType ?? 'an incompatible value'}; ${name} expects ${facts.destinationType}.`);
+      }
       if (reverseOnly && (facts.control === 'checkbox' || facts.control === 'radio' || facts.control === 'select')) {
         parts.push(`This binding doesn't read ${name} first. It can write undefined at startup.`);
       }
-      if (facts.fromViewSource) parts.push('The converter defines fromView for writeback.');
-      else if (converted) parts.push('Writeback uses fromView when available.');
+      if (facts.fromViewSource && facts.writeType) parts.push(`fromView returns ${facts.writeType}.`);
+      else if (facts.fromView === 'unknown') parts.push('Check the reverse methods. A converter without fromView passes its input through.');
       if (setter) parts.push('A changed value can reach the setter.');
       if (hasMatcher && facts.control === 'checkbox') parts.push('Boolean assignment does not use the matcher.');
       break;
     }
   }
-  if (facts.matcher === 'custom') parts.push('Uses the bound matcher.');
+  if (facts.matcher === 'custom' && facts.effect === 'assignment') parts.push('The control compares values with the bound matcher.');
   if (facts.matcher === 'unknown') parts.push('Check that the matcher is a function that compares both values.');
   return { ...facts, summary, detail: parts.length ? parts.join(' ') : null };
 }

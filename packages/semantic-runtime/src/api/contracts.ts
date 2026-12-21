@@ -5755,6 +5755,10 @@ export interface SemanticFormWrite {
   /** One resolved, directly applied converter. Its presence does not imply a method invocation. */
   readonly converterSource?: SemanticSourceReference;
   readonly fromViewSource?: SemanticSourceReference;
+  /** One authored converter method, or why its reverse path isn't claimed. */
+  readonly fromView?: 'present' | 'absent' | 'unknown' | 'bypassed';
+  /** A proven mismatch at the assigned member, not the collection element check. */
+  readonly mismatch?: true;
   /** Only on an assignment: receiving type and value after conversion. */
   readonly destinationType?: string;
   readonly writeType?: string;
