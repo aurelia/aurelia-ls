@@ -128,13 +128,16 @@ test('a disputed key names its real source through repair and rollback without b
 
 test('a disputed key does not erase the other entries of a nested dependency list', async () => {
   const q = await quote("line = new Line(); qty = 2; @calc('line.price') get total() { return this.line.price * this.qty; }",
-    '<p>${line.price} ${total}</p>', "class Line { price = 7; } const qtyKey = 'qty'; const path = 'line.price';");
+    '<p>${line.price} ${total}</p>', "class Line { price = 7; } const qtyKey = 'qty'; const path = 'line.price'; const deps = [path];");
   try {
     for (const [args, token] of [
       ["'line.price', qtyKey", 'price'],
       ["{ deps: ['line.price', qtyKey] }", 'price'],
       ['path', 'path'],
       ['{ deps: [path] }', 'path'],
+      ['{ deps }', 'deps'],
+      ["{ ['deps']: ['line.price'] }", 'price'],
+      ["qtyKey ? { deps: ['line.price'] } : { deps: ['qty'] }", 'price'],
     ] as const) {
       const current = q.model.replace("@calc('line.price')", '@calc(' + args + ')');
       await q.change(script, current);
@@ -151,9 +154,9 @@ test('a disputed key does not erase the other entries of a nested dependency lis
 }, 90_000);
 
 test('a shared decorator value and a shared options object do not authorize replacing an initializer', async () => {
-  const q = await quote(body, form, "const options = { deps: ['price'] }; const derive = calc('price');");
+  const q = await quote(body, form, "const options = { deps: ['price'] }; const derive = calc('price'); const alias = derive;");
   try {
-    for (const [site, expected] of [['@derive', 'derive'], ['@calc(options)', 'options']] as const) {
+    for (const [site, expected] of [['@derive', 'derive'], ['@calc(options)', 'options'], ['@alias', 'alias']] as const) {
       const current = q.model.replace("@calc('price')", site);
       await q.change(script, current);
       const start = current.indexOf(expected, current.indexOf(site));
@@ -184,6 +187,23 @@ test('typed selectors, automatic tracking and disjoint namesakes do not create e
     }
   } finally { q.dispose(); }
 }, 90_000);
+
+test('a named selector with a typed receiver already belongs to the TypeScript family', async () => {
+  const q = await quote(body.replace("@calc('price')", "@calc({ deps: select })"), form,
+    'function select(vm: App) { return vm.price; }');
+  try {
+    const plan = q.plan(view, 'price}', 'fare');
+    const start = q.model.indexOf('vm.price') + 3;
+    expect(plan.edits.filter(edit => edit.source?.start === start), plan.displayText)
+      .toMatchObject([{ editKind: 'typescript-reference', oldText: 'price', newText: 'fare' }]);
+    const current = q.model.replace('vm: App', 'vm: any');
+    await q.change(script, current);
+    expect(q.plan(view, 'price}', 'fare')).toMatchObject({
+      editBlocker: 'observation-target-unverified', edits: [], blockingSource: { start },
+    });
+    expect(q.plan(view, 'increase()', 'raise').edits).toHaveLength(2);
+  } finally { q.dispose(); }
+}, 60_000);
 
 test('the editor keeps a sole receiver for a later destination without treating it as a use', async () => {
   const q = await quote(body.replace("@calc('price')", "@calc('fare')"), '<p>${total}</p>');

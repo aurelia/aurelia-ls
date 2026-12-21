@@ -13,7 +13,7 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { typeSystemSourcePathIndex } from '../type-system/source-path-index.js';
 import {
-  dependencyClassOwners, dependencyKeyValues, memberDependencyOwner, visitDependencyExpression, visitDependencySelector,
+  dependencyBinding, dependencyClassOwners, dependencyKeyValues, memberDependencyOwner, visitDependencyExpression, visitDependencySelector,
   type DependencyOccurrence, type DependencyOwner,
 } from './dependency-occurrence.js';
 import { sourceReferenceForProjectTsNode, sourceReferenceForProjectTypeScriptSpan, type SemanticSourceReference } from './source-reference.js';
@@ -89,7 +89,7 @@ export function observationRename(
       if (!stable) open = `Check that this mutable service still holds ${token} at the call.`;
       node = unwrapExpression(declaration.initializer);
     }
-    const contract = checker.getNonNullableType(checker.getTypeAtLocation(expression)).getSymbol();
+    const contract = types.readProgramTypeAtLocation(expression)?.getNonNullableType().getSymbol();
     if (contract && ['aurelia', '@aurelia/runtime'].some(pkg => types.readProgramExportedSymbol(pkg, token) === contract)) {
       return `Verify the ${token} implementation; the receiver type alone does not establish the service.`;
     }
@@ -111,10 +111,10 @@ export function observationRename(
     const owner = (type: ts.Type) => owns(type, checker);
     const problem = service(types, method.expression, token);
     if (problem === undefined) return;
-    const declared = checker.getTypeAtLocation(model);
+    const declared = types.readProgramTypeAtLocation(model) ?? checker.getAnyType();
     const root = owner(declared);
     const operand = origin(checker, model);
-    const actual = operand === model ? declared : checker.getTypeAtLocation(operand);
+    const actual = operand === model ? declared : types.readProgramTypeAtLocation(operand) ?? checker.getAnyType();
     const observed = actual === declared ? root : owner(actual);
     const receivers = new Map<ts.Type, DependencyOwner>();
     receivers.set(root === 'unknown' ? actual : declared,
@@ -124,7 +124,7 @@ export function observationRename(
       if (base && ts.isClassLike(base)) {
         for (const derived of dependencyClassOwners(emission).get(base) ?? []) {
           if (derived === base) continue;
-          const instance = checker.getTypeAtLocation(derived);
+          const instance = types.readProgramTypeAtLocation(derived) ?? checker.getAnyType();
           receivers.set(instance, owner(instance));
         }
       }
@@ -167,21 +167,19 @@ export function observationRename(
       const argumentSource = sourceReferenceForProjectTsNode(project, key);
       const uncertain = (message: string, source = argumentSource) =>
         rows.push({ kind: 'observation', source, state: 'uncertain', reason: `${label}: ${message}` });
-      const keyType = checker.getTypeAtLocation(key);
+      const keyType = types.readProgramTypeAtLocation(key) ?? checker.getAnyType();
       const value = origin(checker, key);
-      const declaration = ts.isIdentifier(value) || ts.isPropertyAccessExpression(value)
-        ? resolveValueAlias(checker, checkerLocalSymbol(checker, ts.isIdentifier(value) ? value : value.name))?.valueDeclaration
-        : undefined;
+      const declaration = dependencyBinding(value, checker);
       const selector = ts.isFunctionExpression(value) || ts.isArrowFunction(value) ? value
         : declaration && (ts.isFunctionDeclaration(declaration) || ts.isMethodDeclaration(declaration)) ? declaration : null;
       if (selector?.body) {
-        visitDependencySelector(checker, selector, owner, involved, family, oldName, newName, node =>
+        visitDependencySelector(types, selector, owner, involved, family, oldName, newName, node =>
           uncertain('Type the selector receiver and use a direct property read before renaming.',
             sourceReferenceForProjectTsNode(project, node)),
         node => rows.push({ kind: 'observation', source: sourceReferenceForProjectTsNode(project, node), state: 'receiver' }));
         return;
       }
-      const alternatives = dependencyKeyValues(key, checker);
+      const alternatives = dependencyKeyValues(key, types);
       if (!alternatives.length) {
         if (involved && !keyType.getCallSignatures().length && !(keyType.flags & (ts.TypeFlags.ESSymbolLike | ts.TypeFlags.NumberLike))) {
           uncertain('Check the dynamic observation key before renaming.');

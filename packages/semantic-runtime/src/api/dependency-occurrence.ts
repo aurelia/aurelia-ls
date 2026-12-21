@@ -7,7 +7,8 @@ import type { ExpressionAstNode } from '../expression/ast.js';
 import { ExpressionParser } from '../expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
 import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
-import { checkerLocalSymbol, checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import { checkerLocalSymbol, checkerPropertySymbol, checkerSymbolValueType } from '../type-system/checker-node-helpers.js';
+import type { TypeSystemProject } from '../type-system/project.js';
 import { literalKey } from '../type-system/related-member-keys.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
@@ -38,7 +39,7 @@ export function dependencyClassOwners(emission: AureliaAppWorldProjectEmission):
       for (const base of emission.typeSystem.readClassPrototypeChain(node)) {
         const receivers = owners.get(base);
         if (receivers) receivers.add(node);
-        else owners.set(base, new Set([node]));
+        else owners.set(base, new Set([base, node]));
       }
     }
     ts.forEachChild(node, visit);
@@ -50,9 +51,24 @@ export function dependencyClassOwners(emission: AureliaAppWorldProjectEmission):
   return owners;
 }
 
+/** Follow values, not the new property symbol introduced by e.g. { deps }. */
+export function dependencyBinding(expression: ts.Expression, checker: ts.TypeChecker) {
+  const name = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
+  if (!ts.isIdentifier(name)) return;
+  const local = ts.isShorthandPropertyAssignment(name.parent) && name.parent.name === name
+    ? checker.getShorthandAssignmentValueSymbol(name.parent)
+    : checkerLocalSymbol(checker, name);
+  return resolveValueAlias(checker, local)?.valueDeclaration;
+}
+
+export function dependencyInitializer(target: ts.Declaration | undefined) {
+  if (target && (ts.isVariableDeclaration(target) || ts.isPropertyDeclaration(target)
+    || ts.isPropertyAssignment(target) || ts.isParameter(target))) return target.initializer;
+}
+
 /** Possible keys for review, not authority to replace a shared declaration or assume the set is closed.
  * A widened annotation can hide a literal initialization; do not execute getters or application code. */
-export function dependencyKeyValues(expression: ts.Expression, checker: ts.TypeChecker): readonly string[] {
+export function dependencyKeyValues(expression: ts.Expression, program: TypeSystemProject): readonly string[] {
   const keys = new Set<string>();
   const seen = new Set<ts.Node>();
   function collect(input: ts.Expression): void {
@@ -61,18 +77,16 @@ export function dependencyKeyValues(expression: ts.Expression, checker: ts.TypeC
     seen.add(node);
     const literal = literalKey(node);
     if (literal != null) { keys.add(literal); return; }
-    const type = checker.getTypeAtLocation(node);
-    for (const part of type.isUnion() ? type.types : [type]) {
+    const type = program.readProgramTypeAtLocation(node);
+    if (type) for (const part of type.isUnion() ? type.types : [type]) {
       if (part.isStringLiteral()) keys.add(part.value);
     }
     if (ts.isConditionalExpression(node)) {
       collect(node.whenTrue);
       collect(node.whenFalse);
     } else if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
-      const local = checkerLocalSymbol(checker, ts.isIdentifier(node) ? node : node.name);
-      const source = resolveValueAlias(checker, local)?.valueDeclaration;
-      if (source && (ts.isVariableDeclaration(source) || ts.isPropertyDeclaration(source)
-        || ts.isPropertyAssignment(source) || ts.isParameter(source)) && source.initializer) collect(source.initializer);
+      const value = dependencyInitializer(dependencyBinding(node, program.checker));
+      if (value) collect(value);
     }
   }
   collect(expression);
@@ -140,7 +154,7 @@ export function visitDependencyExpression(
     if (!type) return;
     const object = checker.getNonNullableType(type);
     const symbol = checkerPropertySymbol(checker, object, property);
-    if (symbol) return checker.getTypeOfSymbolAtLocation(symbol, location);
+    if (symbol) return checkerSymbolValueType(checker, symbol, location) ?? undefined;
     // A named tuple position wins over the wider numeric index. A string dictionary, in contrast,
     // can supply the next receiver even though there is no declaration named by this particular key.
     return (/^(?:0|[1-9]\d*)$/.test(property) ? object.getNumberIndexType() : undefined) ?? object.getStringIndexType();
@@ -208,7 +222,7 @@ export function visitDependencyExpression(
 /** Function dependencies are TypeScript, not expression strings. A typed selector already covered by
  * the checker must never generate a second edit. Locate only missing accesses on the observed value. */
 export function visitDependencySelector(
-  checker: ts.TypeChecker, fn: ts.FunctionLikeDeclaration, owner: (value: ts.Type) => DependencyOwner,
+  program: TypeSystemProject, fn: ts.FunctionLikeDeclaration, owner: (value: ts.Type) => DependencyOwner,
   involved: boolean, family: TypeSystemRelatedMemberFamily | null | undefined, oldName: string, newName: string | null,
   unsupported: (node: ts.Node) => void, potential?: (node: ts.Node) => void,
 ): void {
@@ -216,10 +230,11 @@ export function visitDependencySelector(
   function relevant(node: ts.Node, seen = new Set<ts.Node>()): boolean {
     if (seen.has(node)) return false;
     seen.add(node);
-    const match = owner(checker.getTypeAtLocation(node));
+    const type = program.readProgramTypeAtLocation(node);
+    const match = type ? owner(type) : 'unknown';
     if (match === 'selected' || match === 'ambiguous') return true;
     if (ts.isIdentifier(node)) {
-      const declaration = checkerLocalSymbol(checker, node)?.valueDeclaration;
+      const declaration = program.readProgramSymbolAtLocation(node)?.valueDeclaration;
       if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer
         && (declaration.parent.flags & ts.NodeFlags.Const)) return relevant(declaration.initializer, seen);
       return match === 'unknown' && involved && declaration === parameter && !!parameter;
@@ -245,8 +260,8 @@ export function visitDependencySelector(
   }
   function keyed(receiver: ts.Node, key: ts.Expression) {
     if (ts.isNumericLiteral(key)) return;
-    const type = checker.getTypeAtLocation(key);
-    inspect(receiver, key, ts.isStringLiteralLike(key) ? key.text : type.isStringLiteral() ? type.value : null);
+    const type = program.readProgramTypeAtLocation(key);
+    inspect(receiver, key, ts.isStringLiteralLike(key) ? key.text : type?.isStringLiteral() ? type.value : null);
   }
   function visit(node: ts.Node): void {
     if (ts.isPropertyAccessExpression(node)) {

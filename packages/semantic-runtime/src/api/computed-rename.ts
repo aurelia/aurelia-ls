@@ -1,6 +1,5 @@
 import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import { resolveValueAlias } from '../evaluation/import-bindings.js';
 import { hasStaticModifier, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { ExpressionParser } from '../expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
@@ -9,10 +8,11 @@ import { computedGetterObservation } from '../observation/computed-observation-r
 import { notificationDecorator } from '../observation/notification-decorator.js';
 import { untrustedObservationImport } from '../observation/rc-observation-authority.js';
 import { readTrackableMethodDependency } from '../observation/trackable-method-dependency-recognition.js';
-import { checkerLocalSymbol } from '../type-system/checker-node-helpers.js';
+import type { TypeSystemProject } from '../type-system/project.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import {
-  dependencyKeyValues, memberDependencyOwner, visitDependencyExpression, visitDependencySelector, type DependencyOccurrence,
+  dependencyBinding, dependencyClassOwners, dependencyInitializer, dependencyKeyValues, memberDependencyOwner,
+  visitDependencyExpression, visitDependencySelector, type DependencyOccurrence,
 } from './dependency-occurrence.js';
 import { sourceReferenceForProjectTsNode, sourceReferenceForProjectTypeScriptSpan, type SemanticSourceReference } from './source-reference.js';
 
@@ -25,7 +25,7 @@ interface Key {
   readonly contentStart?: number;
 }
 interface Site {
-  readonly checker: ts.TypeChecker;
+  readonly program: TypeSystemProject;
   readonly member: Member;
   readonly receivers: readonly ts.Type[];
   readonly keys: Key[];
@@ -42,22 +42,8 @@ const sitesByEmission = new WeakMap<AureliaAppWorldProjectEmission, readonly Sit
 function computedSites(emission: AureliaAppWorldProjectEmission): readonly Site[] {
   const cached = sitesByEmission.get(emission);
   if (cached) return cached;
-  const owners = new Map<Owner, Set<Owner>>();
-  function visit(node: ts.Node) {
-    if (ts.isClassLike(node)) {
-      for (const base of emission.typeSystem.readClassPrototypeChain(node)) {
-        const receivers = owners.get(base);
-        if (receivers) receivers.add(node);
-        else owners.set(base, new Set([base, node]));
-      }
-    }
-    ts.forEachChild(node, visit);
-  }
-  for (const file of emission.typeSystem.readProjectEditableProgramSourceFiles()) {
-    if (!file.isDeclarationFile) visit(file);
-  }
   const sites: Site[] = [];
-  for (const [owner, instances] of owners) {
+  for (const [owner, instances] of dependencyClassOwners(emission)) {
     for (const member of owner.members) {
       if ((!ts.isGetAccessorDeclaration(member) && !ts.isMethodDeclaration(member)) || hasStaticModifier(member)) continue;
       const decorators = ts.getDecorators(member);
@@ -70,14 +56,16 @@ function computedSites(emission: AureliaAppWorldProjectEmission): readonly Site[
   return sites;
 }
 
-function initializer(expression: ts.Expression, checker: ts.TypeChecker): ts.Expression | undefined {
-  const name = ts.isPropertyAccessExpression(expression) ? expression.name : expression;
-  if (!ts.isIdentifier(name)) return;
-  const local = checkerLocalSymbol(checker, name);
-  const target = resolveValueAlias(checker, local)?.valueDeclaration;
-  if (target && (ts.isVariableDeclaration(target) || ts.isPropertyDeclaration(target) || ts.isPropertyAssignment(target))) {
-    return target.initializer;
+function decoratorCall(node: ts.Expression, checker: ts.TypeChecker) {
+  const seen = new Set<ts.Node>();
+  while (!ts.isCallExpression(node)) {
+    if (seen.has(node)) return;
+    seen.add(node);
+    const value = dependencyInitializer(dependencyBinding(node, checker));
+    if (!value) return;
+    node = unwrapExpression(value);
   }
+  return node;
 }
 
 function computedSite(
@@ -93,9 +81,8 @@ function computedSite(
   for (const decorator of decorators) {
     const expression = unwrapExpression(decorator.expression);
     const shared = !ts.isCallExpression(expression);
-    const factory = shared ? initializer(expression, checker) : expression;
-    const call = factory && unwrapExpression(factory);
-    if (!call || !ts.isCallExpression(call)) continue;
+    const call = decoratorCall(expression, checker);
+    if (!call) continue;
     const kind = notificationDecorator(program, call.expression);
     if (kind !== 'computed' && kind !== 'astTrack' && kind !== 'wrapped-computed' && kind !== 'wrapped-astTrack') continue;
     if (!call.arguments.length) return;
@@ -104,7 +91,7 @@ function computedSite(
       || computedGetterObservation(config, checker, framework).dependency;
     const unresolved = dependency === 'unverified-provider' || dependency.dependencyMode === ComputedObservationDependencyMode.Open;
     const site: Site = {
-      member, checker, receivers: [...instances].map(instance => checker.getTypeAtLocation(instance)),
+      member, program, receivers: [...instances].map(instance => program.readProgramTypeAtLocation(instance) ?? checker.getAnyType()),
       keys: [], selectors: [], unknown: [],
       open: unresolved || shared || decorators.length > 1 || kind.startsWith('wrapped-')
         || untrustedObservationImport(call.expression, checker, framework)
@@ -145,22 +132,32 @@ function collectPossibleInputs(
       if (ts.isSpreadAssignment(item)) next(item.expression);
       else if (ts.isPropertyAssignment(item) && readPropertyName(item.name) === 'deps') next(item.initializer);
       else if (ts.isShorthandPropertyAssignment(item) && item.name.text === 'deps') next(item.name);
-      else if (ts.isComputedPropertyName(item.name)) site.unknown.push(source);
+      else if (ts.isComputedPropertyName(item.name)) {
+        const keys = dependencyKeyValues(item.name.expression, site.program);
+        if (keys.length && !keys.includes('deps')) continue;
+        if (ts.isPropertyAssignment(item)) next(item.initializer);
+        else site.unknown.push(source);
+      }
     }
   } else if (ts.isArrayLiteralExpression(node)) {
     for (const item of node.elements) next(item);
+  } else if (ts.isConditionalExpression(node)) {
+    next(node.whenTrue);
+    next(node.whenFalse);
   } else if (ts.isSpreadElement(node)) next(node.expression);
   else if (ts.isFunctionExpression(node) || ts.isArrowFunction(node)) site.selectors.push(node);
   else {
-    const keys = dependencyKeyValues(node, site.checker);
+    const keys = dependencyKeyValues(node, site.program);
     if (keys.length) {
       for (const text of keys) {
         site.keys.push({ text, source, contentStart: !use && ts.isStringLiteralLike(node)
           && node.getText().slice(1, -1) === text ? node.getStart() + 1 : undefined });
       }
     } else {
-      const value = initializer(node, site.checker);
+      const target = dependencyBinding(node, site.program.checker);
+      const value = dependencyInitializer(target);
       if (value) next(value, use ?? node);
+      else if (target && (ts.isFunctionDeclaration(target) || ts.isMethodDeclaration(target)) && target.body) site.selectors.push(target);
       else site.unknown.push(source);
     }
   }
@@ -173,7 +170,8 @@ export function computedRename(
   const owns = memberDependencyOwner(emission, target, family, oldName);
   const rows: DependencyOccurrence[] = [];
   const { project } = emission;
-  for (const { member, checker, receivers, keys, selectors, unknown, open } of computedSites(emission)) {
+  for (const { member, program, receivers, keys, selectors, unknown, open } of computedSites(emission)) {
+    const { checker } = program;
     const matches = (type: ts.Type) => owns(type, checker);
     const file = member.getSourceFile();
     const evidence = new Map<number, DependencyOccurrence[]>();
@@ -217,7 +215,7 @@ export function computedRename(
       }
       if (involved) for (const source of unknown) uncertain('Check the computed options and name each dependency explicitly before retrying.', source);
       for (const fn of selectors) {
-        visitDependencySelector(checker, fn, matches, involved, family, oldName, newName,
+        visitDependencySelector(program, fn, matches, involved, family, oldName, newName,
           node => uncertain('Give the computed selector an explicit receiver type and a direct property read.',
             sourceReferenceForProjectTsNode(project, node)),
           node => rows.push({ state: 'receiver', kind: 'computed', source: sourceReferenceForProjectTsNode(project, node) }));
