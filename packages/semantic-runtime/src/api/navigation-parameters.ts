@@ -2,6 +2,12 @@ import type { SemanticFrameworkTarget } from '../framework/versions.js';
 import type { SemanticNavigationContextRow } from './navigation-context.js';
 import type { SemanticRouterMigrationKind, SemanticRouterMigrationSource as Source } from './router-migration.js';
 
+/** Presentation only: avoid repeating likely credentials when explaining a read at
+ * another site. Not a data classification or a redaction of the original source. */
+export function sensitiveRoutingParameterKey(key: string): boolean {
+  return /(?:password|passwd|passphrase|secret|token|credentials?|(?:api|access)[-_]?key|authorization|signature)$/iu.test(key);
+}
+
 /** One supplying route, independent of the source placement's owner chain. */
 export interface SemanticNavigationParameterLevel {
   readonly depth: number;

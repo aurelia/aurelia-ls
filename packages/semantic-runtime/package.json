@@ -18,6 +18,10 @@
       "import": "./out/template/browser-template.js",
       "types": "./out/template/browser-template.d.ts"
     },
+    "./navigation-parameters": {
+      "import": "./out/api/navigation-parameters.js",
+      "types": "./out/api/navigation-parameters.d.ts"
+    },
     "./source-text": {
       "import": "./out/kernel/source-text.js",
       "types": "./out/kernel/source-text.d.ts"

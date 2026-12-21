@@ -27,7 +27,7 @@ export * from './router-overview.js';
 export * from './router-migration.js';
 export type * from './navigation-context.js';
 export { navigationLookupOpen } from './navigation-context.js';
-export type * from './navigation-parameters.js';
+export * from './navigation-parameters.js';
 export * from './source-reference.js';
 export { semanticSourceCursorAtOffset } from './source-cursor.js';
 export * from './state-projections.js';
