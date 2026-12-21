@@ -6,6 +6,7 @@ import type { SemanticRouterMigrationKind, SemanticRouterMigrationSource as Sour
 export interface SemanticNavigationParameterLevel {
   readonly depth: number;
   readonly component: string | null;
+  /** Effective by-route bucket: config id or the context's friendly path. */
   readonly routeId: string | null;
   readonly pattern: string | null;
   /** Mount or matched path declaration. */

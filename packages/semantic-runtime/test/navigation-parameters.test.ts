@@ -122,3 +122,71 @@ test.each([null, FREEZE_PROFILE])('parameter provenance belongs to the navigatio
     expect((await inspect('dynamic')).rows[0]?.parameters).toBeUndefined();
   } finally { close(); }
 },90_000);
+
+test('a consumed JS key can be absent without appearing in a generic or the selected route', async () => {
+  const app = linkedRouterReviewApp();
+  const script = source.replace('getRouteParameters<{id:string}>', 'getRouteParameters')
+    .replace('getRouteParameters<{mode:string;tag:string[]}>', 'getRouteParameters');
+  app.save('app.ts', '');
+  app.save('app.js', script);
+  app.save('tsconfig.json', JSON.stringify({
+    compilerOptions:{allowJs:true, checkJs:false, module:'ESNext', moduleResolution:'Bundler', target:'ES2022', types:[]},
+    include:['app.js'],
+  }));
+  app.save('app.html', '<a load="requests/x">Direct</a><au-viewport></au-viewport>');
+  const runtime = await createSemanticRuntime({workspaceRoot:app.root});
+  try {
+    const filePath = path.join(app.root, 'app.js');
+    const offset = script.indexOf('this.current.id') + 'this.current.'.length;
+    const lines = script.slice(0, offset).split('\n');
+    const result = await runtime.answerAppQuery({
+      kind:'navigation-context', analysisDepth:'binding-observation', appRetention:'retain-app', includeIncoming:true,
+      cursor:{filePath,line:lines.length-1,character:lines.at(-1)!.length,offset},
+    });
+    const reader = (result.value as SemanticNavigationContext).reader!;
+    expect(reader.key).toBe('id');
+    expect(reader.read.declaredKeys).toEqual([]);
+    const direct = reader.incoming!.find(item=>item.kind==='template')!;
+    expect(direct.read.results.find(item=>item.key==='id')).toEqual({key:'id',values:[],reason:null});
+    expect(direct.read.results.find(item=>item.key==='request')?.values).toMatchObject([{depth:1,origin:'path',value:'x'}]);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
+},90_000);
+
+test('the query default, duplicate ids and omitted optional values preserve the actual merge order', async () => {
+  const script = source.replace("id:'detail',path:'details/:id'", "id:'account',path:'details/:id?'")
+    .replace('StandardConfiguration,RouterConfiguration)', 'StandardConfiguration,RouterConfiguration.customize({treatQueryAsParameters:true}))')
+    .replace('class Detail {', 'class Detail { own = resolve(IRouteContext).getRouteParameters({includeQueryParams:false});');
+  const {inspect,close} = await fixture(FREEZE_PROFILE, script, links.replace('accounts/a/details/d?', 'accounts/a/details?'));
+  try {
+    const first = (await inspect('accounts/a/details?mode','accounts/a/details')).rows[0]!.parameters!;
+    const omitted = first.reads.find(item=>item.label==='current')!;
+    expect(omitted.includesQuery).toBe(true);
+    expect(omitted.results.find(item=>item.key==='id')?.values).toMatchObject([{depth:1,origin:'path',value:'a'}]);
+    const collision = (await inspect('accounts/b/details/e')).rows[0]!.parameters!;
+    const ids = (label:string) => collision.reads.find(r=>r.label===label)!.results.find(item=>item.key==='id')!.values;
+    expect(ids('current')).toMatchObject([{depth:2,origin:'query',value:['t','u']}]);
+    expect(ids('own')).toMatchObject([{depth:2,origin:'path',value:'e'}]);
+    expect(ids('billing')).toMatchObject([{depth:0,origin:'query',value:['t','u']}]);
+    expect(ids('sources')).toMatchObject([
+      {depth:1,routeId:'account',origin:'path',value:'b'},
+      {depth:0,routeId:'account-desk',origin:'query',value:['t','u']},
+    ]);
+  } finally { close(); }
+},90_000);
+
+test('a duplicate key in one path is not a pair of route levels, and an empty incoming search is not an absent read', async () => {
+  const script = source.replace('details/:id', 'details/:id/to/:id').replace("accounts/b/details/d?mode=edit","unrelated");
+  const {inspect,close} = await fixture(null, script, '<a load="accounts/a/details/d/to/e">Ambiguous</a><au-viewport></au-viewport>');
+  try {
+    const planned = (await inspect('accounts/a/details/d/to/e')).rows[0]!.parameters!;
+    expect(planned.reason).toMatch(/repeats/);
+    expect(planned.reads.find(read=>read.label==='current')?.results.find(r=>r.key==='id')?.values).toBeNull();
+    expect(planned.reads.find(read=>read.label==='head')?.results.find(r=>r.key==='id')?.values).toMatchObject([{value:'a'}]);
+  } finally { close(); }
+  const empty = await fixture(null, script, '<a load.bind="dynamic">Open</a><au-viewport></au-viewport>');
+  try {
+    const selected = (await empty.inspect('this.current.id','id',true)).reader!;
+    expect(selected.incoming).toEqual([]);
+    expect(selected.reason).toMatch(/No static incoming/);
+  } finally { empty.close(); }
+},90_000);

@@ -288,12 +288,12 @@ function readContext(
   const text = app.project.inputGeneration.host.readFile(source.filePath)?.slice(source.start, source.end);
   if (!text || source.filePath !== selection.filePath) return absent('The parameter read no longer matches the authored text.');
   const index = new MigrationContexts(store, app, null, signal);
-  const parameters = new NavigationParameters(index, new Set(reads), target.storageMembers);
+  const parameters = new NavigationParameters(index, new Set(reads), target.storageMembers, key);
   const read = parameters.describe(target.read);
   if (!read) return absent('The selected read has no admitted source.');
   const owners = parameters.owners(reads);
   const examples: SemanticNavigationParameterIncoming[] | null = incoming ? [] : null;
-  let reason = read.reason ?? owners.find(owner => owner.reason)?.reason
+  let reason = target.partial ?? read.reason ?? owners.find(owner => owner.reason)?.reason
     ?? (owners.length ? null : 'No routed owner was proved for this parameter read.');
   if (examples && owners.some(owner => !owner.reason)) {
     const resolver = new NavigationResolver(index, true);

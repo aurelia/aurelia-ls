@@ -94,6 +94,7 @@ export class NavigationParameters {
   constructor(
     private readonly index: MigrationContexts, private readonly selected?: ReadonlySet<Read>,
     private readonly storageMembers?: readonly string[],
+    private readonly key?: string | null,
   ) {
     const { app } = index;
     for (const path of app.routeRecognizer.readConfigurableRoutes()) {
@@ -157,8 +158,11 @@ export class NavigationParameters {
     const names = path?.parameters.map(p => p.name) ?? [];
     const repeated = new Set(names).size !== names.length;
     const component = config.component?.localName ?? config.component?.resolvedName ?? null;
-    const routeId = endpoint ? endpoint.id : depth > 0 && placement?.options.activeProfile === FREEZE_PROFILE
+    // getRouteParameters uses the context's component-name trail when
+    // cfg.id is null. In particular RC.0/.1 can lack an app-root id.
+    const configuredId = endpoint ? endpoint.id : depth > 0 && placement?.options.activeProfile === FREEZE_PROFILE
       ? previewId(config) : config.id;
+    const routeId = configuredId ?? (config.component?.resolvedName && placement ? placement.table.friendlyPath : null);
     const reason = !parent ? null : repeated ? 'A parameter name repeats within one route pattern.'
       : !path ? 'No unique route pattern is known for this level.'
       : !endpoint && path.parameters.some(p => p.isOptional) ? 'A retained parent may omit an optional parameter.' : null;
@@ -213,6 +217,9 @@ export class NavigationParameters {
         const includesQuery = refusal ? null : read.includeQueryParams ?? attempt.scope.options.treatQueryAsParameters;
         const available = chain.slice(0, depth + 1);
         const fields = new Set([...keys, ...queryValues.keys(), ...read.declaredParameterNames]);
+        // A selected JS property (or an open TS index) can be absent
+        // without ever appearing in a declared parameter shape.
+        if (this.key != null) fields.add(this.key);
         const results = [...fields].map(key => merge(read, available, key, queryValues.get(key), includesQuery, reason));
         reads.push({ ...description, depth, includesQuery, results,
           reason: reason ?? results.find(r => r.reason)?.reason ?? null });
