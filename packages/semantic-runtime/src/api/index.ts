@@ -25,6 +25,7 @@ export * from './runtime.js';
 export * from './workspace-descriptor.js';
 export * from './router-overview.js';
 export * from './router-migration.js';
+export type * from './navigation-context.js';
 export * from './source-reference.js';
 export { semanticSourceCursorAtOffset } from './source-cursor.js';
 export * from './state-projections.js';

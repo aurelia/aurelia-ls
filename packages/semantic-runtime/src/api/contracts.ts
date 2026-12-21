@@ -2,6 +2,7 @@ import type { SemanticSupportState } from '../support-state.js';
 import type { SemanticBuildProfile } from './build-profile.js';
 import type { SemanticFrameworkProfile, SemanticFrameworkTarget, SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { SemanticRouterMigrationRow } from './router-migration.js';
+import type { SemanticNavigationContext } from './navigation-context.js';
 import type { BootProjectDiscoveryMode, BootProjectInput } from '../boot/frames.js';
 import type { ProjectRootAdmissionOrigin } from '../boot/project-root-admission.js';
 import type {
@@ -5719,6 +5720,8 @@ export interface SemanticRouterComparison {
 }
 
 export interface SemanticTemplateCursorInfoResult {
+  /** Active placement evidence, independent of any optional router comparison. */
+  readonly navigationContext?: SemanticNavigationContext;
   readonly routerComparison?: SemanticRouterComparison;
   /** All equally specific owners when one authored position has more than one compilation context. */
   readonly sharedOwnerContexts?: readonly SemanticTemplateCursorOwnerContext[];
