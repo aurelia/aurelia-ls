@@ -84,6 +84,7 @@ import {
   semanticSourceReferenceUri,
 } from "./source-locations.js";
 import {
+  fitsHoverContext,
   renderHoverCard,
   type HoverCard,
   type HoverCardContextLine,
@@ -2499,6 +2500,27 @@ function semanticRuntimeResourceKindLabel(kind: string): string | null {
   }
 }
 
+/** A native marker may already show the repair, or it may not have
+ * arrived at all. Give the hover its own warning with the actual types
+ * on the write path. These are not necessarily the types read for display. */
+function hoverWriteMismatch(
+  value: SemanticTemplateCursorInfoResult,
+  row: SemanticTemplateCursorInfoResult["diagnostics"][number],
+): string | null {
+  const { suggestion, selectedMemberName, ownerTypeDisplay } = row;
+  if (row.diagnosticKind !== "binding-source-assignment-strictness"
+    || row.severity !== "warning" || row.frameworkErrorCode != null
+    || value.diagnostics.length !== 1 || value.sharedOwnerContexts?.length || value.uncertainty
+    || !selectedMemberName || selectedMemberName !== value.selectedMemberName
+    || !ownerTypeDisplay || row.missingInputs.length !== 1
+    || suggestion?.suggestionKind !== "align-assignment-type"
+    || suggestion.valueTypeSource !== "assignment-target" || !suggestion.valueTypeDisplay
+    || suggestion.valueTypeDisplay === ownerTypeDisplay) return null;
+  const message = `Can write ${suggestion.valueTypeDisplay}; '${selectedMemberName}' expects ${ownerTypeDisplay}.`;
+  // Don't clip the destination out of an unusually long type comparison.
+  return fitsHoverContext(message) && !/[\r\n]/u.test(message) ? message : null;
+}
+
 function semanticRuntimeHoverStatus(
   value: SemanticTemplateCursorInfoResult,
   locus: SemanticRuntimeHoverLocus | null,
@@ -2523,7 +2545,7 @@ function semanticRuntimeHoverStatus(
           kind: "diagnostic",
           severity: diagnostic.severity,
           code: semanticRuntimeHoverDiagnosticCode(diagnostic),
-          summary: diagnostic.summary,
+          summary: hoverWriteMismatch(value, diagnostic) ?? diagnostic.summary,
         },
         failures: [],
       };

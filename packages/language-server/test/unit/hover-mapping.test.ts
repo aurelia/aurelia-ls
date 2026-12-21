@@ -3081,6 +3081,52 @@ describe("bounded semantic hover mapping", () => {
     expect(mapped.failures).toEqual([]);
   });
 
+  test("shows the write type instead of repeating a select's repair paragraph, even without a native marker", () => {
+    const text = '<select value.bind="pageSize"></select>';
+    const test = harness(text, "pageSize");
+    const summary = "This select can write text to 'pageSize', which expects a number. Check the option.";
+    const reason = "binding-source-assignment:target-to-source-type-mismatch";
+    const row = {
+      ...diagnostic(summary, "warning", "binding-source-assignment-strictness"),
+      diagnosticAuthority: "semantic-runtime-product",
+      source: test.activeSource,
+      selectedMemberName: "pageSize",
+      ownerTypeDisplay: "number",
+      missingInputs: [reason],
+      suggestion: {
+        suggestionKind: "align-assignment-type", targetMemberName: "pageSize",
+        valueTypeSource: "assignment-target", valueTypeDisplay: "'5' | '10' | '20'",
+      },
+    };
+    const hover = (changes: object = {}) => markdown(test.map({
+      selectedMemberName: "pageSize",
+      selectedMember: member("pageSize", null, "number"),
+      diagnostics: [{ ...row, ...changes }],
+      diagnosticPresentation: {
+        kind: "presented", rawRowCount: 1,
+        group: {
+          groupKey: "write:pageSize", subject: null,
+          primary: { rowId: "primary", rowIndex: 0, role: "primary", relation: null },
+          related: [], rawRowCount: 1, primarySeverity: "warning", maxRawSeverity: "warning",
+        },
+      },
+    }));
+    expect(hover()).toContain("pageSize: number");
+    expect(hover()).toContain("Warning `binding-source-assignment-strictness`: Can write '5' | '10' | '20'; 'pageSize' expects number.");
+    expect(hover()).not.toContain("Check the option");
+    expect(hover({ suggestion: { ...row.suggestion, valueTypeDisplay: "string" } }))
+      .toContain("Can write string; 'pageSize' expects number.");
+    // Do not hide a second reason, a different owner or incomplete type evidence.
+    for (const changes of [
+      { missingInputs: [reason, "binding-source-assignment:readonly"] },
+      { selectedMemberName: "total" },
+      { suggestion: null },
+      { suggestion: { ...row.suggestion, valueTypeDisplay: null } },
+      { suggestion: { ...row.suggestion, valueTypeDisplay: "number" } },
+      { suggestion: { ...row.suggestion, valueTypeDisplay: "LongType".repeat(30) } },
+    ]) expect(hover(changes)).toContain(summary);
+  });
+
   test("ranges a diagnostic-only card to its authenticated primary instead of the broad active expression", () => {
     const test = harness("<template>${describe(true)}</template>", "describe(true)");
     const trueSource = source(

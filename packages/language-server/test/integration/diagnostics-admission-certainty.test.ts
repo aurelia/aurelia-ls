@@ -7,6 +7,7 @@ import { linkedRouterReviewApp } from '../../../semantic-runtime/test/support/ro
 import {
   createAureliaAppFixture,
   changeDocument,
+  decodeHover,
   fileUri,
   initialize,
   normalizedUriPath,
@@ -205,10 +206,20 @@ new Aurelia().register(StandardConfiguration).app({ component: App, host: docume
       if (index) changeDocument(connection, uri, markup, index + 1);
       const { resultId, items } = await pullFull(pullDiagnosticReport, uri, previous);
       previous = resultId;
+      const hover = decodeHover(await connection.sendRequest('textDocument/hover', {
+        textDocument: { uri }, position: positionAt(markup, markup.indexOf('pageSize') + 1),
+      }));
+      expect(hover).toContain('pageSize: number');
       if (markup === repaired) {
         expect(items).toEqual([]);
+        expect(hover).not.toContain('binding-source-assignment-strictness');
         continue;
       }
+      // The card must stand alone, yet add information beside the native
+      // marker. Only the literal list proves the finite set of text values.
+      const incoming = markup === initial ? 'string' : "'5' | '10' | '20'";
+      expect(hover).toContain(`Warning \`binding-source-assignment-strictness\`: Can write ${incoming}; 'pageSize' expects number.`);
+      expect(hover).not.toContain(items[0]!.message);
       const range = (start: number, token: string) => ({
         start: positionAt(markup, start), end: positionAt(markup, start + token.length),
       });
