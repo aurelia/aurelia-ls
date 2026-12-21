@@ -1,10 +1,10 @@
 import { Aurelia, StandardConfiguration, SVGAnalyzer } from '@aurelia/runtime-html';
-import { RuntimeObserverWriteErrorsApp } from './runtime-observer-write-errors-app';
+import { RuntimeObserverWriteErrorsApp } from './runtime-observer-write-errors-app.js';
 
-new Aurelia()
+void new Aurelia()
   .register(StandardConfiguration, SVGAnalyzer)
   .app({
-    host: document.body,
+    host: globalThis.document.body,
     component: RuntimeObserverWriteErrorsApp,
   })
   .start();
