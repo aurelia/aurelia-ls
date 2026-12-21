@@ -1,7 +1,12 @@
 import ts from 'typescript';
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
+import type { ExpressionAstNode } from '../expression/ast.js';
+import { ExpressionParser } from '../expression/expression-parser.js';
+import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
+import { visitExpressionAstNodes } from '../expression/parse-result-inspection.js';
+import { unwrapExpression } from '../evaluation/ts-syntax.js';
+import { checkerLocalSymbol, checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemRelatedMemberFamily } from '../type-system/related-member-symbols.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { SemanticSourceReference } from './source-reference.js';
@@ -55,4 +60,132 @@ export function memberDependencyOwner(
     }
     return found ? other || unknown ? 'ambiguous' : 'selected' : unknown ? 'unknown' : 'unrelated';
   };
+}
+
+/**
+ * Both @computed dependencies and IObservation.watch strings use getExpressionObserver. Locate each
+ * access on its own receiver, not simply on the object passed to the observer. Spans are offsets in
+ * decoded expression text; callers must separately prove the literal's spelling and editability.
+ */
+export function visitDependencyExpression(
+  checker: ts.TypeChecker, receiver: ts.Type, location: ts.Node, text: string,
+  owner: (value: ts.Type) => DependencyOwner,
+  access: (match: DependencyOwner, property: string, start: number, end: number, unsafe?: string) => void,
+  uncertain: (message: string) => void, rootOwner: DependencyOwner = owner(receiver),
+): void {
+  const parsed = new ExpressionParser().parse(text, 'IsProperty');
+  const involved = rootOwner === 'selected' || rootOwner === 'ambiguous';
+  if (parsed.kind !== ExpressionParseResultKind.ExpressionSuccess) {
+    if (involved) uncertain('Check the incomplete observation expression before renaming.');
+    return;
+  }
+  function memberType(type: ts.Type | undefined, property: string): ts.Type | undefined {
+    if (!type) return;
+    const symbol = checkerPropertySymbol(checker, checker.getNonNullableType(type), property);
+    return symbol ? checker.getTypeOfSymbolAtLocation(symbol, location) : undefined;
+  }
+  function result(type: ts.Type | undefined): ts.Type | undefined {
+    const signatures = type && checker.getNonNullableType(type).getCallSignatures();
+    return signatures?.length === 1 ? signatures[0]!.getReturnType() : undefined;
+  }
+  function value(node: ExpressionAstNode): ts.Type | undefined {
+    switch (node.$kind) {
+      case 'AccessScope': return node.ancestor === 0 ? memberType(receiver, node.name.name) : undefined;
+      case 'AccessThis': return node.ancestor === 0 ? receiver : undefined;
+      case 'AccessMember': return memberType(value(node.object), node.name.name);
+      case 'CallScope': return node.ancestor === 0 ? result(memberType(receiver, node.name.name)) : undefined;
+      case 'CallMember': return result(memberType(value(node.object), node.name.name));
+      case 'AccessKeyed': {
+        const type = value(node.object);
+        if (node.key.$kind === 'PrimitiveLiteral' && typeof node.key.value === 'string') return memberType(type, node.key.value);
+        return type && checker.getNonNullableType(type).getNumberIndexType();
+      }
+      case 'Paren': return value(node.expression);
+    }
+  }
+  let unsafe: string | undefined;
+  visitExpressionAstNodes(parsed.ast, node => {
+    if (node.$kind === 'CallScope' || node.$kind === 'CallMember' || node.$kind === 'CallFunction'
+      || node.$kind === 'ArrowFunction' || node.$kind === 'AccessKeyed' && node.key.$kind !== 'PrimitiveLiteral') {
+      unsafe = 'Verify the receiver and scope of this computed access before editing the expression.';
+    }
+  });
+  visitExpressionAstNodes(parsed.ast, node => {
+    if (node.$kind === 'AccessScope' || node.$kind === 'CallScope') {
+      if (involved && node.ancestor === 0) access(rootOwner, node.name.name, node.name.span.start, node.name.span.end, unsafe);
+    } else if (node.$kind === 'AccessMember' || node.$kind === 'CallMember' || node.$kind === 'AccessKeyed') {
+      const type = value(node.object);
+      const match = type ? owner(type) : 'unknown';
+      const selected = match === 'unknown' && involved ? 'ambiguous' : match;
+      if (selected !== 'selected' && selected !== 'ambiguous') return;
+      if (node.$kind !== 'AccessKeyed') {
+        access(selected, node.name.name, node.name.span.start, node.name.span.end, unsafe);
+      } else if (node.key.$kind === 'PrimitiveLiteral' && typeof node.key.value === 'string') {
+        access(selected, node.key.value, node.key.span.start + 1, node.key.span.end - 1, unsafe);
+      } else if (node.key.$kind !== 'PrimitiveLiteral') {
+        uncertain('Check the computed property key in this observation expression.');
+      }
+    }
+  });
+}
+
+/** Function dependencies are TypeScript, not expression strings. A typed selector already covered by
+ * the checker must never generate a second edit. Locate only missing accesses on the observed value. */
+export function visitDependencySelector(
+  checker: ts.TypeChecker, fn: ts.FunctionLikeDeclaration, owner: (value: ts.Type) => DependencyOwner,
+  involved: boolean, family: TypeSystemRelatedMemberFamily | null | undefined, oldName: string, newName: string | null,
+  unsupported: (node: ts.Node) => void, potential?: (node: ts.Node) => void,
+): void {
+  const parameter = fn.parameters.find(p => !ts.isIdentifier(p.name) || p.name.text !== 'this');
+  function relevant(node: ts.Node, seen = new Set<ts.Node>()): boolean {
+    if (seen.has(node)) return false;
+    seen.add(node);
+    const match = owner(checker.getTypeAtLocation(node));
+    if (match === 'selected' || match === 'ambiguous') return true;
+    if (ts.isIdentifier(node)) {
+      const declaration = checkerLocalSymbol(checker, node)?.valueDeclaration;
+      if (declaration && ts.isVariableDeclaration(declaration) && declaration.initializer
+        && (declaration.parent.flags & ts.NodeFlags.Const)) return relevant(declaration.initializer, seen);
+      return match === 'unknown' && involved && declaration === parameter && !!parameter;
+    }
+    if (ts.isExpression(node)) {
+      const value = unwrapExpression(node);
+      if (value !== node) return relevant(value, seen);
+    }
+    if (match !== 'unknown') return false;
+    if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return relevant(node.expression, seen);
+    return involved && (node.kind === ts.SyntaxKind.ThisKeyword || node === parameter || node.parent === parameter);
+  }
+  function inspect(receiver: ts.Node, key: ts.Node, name: string | null) {
+    if (!relevant(receiver)) return;
+    if (name != null && name !== oldName && name !== newName) {
+      potential?.(key);
+      return;
+    }
+    const start = key.getStart() + Number(ts.isStringLiteralLike(key));
+    if (name === oldName && family?.references.some(site => site.start === start && site.text === name
+      && canonicalTypeSystemPath(site.fileName) === canonicalTypeSystemPath(key.getSourceFile().fileName))) return;
+    unsupported(key);
+  }
+  function keyed(receiver: ts.Node, key: ts.Expression) {
+    if (ts.isNumericLiteral(key)) return;
+    const type = checker.getTypeAtLocation(key);
+    inspect(receiver, key, ts.isStringLiteralLike(key) ? key.text : type.isStringLiteral() ? type.value : null);
+  }
+  function visit(node: ts.Node): void {
+    if (ts.isPropertyAccessExpression(node)) {
+      inspect(node.expression, node.name, node.name.text);
+    } else if (ts.isElementAccessExpression(node)) {
+      keyed(node.expression, node.argumentExpression);
+    } else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {
+      const declaration = node.parent.parent;
+      const receiver = ts.isVariableDeclaration(declaration) && declaration.initializer ? declaration.initializer : node.parent;
+      const key = node.propertyName ?? node.name;
+      if (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) inspect(receiver, key, key.text);
+      else if (ts.isComputedPropertyName(key)) keyed(receiver, key.expression);
+    }
+    ts.forEachChild(node, visit);
+  }
+  for (const param of fn.parameters) visit(param);
+  if (fn.body) visit(fn.body);
 }
