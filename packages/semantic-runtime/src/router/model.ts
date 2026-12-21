@@ -901,6 +901,12 @@ export class RouteContextParameterReadModel {
     readonly alignment: RouteContextParameterReadAlignment,
     readonly sourceAddressHandle: AddressHandle | null,
     readonly fieldProvenance: readonly FieldProvenance<RouteContextParameterReadField>[] = [],
+    /** Authored member containing this read. Never use a spelling to identify a routed owner. */
+    readonly label?: string,
+    /** Absence distinguishes the router's default includeQueryParams from an unresolved option. */
+    readonly runtimeOptionsProblem?: string,
+    /** Exact Program site for receiver checks even when the caller selected an incoming link instead. */
+    readonly call?: { readonly filePath: string; readonly start: number; readonly end: number },
   ) {}
 
   toReference(): RouterReference {
