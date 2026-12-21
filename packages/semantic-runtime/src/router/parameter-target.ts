@@ -7,7 +7,7 @@ import type { KernelStore } from '../kernel/store.js';
 import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import { hasLexicalComponentThis } from './imperative-context.js';
 import { createImperativeOwnerReader, imperativeOwner, imperativeSource, navigationProgram } from './imperative-owners.js';
-import { createImperativeReceiverReader } from './imperative-receivers.js';
+import { createImperativeReceiverReader, prematureFieldRead } from './imperative-receivers.js';
 import type { ImperativeReceiver } from './imperative-types.js';
 import { readString } from './imperative-values.js';
 import { receiverSymbol, receiverWrites } from './imperative-writes.js';
@@ -41,21 +41,12 @@ interface ReaderIndex {
 
 const byEmission = new WeakMap<App, ReaderIndex>();
 
-/** A field initializer executes immediately, whereas a method or closure can run much later.
- * The type of a member does not make its not-yet-executed initializer available to a sibling. */
-function prematureRead(access: ts.Node, declaration: ts.PropertyDeclaration): boolean {
-  const owner = ts.findAncestor(access, node => ts.isPropertyDeclaration(node) || ts.isFunctionLike(node));
-  return !!owner && ts.isPropertyDeclaration(owner) && owner.parent === declaration.parent
-    && (!declaration.initializer || declaration.pos >= owner.pos);
-}
-
 function receiverProblem(
-  receiver: ImperativeReceiver | null, early: boolean, admitted: boolean, options?: string,
+  receiver: ImperativeReceiver | null, admitted: boolean, options?: string,
 ): string | null {
   if (!receiver) return 'Check which route context supplies this parameter read.';
   if (receiver.reason) return receiver.reason;
   if (receiver.contract || receiver.context) return 'The supplied context may not be the context of this routed component.';
-  if (early) return 'The route context field is not initialized before this parameter read.';
   if (!admitted) return 'The route context cannot be tied to the declaring component here.';
   return options ?? null;
 }
@@ -116,8 +107,6 @@ function readerIndex(app: App): ReaderIndex {
         if (!read || !method) return;
         const serviceRead = service(method.expression);
         const resolved = serviceRead?.receiver === 'IRouteContext' ? serviceRead : null;
-        const receiverField = receiverSymbol(app, types, unwrapExpression(method.expression))?.valueDeclaration;
-        const early = !!receiverField && ts.isPropertyDeclaration(receiverField) && prematureRead(node, receiverField);
         const admitted = owners(node);
         const field = ts.findAncestor(node, ts.isPropertyDeclaration);
         for (const row of reads) {
@@ -126,7 +115,7 @@ function readerIndex(app: App): ReaderIndex {
           // A caller which reads storage later needs a second check against the concrete instance.
           const initializer = !!field && ts.isPropertyDeclaration(field) && !!field.initializer
             && unwrapExpression(field.initializer) === node && chainFor(row).includes(field.parent);
-          const problem = receiverProblem(resolved, early, initializer || !!owner && !owner.receiverOverride, row.runtimeOptionsProblem);
+          const problem = receiverProblem(resolved, initializer || !!owner && !owner.receiverOverride, row.runtimeOptionsProblem);
           evidence.set(row, { receiver: resolved, problem });
         }
         const target = { read, reads, source, selection: imperativeSource(token), key: null };
@@ -151,7 +140,7 @@ function readerIndex(app: App): ReaderIndex {
         if (ts.isVariableDeclaration(declaration)) {
           if (!(declaration.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(declaration.name) || writes.has(declaration)) return;
         } else if (ts.isPropertyDeclaration(declaration)) {
-          if (prematureRead(value, declaration)) return;
+          if (prematureFieldRead(value, declaration)) return;
           fields.push(declaration);
           if (ts.isIdentifier(declaration.name) || ts.isStringLiteralLike(declaration.name)) storageMembers.push(declaration.name.text);
         } else return;

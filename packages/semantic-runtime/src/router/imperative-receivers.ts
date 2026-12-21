@@ -35,6 +35,14 @@ function open(receiver: ServiceReceiver | null, reason: string): ServiceReceiver
   return receiver == null ? null : { ...receiver, reason: receiver.reason ?? reason };
 }
 
+/** A field initializer executes immediately, whereas a method or closure can run much later.
+ * Check every hop: a later use of an alias cannot repair the value it captured too early. */
+export function prematureFieldRead(access: ts.Node, declaration: ts.PropertyDeclaration): boolean {
+  const owner = ts.findAncestor(access, node => ts.isPropertyDeclaration(node) || ts.isFunctionLike(node));
+  return !!owner && ts.isPropertyDeclaration(owner) && owner.parent === declaration.parent
+    && (!declaration.initializer || declaration.pos >= owner.pos);
+}
+
 /** A DI key can be resolved while an instance is activated. A method, callback or
  * static field is not itself proof that an ambient container is active. Used for
  * barrel aliases not classified by the direct-import DI call scanner. */
@@ -291,6 +299,9 @@ export function createRouterServiceReader(
     const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
     if (declaration == null) return null;
     const result = declarationReceiver(declaration);
+    if (ts.isPropertyDeclaration(declaration) && prematureFieldRead(node, declaration)) {
+      return open(result, 'The service field is not initialized before this read. Check the field order and any aliases.');
+    }
     if (!ts.isIdentifier(node) && node.expression.kind === ts.SyntaxKind.ThisKeyword && !hasLexicalComponentThis(node)) {
       return open(result, 'The callback can replace the receiver of this method.');
     }

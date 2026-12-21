@@ -211,6 +211,30 @@ test('a later JS field cannot supply a context or stored record to an earlier in
   expect(f.at('return this.params.|id')?.key).toBe('id');
 }, 60_000);
 
+test.each(['ts', 'js'])('an early context alias in .%s stays uninitialized through later copies, not delayed readers', async ext => {
+  const f = await fixture(`lost = this.future;
+  lazy = () => this.future.getRouteParameters().id;
+  future = get(Context);
+  live = this.future;
+  copies = this['lost'];
+  copied = this.copies;
+  positive = this.live?.getRouteParameters();
+  negative = this.lost?.getRouteParameters();
+  chained = this.copied?.getRouteParameters();
+  miss = this.negative?.id;
+  hit = this.positive?.id;
+  later() { return this.future.getRouteParameters().id; }`, ext);
+  const failures = ['this.lost?.|getRouteParameters', 'this.copied?.|getRouteParameters', 'this.negative?.|id'];
+  const healthy = ['this.live?.|getRouteParameters', 'this.positive?.|id', '=> this.future.|getRouteParameters',
+    'later() { return this.future.|getRouteParameters'];
+  for (const marker of failures) expect(f.problem(marker), marker).toMatch(/initializ/);
+  for (const marker of healthy) expect(f.problem(marker), marker).toBeNull();
+  await f.change(f.original.replace('future = get(Context);', '').replace('lost =', 'future = get(Context); lost ='));
+  for (const marker of [...failures, ...healthy]) expect(f.problem(marker), marker).toBeNull();
+  await f.change(f.original);
+  for (const marker of failures) expect(f.problem(marker), marker).toMatch(/initializ/);
+}, 90_000);
+
 test('inherited consumers consult the selected member on each concrete routed owner', async () => {
   const app = linkedRouterReviewApp();
   const filePath = path.join(app.root, 'app.ts');
