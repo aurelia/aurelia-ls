@@ -1,6 +1,9 @@
 import { frameworkInstallation } from './installation.js';
 import {
+  CANDIDATE_PROFILE,
   FREEZE_PROFILE,
+  isFullPreview,
+  type FullPreview,
   frameworkRevision,
   isRouterRedesignProfile,
   publishedFrameworkTarget,
@@ -36,6 +39,12 @@ const plugins = new Set<readonly string[]>([translation, validation, validationH
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
 const rules = {
+  'computed-setter-lookup': [observation, 'Support writes and subsequent updates of an observed computed accessor pair (#2624).'],
+  'fetch-retry-replacement-budget': [fetchClient, 'Keep the retry budget when an interceptor replaces a request (#2626).'],
+  'portal-callback-context': [[html], 'Use the current portal binding context without writing back an implicit override (#2629).'],
+  'hydration-child-view': [[html], 'Keep nested custom element targets with the owning view during hydration (#2628).'],
+  'stop-from-started': [[html], 'Honor a stop requested from au-started after asynchronous activation (#2625).'],
+  'router.cancel-subscriber': [router, 'Keep a guard redirect from overtaking a cancellation subscriber’s navigation (#2627).'],
   'bindable-inheritance': [[html], 'Keep subclass bindables local and inherit base declarations without sharing their map (#2612).'],
   'content-observer-inheritance': [[html], 'Inherit children and slotted observers by field without sharing registrations (#2612).'],
   'watch-inheritance': [[html], 'Collect inherited watch decorators from each declaring class (#2577).'],
@@ -159,6 +168,12 @@ type RuleId = keyof typeof rules;
 type Release = Readonly<Partial<Record<RuleId, boolean>>>;
 
 const rc0 = {
+  'computed-setter-lookup': false,
+  'fetch-retry-replacement-budget': false,
+  'portal-callback-context': false,
+  'hydration-child-view': false,
+  'stop-from-started': true,
+  'router.cancel-subscriber': true,
   'bindable-inheritance': false,
   'content-observer-inheritance': false,
   'watch-inheritance': false,
@@ -337,6 +352,7 @@ const rc2 = {
 };
 const master = {
   ...rc2,
+  'stop-from-started': false,
   'property-binding-ast-types': true,
   'attribute-link-target-types': true,
   'repeat-double-types': true,
@@ -402,34 +418,45 @@ const originalRedesign = {
   'router.convention-id': true, 'router.lazy-factory': true, 'router.link': true,
   'router.disabled-href-literal': false,
 };
+const freeze = {
+  ...master, ...originalRedesign, 'router.disabled-href-literal': true,
+  'keyboard-space-tab': true,
+  'event-modifier-fallback': true,
+  'validation-message-key': true,
+  'validation-object-results': true,
+  'validation-object-trigger': true,
+  'fetch-body-content-type': true,
+  'bindable-inheritance': true, 'content-observer-inheritance': true,
+  'router.navigation-recovery': true, 'router.page-no-fallback': true, 'router.reload-state': true,
+  'router.cancel-subscriber': false,
+  'virtual-repeat-types': true,
+  'compat-listener-types': true,
+  'state-renderer-types': true,
+  'i18n-renderer-types': true,
+  'array-index-resubscribe': true,
+  'observed-array-arguments': true,
+  'observed-record-keys': true,
+  'hydration-nested-targets': true,
+  'with-view-reattach': true,
+  'local-bindable-attributes': true,
+  'compiler-result-types': true,
+  'viewport-component-types': true,
+  'plugin-instructions': true,
+};
 const releases: Readonly<Record<SemanticFrameworkTarget, Release>> = {
   '2.0.0-rc.0': rc0,
   '2.0.0-rc.1': rc1,
   '2.0.0-rc.2': rc2,
   'master-af62886741': master,
-  'freeze-5ca34bb1f0': {
-    ...master, ...originalRedesign, 'router.disabled-href-literal': true,
-    'keyboard-space-tab': true,
-    'event-modifier-fallback': true,
-    'validation-message-key': true,
-    'validation-object-results': true,
-    'validation-object-trigger': true,
-    'fetch-body-content-type': true,
-    'bindable-inheritance': true, 'content-observer-inheritance': true,
-    'router.navigation-recovery': true, 'router.page-no-fallback': true, 'router.reload-state': true,
-    'virtual-repeat-types': true,
-    'compat-listener-types': true,
-    'state-renderer-types': true,
-    'i18n-renderer-types': true,
-    'array-index-resubscribe': true,
-    'observed-array-arguments': true,
-    'observed-record-keys': true,
-    'hydration-nested-targets': true,
-    'with-view-reattach': true,
-    'local-bindable-attributes': true,
-    'compiler-result-types': true,
-    'viewport-component-types': true,
-    'plugin-instructions': true,
+  [FREEZE_PROFILE]: freeze,
+  [CANDIDATE_PROFILE]: {
+    ...freeze,
+    'computed-setter-lookup': true,
+    'fetch-retry-replacement-budget': true,
+    'portal-callback-context': true,
+    'hydration-child-view': true,
+    'stop-from-started': true,
+    'router.cancel-subscriber': true,
   },
   'redesign-2595': originalRedesign,
   'redesign-2595-a46dfd2565': { ...originalRedesign, 'router.disabled-href-literal': true },
@@ -554,7 +581,7 @@ export function frameworkRules(
  * can replace a config, compiler and its helper in three different saves.
  * Require the implementing chain of this app, including dev variants of
  * both spelling owners, before dependent references are safe to edit. */
-function hasFrozenSpelling(packages: readonly SemanticFrameworkPackage[]): boolean {
+function hasPreviewSpelling(packages: readonly SemanticFrameworkPackage[], profile: FullPreview): boolean {
   const edges = packages.filter(row => row.kind !== 'type' && row.role === 'compiler');
   const compilers = edges.filter(row => row.specifier === compiler || row.name === compiler);
   const helpers = edges.filter(row => row.specifier === '@aurelia/kernel'
@@ -564,7 +591,7 @@ function hasFrozenSpelling(packages: readonly SemanticFrameworkPackage[]): boole
     && [...compilers, ...helpers, ...selectors].every(row => row.build?.variantFiles != null)
     && [...compilers, ...helpers, ...selectors].every(row => row.status === 'resolved' && row.version === '2.0.0-rc.2'
       && !row.viteRemap && !row.viteAliasRisk && !row.previewRequest && !row.build?.variantIssues?.length
-      && row.build?.matches.includes(FREEZE_PROFILE));
+      && row.build?.matches.includes(profile));
 }
 
 function selectRule(
@@ -586,7 +613,7 @@ function selectRule(
   if (effective !== 'installed') {
     enabled = releases[effective][id];
     basis = semanticFrameworkProfileLabel(effective) + ' (explicit)';
-    if (effective === FREEZE_PROFILE && compilerOwnsEdits && !hasFrozenSpelling(packages)) {
+    if (isFullPreview(effective) && compilerOwnsEdits && !hasPreviewSpelling(packages, effective)) {
       return Object.freeze({
         ...describeRule(id, enabled, effective, basis + '. The installed compiler chain does not verify this preview for editing'),
         unverifiedTarget: true,
@@ -729,7 +756,7 @@ function summarize(
 ): SemanticFrameworkSelection {
   const unknown = selected.filter(row => row.state === 'unknown').length;
   const label = semanticFrameworkProfileLabel(profile);
-  const { versions, preview, multipleCopies, conflicts, unverified, freezeEntries, unresolvedTypes } = frameworkInstallation({ packages });
+  const { versions, preview, multipleCopies, conflicts, unverified, freezeEntries, candidateEntries, unresolvedTypes } = frameworkInstallation({ packages });
   const installed = versions.length > 1 ? 'Mixed installed versions' : versions.length === 0
     ? 'No established installed version' : (preview || conflicts || unverified ? 'Advertised version ' : 'Installed ') + versions[0];
   return Object.freeze({
@@ -740,6 +767,7 @@ function summarize(
       + (packages.some(row => row.viteRemap) ? ' Vite aliases, deduplication or link handling may redirect imports. Check the build and dev server.' : '')
       + (packages.some(row => row.tsRemap) ? ' TypeScript and bare JavaScript package resolution disagree.' : '')
       + (preview ? ' A dependency requests a PR build. Check the actual revision; the manifest version may describe an older release.' : '')
+      + (candidateEntries ? ' Selected JS entries matching only ' + CANDIDATE_PROFILE + ': ' + candidateEntries + '.' : '')
       + (freezeEntries ? ' Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + freezeEntries + '.' : '')
       + (conflicts ? ' Some implementations differ from the advertised release. Check the owning importers.' : '')
       + (multipleCopies.length === 0 ? '' : ' Found multiple physical copies of ' + multipleCopies.join(', ') + '. Check which modules the build loads.')

@@ -16,6 +16,9 @@ export const published = Object.freeze(Object.fromEntries(
 export const freezeRevision = '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d';
 export const freezeProfile = 'freeze-' + freezeRevision.slice(0, 10);
 export const freezeManifest = '60754d7f8e89d0cf5a48837a6af65ac11c831d6e910aef73f36199cfc0f1c489';
+export const candidateRevision = '5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48';
+export const candidateProfile = 'candidate-' + candidateRevision.slice(0, 10);
+export const candidateManifest = '5198165ee572a092ca2d4160788c6c370235480cb7a64bf8e704d11c633e03ba';
 
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 const receipt = record => sha256(JSON.stringify(record));
@@ -29,6 +32,15 @@ export function checkFreeze(pin) {
   assert.equal(pin.manifestSha256, freezeManifest);
   assert.equal(receipt(pin), '7deddac65f863ceb5986d7b0a59df312609d9004e332d625aa7454b60269544b',
     'Changed freeze ledger; a successor must have a separate identity');
+}
+
+export function checkCandidate(pin) {
+  assert.equal(pin.schema, 1);
+  assert.equal(pin.rev, candidateRevision);
+  assert.equal(pin.label, candidateProfile);
+  assert.equal(pin.manifestSha256, candidateManifest);
+  assert.equal(receipt(pin), 'c69587118f68325ca5acb7eae4bfa09e740652f576f355b670855cd9f3fecdca',
+    'Different candidate ledger; retain the reviewed source and archive identities');
 }
 
 // Static direct exports only. Surface changes in shape for review rather

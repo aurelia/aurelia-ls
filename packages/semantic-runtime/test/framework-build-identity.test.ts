@@ -6,8 +6,8 @@ import { frameworkSelectionIsOpen } from '../src/api/framework-report.js';
 import { frameworkBuild, frameworkBuildReview, frameworkDeclarationInspector } from '../src/framework/build-identity.js';
 import { frameworkInstallation } from '../src/framework/installation.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
-import { frameworkRules, selectFramework } from '../src/framework/release-rules.js';
-import { FREEZE_PROFILE, frameworkRevision, SEMANTIC_FRAMEWORK_TARGETS, type SemanticFrameworkPackage } from '../src/framework/versions.js';
+import { frameworkRules, frameworkTargetRule, selectFramework } from '../src/framework/release-rules.js';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE, frameworkRevision, isFullPreview, SEMANTIC_FRAMEWORK_TARGETS, type SemanticFrameworkPackage } from '../src/framework/versions.js';
 import { ProjectModuleResolutionKind } from '../src/project-analysis/project-module-resolution.js';
 import { routerRegistration } from '../src/router/router-package.js';
 
@@ -25,7 +25,10 @@ const { releases } = JSON.parse(readFileSync(new URL('../../../scripts/release-c
 const freeze = JSON.parse(readFileSync(new URL('../../../scripts/framework-freeze.json', import.meta.url), 'utf8')) as {
   label: string; rev: string; packages: (typeof releases)[string]['packages'];
 };
-const builds: Record<string, Pick<(typeof releases)[string], 'packages'>> = { ...releases, [freeze.label]: freeze };
+const candidate = JSON.parse(readFileSync(new URL('../../../scripts/framework-candidate.json', import.meta.url), 'utf8')) as typeof freeze;
+const builds: Record<string, Pick<(typeof releases)[string], 'packages'>> = {
+  ...releases, [freeze.label]: freeze, [candidate.label]: candidate,
+};
 
 function probe(name: string, advertised: string, actual: string, file = entry) {
   const manifest = path.join(root, 'physical', name, 'package.json');
@@ -57,7 +60,7 @@ test('the offline catalog matches each release only within the selected package 
     }
   }
   expect(probe(compiler, '2.0.0-local', one)).toMatchObject({ state: 'unavailable', matches: [zero, one] });
-  expect(probe('aurelia', two, one)?.matches).toEqual([one, two, FREEZE_PROFILE]);
+  expect(probe('aurelia', two, one)?.matches).toEqual([one, two, FREEZE_PROFILE, CANDIDATE_PROFILE]);
   expect(probe(compiler, one, zero)?.matches).toEqual([zero, one]);
   expect(probe(compiler, one, zero, 'dist/esm/index.dev.mjs')).toMatchObject({ state: 'conflict', matches: [zero] });
   expect(probe(compiler, two, one)).toMatchObject({ state: 'conflict', matches: [zero, one] });
@@ -85,8 +88,45 @@ test('the preview ledger covers conditional entries and never selects a profile 
   const selected = pkg(compiler);
   const review = selectFramework('installed', [pkg('aurelia'), selected, { ...selected, importer: 'other' }]);
   expect(review.profile).toBe('installed');
-  expect(frameworkInstallation(review)).toMatchObject({ freezeEntries: 1, conflicts: 2, sharedEntries: 1 });
+  const installed = frameworkInstallation(review);
+  expect(installed).toMatchObject({ conflicts: 2, sharedEntries: 2 });
+  expect(installed.freezeEntries).toBeUndefined();
+  expect(installed.candidateEntries).toBeUndefined();
   expect(review.rules.find(rule => rule.id === 'let-underscores')!.state).toBe('unknown');
+});
+
+test('preserve both explicit identities across a same-label change to four packages', () => {
+  expect(SEMANTIC_FRAMEWORK_TARGETS.filter(isFullPreview)).toEqual([FREEZE_PROFILE, CANDIDATE_PROFILE]);
+  expect(candidate.rev).toBe('5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48');
+  expect(candidate.label).toBe(CANDIDATE_PROFILE);
+  expect(frameworkRevision(CANDIDATE_PROFILE)).toBe(candidate.rev);
+  const owners = ['@aurelia/fetch-client', '@aurelia/router', '@aurelia/runtime', '@aurelia/runtime-html'];
+  expect(Object.keys(candidate.packages).sort()).toEqual(Object.keys(freeze.packages).sort());
+  for (const [name, { files }] of Object.entries(candidate.packages)) {
+    for (const [file, hash] of Object.entries(files)) {
+      if (!file.endsWith('js')) continue;
+      const matches = probe(name, two, CANDIDATE_PROFILE, file)?.matches;
+      expect(matches, name + '/' + file).toEqual(Object.keys(builds).filter(other => builds[other]!.packages[name]?.files[file] === hash));
+      expect(matches?.includes(FREEZE_PROFILE)).toBe(!owners.includes(name));
+    }
+  }
+  const selected = (name: string, version: string) => ({
+    ...edge(name, 'app'), version: two, build: probe(name, two, version),
+  });
+  const mixed = selectFramework('installed', [selected(compiler, FREEZE_PROFILE),
+    selected(owners[0]!, FREEZE_PROFILE), selected(owners[2]!, CANDIDATE_PROFILE)]);
+  expect(mixed.profile).toBe('installed');
+  expect(frameworkInstallation(mixed)).toMatchObject({ conflicts: 3, sharedEntries: 1, freezeEntries: 1, candidateEntries: 1 });
+});
+
+test('compare exception endpoints directly, including two restorations rather than a monotone version ordering', () => {
+  const profiles = [zero, one, two, FREEZE_PROFILE, CANDIDATE_PROFILE] as const;
+  for (const rule of ['computed-setter-lookup', 'fetch-retry-replacement-budget', 'portal-callback-context',
+    'hydration-child-view', 'stop-from-started', 'router.cancel-subscriber'] as const) {
+    const restored = rule === 'stop-from-started' || rule === 'router.cancel-subscriber';
+    expect(profiles.map(profile => frameworkTargetRule(profile, rule)), rule).toEqual([restored, restored, restored, false, true]);
+  }
+  expect(profiles.map(profile => frameworkTargetRule(profile, 'router.navigation-recovery'))).toEqual([false, false, false, true, true]);
 });
 
 test('check the owning declaration leaves independently of the identical facade or compiler barrel', () => {

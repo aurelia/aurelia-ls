@@ -1,5 +1,5 @@
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import { FREEZE_PROFILE, type SemanticFrameworkSelection } from './versions.js';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE, type SemanticFrameworkSelection } from './versions.js';
 
 export interface SemanticFrameworkInstallation {
   /** Advertised versions on non-type edges; these do not select an app-wide release. */
@@ -14,6 +14,9 @@ export interface SemanticFrameworkInstallation {
   readonly freezeEntries?: number;
   /** Package names with observed differences from the frozen reference. */
   readonly differentFromFreeze?: readonly string[];
+  /** Distinct JS paths matching only the candidate; not an installation identity. */
+  readonly candidateEntries?: number;
+  readonly differentFromCandidate?: readonly string[];
   /** Distinct selected runtime paths shared with another reference build. */
   readonly sharedEntries?: number;
   /** Requested package names Vite resolution can redirect. */
@@ -37,6 +40,8 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const shared = new Set<string>();
   const frozen = new Set<string>();
   const different = new Set<string>();
+  const candidate = new Set<string>();
+  const candidateDrift = new Set<string>();
   const aliases = new Set<string>();
   const mapped = new Set<string>();
   const risks = new Set<string>();
@@ -46,6 +51,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   let linked = false, preview = false;
   for (const edge of packages) {
     if (edge.name && edge.freezeDifferences?.length) different.add(edge.name);
+    if (edge.name && edge.candidateDifferences?.length) candidateDrift.add(edge.name);
     if (edge.manifest && edge.declarationIssues) {
       const owner = canonicalTypeSystemPath(edge.manifest);
       for (const file of edge.declarationIssues) declarations.add(JSON.stringify([owner, file]));
@@ -62,12 +68,15 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     if (edge.viteAliasRisk) risks.add(edge.specifier);
     if (edge.status === 'mismatch') continue;
     if (edge.version != null) versions.add(edge.version);
-    if (edge.runtimeFile && edge.build?.matches.length === 1 && edge.build.matches[0] === FREEZE_PROFILE) {
-      frozen.add(canonicalTypeSystemPath(edge.runtimeFile));
+    if (edge.runtimeFile && edge.build) {
+      const { matches } = edge.build;
+      const file = canonicalTypeSystemPath(edge.runtimeFile);
+      if (matches.length > 1) shared.add(file);
+      else if (matches[0] === FREEZE_PROFILE) frozen.add(file);
+      else if (matches[0] === CANDIDATE_PROFILE) candidate.add(file);
     }
     if (edge.build?.state === 'unrecognized' || edge.build?.state === 'conflict') ++conflicts;
     else if (edge.build?.state !== 'matched') ++unverified;
-    else if (edge.runtimeFile && edge.build.matches.length > 1) shared.add(canonicalTypeSystemPath(edge.runtimeFile));
     if (!edge.manifest || !edge.name) continue;
     const owner = canonicalTypeSystemPath(edge.manifest);
     for (const file of edge.build?.variantIssues ?? []) variants.add(JSON.stringify([owner, file]));
@@ -79,6 +88,7 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   const multipleCopies = [...copies].sort();
   const remapped = [...aliases].sort();
   const differentFromFreeze = [...different].sort();
+  const differentFromCandidate = [...candidateDrift].sort();
   const summary = [
     sorted.length === 0 ? 'No established installed version.'
       : sorted.length > 1 ? 'Mixed installed versions: ' + sorted.join(', ') + '.'
@@ -90,7 +100,10 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
     ...(frozen.size ? ['Selected JS entries matching only ' + FREEZE_PROFILE + ': ' + frozen.size
       + '. The label alone cannot identify this preview.'] : []),
     ...(different.size ? ['Files missing or different from the Aurelia 2.0 preview in ' + differentFromFreeze.join(', ') + '.'] : []),
-    ...(conflicts ? [(frozen.size ? 'Imports differing from the advertised release: ' : 'Implementation conflicts: ') + conflicts + '.'] : []),
+    ...(candidate.size ? ['Selected JS entries matching only ' + CANDIDATE_PROFILE + ': ' + candidate.size
+      + '. The label alone cannot identify this candidate.'] : []),
+    ...(candidateDrift.size ? ['Files missing or different from the Aurelia 2.0 candidate in ' + differentFromCandidate.join(', ') + '.'] : []),
+    ...(conflicts ? [(frozen.size || candidate.size ? 'Imports differing from the advertised release: ' : 'Implementation conflicts: ') + conflicts + '.'] : []),
     ...(remapped.length ? ['Vite may redirect ' + remapped.join(', ') + '.'] : []),
     ...(mapped.size ? ['TypeScript and bare JavaScript resolution disagree for ' + [...mapped].sort().join(', ') + '.'] : []),
     ...(risks.size ? ['Unverified Vite alias match for ' + [...risks].sort().join(', ') + '.'] : []),
@@ -102,6 +115,8 @@ export function frameworkInstallation({ packages }: Pick<SemanticFrameworkSelect
   return { versions: sorted, multipleCopies, unresolved, linked, preview, unverified, conflicts,
     ...(unresolvedTypes ? { unresolvedTypes } : {}),
     ...(different.size ? { differentFromFreeze } : {}),
+    ...(candidateDrift.size ? { differentFromCandidate } : {}),
+    ...(candidate.size ? { candidateEntries: candidate.size } : {}),
     ...(declarations.size ? { declarationIssues: declarations.size } : {}),
     ...(frozen.size ? { freezeEntries: frozen.size } : {}), sharedEntries: shared.size, remapped, variantIssues: variants.size, summary };
 }

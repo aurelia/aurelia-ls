@@ -1,12 +1,16 @@
 /** Editing profiles, not build-ABI promises. A development name always denotes the same revision. */
-import { FREEZE_PROFILE, freezeRevision, published, publishedProfiles } from './target-identities.js';
+import { CANDIDATE_PROFILE, candidateRevision, FREEZE_PROFILE, freezeRevision, published, publishedProfiles } from './target-identities.js';
 
 // Preserve the meaning of the original project setting, even when the proposal advances.
 export const LATEST_ROUTER_MIGRATION_TARGET = 'redesign-2595-a46dfd2565' as const;
 /** Frozen full-stack source. Neither its RC.2 manifest nor a shared entry selects this profile. */
-export { FREEZE_PROFILE };
+export { CANDIDATE_PROFILE, FREEZE_PROFILE };
+export type FullPreview = typeof FREEZE_PROFILE | typeof CANDIDATE_PROFILE;
+export function isFullPreview(value: unknown): value is FullPreview {
+  return value === FREEZE_PROFILE || value === CANDIDATE_PROFILE;
+}
 const routerSnapshots = ['redesign-2595', LATEST_ROUTER_MIGRATION_TARGET] as const;
-export const SEMANTIC_ROUTER_MIGRATION_TARGETS = Object.freeze([...routerSnapshots, FREEZE_PROFILE] as const);
+export const SEMANTIC_ROUTER_MIGRATION_TARGETS = Object.freeze([...routerSnapshots, FREEZE_PROFILE, CANDIDATE_PROFILE] as const);
 export type SemanticRouterMigrationTarget = typeof SEMANTIC_ROUTER_MIGRATION_TARGETS[number];
 
 /** Only the historical overlays inherit their non-router rules from another profile. */
@@ -18,9 +22,9 @@ export function isRouterMigrationTarget(value: unknown): value is SemanticRouter
   return SEMANTIC_ROUTER_MIGRATION_TARGETS.some(target => target === value);
 }
 
-export type SemanticRouterEditTarget = typeof LATEST_ROUTER_MIGRATION_TARGET | typeof FREEZE_PROFILE;
+export type SemanticRouterEditTarget = typeof LATEST_ROUTER_MIGRATION_TARGET | FullPreview;
 export function isRouterEditTarget(value: unknown): value is SemanticRouterEditTarget {
-  return value === LATEST_ROUTER_MIGRATION_TARGET || value === FREEZE_PROFILE;
+  return value === LATEST_ROUTER_MIGRATION_TARGET || isFullPreview(value);
 }
 
 const development = ['master-af62886741', ...SEMANTIC_ROUTER_MIGRATION_TARGETS] as const;
@@ -33,6 +37,7 @@ const profiles = {
   installed: { label: 'Installed packages', revision: null },
   ...publishedProfiles,
   [FREEZE_PROFILE]: { label: 'Aurelia 2.0 preview (5ca34bb1f0, unreleased)', revision: freezeRevision },
+  [CANDIDATE_PROFILE]: { label: 'Aurelia 2.0 candidate (5e3888dfe6, unreleased)', revision: candidateRevision },
   'master-af62886741': { label: 'Development: master at af62886741', revision: 'af62886741e5f4fbf6a7ca386565c163cd03e374' },
   'redesign-2595': { label: 'Router snapshot #2595 at 1f1641b78b (router only)', revision: '1f1641b78b8b0eb275c96f7ff66f57f2c8d1e423' },
   'redesign-2595-a46dfd2565': { label: 'Router snapshot #2595 at a46dfd2565 (router only)', revision: 'a46dfd25650105672933a1769d71f0c33fce3a5c' },
@@ -113,6 +118,8 @@ export interface SemanticFrameworkPackage {
   /** Review only. Catalogued files missing or different from the frozen
    * preview, not differences from the advertised release. */
   readonly freezeDifferences?: readonly string[];
+  /** Review only. Missing or divergent entries relative to the candidate, not the freeze. */
+  readonly candidateDifferences?: readonly string[];
   readonly status: 'resolved' | 'missing' | 'unknown' | 'unsupported' | 'mismatch';
 }
 

@@ -7,7 +7,10 @@ export * from './api/index.js';
 export * from './diagnostic-action/index.js';
 export * from './fixture-verification/index.js';
 export {
+  CANDIDATE_PROFILE,
   FREEZE_PROFILE,
+  isFullPreview,
+  type FullPreview,
   isRouterEditTarget,
   type SemanticRouterEditTarget,
   isRouterMigrationTarget,

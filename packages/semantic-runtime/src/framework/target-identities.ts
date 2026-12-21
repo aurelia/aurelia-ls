@@ -7,3 +7,5 @@ export const publishedProfiles = {
 } as const;
 export const FREEZE_PROFILE = 'freeze-5ca34bb1f0' as const;
 export const freezeRevision = '5ca34bb1f0698bcbba3da94c1ee6a2b68a9d453d' as const;
+export const CANDIDATE_PROFILE = 'candidate-5e3888dfe6' as const;
+export const candidateRevision = '5e3888dfe60c4d38ccb96f9056b0c16a4ee59d48' as const;
