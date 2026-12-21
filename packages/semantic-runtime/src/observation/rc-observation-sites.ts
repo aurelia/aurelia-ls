@@ -69,6 +69,17 @@ function watchToken(
 
 type BatchState = SemanticFrameworkObservation['state'];
 
+/** Inheriting the whole descriptor preserves a pair. A new getter doesn't
+ * inherit the setter hidden behind it, even when both names are identical. */
+function pairedSetter(getter: ts.GetAccessorDeclaration, checker: ts.TypeChecker): ts.SetAccessorDeclaration | undefined {
+  if ((!ts.isIdentifier(getter.name) && !ts.isStringLiteralLike(getter.name))
+    || (ts.getCombinedModifierFlags(getter) & ts.ModifierFlags.Static)) return;
+  const declarations = checkerLocalSymbol(checker, getter.name)?.declarations;
+  if (declarations?.length !== 2 || !declarations.includes(getter)) return;
+  const setter = declarations.find(ts.isSetAccessorDeclaration);
+  if (setter?.body && setter.parent === getter.parent) return setter;
+}
+
 // A linked template and its controller can be compiled by the consumer
 // without making either an authored source of that app. Only admit the
 // dependency's batch witness, and only from the same evaluated JS/TS source.
@@ -133,6 +144,7 @@ export function collectRcObservationSites(
       enabled: string,
       open?: string,
       site: Pick<ObservationSite, 'start' | 'end'> = { start: node.getStart(), end: node.end },
+      value?: string,
     ): BatchState | undefined {
       const rule = framework.rules.find(r => r.id === id);
       const declaration = observationImport(api, checker);
@@ -153,7 +165,7 @@ export function collectRcObservationSites(
       }
       const loc = { filePath: path.resolve(project.rootDir, node.getSourceFile().fileName), start: site.start, end: site.end };
       const row = observeRule(loc, rule, disabled, enabled, open);
-      rows.push(row);
+      rows.push(value != null && row.state === 'known' ? { ...row, value } : row);
       return row.state;
     }
 
@@ -177,18 +189,31 @@ export function collectRcObservationSites(
       }
       if (computed?.call == null) return;
       const options = computed.call.arguments[0];
+      const object = options == null ? null : unwrapExpression(options);
+      if (object && !ts.isObjectLiteralExpression(object)) return;
+      const dependency = readComputedDependency(computed, ComputedObservationMemberKind.Getter);
+      const open = unverified ? 'Verify the decorators and runtime imports on this getter before relying on its dependency list.'
+        : !object || closedObservationOptions(object) ? undefined : 'Check the effective computed options, including overrides.';
+      const setter = !object || dependency.dependencyMode === ComputedObservationDependencyMode.ProxyAutoTrack
+        ? pairedSetter(member, checker) : undefined;
+      if (setter && computed.call.arguments.length <= 1) {
+        // The setter rule describes automatic tracking. On every RC,
+        // @computed() instead accepts a write but fails to track it.
+        const stale = !object && framework.rules.find(r => r.id === 'computed-getter-options')?.state === 'disabled';
+        const working = 'Automatic observation preserves the matching setter and tracks reads through this getter.';
+        const missing = 'After observation begins, writing this property can fail with AUR0221 even though it has a setter.';
+        const staleRead = 'The setter can run, but an observed @computed() value can stay stale after the edit.';
+        record(member.name, api, 'computed-setter-lookup',
+          stale ? staleRead : missing, stale ? staleRead : working,
+          ts.getDecorators(setter)?.length ? 'Check whether the setter decorator changes how writes work.' : open,
+          undefined, stale ? 'stale-read' : undefined);
+      }
       if (options == null) {
         record(decorator, api, 'computed-getter-options',
           'An observed @computed() getter can ignore subsequent changes to properties it reads.',
-          'An observed @computed() getter automatically tracks its reads. This is not deps: [].',
-          unverified ? 'Verify the decorators and runtime imports on this getter before relying on its dependency list.' : undefined);
+          'An observed @computed() getter automatically tracks its reads. This is not deps: [].', open);
         return;
       }
-      const object = unwrapExpression(options);
-      if (!ts.isObjectLiteralExpression(object)) return;
-      const dependency = readComputedDependency(computed, ComputedObservationMemberKind.Getter);
-      const open = unverified ? 'Verify the decorators and runtime imports on this getter before relying on its dependency list.'
-        : closedObservationOptions(object) ? undefined : 'Check the effective computed options, including overrides.';
       if (configuredGetterSelector(computed, dependency)) {
         record(decorator, api, 'computed-getter-options',
           'A selector passed in the deps option can fail when observation starts. The shorthand selector is a different case.',
