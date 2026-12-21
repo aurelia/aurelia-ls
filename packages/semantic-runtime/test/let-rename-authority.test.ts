@@ -122,12 +122,19 @@ test('a later let can affect a listener in the same scope; a child scope cannot 
 }, 90_000);
 
 test('an uncertain let write to the binding context participates even with no later read', async () => {
-  const { rename, dispose } = await appFor('<let to-binding-context gate_code.bind="gate"></let>',
+  const template = '<let to-binding-context gate_code.bind="gate"></let>';
+  const { rename, refs, dispose } = await appFor(template,
     "gate = 'A4'; gateCode = 'H9'; spare = 'other';");
   try {
     expect(rename(ts, 'gateCode =', 'reserveGate')).toMatchObject(stop);
     expect(rename(ts, 'spare =', 'gateCode')).toMatchObject(stop);
     expect(rename(ts, 'spare =', 'backup')).toMatchObject({ reason: 'no-aurelia-references' });
+    const start = template.indexOf('gate_code');
+    const candidateRows = [{ candidateReason: 'target-open', source: { start, end: start + 'gate_code'.length } }];
+    expect(refs(ts, 'gateCode =')).toMatchObject({ coverage: 'open', editBlocker: 'let-target-unverified', rows: [], candidateRows });
+    expect(rename(ts, 'gateCode =')).toMatchObject({ ...stop, editBlocker: 'let-target-unverified', candidateRows });
+    // A proposed spelling can conflict without changing the existing family.
+    expect(refs(ts, 'spare =')).not.toHaveProperty('editBlocker');
   } finally { dispose(); }
 }, 90_000);
 

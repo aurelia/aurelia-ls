@@ -124,25 +124,29 @@ export function letAccessMayParticipate(
   return false;
 }
 
-/** Before yielding to native TS, check implicit writes even if there are no
- * reference rows. An edited root may also acquire a new, closer owner. */
-export function uncertainLetDestination(
-  store: KernelStore, emission: AureliaAppWorldProjectEmission, oldName: string, newName: string | null | undefined,
-  owns: (source: SemanticSourceReference | null) => boolean, edits: (source: SemanticSourceReference | null) => boolean,
+/** A to-binding-context declaration can write a member even when nothing
+ * reads it. For a proposed name also check the reads an edit would redirect. */
+export function* uncertainLetMembers(
+  store: KernelStore, emission: AureliaAppWorldProjectEmission, oldName: string, spelling: string,
+  owns: (source: SemanticSourceReference | null) => boolean, edits?: (source: SemanticSourceReference | null) => boolean,
 ) {
   for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
     const risks = uncertainLetTargets(store, resource);
-    if (!risks.length) continue;
+    if (!risks.some(r => r.selected === spelling || r.alternative === spelling)) continue;
+    const definitionName = resource.compilation.definition.name;
     for (const risk of risks) {
-      if (!risk.writesMember || ![oldName, newName].some(name => risk.selected === name || risk.alternative === name)) continue;
+      if (!risk.writesMember || (risk.selected !== spelling && risk.alternative !== spelling)) continue;
       const types = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
-      if (letMemberMayParticipate(store, types, risk, oldName, owns)) return risk;
+      if (letMemberMayParticipate(store, types, risk, oldName, owns)) {
+        yield { risk, definitionName, source: semanticExactSourceReference(describeAddress(store, risk.declaration)) };
+      }
     }
-    if (!newName || !risks.some(r => r.selected === newName || r.alternative === newName)) continue;
+    if (!edits) continue;
     for (const resolution of resourceLocalRuntimeBindingExpressionAccessResolutions(store, resource)) {
-      const risk = uncertainLetAccess(store, risks, resolution, newName);
-      if (risk && edits(describeAddress(store, resolution.nameSourceAddressHandle))) return risk;
+      const risk = uncertainLetAccess(store, risks, resolution, spelling);
+      if (!risk) continue;
+      const source = describeAddress(store, resolution.nameSourceAddressHandle);
+      if (edits(source)) yield { risk, definitionName, source };
     }
   }
-  return null;
 }

@@ -7,7 +7,7 @@ import { templateStructuralKeys } from './template-structural-keys.js';
 import { notificationRename } from './notification-rename.js';
 import { watcherRenameEvidence } from './watcher-rename.js';
 import { controllerRenameConflict } from './controller-rename-conflict.js';
-import { letAccessMayParticipate, letDeclarationRename, uncertainLetDestination } from './let-authority.js';
+import { letAccessMayParticipate, letDeclarationRename, uncertainLetMembers } from './let-authority.js';
 import { conditionalListenerReceiver, uncertainListenerMember } from './listener-authority.js';
 import { bindingUncertainty, uncertainBindingAtCursor } from './template-binding-uncertainty.js';
 import { uncertainLetAccess, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
@@ -769,17 +769,20 @@ export class SemanticAppTemplateQueries {
       summary: limitation, coverage: SemanticRuntimeAnswerCoverage.Truncated,
     };
     if (blocker == null) {
+      if (!newName || newName === context.selectedMemberName) return null;
       if ('renameSurface' in context && !isBindablePropertyRenameSurface(context.renameSurface)) return null;
       const owns = (source: SemanticSourceReference | null) => 'observedTargetSources' in context
         ? context.observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target))
         : sourceReferencesMatchExactSpan(source, context.targetSource);
-      const destination = newName && newName !== context.selectedMemberName && uncertainListenerMember(
+      const destination = uncertainListenerMember(
         this.store, this.emission, context.selectedMemberName, newName,
         owns, () => false,
       );
-      const risk = destination || uncertainLetDestination(this.store, this.emission, context.selectedMemberName, newName,
-        owns,
-        source => context.templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)));
+      const [write] = destination ? [] : uncertainLetMembers(
+        this.store, this.emission, context.selectedMemberName, newName, owns,
+        source => context.templateUsageRows.some(row => sourceReferencesMatchExactSpan(row.source, source)),
+      );
+      const risk = destination ?? write?.risk;
       if (!risk) return null;
       const { reason, summary, coverage, editBlocker } = bindingUncertainty(risk);
       return templateRenameUnavailable(
@@ -2014,6 +2017,16 @@ export class SemanticAppTemplateQueries {
         referenceKind: SemanticTemplateReferenceKind.TemplateUsage, name: selectedMemberName,
         definitionName: read.definitionName, bindingKind: null, dependencyKinds: [],
         source: read.source, targetSource, candidateReason: SemanticTemplateReferenceCandidateReason.TargetOpen,
+      });
+    }
+    for (const { risk, source, definitionName } of uncertainLetMembers(
+      this.store, this.emission, selectedMemberName, selectedMemberName, owns,
+    )) {
+      referenceBlocker = bindingUncertainty(risk);
+      candidateRows.push({
+        referenceKind: SemanticTemplateReferenceKind.TemplateUsage, name: selectedMemberName,
+        definitionName, bindingKind: null, dependencyKinds: [],
+        source, targetSource, candidateReason: SemanticTemplateReferenceCandidateReason.TargetOpen,
       });
     }
     const listener = uncertainListenerMember(

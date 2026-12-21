@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { SemanticAppQueryKind, type SemanticTemplateRenameResult } from '../src/api/contracts.js';
+import { SemanticAppQueryKind, type SemanticTemplateReferencesResult, type SemanticTemplateRenameResult } from '../src/api/contracts.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
 import { frameworkTargetRule } from '../src/framework/release-rules.js';
 import { SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
@@ -223,7 +223,10 @@ test('one disputed listener has an exact spelling, not a proven binding or an ed
   const runtime = await open(html, '', 'installed', '', undefined, script);
   try {
     const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
-    const cursor = (offset: number) => ({ filePath: file, offset, line: 1, character: offset - html.indexOf('<button') });
+    const cursor = (offset: number, filePath = file) => {
+      const prefix = (filePath === file ? html : script).slice(0, offset).split('\n');
+      return { filePath, offset, line: prefix.length - 1, character: prefix.at(-1)!.length };
+    };
     const start = html.indexOf('hold');
     const site = { start, end: start + 'hold'.length };
     const disputed = cursor(start + 1);
@@ -252,11 +255,19 @@ test('one disputed listener has an exact spelling, not a proven binding or an ed
       selection: 'exact', value: { selectedMember: { name: 'hold' } },
     });
     for (const [filePath, offset] of [[file, exact.offset], [component, script.lastIndexOf('hold()') + 1]] as const) {
-      const read = app.ask({ kind: 'template-references', cursor: { ...exact, filePath, offset }, includeDeclaration: true });
-      expect.soft(read).toMatchObject({
+      const read = app.ask({ kind: 'template-references', cursor: cursor(offset, filePath), includeDeclaration: true });
+      expect(read).toMatchObject({
         selection: 'exact', coverage: 'open',
         value: { editBlocker, targetSource: { start: script.lastIndexOf('hold()') }, candidateRows: [{ source: site }] },
       });
+      const { rows } = read.value as SemanticTemplateReferencesResult;
+      expect(rows).toHaveLength(2);
+      expect(rows).toContainEqual(expect.objectContaining({
+        source: expect.objectContaining({ path: expect.stringMatching(/app\.ts$/), start: script.lastIndexOf('hold()') }),
+      }));
+      expect(rows).toContainEqual(expect.objectContaining({
+        source: expect.objectContaining({ path: expect.stringMatching(/app\.html$/), start: html.lastIndexOf('hold') }),
+      }));
     }
     const safe = cursor(html.indexOf('archive') + 1);
     expect(app.ask({ kind: 'template-references', cursor: safe }).value).not.toHaveProperty('editBlocker');
