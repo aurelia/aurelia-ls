@@ -188,7 +188,7 @@ Aurelia custom attribute. Alias for: `focus-ring`. Implementation: `FocusRing`.
   "outcome": "result",
   "result": {
     "contentsKind": "markdown",
-    "markdownCodePoints": 60,
+    "markdownCodePoints": 120,
     "range": {
       "end": {
         "character": 19,
@@ -211,7 +211,8 @@ Aurelia custom attribute. Alias for: `focus-ring`. Implementation: `FocusRing`.
 (binding command) BIND
 ```
 
-Aurelia binding command.
+Writes text to 'title'.
+With the text cursor here: F1 · `Aurelia: Inspect Binding`
 ````
 
 ## svg-adjusted-custom-attribute

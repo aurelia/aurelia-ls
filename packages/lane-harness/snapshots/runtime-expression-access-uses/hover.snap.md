@@ -84,7 +84,7 @@ Callback parameter.
   "outcome": "result",
   "result": {
     "contentsKind": "markdown",
-    "markdownCodePoints": 22,
+    "markdownCodePoints": 166,
     "range": {
       "end": {
         "character": 55,
@@ -106,6 +106,9 @@ Callback parameter.
 ```ts
 name: string
 ```
+
+Reads 'form.name'. Changes to this control don't write back through this binding.
+With the text cursor here: F1 · `Aurelia: Inspect Binding`
 ````
 
 ## documented-deprecated-member
