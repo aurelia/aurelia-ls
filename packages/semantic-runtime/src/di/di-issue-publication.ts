@@ -525,7 +525,7 @@ export class DiIssuePublisher {
   ): DiIssuePublication {
     return this.publishContainerApiCallIssue(
       local, site, source, null, DiIssueKind.UnverifiedInterfaceProvider, null,
-      `The ${token} import and the default registration select different JavaScript entries. `
+      `The ${token} import and the default registration may use different JavaScript module instances. `
         + 'They can create distinct DI keys even at the same version. Check the loaded modules and any explicit provider.',
       'distinct-entry',
     );

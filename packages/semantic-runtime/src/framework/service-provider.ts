@@ -3,6 +3,7 @@ import ts from 'typescript';
 import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import { checkerLocalSymbol, checkerValueImportName } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
+import { interfaceRequest } from './module-instances.js';
 import type { AppFrameworkContexts } from './app-framework.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { FREEZE_PROFILE, type SemanticFrameworkPackage, type SemanticFrameworkProfile, type SemanticFrameworkSelection } from './versions.js';
@@ -48,17 +49,7 @@ export function distinctCompilerInterfaceEntry(
   const service = token === 'ITemplateCompiler' ? '@aurelia/template-compiler'
     : token === 'IExpressionParser' ? '@aurelia/expression-parser' : undefined;
   if (!service) return;
-  const imported = provider.name === 'aurelia' ? facadeDependencies(provider, service, framework.project) : [provider];
-  const [requested] = imported;
-  if (imported.length !== 1 || requested?.name !== service || !requested.runtimeFile || requested.status !== 'resolved') return;
-  const rows = framework.packagesByRoot.get(root) ?? [];
-  const renderers = new Set(rows.filter(row => row.role === 'compiler' && row.name === '@aurelia/runtime-html'
-    && row.runtimeFile && row.status === 'resolved').map(row => row.runtimeFile));
-  const registered = rows.filter(row => row.role === 'compiler' && row.kind === 'dependency'
-    && row.name === service && renderers.has(row.importer));
-  if (registered.length !== 1 || registered[0]?.status !== 'resolved' || !registered[0].runtimeFile) return;
-  return canonicalTypeSystemPath(registered[0].runtimeFile) !== canonicalTypeSystemPath(requested.runtimeFile)
-    ? token ?? undefined : undefined;
+  return framework.distinctKeys?.get(root)?.has(interfaceRequest(provider, service)) ? token ?? undefined : undefined;
 }
 
 /** The declaration that introduced this local name, not a possibly merged
@@ -87,7 +78,7 @@ function providerEdges(
 
 function facadeDependencies(
   edge: SemanticFrameworkPackage,
-  service: Service | '@aurelia/template-compiler' | '@aurelia/expression-parser',
+  service: Service,
   framework: SemanticFrameworkSelection,
 ) {
   const file = edge.runtimeFile ?? edge.resolvedFile;

@@ -59,11 +59,12 @@ apps can have separate coherent installations. A decorator-only import is not an
 Multiple physical manifests for one package are worth checking, not proof that the app loads two copies.
 Conversely a bundler can emit the same bytes from one manifest as distinct modules with different DI keys.
 Only the delivery graph can address that question. Neither equal versions nor equal paths establish runtime identity.
-The [compiler key check](../../test/framework-compiler-key.test.ts) follows the value re-export from
-`aurelia` independently of the compiler registered by `runtime-html`. Compare the JS files at a directly
-owned `app.container.get(ITemplateCompiler)` or `IExpressionParser` lookup. Distinct entries can mean
-different interface objects even if every digest matches. This is a reason to check loaded modules and
-explicit providers, not a confirmed missing provider or a change to the template compiler selection.
+The [compiler key check](../../test/framework-compiler-key.test.ts) follows a direct import or a value re-export
+from `aurelia` independently of the compiler registered by `runtime-html`. At a directly owned
+`app.container.get(ITemplateCompiler)` or `IExpressionParser` lookup, compare the [candidate module IDs](module-instances.ts)
+**within the same command**. With Vite preserving links, two paths to one file can create different interface
+objects. With root deduplication, two paths seen by the checker can instead converge. A split is a reason to
+check loaded modules and explicit providers, not a confirmed missing provider or a change to compiler selection.
 
 ## Service roots and capability demand
 

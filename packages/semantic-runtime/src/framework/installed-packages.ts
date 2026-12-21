@@ -5,6 +5,8 @@ import type { StaticProjectEvaluationResult } from '../evaluation/project-evalua
 import { ProjectModuleResolutionOpeningKind, ProjectModuleResolver, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import { divergentConsumerDeclarations, frameworkBuild, frameworkDeclarationInspector, frameworkEntryInspector } from './build-identity.js';
+import { frameworkModuleProjection } from './module-instances.js';
+import type { ViteRemap } from '../resources/vite-resolution.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { isFrameworkPreviewRequest, publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
@@ -203,8 +205,8 @@ export class FrameworkPackageGraph {
           rows.set(key, row);
         }
         this.children.set(row, children);
-        if (edge.logicalRuntimeFile) this.logicalEntries.set(row, edge.logicalRuntimeFile);
       }
+      if (edge.logicalRuntimeFile) this.logicalEntries.set(row, edge.logicalRuntimeFile);
       return row;
     };
     const seen = new Set<string>();
@@ -232,7 +234,9 @@ export class FrameworkPackageGraph {
           if (kind === 'value' && row.name === 'aurelia' && row.runtimeFile && row.status === 'resolved') {
             for (const token of importedCompilerTokens(source)) {
               const mode = row.mode === 'require' ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
-              visit(owner, owner.readImplementationPackageEdge(row.runtimeFile, token, mode), 'other', 'dependency');
+              const entry = visit(owner, owner.readImplementationPackageEdge(row.runtimeFile, token, mode), 'other', 'dependency');
+              const children = this.children.get(row) ?? [];
+              if (!children.includes(entry)) this.children.set(row, [...children, entry]);
             }
           }
           for (const literal of facadeTypeExports(owner, row, source)) {
@@ -322,88 +326,11 @@ export class FrameworkPackageGraph {
     this.divergentDeclarations = divergentConsumerDeclarations(this.packages, inputs);
   }
 
-  /** The consuming JS module can itself be the target of a package link.
-   * Preserve each admitted locator independently of TS's module identity. */
-  logicalImportersFor(row: SemanticFrameworkPackage): readonly string[] | undefined {
-    return this.linkedImporters.get(canonicalTypeSystemPath(row.importer));
-  }
-
-  disagreesWithDedupe(edge: SemanticFrameworkPackage, root: string): boolean {
-    return this.typeSystem.forSourceFile(edge.importer).disagreesWithBareImport(edge, root);
-  }
-
-  /**
-   * Following a symlink can change where the next package is found, even
-   * when the facade bytes are identical. Carry the command's importer
-   * through the selected closure, not just one level below the application.
-   */
-  linkDisagreements(
-    rows: readonly SemanticFrameworkPackage[], preserve: boolean,
-    dedupe: (specifier: string) => { root: string; optional: boolean } | undefined,
-  ): ReadonlySet<SemanticFrameworkPackage> {
-    const changed = new Set<SemanticFrameworkPackage>();
-    const visited = new Map<SemanticFrameworkPackage, Set<string>>();
-    const physical = (file: string) => this.inputs.host.realpath(file);
-
-    const visit = (owner: TypeSystemProject, row: SemanticFrameworkPackage, importer: string): void => {
-      if (!row.runtimeFile) return;
-      const selection = dedupe(row.specifier);
-      // An unknown list may or may not contain the ID. Check both choices
-      // before trusting an unchanged file as authority for its dependencies.
-      const roots = selection?.optional ? [selection.root, undefined] : [selection?.root];
-      for (const root of roots) {
-        let next: string | null;
-        if (!root && canonicalTypeSystemPath(importer) === canonicalTypeSystemPath(row.importer)) {
-          next = preserve ? this.logicalEntries.get(row) ?? row.runtimeFile : physical(row.runtimeFile);
-        } else {
-          const mode = row.mode === 'require' ? ts.ModuleKind.CommonJS : ts.ModuleKind.ESNext;
-          const candidate = owner.readImplementationPackageEdge(importer, row.specifier, mode, root);
-          if (!candidate.runtimeFile || canonicalTypeSystemPath(physical(candidate.runtimeFile))
-            !== canonicalTypeSystemPath(physical(row.runtimeFile))) {
-            changed.add(row);
-            continue;
-          }
-          next = preserve ? candidate.logicalRuntimeFile : physical(candidate.runtimeFile);
-        }
-        const children = this.children.get(row);
-        if (!next || !children) continue;
-        const paths = visited.get(row) ?? new Set<string>();
-        const id = canonicalTypeSystemPath(next);
-        if (paths.has(id)) continue;
-        paths.add(id);
-        visited.set(row, paths);
-        for (const child of children) visit(owner, child, next);
-      }
-    };
-    for (const row of rows) {
-      if (row.kind !== 'value' || row.role === 'tooling' || !row.runtimeFile) continue;
-      const linked = this.logicalImportersFor(row);
-      if (!linked && !this.children.has(row)) continue;
-      const owner = this.typeSystem.forSourceFile(row.importer);
-      if (linked) {
-        for (const file of linked) visit(owner, row, preserve ? file : physical(file));
-      } else visit(owner, row, row.importer);
-    }
-    if (preserve) {
-      // Vite can instantiate a single physical file under two IDs. A linked
-      // controller's batch() then writes through a different observer queue
-      // than the one used by the app. Veto the provider join, not the app
-      // compiler or an unrelated import of a different framework package.
-      const runtimes = new Map<string, Set<string>>();
-      for (const [row, paths] of visited) {
-        if (row.role !== 'compiler' || row.name !== '@aurelia/runtime' || !row.runtimeFile) continue;
-        const entry = canonicalTypeSystemPath(row.runtimeFile);
-        const ids = runtimes.get(entry) ?? new Set<string>();
-        for (const id of paths) ids.add(id);
-        runtimes.set(entry, ids);
-      }
-      for (const [row, paths] of visited) {
-        if (row.role === 'compiler' || row.name !== '@aurelia/runtime' || !row.runtimeFile) continue;
-        const ids = runtimes.get(canonicalTypeSystemPath(row.runtimeFile));
-        if (ids && (ids.size !== 1 || paths.size !== 1 || !ids.has(paths.values().next().value!))) changed.add(row);
-      }
-    }
-    return changed;
+  forCommands(policies: readonly ViteRemap[]) {
+    return frameworkModuleProjection({
+      packages: this.packages, children: this.children, logicalEntries: this.logicalEntries,
+      linkedImporters: this.linkedImporters, typeSystem: this.typeSystem, physical: file => this.inputs.host.realpath(file),
+    }, policies);
   }
 
   private at(specifier: ts.StringLiteralLike): SemanticFrameworkPackage | undefined {

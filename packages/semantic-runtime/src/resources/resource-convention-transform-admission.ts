@@ -2,7 +2,7 @@ import path from 'node:path';
 import { isWebpackConfigPath } from '../kernel/source-classification.js';
 import type { SemanticFrameworkRule } from '../framework/versions.js';
 import { aureliaWebpackLoader, readWebpackConventionRules } from './webpack-convention-rules.js';
-import { viteLinkPolicy, viteRemaps, type ViteRemap } from './vite-resolution.js';
+import { viteResolutionForCommand, type ViteRemap } from './vite-resolution.js';
 
 import { createFilter } from '@rollup/pluginutils';
 import ts from 'typescript';
@@ -756,7 +756,7 @@ export class ResourceConventionTransformAdmissionMaterializer {
       // or disabled conventions. Use the same command-specific selection.
       if (selection?.config && isProjectViteRoot(selection.config, project.rootDir)) {
         const applies = command ?? 'both';
-        remaps.push(viteLinkPolicy(selection.config, applies), ...viteRemaps(selection.config, project.rootDir, applies).entries);
+        remaps.push(viteResolutionForCommand(selection.config, project.rootDir, applies));
       }
       const result = selection == null
         ? readWebpackTransforms(source.sourceFile, config, project.rootDir)

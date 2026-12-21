@@ -12,34 +12,24 @@ type Command = NonNullable<SemanticFrameworkPackage['viteRemap']>;
 /** Match the import as written, not the name of the package the checker found.
  * Never follow or publish the replacement. Identity entries matter because the
  * first matching alias wins, even when it leaves the spelling alone. */
-interface ViteImportRemap {
-  readonly command: Command;
+interface ViteAlias {
   readonly source: SemanticBuildSource;
   readonly find: string;
   readonly match: 'package' | 'exact' | 'prefix' | 'longer' | 'possible-prefix';
   readonly ignoreCase: boolean;
   readonly identity: boolean;
-  /** Vite resolves a listed package from the configured root, not its importer. */
-  readonly dedupeRoot?: string;
 }
 
-/** No setting means Vite follows links. A dynamic setting requires
- * contrasting both anchors, not guessing which command selected one. */
-export interface ViteLinkPolicy {
+/** The exported policy for one command. A possible root lookup isn't an
+ * alias, and a link's identity is independent of where the search starts. */
+export interface ViteRemap {
   readonly command: Command;
+  readonly root: string;
+  readonly aliases: readonly ViteAlias[];
+  readonly unresolved?: SemanticBuildSource;
+  readonly dedupe: ReadonlySet<string>;
+  readonly openDedupe: boolean;
   readonly preserveSymlinks: boolean | null;
-}
-
-export type ViteRemap = ViteImportRemap | ViteLinkPolicy;
-
-export function viteLinkPolicy(config: EvaluationObjectValue, command: Command): ViteLinkPolicy {
-  const resolve = member(config, 'resolve');
-  if (resolve?.kind !== EvaluationValueKind.Object) {
-    return { command, preserveSymlinks: config.properties.has('resolve') ? null : false };
-  }
-  const value = member(resolve, 'preserveSymlinks');
-  return { command, preserveSymlinks: value?.kind === EvaluationValueKind.Boolean ? value.value
-    : resolve.properties.has('preserveSymlinks') || resolve.mayHaveUnknownProperties ? null : false };
 }
 
 function member(object: EvaluationObjectValue, key: string): EvaluationValue | null {
@@ -49,7 +39,7 @@ function member(object: EvaluationObjectValue, key: string): EvaluationValue | n
 // For *selection* the delimiter may be consumed, captured, or tested
 // without consumption. All three match the bare name and subpaths, not
 // a longer package name. Replacement behavior is intentionally unknown.
-function literalMatch(tail: string): ViteImportRemap['match'] | undefined {
+function literalMatch(tail: string): ViteAlias['match'] | undefined {
   if (!tail) return 'prefix';
   if (tail === '$') return 'exact';
   if (/^\((?:\?[:=])?(?:\/\|\$|\$\|\/)\)$/u.test(tail)) return 'package';
@@ -84,36 +74,34 @@ function possiblePrefixes(pattern: string) {
 /** Read the selected export on the command's existing evaluator fork. An
  * object property or an ordered alias entry is evidence, an arbitrary
  * occurrence of a package name in a helper or a config file is not. */
-export function viteRemaps(config: EvaluationObjectValue, root: string, command: Command) {
-  const entries: ViteImportRemap[] = [];
+export function viteResolutionForCommand(config: EvaluationObjectValue, root: string, command: Command): ViteRemap {
+  const aliases: ViteAlias[] = [];
+  const dedupe = new Set<string>();
+  let openDedupe = false;
   let unresolved: SemanticBuildSource | undefined;
   const at = (node: ts.Node): SemanticBuildSource => ({
     filePath: path.resolve(root, node.getSourceFile().fileName),
     start: node.getStart(), end: node.end,
   });
   const resolve = member(config, 'resolve');
-  if (resolve?.kind !== EvaluationValueKind.Object) return { entries, unresolved };
-  const dedupe = member(resolve, 'dedupe');
-  const dedupeSite = resolve.properties.get('dedupe')?.node;
-  if (dedupeSite && dedupe?.kind !== EvaluationValueKind.Undefined && dedupe?.kind !== EvaluationValueKind.Null) {
-    const names = new Set<string>();
-    let open = dedupe?.kind !== EvaluationValueKind.Array || !dedupe.hasExactElementPositions;
-    if (dedupe?.kind === EvaluationValueKind.Array) {
-      for (const { value } of dedupe.elements) {
-        if (value.kind === EvaluationValueKind.String) names.add(value.value);
-        else open = true;
+  if (resolve?.kind !== EvaluationValueKind.Object) {
+    return { command, root, aliases, dedupe, openDedupe, preserveSymlinks: config.properties.has('resolve') ? null : false };
+  }
+  const link = member(resolve, 'preserveSymlinks');
+  const preserveSymlinks = link?.kind === EvaluationValueKind.Boolean ? link.value
+    : resolve.properties.has('preserveSymlinks') || resolve.mayHaveUnknownProperties ? null : false;
+  const list = member(resolve, 'dedupe');
+  if (resolve.properties.has('dedupe') && list?.kind !== EvaluationValueKind.Undefined && list?.kind !== EvaluationValueKind.Null) {
+    openDedupe = list?.kind !== EvaluationValueKind.Array || !list.hasExactElementPositions;
+    if (list?.kind === EvaluationValueKind.Array) {
+      for (const { value } of list.elements) {
+        if (value.kind === EvaluationValueKind.String) dedupe.add(value.value);
+        else openDedupe = true;
       }
     }
-    // Unknown lists need a contrast only when root resolution could
-    // actually change the current import. They aren't an alias match.
-    if (open) names.add('');
-    for (const find of names) entries.push({
-      command, source: at(dedupeSite), find, match: find ? 'package' : 'prefix',
-      ignoreCase: false, identity: false, dedupeRoot: root,
-    });
   }
   const site = resolve.properties.get('alias')?.node;
-  const aliases = member(resolve, 'alias');
+  const table = member(resolve, 'alias');
 
   function add(
     find: string | EvaluationValue | null, replacement: EvaluationValue | null,
@@ -126,7 +114,7 @@ export function viteRemaps(config: EvaluationObjectValue, root: string, command:
       const value = replacement?.kind === EvaluationValueKind.String ? replacement.value : null;
       // Vite strips one trailing slash only when both sides end in one.
       const key = find.endsWith('/') && value?.endsWith('/') ? find.slice(0, -1) : find;
-      entries.push({ command, source, find: key, match: 'package', ignoreCase: false, identity: !custom && find === value });
+      aliases.push({ source, find: key, match: 'package', ignoreCase: false, identity: !custom && find === value });
       return;
     }
     if (find?.kind === EvaluationValueKind.RegularExpression) {
@@ -136,14 +124,14 @@ export function viteRemaps(config: EvaluationObjectValue, root: string, command:
       const literal = /^\^([@\w/-]+)(.*)$/u.exec(pattern);
       const match = literal && literalMatch(literal[2]!);
       if (literal && match) {
-        entries.push({ command, source, find: literal[1]!, match, ignoreCase: find.flags.includes('i'), identity: false });
+        aliases.push({ source, find: literal[1]!, match, ignoreCase: find.flags.includes('i'), identity: false });
         return;
       }
       // Don't turn an opaque pattern or an unanchored expression into a
       // project-wide veto. Keep the candidate imports distinct from matches.
       for (const prefix of possiblePrefixes(pattern)) {
-        entries.push({
-          command, source, find: prefix, match: 'possible-prefix',
+        aliases.push({
+          source, find: prefix, match: 'possible-prefix',
           ignoreCase: find.flags.includes('i'), identity: false,
         });
       }
@@ -151,13 +139,13 @@ export function viteRemaps(config: EvaluationObjectValue, root: string, command:
     unresolved ??= source;
   }
 
-  if (aliases?.kind === EvaluationValueKind.Object) {
-    for (const [key, property] of aliases.properties) {
-      add(key, member(aliases, key), property.node ?? site);
+  if (table?.kind === EvaluationValueKind.Object) {
+    for (const [key, property] of table.properties) {
+      add(key, member(table, key), property.node ?? site);
     }
-    if (aliases.mayHaveUnknownProperties && site) unresolved ??= at(site);
-  } else if (aliases?.kind === EvaluationValueKind.Array) {
-    for (const { value, expression } of aliases.elements) {
+    if (table.mayHaveUnknownProperties && site) unresolved ??= at(site);
+  } else if (table?.kind === EvaluationValueKind.Array) {
+    for (const { value, expression } of table.elements) {
       if (value.kind !== EvaluationValueKind.Object) {
         if (expression) unresolved ??= at(expression);
         continue;
@@ -166,14 +154,14 @@ export function viteRemaps(config: EvaluationObjectValue, root: string, command:
       add(member(value, 'find'), member(value, 'replacement'), value.node ?? expression ?? site,
         resolver?.kind !== EvaluationValueKind.Undefined && resolver?.kind !== EvaluationValueKind.Null);
     }
-    if (!aliases.hasExactElementPositions && site) unresolved ??= at(site);
-  } else if (site && aliases?.kind !== EvaluationValueKind.Undefined && aliases?.kind !== EvaluationValueKind.Null) {
+    if (!table.hasExactElementPositions && site) unresolved ??= at(site);
+  } else if (site && table?.kind !== EvaluationValueKind.Undefined && table?.kind !== EvaluationValueKind.Null) {
     unresolved = at(site);
   }
-  return { entries, unresolved };
+  return { command, root, aliases, dedupe, openDedupe, preserveSymlinks, ...(unresolved ? { unresolved } : {}) };
 }
 
-function matches(rule: ViteImportRemap, id: string): boolean {
+function matches(rule: ViteAlias, id: string): boolean {
   const name = rule.ignoreCase ? id.toLowerCase() : id;
   const find = rule.ignoreCase ? rule.find.toLowerCase() : rule.find;
   if (name === find) return rule.match !== 'longer';
@@ -181,38 +169,15 @@ function matches(rule: ViteImportRemap, id: string): boolean {
   return rule.match !== 'exact' && name.startsWith(find);
 }
 
-export function viteDedupeFor(rules: readonly ViteImportRemap[], specifier: string, command: Command) {
-  const entries = rules.filter(rule => rule.dedupeRoot && (rule.command === command || rule.command === 'both')
-    && matches(rule, specifier));
-  // An opaque list MAY redirect this request. A named entry (even in a
-  // partially known list) is sufficient to move the lookup to the root.
-  return entries.find(rule => rule.match === 'package') ?? entries[0];
-}
-
-export function viteRemapFor(
-  rules: readonly ViteImportRemap[], specifier: string, divergent?: (root: string) => boolean,
-  linkChange?: (command: 'build' | 'serve') => boolean,
-) {
-  function winner(command: 'build' | 'serve') {
-    const applies = (rule: ViteImportRemap) => (rule.command === command || rule.command === 'both') && matches(rule, specifier);
-    const alias = rules.find(rule => !rule.dedupeRoot && applies(rule));
-    if (alias && !alias.identity && alias.match !== 'possible-prefix') return alias;
-    const dedupe = viteDedupeFor(rules, specifier, command);
-    // Dedupe replaces the lookup anchor with the project root.
-    if (dedupe?.dedupeRoot && divergent?.(dedupe.dedupeRoot)) return dedupe;
-    return linkChange?.(command) ? { identity: false, match: 'package' as const } : alias;
-  }
-  const build = winner('build'), serve = winner('serve');
-  const command = (possible: boolean): Command | undefined => {
-    const applies = (entry?: ReturnType<typeof winner>) => entry && !entry.identity && (entry.match === 'possible-prefix') === possible;
-    const building = applies(build), serving = applies(serve);
-    return building && serving ? 'both' : building ? 'build' : serving ? 'serve' : undefined;
-  };
-  const viteRemap = command(false), viteAliasRisk = command(true);
-  return !viteRemap && !viteAliasRisk ? undefined : {
-    ...(viteRemap ? { viteRemap } : {}),
-    ...(viteAliasRisk ? { viteAliasRisk } : {}),
-  };
+/** First matching alias wins, including identity aliases. A known list
+ * member fixes the anchor even if the rest of the list is opaque. */
+export function viteLookup(policy: ViteRemap, specifier: string) {
+  const winner = policy.aliases.find(rule => matches(rule, specifier));
+  const alias = !winner || winner.identity ? undefined
+    : winner.match === 'possible-prefix' ? 'possible' : 'redirect';
+  const name = specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/');
+  const roots = policy.dedupe.has(name) ? [policy.root] : policy.openDedupe ? [policy.root, undefined] : [undefined];
+  return { alias, roots };
 }
 
 // A build profile has no application import graph. Explain only aliases for
@@ -223,10 +188,10 @@ const publishedNames = new Set(entryLayouts.flatMap(layout => layout.packages.ma
 export function viteRemapDiagnostics(
   config: EvaluationObjectValue, root: string, command: 'build' | 'serve',
 ): SemanticBuildDiagnostic[] {
-  const { entries, unresolved } = viteRemaps(config, root, command);
-  const affected = new Map<ViteImportRemap, string[]>();
-  if (entries.length) for (const name of publishedNames) {
-    const winner = entries.find(rule => !rule.dedupeRoot && matches(rule, name));
+  const { aliases, unresolved } = viteResolutionForCommand(config, root, command);
+  const affected = new Map<ViteAlias, string[]>();
+  if (aliases.length) for (const name of publishedNames) {
+    const winner = aliases.find(rule => matches(rule, name));
     if (!winner || winner.identity || winner.match === 'possible-prefix') continue;
     const names = affected.get(winner) ?? [];
     names.push(name);

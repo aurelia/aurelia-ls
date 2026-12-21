@@ -10,7 +10,7 @@ import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import type { RouterOptionsModel } from '../router/model.js';
 import type { FrameworkPackageGraph } from './installed-packages.js';
-import { viteDedupeFor, viteRemapFor, type ViteRemap } from '../resources/vite-resolution.js';
+import type { ViteRemap } from '../resources/vite-resolution.js';
 import { frameworkRules, resourceMetadataRules, selectFramework, withRegisteredRouter } from './release-rules.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
@@ -26,41 +26,9 @@ export interface AppFrameworkContexts {
   readonly divergentDeclarations?: ReadonlySet<string>;
   readonly packagesByRoot: ReadonlyMap<AppRoot, readonly SemanticFrameworkPackage[]>;
   readonly roots: ReadonlyMap<AppRoot, readonly SemanticFrameworkRule[]>;
+  readonly distinctKeys?: ReadonlyMap<AppRoot, ReadonlySet<string>>;
   /** Exact default admissions, not a second selection from the caller's imports. */
   readonly defaultConstructors?: ReadonlyMap<ts.NewExpression, AppRoot | null>;
-}
-
-function annotateImports(graph: FrameworkPackageGraph, remaps: readonly ViteRemap[]) {
-  const policies = remaps.filter(rule => 'preserveSymlinks' in rule);
-  const imports = remaps.filter(rule => 'find' in rule);
-  // Preserve product identity between the project and any app root
-  // with the same reading. A different root can have a different path.
-  const projected = new Map<SemanticFrameworkPackage, SemanticFrameworkPackage[]>();
-  return (rows: readonly SemanticFrameworkPackage[], active = rows) => {
-    if (!remaps.length) return rows;
-    // Two roots can share a physical dependency but reach it through different
-    // links. Contrast only the importers admitted by the selected app.
-    const links = policies.flatMap(({ command, preserveSymlinks }) =>
-      (preserveSymlinks == null ? [false, true] : [preserveSymlinks]).map(preserve => ({
-        command, changed: graph.linkDisagreements(active, preserve, specifier => {
-          const rule = viteDedupeFor(imports, specifier, command);
-          return rule?.dedupeRoot ? { root: rule.dedupeRoot, optional: rule.match !== 'package' } : undefined;
-        }),
-      })));
-    return rows.map(edge => {
-      if (edge.kind === 'type' || edge.role === 'tooling') return edge;
-      const redirect = viteRemapFor(imports, edge.specifier, root => graph.disagreesWithDedupe(edge, root), command =>
-        links.some(rule => (rule.command === command || rule.command === 'both') && rule.changed.has(edge)));
-      if (!redirect) return edge;
-      const variants = projected.get(edge) ?? [];
-      const known = variants.find(row => row.viteRemap === redirect.viteRemap && row.viteAliasRisk === redirect.viteAliasRisk);
-      if (known) return known;
-      const result = Object.freeze({ ...edge, ...redirect });
-      variants.push(result);
-      projected.set(edge, variants);
-      return result;
-    });
-  };
 }
 
 /** Decorator metadata belongs to the runtime-html instance that supplies
@@ -71,7 +39,7 @@ export function resourceMetadataForSource(
   base: SemanticFrameworkProfile,
   remaps: readonly ViteRemap[],
 ) {
-  const entries = annotateImports(graph, remaps)(graph.packages)
+  const entries = graph.forCommands(remaps)(graph.packages).packages
     .filter(row => row.kind !== 'type' && row.role === 'compiler'
       && (row.specifier === 'aurelia' || row.specifier === '@aurelia/runtime-html'));
   const byImporter = new Map<string, SemanticFrameworkPackage[]>();
@@ -123,7 +91,8 @@ export function selectAppFramework(
   remaps: readonly ViteRemap[] = [],
 ): AppFrameworkContexts {
   const active = project.projectConfiguration.frameworkProfile;
-  const annotate = annotateImports(graph, remaps);
+  const projectModules = graph.forCommands(remaps);
+  const distinctKeys = new Map<AppRoot, ReadonlySet<string>>();
   const packagesByRoot = new Map<AppRoot, readonly SemanticFrameworkPackage[]>();
   const roots = new Map<AppRoot, readonly SemanticFrameworkRule[]>();
   const selected = new Set<SemanticFrameworkPackage>();
@@ -137,14 +106,15 @@ export function selectAppFramework(
     });
     const imports = graph.forApp(admitted, file == null ? null : sourceFileAddressHostPath(project.workspaceRootDir, file));
     for (const row of imports) selected.add(row);
-    const edges = annotate(imports);
+    const { packages: edges, splits } = projectModules(imports);
+    if (splits.size) distinctKeys.set(root, splits);
     packagesByRoot.set(root, edges);
     roots.set(root, Object.freeze(frameworkRules(profile, edges, undefined, active, tooling)));
   }
-  const all = annotate(graph.packages, roots.size ? [...selected] : graph.packages);
+  const { packages: all } = projectModules(graph.packages, roots.size ? [...selected] : graph.packages);
   const packages = roots.size === 0 ? all : Object.freeze(all.map((row, i) =>
     row.role === 'compiler' && !selected.has(graph.packages[i]!) ? Object.freeze({ ...row, role: 'other' as const }) : row));
-  return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot, defaultConstructors,
+  return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot, defaultConstructors, distinctKeys,
     divergentDeclarations: graph.divergentDeclarations };
 }
 
@@ -184,6 +154,6 @@ export function compilerTargetForRules(
 export function frameworkInputKey(contexts: AppFrameworkContexts): string {
   const { profile, revision, packages } = contexts.project;
   return JSON.stringify([profile, revision, packages, [...(contexts.divergentDeclarations ?? [])], ...Array.from(contexts.roots, ([root, rules]) => [
-    root.productHandle, rules.map(row => row.state),
+    root.productHandle, rules.map(row => row.state), [...(contexts.distinctKeys?.get(root) ?? [])],
   ])]);
 }
