@@ -692,7 +692,7 @@ export class RuntimeBindingValueChannelDraftSupport {
     if (ast.$kind === 'ValueConverter' || ast.$kind === 'BindingBehavior') return;
     const span = sourceSpanAddressForAddress(read, parse.sourceAddressHandle);
     if (span?.role !== SourceSpanRole.Value || !ast.span.file || ast.span.start < span.start || ast.span.end > span.end) return;
-    return { target: binding.target, expressionSourceAddressHandle: parse.sourceAddressHandle };
+    return { target: binding.target, binding: binding.toReference(), expressionSourceAddressHandle: parse.sourceAddressHandle };
   }
 
   bindingValueExpression(

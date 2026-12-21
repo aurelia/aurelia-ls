@@ -185,7 +185,7 @@ test('finite option values convert as a whole domain, never as a literal subset 
   } finally { f.runtime.retireWorkspaceIncarnation(); }
 }, 30_000);
 
-test('only the direct option binding selected for a single-select value can explain its contribution', async () => {
+test('only the direct option binding selected for a scalar or collection can explain its contribution', async () => {
   const lines = [
     select('pageSize', '[5,10]'),
     '<select value.bind="code"><optgroup><option value.bind="label" model.bind="choice.id"></option></optgroup></select>',
@@ -215,7 +215,8 @@ test('only the direct option binding selected for a single-select value can expl
     expect(options.map(row => row.slice(1))).toEqual([
       ['value',filePath,html.indexOf('"size"')+1,html.indexOf('"size"')+5],
       ['model',filePath,html.indexOf('choice.id'),html.indexOf('choice.id')+9],
-      ...lines.slice(2).map(() => [undefined,undefined,undefined,undefined]),
+      ...lines.slice(2,-1).map(() => [undefined,undefined,undefined,undefined]),
+      ['value',filePath,html.lastIndexOf('pageSize'),html.lastIndexOf('pageSize')+8],
     ]);
   } finally { f.runtime.retireWorkspaceIncarnation(); }
 }, 30_000);

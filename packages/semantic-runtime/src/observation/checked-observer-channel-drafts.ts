@@ -16,7 +16,7 @@ import type {
   RuntimeBindingValueChannelDraft,
 } from './binding-value-channel-draft-types.js';
 import {
-  RuntimeBindingValueChannelDraftSupport,
+  type RuntimeBindingValueChannelDraftSupport,
   withCustomMatcherCoupling,
 } from './binding-value-channel-draft-support.js';
 import {

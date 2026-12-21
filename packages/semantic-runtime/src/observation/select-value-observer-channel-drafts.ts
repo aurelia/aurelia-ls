@@ -199,6 +199,8 @@ export class SelectValueObserverChannelDrafts {
 
     return {
       channelKind: RuntimeBindingValueChannelKind.SelectMultipleOptionValues,
+      soleOptionBinding: optionValues.length === 1
+        ? this.owner.soleOptionBinding(optionValues[0]!.optionBinding, context) : undefined,
       authority: optionValues.some((option) => option.valueType != null)
         ? RuntimeBindingValueChannelAuthority.BindingExpressionAndTypeChecker
         : RuntimeBindingValueChannelAuthority.StaticTemplateAndTypeChecker,

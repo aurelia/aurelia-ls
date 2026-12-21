@@ -212,6 +212,7 @@ export const ObservationProductDetails = {
     ObservationDetailDescriptors.RuntimeBindingValueChannel,
     (channel) => mergeKernelDetailReferences(
       runtimeBindingReferenceReferences(channel.binding),
+      runtimeBindingReferenceReferences(channel.soleOptionBinding?.binding ?? null),
       runtimeBindingTargetAccessReferenceReferences(channel.targetAccess),
       runtimeBindingTargetOperationReferenceReferences(channel.targetOperation),
       runtimeBindingSourceOperationReferenceReferences(channel.sourceOperation),

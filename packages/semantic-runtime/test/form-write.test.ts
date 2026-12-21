@@ -330,7 +330,8 @@ test('the first checkbox write depends on effective direction, not the declared 
       && issue.source?.start === html.indexOf('reverse"'))).toBe(true);
     expect(f.at('managed')).toMatchObject({effect:'none',direction:'source-to-target'});
     expect(f.at('reverseMulti')).toMatchObject({effect:'unknown',direction:'target-to-source'});
-    expect(f.at('multi"')).toMatchObject({effect:'array-selection',setter:'bypassed'});
+    expect(f.at('multi"')).toMatchObject({effect:'array-selection',setter:'bypassed',valueName:'id',
+      valueSource:{path:view,start:html.indexOf('id"',html.indexOf('multi"'))}});
     expect(f.at('checked.bind="radio','checked.bind="'.length)).toMatchObject({control:'radio',valueType:'number',effect:'assignment'});
     expect(f.at('tags')).toMatchObject({effect:'set-membership',setter:'bypassed'});
     expect(f.at('map"')).toMatchObject({effect:'map-entry',setter:'bypassed'});

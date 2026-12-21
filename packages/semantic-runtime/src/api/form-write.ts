@@ -1,5 +1,6 @@
 import ts from 'typescript';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import type { ExpressionAstNode } from '../expression/ast.js';
 import { runtimeAssignmentTargetAstForExpression, runtimeAssignmentValueConverterChainForExpression } from '../expression/runtime-assignment.js';
 import { SourceSpanRole } from '../kernel/address.js';
 import type { ProductHandle } from '../kernel/handles.js';
@@ -35,6 +36,12 @@ type Facts = Omit<Write, 'summary' | 'detail'>;
 
 function inside(source: SemanticSourceReference | null, offset: number): boolean {
   return source?.start != null && source.end != null && source.start <= offset && offset < source.end;
+}
+
+function directPath(expression: ExpressionAstNode): boolean {
+  let node = expression;
+  while (node.$kind === 'AccessMember') node = node.object;
+  return node.$kind === 'AccessScope' || node.$kind === 'AccessThis';
 }
 
 /** Join the actual rendered binding to the authored attribute. No proximity,
@@ -81,7 +88,7 @@ export function formWriteAtCursor(
   const ast = bindingExpressionAstForProduct(store, flow.expressionProductHandle);
   if (!ast) return;
   const receiver = runtimeAssignmentTargetAstForExpression(ast);
-  if (receiver.$kind !== 'AccessScope' && receiver.$kind !== 'AccessMember') return;
+  if ((receiver.$kind !== 'AccessScope' && receiver.$kind !== 'AccessMember') || !directPath(receiver)) return;
   const accesses = local.accessResolutions().filter(r =>
     r.bindingProductHandle === flow.binding.productHandle && r.occurrence.expression === receiver);
   const access = accesses[0];
@@ -121,7 +128,7 @@ export function formWriteAtCursor(
     const value = binding instanceof PropertyBinding && bindingExpressionAstForProduct(store, binding.expressionProductHandle);
     const row = flows.find(f => f.binding.productHandle === binding.productHandle);
     if (source && value && (value.$kind === 'AccessScope' || value.$kind === 'AccessMember')
-      && row?.sourceName && row.sourceType && row.sourceTypeOpenReason == null && !row.openReason
+      && directPath(value) && row?.sourceName && row.sourceType && row.sourceTypeOpenReason == null && !row.openReason
       && value.span.start === source.start && value.span.end === source.end) return {source, name:row.sourceName};
     return {source};
   };
@@ -132,7 +139,10 @@ export function formWriteAtCursor(
   const item = effect !== 'none' && (control === 'radio' || control === 'checkbox' && channel.channelKind !== Channel.CheckedBoolean);
   const selected = item && checked
     ? checkedElementValueSource(node, attrs, rendering, resource.runtimeAnalysis.expressionResourcePlan) : null;
-  const supplied = supplier(selected);
+  const option = channel.soleOptionBinding?.binding.productHandle;
+  const optionBinding = option && rendering.readBinding(option);
+  const supplied = supplier(control === 'select' && effect !== 'none' && optionBinding instanceof PropertyBinding
+    ? optionBinding : selected);
   const matcherBinding = matcher?.binding.productHandle && rendering.readBinding(matcher.binding.productHandle);
   const comparison = compares && matcherBinding instanceof PropertyBinding ? supplier(matcherBinding) : null;
   const applications = resource.runtimeAnalysis.expressionResourcePlan.converterEntries.filter(entry =>
@@ -267,7 +277,8 @@ function explain(facts: Facts, flow: RuntimeBindingDataFlow, getter: boolean, se
       } else {
         parts.push(`Checking adds the ${model ? 'model' : 'value'} if none matches. Unchecking removes the first match.`);
       }
-      if (facts.matcher === 'custom') parts.push('The matcher can accept a different object.');
+      if (facts.matcher === 'custom') parts.push('Check what the matcher treats as equal.');
+      if (facts.matcher === 'default') parts.push('Objects match by identity.');
       break;
     }
     case 'assignment': {

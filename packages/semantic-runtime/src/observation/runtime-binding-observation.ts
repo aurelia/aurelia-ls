@@ -319,10 +319,11 @@ export class RuntimeBindingValueChannel {
     readonly openReason: string | null,
     readonly openReasonKinds: readonly OpenSeamReasonKind[],
     readonly sourceAddressHandle: AddressHandle | null,
-    /** One authored option (possibly repeated) supplies the entire single-select
+    /** One authored option (possibly repeated) supplies the entire select
      * channel. This identifies its expression, not a particular rendered row. */
     readonly soleOptionBinding?: {
       readonly target: 'value' | 'model';
+      readonly binding: RuntimeBindingReference;
       readonly expressionSourceAddressHandle: AddressHandle;
     },
   ) {}
