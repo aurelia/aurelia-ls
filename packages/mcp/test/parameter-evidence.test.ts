@@ -111,7 +111,7 @@ test('conditional hook input, own undefined parameter, absent key and fresh help
     ...local, hook: 'canLoad', channel: 'next.params', includesQuery: false,
   }] }).join('\n');
   expect(text).toContain('Hook inputs if called');
-  expect(text).toContain('loading · params · own path over query');
+  expect(text).toContain('loading · params · own path first · query enabled');
   expect(text).toContain('id: undefined (own path property); missing: not supplied');
   expect(text).toContain('canLoad · next.params · own path only');
   expect(text).toMatch(/fresh · getRouteParameters · child-first.*id: "99" from query/);
@@ -124,6 +124,38 @@ test('conditional hook input, own undefined parameter, absent key and fresh help
   expect(localReader).toContain('details/:id');
   expect(localReader).not.toContain('accounts/:id');
   expect(localReader).not.toContain('getRouteParameters');
+});
+
+test('one known disagreement can lead a review; shared placements and overlong values cannot imply a single record', () => {
+  function cueRows(literal: string) {
+    const local: SemanticNavigationParameterProjection = {
+      ...projection, mergeStrategy: 'local', hook: 'loading', channel: 'params', label: 'input',
+      declaredKeys: [], usedKeys: ['id'], results: [{ key: 'id', values: [
+        { depth: 2, origin: 'path', value: 'D-52', routeId: 'detail' },
+      ], reason: null }],
+    };
+    const helper: SemanticNavigationParameterProjection = {
+      ...projection, mergeStrategy: 'child-first', label: 'current', results: [{ key: 'id', values: [
+        { depth: 2, origin: 'query', value: literal, routeId: 'detail' },
+      ], reason: null }],
+    };
+    return { ...row, parameters: { ...parameters, reads: [local, helper], query: [{ key: 'id', value: literal }] } };
+  }
+  const short = cueRows('Q');
+  const label = 'If called · id · loading params → "D-52" · fresh current → "Q"';
+  const inspect = (...rows: SemanticNavigationContextRow[]) => navigationReview({ ...operation, rows }, undefined).lines;
+  expect(inspect(short).join('\n')).toContain(label);
+  expect(inspect(short, short).join('\n')).not.toContain(label);
+  expect(inspect({ ...short, status: 'unknown' }).join('\n')).not.toContain(label);
+  const secret = short.parameters.reads.map(read => ({
+    ...read, usedKeys: ['token'], results: read.results.map(result => ({ ...result, key: 'token' })),
+  }));
+  const hidden = inspect({ ...short, parameters: { ...short.parameters, reads: secret } }).join('\n');
+  expect(hidden).toContain('token: value hidden');
+  expect(hidden).not.toContain('If called · token');
+  const expanded = inspect(cueRows('z'.repeat(250)));
+  expect(expanded.join('\n')).toContain('Hook and fresh helper can read different values');
+  expect(expanded.join('\n')).not.toContain('z'.repeat(50));
 });
 
 test('read detail limits do not erase the selected navigation or turn an oversized input into a missing caller', () => {

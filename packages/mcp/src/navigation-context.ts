@@ -12,7 +12,7 @@ import {
   type SemanticRuntimePageInput,
   type SemanticRuntimeSourceCursorInput,
 } from '@aurelia-ls/semantic-runtime';
-import { parameterLines, readerLines } from './parameter-evidence.js';
+import { hookCue, parameterLines, readerLines } from './parameter-evidence.js';
 import { profileName } from './framework-review.js';
 import { oneLine } from './router-migration.js';
 
@@ -92,6 +92,10 @@ function placement(row: Row, link: boolean, shared: boolean, root?: string): str
   } else {
     const state = status === 'failure' ? failure(outcome?.disposition) : status === 'native' ? 'No router click' : 'Target not established';
     lines.push('  ' + state + (row.failureCode ? ' ' + row.failureCode : '') + (detail ? ': ' + label(detail, 640) : ''));
+  }
+  if (status === 'planned' && !shared && row.parameters) {
+    const contrast = hookCue(row.parameters);
+    if (contrast) lines.push('  ' + contrast);
   }
   if (link && outcome?.href != null) {
     const role = status === 'failure' ? 'Generated href' : 'href';

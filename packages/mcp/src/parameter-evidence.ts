@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { sensitiveRoutingParameterKey } from '@aurelia-ls/semantic-runtime';
+import { hookParameterContrast, sensitiveRoutingParameterKey } from '@aurelia-ls/semantic-runtime';
 import type {
   SemanticNavigationParameterLevel as Level,
   SemanticNavigationParameterProjection as Projection,
@@ -85,7 +85,7 @@ function routeLevels(read: Read, chain: readonly Level[], depth = chain.at(-1)?.
 
 function semantics(read: Read, includesQuery: boolean | null) {
   if (read.channel === 'next.params') return 'own path only';
-  if (read.hook && includesQuery) return 'own path over query';
+  if (read.hook && includesQuery) return 'own path first · query enabled';
   const query = includesQuery == null ? 'query inclusion unknown' : includesQuery ? 'includes query' : 'excludes query';
   return read.hook ? 'own path · ' + query : query;
 }
@@ -123,12 +123,22 @@ function bounded(lines: string[]) {
   return shown;
 }
 
+/** Only shorten an issuer-approved pair. Abbreviating either half of a
+ * value can identify a different record, so omit the literals together. */
+export function hookCue(parameters: SemanticNavigationParameters): string | null {
+  const pair = hookParameterContrast(parameters);
+  if (!pair) return null;
+  const { key, hook, channel, own, fresh, label } = pair;
+  const cue = oneLine(`If called · ${key} · ${hook} ${channel} → ${own} · fresh ${label ?? 'helper'} → ${fresh}`);
+  return cue.length <= 180 ? cue : 'Hook and fresh helper can read different values. Inspect both sources.';
+}
+
 export function parameterLines(parameters: SemanticNavigationParameters, root?: string) {
   const { chain, query, reads, reason } = parameters;
   return bounded([
     'Fresh parameter reads for this instruction only. A reused component may retain older values.',
     ...(reads.some(read => read.hook)
-      ? ['Hook inputs if called. These are available values, not proof the hook or a use ran.'] : []),
+      ? ['Hook inputs if called. Available values do not prove which keys the hook used.'] : []),
     ...(reason ? ['  ' + show(reason)] : []),
     ...supplies(chain, root),
     ...(query?.length ? ['  Query: ' + query.map(supplied).join(', ')] : []),

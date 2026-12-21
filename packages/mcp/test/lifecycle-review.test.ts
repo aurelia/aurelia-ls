@@ -37,6 +37,12 @@ test('stdio: the direct template key keeps its binding and reader; a repeat-loca
   };
   try {
     await client.connect(new StdioClientTransport({ command: process.execPath, args: [server] }));
+    const link = await ask(point('first'));
+    const cue = 'If called · itemId · loading params → "42" · fresh routeParams → "99"';
+    expect(link.text).toContain(cue);
+    expect(link.text.indexOf(cue)).toBeLessThan(link.text.indexOf('Written address'));
+    const plainLink = await ask(point('plain'));
+    expect(plainLink.text).not.toContain('If called · itemId');
     const key = await ask(point('stored'));
     expect(key.value, key.text).toMatchObject({
       activeSource: { path: 'src/item.html', start: app.at('stored').start },
