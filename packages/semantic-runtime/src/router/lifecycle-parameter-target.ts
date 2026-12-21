@@ -1,11 +1,11 @@
 import ts from 'typescript';
 
 import type { AureliaAppWorldProjectEmission as App } from '../configuration/app-world-project-pass.js';
-import { hasStaticModifier, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { unwrapExpression } from '../evaluation/ts-syntax.js';
 import { imperativeOwner, imperativeSource, navigationProgram } from './imperative-owners.js';
 import { readString } from './imperative-values.js';
 import { navigationMutation, receiverSymbol, receiverWrites } from './imperative-writes.js';
-import { hookImplementation } from './lifecycle-hook.js';
+import { computedHookOverride, hookImplementation } from './lifecycle-hook.js';
 import { hookArguments } from './lifecycle-parameter-syntax.js';
 import { routeConfigContextsByComponentDefinition } from './route-topology-index.js';
 import type { SemanticRouterMigrationSource as Source } from '../api/router-migration.js';
@@ -80,12 +80,7 @@ function indexFor(app: App): HookIndex {
         ? receiverSymbol(app, checker, unwrapExpression(site.left))?.valueDeclaration : site;
       const write = declaration && (writes ??= receiverWrites(app, admitted)).get(declaration);
       const replacement = write && (!ts.isBinaryExpression(site) || write.repeated);
-      const computed = chain.some(type => type.members.some(candidate => {
-        if (!candidate.name || !ts.isComputedPropertyName(candidate.name)
-          || ts.isStringLiteralLike(candidate.name.expression) || hasStaticModifier(candidate)) return false;
-        const key = readString(app, candidate.name.expression);
-        return key == null || key === hook;
-      }));
+      const computed = computedHookOverride(chain, hook, node => readString(app, node));
       const problem = replacement || computed ? 'The component can replace this hook. Verify the callback in use.'
         : ts.canHaveDecorators(site) && ts.getDecorators(site)?.length
           ? 'Check whether the decorator replaces this lifecycle method.' : null;

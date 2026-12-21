@@ -1,18 +1,32 @@
 import ts from 'typescript';
+
 import { hasModifier, hasStaticModifier, isNestedExecutionBoundary, readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
+import type { RouterLifecycleHook } from './route-view-model-hook.js';
 
 export type HookName = 'loading' | 'canLoad';
 
-export function instanceHookName(member: ts.ClassElement, hook: HookName): boolean {
+export function instanceHookName(member: ts.ClassElement, hook: RouterLifecycleHook): boolean {
   if (member.name == null || hasStaticModifier(member) || hasModifier(member, ts.SyntaxKind.DeclareKeyword)) return false;
   const name = ts.isComputedPropertyName(member.name) && ts.isStringLiteralLike(member.name.expression)
     ? member.name.expression.text : readPropertyName(member.name);
   return name === hook;
 }
 
+/** A nonliteral computed member can displace an otherwise known hook. */
+export function computedHookOverride(
+  chain: readonly ts.ClassLikeDeclarationBase[], hook: RouterLifecycleHook, readKey: (key: ts.Expression) => string | null,
+): boolean {
+  return chain.some(type => type.members.some(candidate => {
+    if (!candidate.name || !ts.isComputedPropertyName(candidate.name)
+      || ts.isStringLiteralLike(candidate.name.expression) || hasStaticModifier(candidate)) return false;
+    const key = readKey(candidate.name.expression);
+    return key == null || key === hook;
+  }));
+}
+
 /** A write to the instance supersedes the prototype, even a derived prototype method.
  * Only an unconditional direct assignment supplies a callable implementation. */
-function constructorHook(node: ts.ConstructorDeclaration, hook: HookName): ts.BinaryExpression | null {
+function constructorHook(node: ts.ConstructorDeclaration, hook: RouterLifecycleHook): ts.BinaryExpression | null {
   let write: ts.BinaryExpression | null = null;
   const visit = (child: ts.Node): void => {
     if (isNestedExecutionBoundary(child)) return;
@@ -31,7 +45,7 @@ function constructorHook(node: ts.ConstructorDeclaration, hook: HookName): ts.Bi
   return write;
 }
 
-function instanceHook(type: ts.ClassLikeDeclarationBase, hook: HookName): ts.PropertyDeclaration | ts.BinaryExpression | null {
+function instanceHook(type: ts.ClassLikeDeclarationBase, hook: RouterLifecycleHook): ts.PropertyDeclaration | ts.BinaryExpression | null {
   const constructor = type.members.find((member): member is ts.ConstructorDeclaration =>
     ts.isConstructorDeclaration(member) && member.body != null);
   const assignment = constructor == null ? null : constructorHook(constructor, hook);
@@ -39,7 +53,7 @@ function instanceHook(type: ts.ClassLikeDeclarationBase, hook: HookName): ts.Pro
     ts.isPropertyDeclaration(member) && instanceHookName(member, hook)) ?? null;
 }
 
-export function hookImplementation(chain: readonly ts.ClassLikeDeclarationBase[], hook: HookName, lifecycle = false) {
+export function hookImplementation(chain: readonly ts.ClassLikeDeclarationBase[], hook: RouterLifecycleHook, lifecycle = false) {
   // JavaScript permits repeated definitions. Dispatch takes the last definition *within*
   // a class, and consults a base prototype only if the derived class has no such member.
   const prototype = chain.map(type => type.members.findLast(member => instanceHookName(member, hook)

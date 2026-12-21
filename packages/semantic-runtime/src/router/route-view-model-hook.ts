@@ -17,22 +17,16 @@ const ROUTE_VIEW_MODEL_DECLARATIONS = frameworkDeclarationSourceSpec(
 
 const NO_SOURCE_PATH_ALIASES = new Map<string, string>();
 
+/** Names that ComponentAgent tests on the instance with the in operator. */
+export const routerLifecycleHooks = ['canLoad', 'loading', 'loaded', 'canUnload', 'unloading'] as const;
+export type RouterLifecycleHook = typeof routerLifecycleHooks[number];
+
 /** Classify the hooks Aurelia discovers directly on a routed component instance. */
 export function routerViewModelHookKindForName(
   name: string,
 ): RouterViewModelHookKind | null {
-  switch (name) {
-    case 'getRouteConfig':
-      return RouterViewModelHookKind.Configuration;
-    case 'canLoad':
-    case 'loading':
-    case 'loaded':
-    case 'canUnload':
-    case 'unloading':
-      return RouterViewModelHookKind.Lifecycle;
-    default:
-      return null;
-  }
+  if (name === 'getRouteConfig') return RouterViewModelHookKind.Configuration;
+  return routerLifecycleHooks.some(hook => hook === name) ? RouterViewModelHookKind.Lifecycle : null;
 }
 
 /** Whether the checker owner explicitly declares IRouteViewModel, directly or through heritage. */

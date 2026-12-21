@@ -29,14 +29,18 @@ import {
   RouteRecognizerModel,
   RouteRecognizerOwnershipKind,
   type RouteConfigModel,
+  type RouterIssueModel,
   type RouterOptionsModel,
   resolvedRouteableComponentName,
 } from './model.js';
+import { routeLifecycleIssues, type RouteLifecycleInputs } from './lifecycle-collision.js';
 import type { RouteConfigConvergenceProjectResult } from './route-config-convergence.js';
-import { RouterOptionsMaterializationProjectResult } from './router-options-materialization.js';
+import type { RouterOptionsMaterializationProjectResult } from './router-options-materialization.js';
 import { routeRecognizerProductRecords, routerProductRecords } from './router-product-records.js';
 
 interface RouteConfigContextEmission {
+  readonly routeConfig: RouteConfigModel;
+  readonly options: RouterOptionsModel | null;
   readonly records: readonly KernelStoreRecord[];
   readonly context: RouteConfigContextModel;
   readonly recognizer: RouteRecognizerModel | null;
@@ -115,6 +119,7 @@ export class RouteConfigContextMaterializationProjectResult {
     readonly routeConfigContexts: readonly RouteConfigContextModel[],
     readonly routeRecognizers: readonly RouteRecognizerModel[],
     readonly routerOptions: RouterOptionsMaterializationProjectResult,
+    readonly lifecycleIssues: readonly RouterIssueModel[],
   ) {
     const configsByRoot = new Map<IdentityHandle, Map<IdentityHandle, RouteConfigContextModel>>();
     for (const context of routeConfigContexts) {
@@ -162,20 +167,24 @@ export class RouteConfigContextMaterializationProjectPass {
     routes: RouteConfigConvergenceProjectResult,
     routerOptions: RouterOptionsMaterializationProjectResult,
     configuration: ConfigurationRecognitionProjectResult,
+    lifecycle: RouteLifecycleInputs,
   ): RouteConfigContextMaterializationProjectResult {
     const graph = new RouteConfigGraph(routes.readRouteConfigs());
     const rootRouteConfigs = rootRouteConfigsForContextMaterialization(graph, configuration, routerOptions);
     const emissions = this.materializeRootContextTrees(publication, graph, rootRouteConfigs);
-    const records = emissions.flatMap((emission) => emission.records);
+    const contexts = emissions.map(emission => emission.context);
+    const collisions = routeLifecycleIssues(publication, project, lifecycle, emissions);
+    const records = [...emissions.flatMap(emission => emission.records), ...collisions.flatMap(row => row.records)];
     publication.publish(new KernelPublicationPlan(
       new KernelStoreBatch(records, `router-route-config-context:${project.projectKey}`),
     ));
     return new RouteConfigContextMaterializationProjectResult(
       project,
       routes,
-      emissions.map((emission) => emission.context),
+      contexts,
       emissions.flatMap((emission) => emission.recognizer == null ? [] : [emission.recognizer]),
       routerOptions,
+      collisions.map(row => row.issue),
     );
   }
 
@@ -285,6 +294,8 @@ export class RouteConfigContextMaterializationProjectPass {
       ? ownedRouteRecognizer(store, recognizerLocal, routeConfig, contextReference)
       : null;
     return {
+      routeConfig,
+      options,
       records: [
         ...routeConfigContextRecords(store, contextLocal, routeConfig, parent, context),
         ...routeRecognizerRecords(store, recognizerLocal, context, routeRecognizer),

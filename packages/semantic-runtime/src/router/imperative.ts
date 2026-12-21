@@ -21,8 +21,10 @@ import { registeredRouterForOptions } from './router-package.js';
 
 export type * from './imperative-types.js';
 
+type RouterProviders = Pick<AureliaAppWorldProjectEmission, 'appWorld' | 'typeSystem'>;
+
 function registrationPhase(
-  app: AureliaAppWorldProjectEmission, options: RouterOptionsModel, admission: ProductHandle,
+  app: RouterProviders, options: RouterOptionsModel, admission: ProductHandle,
 ): 'before' | 'after' | null {
   const { steps } = app.appWorld.configuration;
   const root = options.appRoot.productHandle;
@@ -34,7 +36,7 @@ function registrationPhase(
   return registered.executionOrdinal < creating.executionOrdinal ? 'before' : 'after';
 }
 
-function isRegisteredToken(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel, token: NavigationImport) {
+function isRegisteredToken(app: RouterProviders, options: RouterOptionsModel, token: NavigationImport) {
   const edge = registeredRouterForOptions(app, options);
   if (!edge?.manifest || !token.manifest || token.reason) return null;
   return canonicalTypeSystemPath(token.manifest) === canonicalTypeSystemPath(edge.manifest)
@@ -48,7 +50,7 @@ function isRegisteredToken(app: AureliaAppWorldProjectEmission, options: RouterO
  * an earlier Registration.instance(Alias, ...) can win even on this exact package.
  */
 export function routerProviderProblem(
-  app: AureliaAppWorldProjectEmission,
+  app: RouterProviders,
   options: RouterOptionsModel,
 ): string | null {
   const world = app.appWorld.diWorld;

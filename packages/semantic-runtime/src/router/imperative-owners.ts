@@ -19,7 +19,9 @@ export function imperativeSource(node: ts.Node): ImperativeNavigationSource {
 
 /** Iterate admitted app sources, not the checker's external graph or the evaluator's executed calls.
  * A method body can be relevant even though it has never run. Select its owning configured checker. */
-export function imperativeSources(app: AureliaAppWorldProjectEmission): readonly ts.SourceFile[] {
+export function imperativeSources(
+  app: Pick<AureliaAppWorldProjectEmission, 'project' | 'typeSystem' | 'evaluation'>,
+): readonly ts.SourceFile[] {
   const scripts = new Map<string, ts.SourceFile>();
   const entries = new Set<string>();
   for (const source of app.project.sourceFiles) {

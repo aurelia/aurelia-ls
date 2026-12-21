@@ -10,7 +10,7 @@ import { constantExpression, navigationAssignmentKeys, readString } from './impe
 /** In this[key], the symbol for key describes the index, not the service. In {context},
  * the ordinary symbol describes the options property rather than the binding supplying its value. */
 export function receiverSymbol(
-  app: AureliaAppWorldProjectEmission, types: TypeSystemProject, expression: ts.Expression,
+  app: Pick<AureliaAppWorldProjectEmission, 'typeSystem'>, types: TypeSystemProject, expression: ts.Expression,
 ): ts.Symbol | null {
   if (ts.isIdentifier(expression) && ts.isShorthandPropertyAssignment(expression.parent)) {
     const property = types.readProgramNode(expression.parent);
@@ -26,7 +26,7 @@ export function receiverSymbol(
 
 /** Shared built-in mutation destinations for both service fields and lifecycle arguments. */
 export function navigationMutation(
-  app: AureliaAppWorldProjectEmission, types: TypeSystemProject, call: ts.CallExpression,
+  app: Pick<AureliaAppWorldProjectEmission, 'typeSystem'>, types: TypeSystemProject, call: ts.CallExpression,
   recordKeys: (target: ts.Expression, keys: readonly string[] | null) => void,
 ): void {
   const method = unwrapExpression(call.expression);
@@ -60,12 +60,36 @@ interface Write {
 /** One source scan, not one whole-class scan per listener. A direct, unconditional constructor
  * assignment is the only write that can introduce a receiver; all others can invalidate it. */
 export function receiverWrites(
-  app: AureliaAppWorldProjectEmission, sources: ReadonlySet<ts.SourceFile>, signal?: AbortSignal,
+  app: Pick<AureliaAppWorldProjectEmission, 'typeSystem'>, sources: ReadonlySet<ts.SourceFile>, signal?: AbortSignal,
 ): Map<ts.Declaration, Write> {
   const writes = new Map<ts.Declaration, Write>();
+  visitReceiverWrites(app, sources, (declaration, target) => {
+    const initializer = target && constructorAssignment(target);
+    // A derived constructor can invalidate a base field, but cannot supply that field to every
+    // other instance inheriting a method. Only initialization by the declaring class is proof.
+    const owner = initializer && ts.findAncestor(initializer, ts.isClassLike);
+    const own = owner && owner === ts.findAncestor(declaration, ts.isClassLike) ? initializer : null;
+    const prior = writes.get(declaration);
+    if (!prior) writes.set(declaration, {
+      initializer: own, constructorOwner: owner && ts.isClassLike(owner) ? owner : undefined, repeated: false,
+    });
+    else {
+      prior.initializer ??= own;
+      prior.repeated = true;
+    }
+  }, signal);
+  return writes;
+}
+
+/** Follow actual write targets, including computed names and built-in
+ * mutators. Only a simple assignment can establish a replacement value. */
+export function visitReceiverWrites(
+  app: Pick<AureliaAppWorldProjectEmission, 'typeSystem'>, sources: ReadonlySet<ts.SourceFile>,
+  observe: (declaration: ts.Declaration, target: ts.Expression | null) => void, signal?: AbortSignal,
+): void {
   const admitted = new Map([...sources].map(source => [canonicalTypeSystemPath(source.fileName), source]));
   const scanned = new Set<ts.Type>();
-  function add(member: ts.Symbol | null, initializer: ts.Expression | null, byKey = false) {
+  function add(member: ts.Symbol | null, target: ts.Expression | null, byKey = false) {
     for (const candidate of member?.declarations ?? []) {
       // Another configured checker can import a separate syntax tree for this same authored file.
       // Match the exact node in its owning Program before consulting the declaration-keyed write set.
@@ -77,18 +101,7 @@ export function receiverWrites(
       if (declaration?.getSourceFile() !== source) continue;
       const name = ts.getNameOfDeclaration(declaration);
       if (byKey && name && ts.isPrivateIdentifier(name)) continue;
-      // A derived constructor can invalidate a base field, but cannot supply that field to every
-      // other instance inheriting a method. Only initialization by the declaring class is proof.
-      const owner = initializer && ts.findAncestor(initializer, ts.isClassLike);
-      const own = owner && owner === ts.findAncestor(declaration, ts.isClassLike) ? initializer : null;
-      const prior = writes.get(declaration);
-      if (!prior) writes.set(declaration, {
-        initializer: own, constructorOwner: owner && ts.isClassLike(owner) ? owner : undefined, repeated: false,
-      });
-      else {
-        prior.initializer ??= own;
-        prior.repeated = true;
-      }
+      observe(declaration, target);
     }
   }
 
@@ -97,7 +110,7 @@ export function receiverWrites(
     const types = app.typeSystem.forSourceFile(source.fileName);
     // An open key or source bag can supply any ordinary member, but only on the destination
     // object. It cannot reach a #private slot, the source of a copy, or an unrelated namesake.
-    function recordKeys(object: ts.Expression, keys: readonly string[] | null, initializer: ts.Expression | null = null) {
+    function recordKeys(object: ts.Expression, keys: readonly string[] | null, target: ts.Expression | null = null) {
       const base = unwrapExpression(object);
       let value = types.readProgramTypeAtLocation(base);
       if (value && value.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) {
@@ -108,7 +121,7 @@ export function receiverWrites(
       const type = types.checker.getNonNullableType(value);
       for (const part of type.isUnion() ? type.types : [type]) {
         if (keys != null) {
-          for (const key of keys) add(checkerPropertySymbol(types.checker, part, key), initializer, true);
+          for (const key of keys) add(checkerPropertySymbol(types.checker, part, key), target, true);
         } else if (!scanned.has(part)) {
           scanned.add(part);
           for (const member of types.checker.getPropertiesOfType(part)) add(member, null, true);
@@ -130,12 +143,12 @@ export function receiverWrites(
         record(target.expression);
       } else if (ts.isElementAccessExpression(target)) {
         const key = readString(app, target.argumentExpression);
-        if (key != null) recordKeys(target.expression, [key], constructorAssignment(target));
+        if (key != null) recordKeys(target.expression, [key], target);
         else if (!ts.isNumericLiteral(target.argumentExpression)) recordKeys(target.expression, null);
       } else {
         const symbol = receiverSymbol(app, types, target);
         if (!symbol && ts.isPropertyAccessExpression(target)) recordKeys(target.expression, [target.name.text]);
-        else add(symbol, constructorAssignment(target));
+        else add(symbol, target);
       }
     }
 
@@ -153,7 +166,6 @@ export function receiverWrites(
     };
     visit(source);
   }
-  return writes;
 }
 
 function constructorAssignment(write: ts.Expression): ts.Expression | null {

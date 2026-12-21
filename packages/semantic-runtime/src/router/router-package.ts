@@ -27,7 +27,7 @@ export function registeredRouterEdge(typeSystem: TypeSystemProject, valueSource:
     ? imports.registry(callee.expression) : null;
 }
 
-export function registeredRouterForOptions(app: AureliaAppWorldProjectEmission, options: RouterOptionsModel) {
+export function registeredRouterForOptions(app: Pick<AureliaAppWorldProjectEmission, 'appWorld' | 'typeSystem'>, options: RouterOptionsModel) {
   const operation = app.appWorld.diWorld.registrationOperations.find(row =>
     row.productHandle === options.registrationProductHandle);
   const source = operation == null ? null

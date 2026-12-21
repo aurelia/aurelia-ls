@@ -82,6 +82,7 @@ function routerIssueRepairSummary(issueKind: RouterIssueKind): string | null {
     case RouterIssueKind.RouteableComponentNotFound:
     case RouterIssueKind.InstructionUnknownRedirect:
     case RouterIssueKind.RedirectUnexpectedExpressionKind:
+    case RouterIssueKind.NonCallableRouteHook:
     case RouterIssueKind.SharedBaseRouteContextParameterRead:
       return null;
   }

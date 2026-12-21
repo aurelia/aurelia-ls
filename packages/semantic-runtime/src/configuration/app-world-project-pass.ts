@@ -766,7 +766,9 @@ class AureliaAppWorldProjectConstructionFrame {
     const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem, framework);
     const routerOptions = this.materializeRouterOptions(configuration, appWorld);
     const routes = this.convergeRouteConfigs(routeConfigContributions, resourceIndex, configuration, routerOptions);
-    const routeContexts = this.materializeRouteContexts(routes, routerOptions, configuration);
+    const routeContexts = this.materializeRouteContexts(routes, routerOptions, configuration, {
+      typeSystem, evaluation, resources, appWorld,
+    });
     const routeRecognizer = this.materializeRouteRecognizer(routeContexts);
     const routeContextParameterReads = this.materializeRouteContextParameterReads(
       typeSystem,
@@ -1311,6 +1313,7 @@ class AureliaAppWorldProjectConstructionFrame {
     routes: RouteConfigConvergenceProjectResult,
     routerOptions: RouterOptionsMaterializationProjectResult,
     configuration: ConfigurationRecognitionProjectResult,
+    lifecycle: Pick<AureliaAppWorldPreTemplateEmission, 'typeSystem' | 'evaluation' | 'resources' | 'appWorld'>,
   ): RouteConfigContextMaterializationProjectResult {
     return this.measure('route-context-materialization', () =>
       new RouteConfigContextMaterializationProjectPass().materializeAndEmit(
@@ -1319,6 +1322,7 @@ class AureliaAppWorldProjectConstructionFrame {
         routes,
         routerOptions,
         configuration,
+        lifecycle,
       )
     );
   }

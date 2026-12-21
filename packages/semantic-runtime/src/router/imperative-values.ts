@@ -87,19 +87,19 @@ export function readDispatchValue(
 }
 
 /** Follow authored constant bindings. An expression returned here is not proof of an evaluated value. */
-export function constantExpression(app: AureliaAppWorldProjectEmission, expression: ts.Expression): ts.Expression | null {
-  return new NavigationValueReader(app).expression(expression, 0);
+export function constantExpression(app: Pick<AureliaAppWorldProjectEmission, 'typeSystem'>, expression: ts.Expression): ts.Expression | null {
+  return new NavigationConstantReader(app.typeSystem).expression(expression, 0);
 }
 
-export function readString(app: AureliaAppWorldProjectEmission, expression: ts.Expression): string | null {
-  const value = new NavigationValueReader(app).primitive(expression, 0);
+export function readString(app: Pick<AureliaAppWorldProjectEmission, 'typeSystem'>, expression: ts.Expression): string | null {
+  const value = new NavigationConstantReader(app.typeSystem).primitive(expression, 0);
   return typeof value === 'string' ? value : null;
 }
 
 /** Only a closed own-property list can rule out a receiver overwrite. Reuse the instruction
  * reader's confinement, spread, alias and computed-key checks; do not evaluate the copied values. */
-export function navigationAssignmentKeys(app: AureliaAppWorldProjectEmission, input: ts.Expression): readonly string[] | null {
-  const reader = new NavigationValueReader(app);
+export function navigationAssignmentKeys(app: Pick<AureliaAppWorldProjectEmission, 'typeSystem'>, input: ts.Expression): readonly string[] | null {
+  const reader = new NavigationConstantReader(app.typeSystem);
   const node = reader.expression(input, 0);
   const fields = node && ts.isObjectLiteralExpression(node) ? reader.fields(node, 0) : null;
   return fields && [...fields.keys()];

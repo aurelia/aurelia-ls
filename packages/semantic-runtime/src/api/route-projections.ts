@@ -288,6 +288,7 @@ export function readRouterIssues(
   return [
     ...emission.routerOptions.readIssues(),
     ...emission.routes.readIssues(),
+    ...emission.routeContexts.lifecycleIssues,
     ...emission.routeContextParameterReads.readIssues(),
     ...emission.routeInstructions.readIssues(),
     ...emission.routeRecognition.readIssues(),

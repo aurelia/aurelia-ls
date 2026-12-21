@@ -215,6 +215,7 @@ export const enum RouterIssuePhase {
   RouteTreeViewportResolution = 'route-tree-viewport-resolution',
   RouteTreeRedirectMigration = 'route-tree-redirect-migration',
   RouteContextParameterReadOwnership = 'route-context-parameter-read-ownership',
+  ComponentLifecycle = 'component-lifecycle',
 }
 
 export const enum RouterIssueKind {
@@ -235,6 +236,7 @@ export const enum RouterIssueKind {
   EagerPathGenerationFailed = 'eager-path-generation-failed',
   RedirectUnexpectedExpressionKind = 'redirect-unexpected-expression-kind',
   SharedBaseRouteContextParameterRead = 'shared-base-route-context-parameter-read',
+  NonCallableRouteHook = 'non-callable-route-hook',
 }
 
 export type RouterIssueSeverity =
