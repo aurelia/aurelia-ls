@@ -18,7 +18,7 @@ import type { createRouterMigrationReview } from "./review-router-migration.js";
 
 type CompareSite = ReturnType<typeof createRouterMigrationReview>["fromCursor"];
 
-const target = "Place one cursor on a load target, router call argument or getRouteParameters read.";
+const target = "Place one cursor on a load target, router call argument or route parameter read.";
 const unavailable = "Aurelia couldn't inspect this routing context. Check Aurelia LS (Client) in Output.";
 const withdrawn: ReviewChoices<ContextChoice> = {
   title: "Routing context · inputs changed", placeholder: "Recheck the current cursor before using this result.",
@@ -29,7 +29,7 @@ function refusal(value: Exclude<NavigationContextResponse, NavigationContextRevi
   switch (value.status) {
     case "ambiguous": return "Multiple projects own this file. Run Aurelia: Check Active File to compare them.";
     case "unowned": return "No Aurelia project owns this file. Check its folder and exclusions with Aurelia: Check Active File.";
-    case "not-at-route": return [value.reason, target].filter(Boolean).join(" ");
+    case "not-at-route": return [value.reason, target, "Try getRouteParameters, a direct template key or the input to loading or canLoad."].filter(Boolean).join(" ");
     default: return unavailable;
   }
 }

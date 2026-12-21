@@ -23,9 +23,24 @@ const join = (...parts: (string | false | null | undefined)[]) => parts.filter(B
 const plain = (value: string) => value.replaceAll("$(", "$ (").replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, " ");
 const short = (value: string) => brief(plain(value), 116);
 const name = (level: NavigationParameterLevel) => level.pattern || level.component || level.routeId || `level ${level.depth}`;
-const reader = (read: NavigationParameterRead) => read.label ?? read.owner ?? "getRouteParameters";
 
-// Only these proved method/operand tokens are a follow-up cursor. Ordinary
+function reader(read: NavigationParameterRead) {
+  return read.hook ? join(read.hook, read.channel) : read.label ?? "getRouteParameters()";
+}
+
+function role(read: NavigationParameterRead) {
+  return read.hook ? "If called" : read.mergeStrategy;
+}
+
+function openRead(read: NavigationParameterRead) {
+  return read.hook ? `Open ${read.hook} input` : "Open parameter read";
+}
+
+function localLevels(read: NavigationParameterProjection, data?: NavigationParameters) {
+  return data?.chain.filter(level => read.hook ? level.depth === read.depth : level.depth <= read.depth) ?? [];
+}
+
+// Only proved method, hook input or operand tokens are a follow-up cursor. Ordinary
 // selected source spans end *after* the token, which isn't an inspection point.
 function cursor(token: ReviewLocation | null | undefined, source: ReviewLocation | null) {
   const start = token?.range?.start;
@@ -43,7 +58,7 @@ function literal(key: string, value: Value["value"]) {
 function resultText(read: NavigationParameterProjection, result: Result) {
   const { key, values } = result;
   if (values == null) return "unresolved";
-  if (!values.length) return "absent";
+  if (!values.length) return result.ownUndefined ? "undefined" : "absent";
   if (read.mergeStrategy === "by-route") {
     return "{ " + values.map(item => `${item.routeId ?? "unknown route"}: ${literal(key, item.value)}`).join(", ") + " }";
   }
@@ -65,9 +80,14 @@ function sourceName(ctx: ClientContext, source: ReviewLocation | null) {
   return plain(location(ctx.vscode, source));
 }
 
-function origin(result: Result, chain: readonly NavigationParameterLevel[]) {
+function origin(read: NavigationParameterProjection, result: Result, data?: NavigationParameters) {
+  const chain = localLevels(read, data);
   const sources = result.values?.map(value => supplier(value, chain)).join(", ");
-  return join(sources && `From ${sources}`, result.reason);
+  const path = result.ownUndefined || result.values?.some(value => value.origin === "path");
+  const collision = path && read.channel === "params" && read.includesQuery
+    && data?.query?.some(item => item.key === result.key);
+  return join(result.ownUndefined ? "Optional path left the key present but undefined" : sources && `From ${sources}`, result.reason,
+    collision && "Path wins over query", read.channel === "next.params" && "Own path only");
 }
 
 function queryInputs(data: NavigationParameters | undefined) {
@@ -78,28 +98,36 @@ function queryInputs(data: NavigationParameters | undefined) {
 // a field (the component can be reused or have captured an earlier read).
 function primary(read: NavigationParameterProjection, key: string | null) {
   const result = key != null ? read.results.find(item => item.key === key)
-    : read.results.find(item => read.declaredKeys.includes(item.key))
+    : read.results.find(item => read.usedKeys?.includes(item.key))
+      ?? read.results.find(item => read.declaredKeys.includes(item.key))
       ?? read.results.find(item => item.values?.length) ?? read.results[0];
+  const used = result && read.usedKeys?.includes(result.key);
   const label = result ? `${reader(read)}.${result.key} → ${resultText(read, result)}`
     : join(reader(read), key, "unresolved");
-  return { label: short(label), result };
+  return { label: short(label), result, used };
 }
 
 function excludedQuery(read: NavigationParameterProjection, result: Result, data?: NavigationParameters) {
   return read.includesQuery === false && data?.query?.some(field => field.key === result.key);
 }
 
+function queryOnly(read: NavigationParameterProjection, result: Result, data?: NavigationParameters) {
+  return !result.ownUndefined && result.values?.length === 0 && excludedQuery(read, result, data);
+}
+
 export function inspectParameters(row: NavigationContextRow): ContextChoice | undefined {
   const data = row.parameters;
   if (!data || (!data.reads.length && !data.chain.some(level => level.path.length) && !data.query?.length && !data.reason)) return;
   const keys = new Set(data.chain.flatMap(level => level.path.map(field => field.key)));
+  const hooks = data.reads.some(read => read.hook);
   const count = data.reads.length;
   const supplied = [...keys].map(key => {
     const levels = data.chain.filter(level => level.path.some(field => field.key === key)).length;
     return levels > 1 ? `${key} on ${levels} routes` : key;
   });
   return { action: "parameters", view: { kind: "supply", row, data }, label: "Inspect route parameters",
-    description: short(join(count ? `${count} read${count === 1 ? "" : "s"}` : null, supplied.join(", "), data.reason && "Limited")) };
+    description: short(join(hooks ? "Hook inputs" : count ? `${count} read${count === 1 ? "" : "s"}` : null,
+      hooks && data.reads.some(read => !read.hook) && "Fresh reads", supplied.join(", "), data.reason && "Limited")) };
 }
 
 /** The incoming list is a set of examples tied to exact source locations,
@@ -128,19 +156,21 @@ export function parameterChoices(
 
   if (view.kind === "incoming") {
     const { read, incoming, owners, reason, key } = view.reader;
-    subject = join("Incoming examples", [reader(read), key].filter(Boolean).join("."), read.mergeStrategy, "Fresh reads");
-    placeholder = "Choose a navigation · a fresh call can differ from a stored value";
+    subject = join("Incoming examples", [reader(read), key].filter(Boolean).join("."), role(read), !read.hook && "Fresh reads");
+    placeholder = read.hook ? "Choose an input · this doesn't say whether the hook ran"
+      : "Choose a navigation · a fresh call can differ from a stored value";
     for (const example of incoming ?? []) {
       const { row } = example;
       const data = row.parameters;
-      const supplied = paths(data?.chain ?? []);
+      const supplied = paths(localLevels(example.read, data));
       const { label, result } = primary(example.read, key);
       const query = result && excludedQuery(example.read, result, data) ? `Query ${result.key} excluded`
         : example.read.includesQuery && data?.query?.length ? "Query: " + queryInputs(data).join(", ") : null;
       items.push({
         action: "parameters", view: { kind: "example", from: view, example },
         label, description: sourceName(ctx, example.source),
-        detail: short(join(supplied, query, example.read.reason, row.placement, routerProfile(row.activeProfile))),
+        detail: short(join(example.read.hook && result && origin(example.read, result, data),
+          supplied, query, example.read.reason, row.placement, routerProfile(row.activeProfile))),
       });
     }
     const message = reason ?? read.reason ?? review.reason;
@@ -148,7 +178,7 @@ export function parameterChoices(
       const why = message ?? (incoming == null ? "Incoming examples unavailable." : "No incoming example was established.");
       explain("Coverage", why, why);
     }
-    open(cursor(read.method, read.source), "Open parameter read");
+    open(cursor(read.method, read.source), openRead(read));
     for (const owner of owners) {
       const chain = owner.chain.map(name).join(" › ");
       const source = owner.chain.at(-1)?.source;
@@ -158,27 +188,29 @@ export function parameterChoices(
     }
   } else if (view.kind === "supply") {
     const { row, data } = view;
-    subject = join("Fresh reads", sourceName(ctx, review.source), routerProfile(row.activeProfile));
-    placeholder = join(row.placement, "A stored value can differ · choose a read");
+    const hooks = data.reads.some(read => read.hook);
+    subject = join(hooks ? "If called" : "Fresh reads", sourceName(ctx, review.source), routerProfile(row.activeProfile));
+    placeholder = join(row.placement, hooks ? "Hook inputs and fresh calls · no execution assumed"
+      : "A stored value can differ · choose a read");
     back = { action: "parameters", label: "Back to Routing Context" };
     for (const read of data.reads) {
       // Separate the first key's source from other keys (such as a query
       // field). All projections stay available in the selected read.
-      const { label, result } = primary(read, null);
+      const { label, result, used } = primary(read, null);
       // Excluding the query also excludes a same-named query value, even
       // when the path provides that key. The results list can include absent
       // keys, so its length is not the number of fields the call returns.
       const excludesQuery = read.includesQuery === false && (data.query?.length ?? 0) > 0;
-      const others = read.results.filter(item => item !== result
-        && !(item.values?.length === 0 && excludedQuery(read, item, data))).length;
+      const others = read.results.filter(item => item !== result && !queryOnly(read, item, data)).length;
       const more = others === 1 ? "Check 1 other key" : `Check ${others} other keys`;
       items.push({ action: "parameters", view: { kind: "read", from: view, read },
-        label, description: read.mergeStrategy,
-        detail: short(join(result ? origin(result, data.chain) : read.reason,
+        label, description: join(role(read), read.hook && read.owner),
+        detail: short(join(result ? origin(read, result, data) : read.reason,
+          read.hook && result && !used && "Use not established",
           excludesQuery && "Query excluded", others > 0 && more, sourceName(ctx, read.method ?? read.source))) });
     }
     if (data.reason || !data.reads.length) {
-      const why = data.reason ?? "No getRouteParameters call established. Check loading(params) and guards separately.";
+      const why = data.reason ?? "No supported helper or hook input established. Other code may still use these values.";
       explain("Coverage", why, why);
     }
     if (data.chain.some(level => level.path.length)) {
@@ -197,36 +229,38 @@ export function parameterChoices(
     const read = view.kind === "example" ? view.example.read : view.read;
     const key = view.kind === "example" ? view.from.reader.key : null;
     const data = row.parameters;
-    const chain = data?.chain.filter(level => level.depth <= read.depth) ?? [];
-    subject = join("Fresh read", reader(read), read.mergeStrategy, routerProfile(row.activeProfile));
-    placeholder = join(row.placement, "A stored value can differ");
+    const chain = localLevels(read, data);
+    subject = join(!read.hook && "Fresh read", reader(read), role(read), routerProfile(row.activeProfile));
+    placeholder = join(row.placement, read.hook ? "No hook execution assumed" : "A stored value can differ");
     back = { action: "parameters", view: view.from, label: example ? "Back to incoming examples" : "Back to parameter reads" };
     const displayed = read.results.filter(result => key == null || result.key === key);
-    const excluded = displayed.filter(result => result.values?.length === 0 && excludedQuery(read, result, data));
+    const excluded = displayed.filter(result => queryOnly(read, result, data));
     for (const result of displayed) {
       if (excluded.includes(result)) continue;
       const value = `${result.key} → ${resultText(read, result)}`;
-      const detail = join(origin(result, chain) || (result.values == null ? read.reason ?? "Insufficient evidence for this read"
+      const detail = join(origin(read, result, data) || (result.values == null ? read.reason ?? "Insufficient evidence for this read"
         : "No supplied value for this read"), excludedQuery(read, result, data) && `Query ${result.key} excluded`);
       const lines = [
-        join(read.owner, reader(read), read.mergeStrategy), value, detail,
+        join(read.owner, reader(read), role(read)), value, detail,
         read.includesQuery == null ? "Query handling unresolved" : read.includesQuery ? "Includes query" : "Excludes query",
         ...chain.flatMap(level => level.path.filter(field => field.key === result.key)
           .map(field => `${name(level)} · ${field.key}: ${literal(field.key, field.value)}`)),
-        row.placement, sourceName(ctx, source), "For a fresh call on this navigation. A stored value can differ.",
+        row.placement, sourceName(ctx, source),
+        read.hook ? "Input to this hook if invoked. The navigation can stop or reuse a component."
+          : "For a fresh call on this navigation. A stored value can differ.",
       ];
       explain(value, detail, lines.filter(Boolean).join("\n"), sourceName(ctx, source));
     }
     if (excluded.length) {
       const keys = excluded.map(item => item.key).join(", ");
-      const reason = "This read excludes the query. These keys are present in the URL but absent from the returned object.";
+      const reason = "These keys are in the query, which this input excludes. They aren't supplied by the path.";
       explain(`${keys} · excluded by this read`, "Present in the query, absent from this read", reason, sourceName(ctx, source));
     }
     if (!displayed.length) {
       const why = read.reason ?? data?.reason ?? "No value established for this key.";
       explain("Reading unresolved", why, why);
     }
-    open(cursor(read.method, read.source), "Open parameter read");
+    open(cursor(read.method, read.source), openRead(read));
     const kind = example?.kind ?? review.kind;
     open(cursor(example ? example.selection : review.selection, source),
       kind === "imperative" ? "Open incoming call" : kind === "guard" ? "Open guard return" : "Open incoming link");

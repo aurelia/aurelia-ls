@@ -637,12 +637,12 @@ test("a parameter reader cannot navigate to a descendant path outside its scope"
   expect(h.message.mock.calls[0]?.[1]?.detail).not.toContain("D-52");
 });
 
-test("a proven path without a getRouteParameters call does not rule out lifecycle consumers", async () => {
+test("a proven path without a helper or supported hook does not rule out other consumers", async () => {
   const h = trace({ ...first, reads: [] });
   const pending = h.run();
   const list = await readParameters(h);
   expect(list.items).toContainEqual(expect.objectContaining({
-    label: "Coverage", detail: "No getRouteParameters call established. Check loading(params) and guards separately.",
+    label: "Coverage", detail: "No supported helper or hook input established. Other code may still use these values.",
   }));
   expect(list.items.some(row => row.label === "Path values")).toBe(true);
   list.pick.hide();
@@ -666,4 +666,89 @@ test("decoded likely credentials are not repeated when a different file opens th
   detail.pick.accept(0);
   await pending;
   expect(h.message.mock.calls[0]?.[1]?.detail).not.toContain("private");
+});
+
+const billed: NavigationParameterProjection = {
+  ...child, hook: "loading", channel: "params", usedKeys: ["id"], mergeStrategy: "local", label: "params",
+  includesQuery: true, includeQueryParams: null,
+};
+const matched: NavigationParameterProjection = { ...billed, channel: "next.params", label: "next", includesQuery: false };
+const conflicting: NavigationParameters = {
+  ...first, query: [{ key: "id", value: "Q-99" }, { key: "ref", value: "nav" }],
+  reads: [billed, matched, { ...child, includesQuery: true, results: [
+    { key: "id", values: [{ ...detailId, origin: "query", value: "Q-99" }], reason: null },
+  ] }],
+};
+
+test.each(["loading", "canLoad"] as const)("the %s input and next.params are not helper calls or inherited path values", async hook => {
+  const h = trace({ ...conflicting, reads: conflicting.reads.map(read => read.hook ? { ...read, hook } : read) });
+  const pending = h.run();
+  const list = await readParameters(h);
+  expect(list.pick.title).toContain("If called");
+  expect(list.items.slice(0, 3)).toMatchObject([
+    { label: `${hook} · params.id → "D-52"`, description: "If called · Detail",
+      detail: expect.stringContaining("From details/:id · Path wins over query") },
+    { label: `${hook} · next.params.id → "D-52"`, detail: expect.stringContaining("Own path only") },
+    { label: 'current.id → "Q-99"', description: "child-first", detail: expect.stringContaining("From query") },
+  ]);
+  list.pick.accept(0);
+  const selected = await h.picker(2);
+  expect(selected.pick.title).toContain(`${hook} · params · If called`);
+  expect(selected.items.every(item => !item.label.includes("accounts/:id"))).toBe(true);
+  expect(selected.items.some(item => item.label.includes("details/:id"))).toBe(true);
+  selected.pick.accept(0);
+  await pending;
+  expect(h.message.mock.calls[0]?.[1]?.detail).toContain("if invoked");
+  expect(h.message.mock.calls[0]?.[1]?.detail).not.toContain("A-17");
+  expect(h.write).not.toHaveBeenCalled();
+});
+
+test("used hook keys come before unrelated type fields, even when the used key is absent", async () => {
+  const h = trace({ ...first, reads: [{ ...billed, usedKeys: ["invoice"], results: [
+    ...billed.results, { key: "invoice", reason: null, values: [] },
+  ] }, { ...child, label: null }] });
+  const pending = h.run();
+  const list = await readParameters(h);
+  expect(list.items[0]?.label).toBe("loading · params.invoice → absent");
+  expect(list.items[1]?.label).toBe('getRouteParameters().id → "D-52"');
+  list.pick.hide();
+  await pending;
+});
+
+test.each([billed, matched])("an omitted optional segment keeps an own undefined property in $channel", async read => {
+  const h = trace({ ...conflicting, reads: [{ ...read, results: [
+    { key: "id", values: [], reason: null, ownUndefined: true },
+    { key: "ref", values: [], reason: null },
+  ] }] });
+  const pending = h.run();
+  const list = await readParameters(h);
+  expect(list.items[0]?.label).toContain("id → undefined");
+  expect(list.items[0]?.detail).toContain("key present");
+  list.pick.accept(0);
+  const detail = await h.picker(2);
+  expect(detail.items[0]?.label).toBe("id → undefined");
+  expect(detail.items[0]?.detail).toContain(read.includesQuery ? "Path wins over query" : "Query id excluded");
+  expect(detail.items[1]?.label).toBe(read.includesQuery ? "ref → absent" : "ref · excluded by this read");
+  detail.pick.hide();
+  await pending;
+});
+
+test.each(["params", "next.params"] as const)("a reverse %s example keeps its exact hook, navigation and source", async channel => {
+  const read = channel === "params" ? billed : matched;
+  const incoming = { ...input("A-24", 1), read, row: { ...row, parameters: conflicting } };
+  const h = harness({ ...readSite([]), operation: "loading",
+    reader: { key: "id", read, incoming: [incoming], owners: [], reason: null } });
+  const pending = h.run();
+  const list = await h.picker();
+  expect(list.pick.title).toContain(`loading · ${channel}.id · If called`);
+  expect(list.items[0]?.detail).not.toContain("accounts/:id");
+  expect(list.items[0]?.detail).toContain(channel === "params" ? "Path wins over query" : "Own path only");
+  list.pick.accept(0);
+  const detail = await h.picker(1);
+  expect(detail.items.some(item => item.label === "Open incoming link")).toBe(true);
+  detail.pick.accept(detail.items.findIndex(item => item.label === "Open loading input"));
+  await pending;
+  expect(h.show).toHaveBeenCalledWith(h.peer, { preview: true,
+    selection: { start: method.range.start, end: method.range.start } });
+  expect(h.write).not.toHaveBeenCalled();
 });
