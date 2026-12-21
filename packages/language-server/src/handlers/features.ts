@@ -9,7 +9,6 @@ import {
   isRouterMigrationTarget,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
-  SemanticRuntimeAnswerSelection,
   type SemanticRuntimeAnswer,
   type SemanticTemplateRenameResult,
 } from "@aurelia-ls/semantic-runtime";
@@ -44,7 +43,7 @@ import { handleDocumentSymbols } from "./document-symbols.js";
 import { handleWorkspaceSymbols } from "./workspace-symbols.js";
 import { handleSelectionRanges } from "./selection-ranges.js";
 import { handleLinkedEditingRange } from "./linked-editing-ranges.js";
-import { editInputProblem, renameTargetProblem, sourceEditTargetProblem } from "./rename-targets.js";
+import { editInputProblem, renameRefusalEvidence, renameTargetProblem, sourceEditTargetProblem } from "./rename-targets.js";
 import { handleFoldingRanges } from "./folding-ranges.js";
 import {
   bindingModeInlayHintsEnabled,
@@ -339,7 +338,7 @@ export function handlePrepareRename(
   if (!doc) return Promise.resolve(null);
   if (!isTemplateDocument(doc)) return Promise.resolve(null);
 
-  return operation.templateRename(doc.uri, params.position).then((response) => {
+  return operation.templateRename(doc.uri, params.position).then(async (response) => {
     if (response.value.status !== "available") {
       if (response.value.reason !== "cursor-not-on-renameable-reference"
         && response.value.reason !== "no-source-backed-member" && response.value.reason !== "no-aurelia-references") {
@@ -348,7 +347,7 @@ export function handlePrepareRename(
           (uri) => operation.documents.lookupReadableDocument(uri),
           { documentUris: ctx.documentUris, originDocument: doc },
         );
-        throw renameCandidateResponseError(response, candidateMapping);
+        throw renameCandidateResponseError(response, candidateMapping, await renameRefusalEvidence(ctx, operation, doc, response));
       }
       return null;
     }
@@ -379,7 +378,7 @@ export async function handleRename(
       (uri) => operation.documents.lookupReadableDocument(uri),
       { documentUris: ctx.documentUris, originDocument: doc },
     );
-    throw renameCandidateResponseError(response, candidateMapping);
+    throw renameCandidateResponseError(response, candidateMapping, await renameRefusalEvidence(ctx, operation, doc, response));
   }
   const mapping = mapSemanticRuntimeTemplateRenameEdit(response, (uri) => operation.documents.lookupDocumentSnapshot(uri), {
     documentUris: ctx.documentUris,
@@ -397,13 +396,13 @@ export async function handleRename(
 function renameCandidateResponseError(
   response: SemanticRuntimeAnswer<SemanticTemplateRenameResult>,
   mapping: ReturnType<typeof mapSemanticRuntimeTemplateRenameCandidates>,
+  evidence: Awaited<ReturnType<typeof renameRefusalEvidence>>,
 ): ResponseError<RenameCandidateRefusalData> {
-  const { reason, selectedMemberName, activeSource, editBlocker, displayText } = response.value;
+  const { reason, displayText } = response.value;
   const message = displayText || response.summary;
   const data: RenameCandidateRefusalData = {
     reason,
-    ...(response.selection === SemanticRuntimeAnswerSelection.Exact && activeSource && selectedMemberName ? { selectedMemberName } : {}),
-    ...(editBlocker ? { editBlocker } : {}),
+    ...evidence,
     candidates: mapping.value,
     mappingFailures: mapping.failures,
   };

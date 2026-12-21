@@ -6,6 +6,7 @@ import { documentUriIdentityKey } from "../../core/uri-identity.js";
 import type { VscodeApi } from "../../vscode-api.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
 import { assertRenamePlan } from "../rename/native-rename.js";
+import { refusalFor, scriptRenameFailure, showRenameRefusal } from "../rename/rename-refusal.js";
 import { requireSynchronizedInputs } from "../project-inputs.js";
 import { projectReviewCommand, projectReviewSession } from "./project-review.js";
 import { createPreviewDiff, previewFiles, type FilePreview, type PreviewDiff } from "./edit-preview.js";
@@ -51,12 +52,18 @@ export function createRenamePreview(ctx: ClientContext, own: OwnContribution) {
   const { vscode } = ctx;
   const compare = createPreviewDiff(ctx, own, "aurelia-rename-preview", "Rename");
   return projectReviewCommand(ctx, own, "Could not preview this rename. Check Aurelia Output.", async cancellation => {
+    const document = vscode.window.activeTextEditor?.document;
+    const attempt: { newName?: string } = {};
     try {
-      return await previewRename(ctx, cancellation, compare);
+      return await previewRename(ctx, cancellation, compare, attempt);
     } catch (error) {
       if (!cancellation.token.isCancellationRequested) {
-        const reason = error instanceof Error ? error.message : String(error);
-        await vscode.window.showWarningMessage(`Aurelia rename: ${reason}`);
+        const refusal = refusalFor(error);
+        if (document && (refusal.review || refusal.uncertainBinding || refusal.observation)) {
+          await showRenameRefusal(vscode, ctx, document, refusal, attempt.newName, false, cancellation.token);
+        } else {
+          await vscode.window.showWarningMessage(`Aurelia rename: ${refusal.detail}`);
+        }
       }
       return false;
     }
@@ -65,7 +72,7 @@ export function createRenamePreview(ctx: ClientContext, own: OwnContribution) {
 
 async function previewRename(
   ctx: ClientContext, cancellation: CancellationTokenSource,
-  compare: PreviewDiff,
+  compare: PreviewDiff, attempt: { newName?: string },
 ): Promise<boolean> {
   const { vscode, lsp, languageClient } = ctx;
   const { token } = cancellation;
@@ -90,7 +97,7 @@ async function previewRename(
     if (answer.status === "not-applicable") {
       throw new Error("No Aurelia edit plan. A script-only rename can leave template uses unchanged. Check object and payload keys before renaming.");
     }
-    if (answer.status === "blocked" || answer.status === "refused") throw new Error(answer.message);
+    if (answer.status === "blocked" || answer.status === "refused") throw scriptRenameFailure(answer);
     if (answer.candidateCount) throw new Error("Unresolved references prevent a complete rename.");
     return answer;
   };
@@ -117,6 +124,7 @@ async function previewRename(
   if (!newName || newName === initial.placeholder || !sameCursor()) return false;
   if (!current()) throw new Error(changed);
 
+  attempt.newName = newName;
   const readPlan = async () => {
     if (!script) return lsp.renameTemplate(uri, position, newName, token);
     const answer = await readScript(newName);

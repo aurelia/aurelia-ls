@@ -64,7 +64,7 @@ import { handleActiveFileCheck } from "./diagnostics.js";
 import { handleRouterMigration, handleRouterMigrationSites } from "./router-migration.js";
 import { handleRouterProjects } from "./router-projects.js";
 import { handleRouterMigrationEdit } from "./router-migration-edit.js";
-import { editInputProblem, renameTargetProblem } from "./rename-targets.js";
+import { editInputProblem, renameRefusalEvidence, renameTargetProblem } from "./rename-targets.js";
 import {
   AppProjectSelection,
   AureliaProtocolRequest,
@@ -806,15 +806,13 @@ export async function handleRenameFromTs(
         candidates,
       };
     }
-    const { selectedMemberName, activeSource } = answer.value;
     const refused = answer.value.status === "invalid-name" || reason === "unresolved-candidates"
       || reason === "name-conflict" || reason === "shared-template-targets";
     return {
       status: refused ? "refused" : "blocked",
       reason,
       message,
-      ...(answer.value.editBlocker && { editBlocker: answer.value.editBlocker }),
-      ...(answer.selection === SemanticRuntimeAnswerSelection.Exact && activeSource && selectedMemberName ? { selectedMemberName } : {}),
+      ...await renameRefusalEvidence(ctx, operation, doc, answer),
       templateReferenceCount,
       typeScriptReferenceCount,
       candidateCount,

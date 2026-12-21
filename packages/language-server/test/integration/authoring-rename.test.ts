@@ -3,7 +3,7 @@ import path from "node:path";
 import { expect, test } from "vitest";
 import { LSPErrorCodes } from "vscode-languageserver/node";
 import {
-  AureliaProtocolRequest, type ProtocolWorkspaceEdit, type RenameFromTsResponse, type RenamePreparation,
+  AureliaProtocolRequest, aureliaWorkspaceEditContentRevision, type ProtocolWorkspaceEdit, type RenameFromTsResponse, type RenamePreparation,
 } from "../../src/protocol.js";
 import {
   changeDocument, copyFixtureDirectory, createAureliaAppFixture, fileUri, initialize, normalizedUriPath,
@@ -168,6 +168,78 @@ export class App {}`;
     rmSync(root, { recursive: true, force: true });
   }
 }, 90_000);
+
+test("a rename refusal identifies the other dependency, and a fresh plan follows the repaired key", async () => {
+  const view = '<p>${price}</p><p>${total}</p>';
+  const quoted = "'pr\\x69ce'";
+  const model = (key: string) => [
+    "import { customElement, computed } from 'aurelia';",
+    "import template from './app.html';",
+    "@customElement({ name: 'ticket-price', template }) export class AppRoot {",
+    "  price = 7;",
+    "  /* 🚆 */ @computed(" + key + ")",
+    "  get total() { return this.price * 2; }",
+    "  increase() { this.price++; }",
+    "}",
+  ].join("\r\n");
+  const original = model(quoted);
+  const root = createAureliaAppFixture({ "src/app.ts": original, "src/app.html": view });
+  const { connection, child, dispose, getStderr } = startServer(root);
+  const script = fileUri(root, "src/app.ts");
+  const template = fileUri(root, "src/app.html");
+  const ts = (documentVersion: number, newName?: string) =>
+    connection.sendRequest<RenameFromTsResponse>(AureliaProtocolRequest.RenameFromTypeScript, {
+      uri: script, position: positionAt(original, original.indexOf("price =") + 1), newName, documentVersion,
+    });
+  const html = { textDocument: { uri: template }, position: positionAt(view, view.indexOf("price") + 1) };
+  const propose = () => connection.sendRequest<ProtocolWorkspaceEdit>("textDocument/rename", { ...html, newName: "fare" });
+  const location = (text: string, value: string, documentVersion: number) => ({
+    uri: script, documentVersion, contentRevision: aureliaWorkspaceEditContentRevision(text),
+    range: { start: positionAt(text, text.indexOf(value)), end: positionAt(text, text.indexOf(value) + value.length) },
+  });
+  try {
+    await initialize(connection, child, getStderr, root);
+    openDocument(connection, script, "typescript", original);
+    openDocument(connection, template, "html", view);
+    const refusal = {
+      reason: "unresolved-candidates", editBlocker: "observation-target-unverified",
+      review: { documentVersion: 1, source: location(original, quoted, 1) },
+    };
+    expect(await ts(1)).toMatchObject({ status: "refused", ...refusal });
+    expect(await ts(1, "fare")).toMatchObject({ status: "refused", ...refusal });
+    await expect(connection.sendRequest("textDocument/prepareRename", html))
+      .rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed, data: refusal });
+    await expect(propose()).rejects.toMatchObject({ code: LSPErrorCodes.RequestFailed, data: refusal });
+
+    const capture = model("'fare'");
+    changeDocument(connection, script, capture, 2);
+    const source = location(capture, "fare", 2);
+    expect(await ts(2, "fare")).toMatchObject({ status: "refused", reason: "name-conflict", review: { documentVersion: 2, source } });
+    await expect(propose()).rejects.toMatchObject({ data: { reason: "name-conflict", review: { documentVersion: 1, source } } });
+
+    const fixed = model("'price'");
+    changeDocument(connection, script, fixed, 3);
+    const result = await ts(3, "fare");
+    if (result.status !== "success") throw new Error(JSON.stringify(result));
+    const plan = edits(await propose());
+    expect(plan).toEqual(edits(result.workspaceEdit));
+    expect(plan).toHaveLength(5);
+    expect(plan).toContainEqual({ file: "app.ts", text: "fare", start: positionAt(fixed, fixed.indexOf("'price'") + 1) });
+    changeDocument(connection, template, "<p>${total}</p>", 2);
+    // Do not hand a key used only by the decorator back to the TS-only provider.
+    expect(await ts(3)).toMatchObject({ status: "available", placeholder: "price" });
+    const indirect = await ts(3, "fare");
+    if (indirect.status !== "success") throw new Error(JSON.stringify(indirect));
+    expect(edits(indirect.workspaceEdit)).toEqual(plan.filter(edit => edit.file === "app.ts"));
+    expect(readFileSync(path.join(root, "src/app.ts"), "utf8")).toBe(original);
+    expect(readFileSync(path.join(root, "src/app.html"), "utf8")).toBe(view);
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 120_000);
 
 test("native and template rename keep observable and watched inputs connected and block a stale dynamic watcher", async () => {
   const view = '<input value.bind="filter"><input value.bind="station">';

@@ -1902,11 +1902,22 @@ export interface RenameCandidateLocation {
   readonly reason: SemanticTemplateReferenceCandidateReason | `${SemanticTemplateReferenceCandidateReason}`;
 }
 
-/** RequestFailed data for a semantic rename refusal. Never derive the subject from a fallback word range. */
-export interface RenameCandidateRefusalData {
-  readonly reason: string | null;
+/** One disputed site authorized for inspection, never for a replacement. */
+export interface RenameReview {
+  readonly projectRootUri: string;
+  readonly documentVersion: number;
+  readonly source: ReviewLocation;
+}
+
+export interface RenameRefusalEvidence {
   readonly selectedMemberName?: string;
   readonly editBlocker?: SemanticTemplateRenameResult["editBlocker"];
+  readonly review?: RenameReview;
+}
+
+/** RequestFailed data for a semantic rename refusal. Never derive the subject from a fallback word range. */
+export interface RenameCandidateRefusalData extends RenameRefusalEvidence {
+  readonly reason: string | null;
   readonly candidates: readonly RenameCandidateLocation[];
   readonly mappingFailures: readonly string[];
 }
@@ -1940,21 +1951,17 @@ export type RenameFromTsResponse = RenamePreparation & {
   typeScriptReferenceCount: number;
   candidateCount: number;
   candidates: readonly RenameCandidateLocation[];
-} | {
+} | RenameRefusalEvidence & {
   status: "refused";
   reason: string;
-  editBlocker?: SemanticTemplateRenameResult["editBlocker"];
-  selectedMemberName?: string;
   message: string;
   templateReferenceCount: number;
   typeScriptReferenceCount: number;
   candidateCount: number;
   candidates: readonly RenameCandidateLocation[];
-} | {
+} | RenameRefusalEvidence & {
   status: "blocked";
   reason: string;
-  editBlocker?: SemanticTemplateRenameResult["editBlocker"];
-  selectedMemberName?: string;
   message: string;
   failures?: readonly string[];
   templateReferenceCount?: number;

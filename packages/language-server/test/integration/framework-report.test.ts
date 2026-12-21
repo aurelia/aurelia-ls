@@ -358,7 +358,13 @@ test("hover explains only the disputed listener; a proven use can still navigate
     expect(await definition(uncertain) ?? []).toEqual([]);
     expect(await definition(certain)).toMatchObject([{ targetUri: script }]);
     await expect(connection.sendRequest("textDocument/rename", { ...certain, newName: "ship" }))
-      .rejects.toMatchObject({ data: { editBlocker: "listener-target-unverified" } });
+      .rejects.toMatchObject({ data: {
+        editBlocker: "listener-target-unverified",
+        review: { documentVersion: 1, source: {
+          uri: template, documentVersion: 1, contentRevision: aureliaWorkspaceEditContentRevision(original),
+          range: { start: positionAt(original, start), end: positionAt(original, start + 4) },
+        } },
+      } });
 
     const repaired = original.replace("left.stop.prevent", "left+stop+prevent");
     changeDocument(connection, template, repaired, 2);
@@ -428,7 +434,10 @@ test("full API freeze comparison, active draft and rollback keep independent own
     expect.soft(await connection.sendRequest(DefinitionRequest.type, location) ?? []).toEqual([]);
     await expect.soft(connection.sendRequest("textDocument/rename", { ...location, newName: "backup" }))
       .rejects.toMatchObject({ data: { editBlocker: "let-target-unverified" } });
-    expect.soft(await rename("orderId", "backup")).toMatchObject({ status: "refused", editBlocker: "let-target-unverified" });
+    expect.soft(await rename("orderId", "backup")).toMatchObject({
+      status: "refused", editBlocker: "let-target-unverified",
+      review: { source: { uri: template, contentRevision: aureliaWorkspaceEditContentRevision(markup) } },
+    });
     expect.soft(await rename("spare", "order_id")).toMatchObject({ status: "refused", editBlocker: "let-target-unverified" });
     expect(await rename("spare", "count")).toMatchObject({ status: "success" });
     changeDocument(connection, settings, '{"version":2,"frameworkProfile":"freeze"}', 3);

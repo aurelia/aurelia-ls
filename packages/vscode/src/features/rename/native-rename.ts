@@ -1,14 +1,10 @@
 import type { CancellationToken, Position, ProviderResult, Range, TextDocument, WorkspaceEdit } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
-import type { ProtocolWorkspaceEdit, RenameCandidateRefusalData } from "@aurelia-ls/language-server/protocol";
+import type { ProtocolWorkspaceEdit } from "@aurelia-ls/language-server/protocol";
+import type { ClientContext } from "../../core/context.js";
+import { refusalFor, showRenameRefusal, type Refusal } from "./rename-refusal.js";
 
 type Location = Range | { range: Range; placeholder: string; selectionKey?: string };
-interface Refusal {
-  readonly detail: string;
-  readonly uncertainBinding?: "<let>" | "event listener";
-  readonly subject?: string;
-  readonly cause?: string;
-}
 interface Claim {
   readonly version: number;
   readonly current: () => boolean;
@@ -17,60 +13,6 @@ interface Claim {
 }
 
 const changed = "The source or Aurelia workspace changed. Retry the rename.";
-
-function refusalFor(error: unknown): Refusal {
-  const detail = error instanceof Error ? error.message : String(error);
-  if (!(error instanceof Error) || !("data" in error) || !error.data || typeof error.data !== "object") {
-    return { detail };
-  }
-  // Only use labels supplied by a semantic rename refusal. Other requests
-  // (including stale checks and edit validation) may also throw errors with data.
-  const data = error.data as Partial<RenameCandidateRefusalData> & { status?: unknown };
-  const template = Array.isArray(data.candidates) && Array.isArray(data.mappingFailures);
-  if (!template && data.status !== "blocked" && data.status !== "refused") return { detail };
-  const subject = data.selectedMemberName;
-  if (data.reason === "unresolved-candidates"
-    && (data.editBlocker === "let-target-unverified" || data.editBlocker === "listener-target-unverified")) {
-    return { detail, subject: typeof subject === "string" ? subject : undefined,
-      uncertainBinding: data.editBlocker === "let-target-unverified" ? "<let>" : "event listener" };
-  }
-  if (typeof subject !== "string" || !subject) return { detail };
-  switch (data.reason) {
-    case "source-not-editable":
-      // Other branches include an unverified token or an affected *use* outside the project.
-      if (template && data.editBlocker === "resource-declaration-not-editable") {
-        return { detail, subject, cause: "declaration outside edit scope" };
-      }
-      break;
-    case "name-conflict": return { detail, subject, cause: "name conflict" };
-    case "invalid-new-name": return { detail, subject, cause: "invalid new name" };
-    case "unresolved-candidates": return { detail, subject, cause: "unresolved references" };
-    case "incomplete-template-coverage": return { detail, subject, cause: "incomplete template analysis" };
-  }
-  return { detail, subject };
-}
-
-function warning(refusal: Refusal, file: string, newName?: string, remembered = false): string {
-  const { subject, cause, detail } = refusal;
-  const to = newName == null ? "" : ` to “${newName}”`;
-  if (refusal.uncertainBinding) {
-    // VS Code can keep this warning visible through a successful retry.
-    // Lead with the specific attempt, even before expanding a clipped toast.
-    const source = subject ? `“${subject}” in ${file}` : file;
-    const headline = newName == null
-      ? `First check: uncertain ${refusal.uncertainBinding}. Rename blocked for ${source}.`
-      : `No rename${to}: uncertain ${refusal.uncertainBinding}${remembered ? " (first check)" : ""}. Source: ${source}.`;
-    return `${headline} Run Aurelia: Review Framework Version. ${detail}`;
-  }
-  if (!subject) {
-    return `Aurelia rename blocked${to} in ${file}: ${remembered ? "Earlier check: " : ""}${detail}`;
-  }
-  // A submitted veto is about this attempt. We did not reanalyze the declaration.
-  const headline = remembered
-    ? `No rename${to}: “${subject}” blocked at first check.`
-    : `Cannot rename “${subject}”${to}${cause ? `: ${cause}` : ""}.`;
-  return `${headline} Aurelia · ${file}: ${detail}`;
-}
 
 export function renamePositionKey(position: Position): string {
   return `${position.line}:${position.character}`;
@@ -94,13 +36,14 @@ export function assertRenamePlan(
  * Claim the location during preparation and consume a refusal with an empty edit at execution.
  * No WorkspaceEdit is ever applied here: a successful provider returns its single plan to VS Code.
  */
-export function nativeRenameBoundary(vscode: VscodeApi) {
+export function nativeRenameBoundary(vscode: VscodeApi, ctx?: ClientContext) {
   // Another editor or command can prepare a different location while F2 still owns its
   // input. Only a completed prepare at the same position can supersede an abandoned one.
   const claims = new WeakMap<TextDocument, Map<string, Claim>>();
   const warn = (document: TextDocument, refusal: Refusal, newName?: string, remembered = false) => {
-    const file = document.uri.path.split("/").at(-1) || document.uri.toString();
-    void vscode.window.showWarningMessage(warning(refusal, file, newName, remembered));
+    // A failed notification must never release the native provider veto.
+    void showRenameRefusal(vscode, ctx, document, refusal, newName, remembered)
+      .catch(() => ctx?.logger.warn("Could not display the Aurelia rename refusal."));
   };
 
   return {
@@ -152,7 +95,11 @@ export function nativeRenameBoundary(vscode: VscodeApi) {
       try {
         if (token?.isCancellationRequested) return undefined;
         if (claim?.refusal != null) {
-          warn(document, claim.refusal, newName, true);
+          // The old explanation still applies to that attempt. Its jump
+          // belongs to the original editor and Worker, not a replacement.
+          const refusal = document.version === claim.version && claim.current()
+            ? claim.refusal : { ...claim.refusal, review: undefined };
+          warn(document, refusal, newName, true);
           return new vscode.WorkspaceEdit();
         }
         if (claim && (claim.version !== version || !claim.current())) throw new Error(changed);

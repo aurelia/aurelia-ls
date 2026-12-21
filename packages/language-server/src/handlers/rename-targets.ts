@@ -1,13 +1,44 @@
 import path from "node:path";
 import { realpathSync, statSync } from "node:fs";
 import type { ServerContext } from "../context.js";
-import type { ProtocolWorkspaceEdit } from "../protocol.js";
+import {
+  semanticExactSourceReference, SemanticRuntimeAnswerSelection,
+  type SemanticRuntimeAnswer, type SemanticTemplateRenameResult,
+} from "@aurelia-ls/semantic-runtime";
+import type { ProtocolWorkspaceEdit, RenameRefusalEvidence } from "../protocol.js";
+import { semanticSourceReferenceFilePath } from "../mapping/source-locations.js";
+import { selectReviewProject } from "./review-project.js";
 import type { SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isHostPathAtOrUnder } from "../utils/document-uri.js";
 
 type EditSourceContext = Pick<ServerContext, "documentUris"> & {
   readonly presentations: Pick<ServerContext["presentations"], "editBlockers">;
 };
+
+/** Both rename entrances must explain the same refusal. A candidate is
+ * not an edit; even a jump into the project needs its own location proof. */
+export async function renameRefusalEvidence(
+  ctx: ServerContext, operation: SemanticRuntimeLspOperation,
+  origin: { readonly uri: string; readonly version: number },
+  answer: SemanticRuntimeAnswer<SemanticTemplateRenameResult>,
+): Promise<RenameRefusalEvidence> {
+  const { selectedMemberName, activeSource, editBlocker, blockingSource, candidateRows } = answer.value;
+  const evidence = {
+    ...(answer.selection === SemanticRuntimeAnswerSelection.Exact && activeSource && selectedMemberName ? { selectedMemberName } : {}),
+    ...(editBlocker ? { editBlocker } : {}),
+  };
+  const site = semanticExactSourceReference(blockingSource ?? candidateRows[0]?.source ?? null);
+  if (!site || site.start == null || site.end == null || site.start >= site.end) return evidence;
+  const filePath = semanticSourceReferenceFilePath(site, ctx.documentUris);
+  if (!filePath) return evidence;
+  const scope = await selectReviewProject(ctx, { uri: origin.uri, documentVersion: origin.version }, operation);
+  if (scope.status !== "ready") return evidence;
+  const locate = await scope.locations([filePath]);
+  const source = locate({ filePath, start: site.start, end: site.end });
+  if (!source?.range) return evidence;
+  const { projectRootUri, documentVersion } = scope.project;
+  return { ...evidence, review: { projectRootUri, documentVersion, source } };
+}
 
 /** Do not infer the absence of a use from the last editor that synchronized it. */
 export async function editInputProblem(

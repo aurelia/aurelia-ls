@@ -4,6 +4,7 @@ import type { ClientFeature } from "../../core/feature.js";
 import type { ClientContext } from "../../core/context.js";
 import type { RenameFromTsResponse } from "../../types.js";
 import { assertWorkspaceEditTransactionCurrent } from "../../workspace-edit-versions.js";
+import { scriptRenameFailure } from "./rename-refusal.js";
 import { assertRenamePlan, nativeRenameBoundary } from "./native-rename.js";
 import { AureliaSemanticSessionState } from "../../client-core.js";
 import { projectInputScope, requireSynchronizedInputs } from "../project-inputs.js";
@@ -28,7 +29,7 @@ export const RenameFeature: ClientFeature = {
 
 export function createRenameProvider(ctx: ClientContext): RenameProvider {
   const { vscode, languageClient, lsp } = ctx;
-  const boundary = nativeRenameBoundary(vscode);
+  const boundary = nativeRenameBoundary(vscode, ctx);
   const ownerFor = (document: TextDocument) => {
     if (!renameLanguages.includes(document.languageId)) return undefined;
     const state = languageClient.semanticSessionStateForUri(document.uri);
@@ -156,17 +157,6 @@ async function scriptEdit(
   if (result.status === "not-applicable") return null;
   if (result.status !== "success") throw new Error("Aurelia rename returned a prepare result for an edit request.");
   return result.workspaceEdit;
-}
-
-function scriptRenameFailure(response: Extract<RenameFromTsResponse, { status: "blocked" | "refused" }>): Error {
-  const base = response.message || `Aurelia cross-domain rename ${response.status}: ${response.reason}`;
-  const candidates = response.candidates ?? [];
-  const locations = candidates.map((candidate) =>
-    `${candidate.uri}:${candidate.range.start.line + 1}:${candidate.range.start.character + 1} (${candidate.reason})`
-  ).join(", ");
-  // Carry the same semantic identity as the template provider's RequestFailed.data.
-  const message = locations ? `${base} Unresolved authored locations: ${locations}` : base;
-  return Object.assign(new Error(message), { data: response });
 }
 
 function assertNoUnresolvedCandidates(

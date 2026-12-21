@@ -123,6 +123,85 @@ test("palette visibility grants no rename when the active HTML has no applicable
   expect(h.apply).not.toHaveBeenCalled();
 });
 
+test.each(["script", "template", "changed source", "changed owner", "stale coordinates", "dismissed", "cancelled", "details"])(
+  "offers a read-only jump to the disputed token, not another rename: %s", async outcome => {
+    const fromTemplate = outcome === "template";
+    const h = harness(fromTemplate ? template : script);
+    const review = {
+      projectRootUri: "file:///repo", documentVersion: fromTemplate ? 1 : 3,
+      source: {
+        uri: template, documentVersion: 1, range: replacement(0, 21).range,
+        contentRevision: aureliaWorkspaceEditContentRevision(outcome === "stale coordinates" ? "other" : templateText),
+      },
+    };
+    const refusal = {
+      reason: "unresolved-candidates", editBlocker: "observation-target-unverified", selectedMemberName: "label",
+      message: "Authored key needs review.", review,
+      candidates: [
+        { uri: template, range: replacement(0, 21).range, name: "label", reason: "observation-target-unverified" },
+        { uri: template, range: replacement(0, 5).range, name: "label", reason: "observation-target-unverified" },
+      ],
+    };
+    if (fromTemplate) {
+      const error = Object.assign(new Error(refusal.message), { data: { ...refusal, mappingFailures: [] } });
+      h.prepareTemplateRename.mockRejectedValueOnce(error);
+    } else {
+      h.renameFromTs.mockResolvedValueOnce({ ...refusal, status: "refused" } as never);
+    }
+    const open = vi.fn(async () => h.html);
+    Object.assign(h.vscode.workspace, { openTextDocument: open });
+    h.warn.mockImplementationOnce(() => {
+      if (outcome === "changed source") h.html.version++;
+      if (outcome === "changed owner") h.session.incarnation++;
+      if (outcome === "cancelled") h.dispose();
+      return (outcome === "dismissed" ? undefined : outcome === "details" ? "Details" : "Show Location") as never;
+    });
+    await h.run();
+    expect(h.warn.mock.calls[0]?.[0]).toContain("card.html:1:22 (2 candidates)");
+    expect(h.warn.mock.calls[0]?.[0]).toContain("observes");
+    expect(h.warn.mock.calls[0]?.[0]).not.toContain("Framework Version");
+    expect(h.input).not.toHaveBeenCalled();
+    expect(h.apply).not.toHaveBeenCalled();
+    if (outcome === "script" || fromTemplate) {
+      expect(h.recorded.shownDocuments).toMatchObject([{ doc: h.html, opts: { selection: review.source.range } }]);
+    } else {
+      expect(open).not.toHaveBeenCalled();
+      expect(h.recorded.shownDocuments).toHaveLength(0);
+      if (outcome === "details") {
+        const detail = h.recorded.infoMessageRequests[0]?.items[0] as unknown as { detail: string };
+        expect(detail.detail).toContain(refusal.message);
+        expect(detail.detail.match(/card\.html:1:\d+/g)).toEqual(["card.html:1:22", "card.html:1:6"]);
+        expect(detail.detail).not.toContain("file://");
+      } else if (outcome !== "dismissed" && outcome !== "cancelled") {
+        expect(h.recorded.infoMessages.at(-1)).toContain("no longer current");
+      }
+    }
+    h.dispose();
+  },
+);
+
+test("keeps a contested destination visible for a long proposed name and preserves it in Details", async () => {
+  const h = harness();
+  const next = "planned".repeat(12) + "Capacity";
+  h.input.mockReturnValueOnce(next);
+  h.renameFromTs.mockResolvedValueOnce({ status: "available", placeholder: "label", selectionKey: "card.label" } as never)
+    .mockResolvedValueOnce({
+      status: "refused", reason: "name-conflict", message: "Another key refers to this member.", selectedMemberName: "label",
+      review: {
+        projectRootUri: "file:///repo", documentVersion: 3,
+        source: { uri: template, range: replacement(0, 5).range, documentVersion: 1,
+          contentRevision: aureliaWorkspaceEditContentRevision(templateText) },
+      },
+    } as never);
+  h.warn.mockReturnValueOnce("Details" as never);
+  await h.run();
+  expect(h.warn.mock.calls[0]?.[0]).toMatch(/^No rename to “planned.*….*Capacity” · card\.html:1:6/u);
+  expect(h.warn.mock.calls[0]?.[0]).not.toContain(next);
+  expect(h.recorded.infoMessageRequests[0]?.items).toMatchObject([{ detail: expect.stringContaining(next) }]);
+  expect(h.apply).not.toHaveBeenCalled();
+  h.dispose();
+});
+
 test.each([script, template])("previews the complete rename at %s and submits exactly one freshly verified edit", async origin => {
   const h = harness(origin);
   await h.run();
