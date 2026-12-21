@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
-export function routingApp(name, title, { language = 'ts', version = '2.0.0-rc.2', profile: frameworkProfile } = {}) {
+export function routingApp(name, title, { language = 'ts', version = '2.0.0-rc.2', profile: frameworkProfile, router = true } = {}) {
   assert.match(name, /^[a-z][a-z-]+$/);
   assert.ok(['ts', 'js'].includes(language));
   const files = {};
@@ -14,7 +14,7 @@ export function routingApp(name, title, { language = 'ts', version = '2.0.0-rc.2
   const module = name => 'src/' + name + '.' + language;
   const html = name => 'src/' + name + '.html';
   files['package.json'] = json({ name, private: true, type: 'module', dependencies: {
-    '@aurelia/kernel': version, '@aurelia/router': version, '@aurelia/runtime-html': version,
+    '@aurelia/kernel': version, ...(router ? { '@aurelia/router': version } : {}), '@aurelia/runtime-html': version,
   } });
   files['tsconfig.json'] = json({ compilerOptions: {
     module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022', allowJs: language === 'js',
@@ -26,12 +26,11 @@ export function routingApp(name, title, { language = 'ts', version = '2.0.0-rc.2
 <html lang="en"><head><base href="/"><title>${title}</title></head>
 <body><main id="app"></main><script type="module" src="/` + module('main') + '"></script></body></html>\n';
   files[module('main')] = `import { Aurelia, StandardConfiguration } from '@aurelia/runtime-html';
-import { RouterConfiguration } from '@aurelia/router';
-import { App } from './app';
+${router ? "import { RouterConfiguration } from '@aurelia/router';\n" : ''}import { App } from './app';
 
 const host = document.getElementById('app');
 if (!host) throw new Error('Missing application host');
-await new Aurelia().register(StandardConfiguration, RouterConfiguration).app({ host, component: App }).start();
+await new Aurelia().register(StandardConfiguration${router ? ', RouterConfiguration' : ''}).app({ host, component: App }).start();
 `;
 
   function add(id, kind, file, marker, token, selector = '#' + id) {

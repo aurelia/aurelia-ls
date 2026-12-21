@@ -1,8 +1,10 @@
+import assert from 'node:assert/strict';
 import { routingApp } from './routing-app.mjs';
 
 // A label and the record that a button updates need not have the same source.
 // Keep both visible, without an observed getter on a router-owned record.
-export function lifecycleFixture({ includeQuery = true, nested = false, ...options } = {}) {
+export function lifecycleFixture({ includeQuery = true, nested = false, loaded = 'field', ...options } = {}) {
+  assert.ok(['field', 'collision', 'method'].includes(loaded));
   const { files, module, html, language, add, stage } = routingApp('review-queue', 'Review queue', options);
   const ts = text => language === 'ts' ? text : '';
   files[module('main')] = files[module('main')].replace('StandardConfiguration, RouterConfiguration)',
@@ -75,6 +77,20 @@ export class ItemRoute {
 <output id="saved">\${saved}</output>
 <p repeat.for="routeParams of recent">Example <output id="shadow">\${routeParams.itemId}</output></p>
 `;
+  if (loaded === 'collision') {
+    files[script] = files[script].replaceAll('loadedId', 'loaded');
+    files[template] = files[template].replace('loadedId', 'loaded');
+    add('collision', 'member', script, "loaded = ''", 'loaded', '#loaded');
+  } else if (loaded === 'method') {
+    files[script] = files[script].replace('  save() {', `  ready = false;
+  loaded() {
+    this.ready = true;
+  }
+
+  save() {`);
+    files[template] += '<output id="ready">${ready}</output>\n';
+    add('method', 'hook', script, 'loaded()', 'loaded', '#ready');
+  }
   for (const [id, path] of links) add(id, 'link', html('app'), 'load="' + path + '"', path);
   add('path', 'path', module('app'), 'items/:itemId', 'itemId', null);
   add('hook', 'hook', script, 'loading(params', 'loading', '#loaded');

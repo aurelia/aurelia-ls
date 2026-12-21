@@ -22,6 +22,25 @@ function stage(t, options) {
 }
 
 for (const language of ['ts', 'js']) {
+  test('isolate a loaded data field from a callable hook in ' + language, t => {
+    const healthy = stage(t, { language });
+    const broken = stage(t, { language, loaded: 'collision' });
+    const callable = stage(t, { language, loaded: 'method' });
+    const script = 'src/item.' + language;
+    for (const [file, text] of Object.entries(healthy.files)) {
+      assert.equal(broken.files[file], text.replaceAll('loadedId', 'loaded'));
+    }
+    for (const [app, id, declaration] of [
+      [broken, 'collision', ts.isPropertyDeclaration], [callable, 'method', ts.isMethodDeclaration],
+    ]) {
+      const source = ts.createSourceFile(script, app.files[script], ts.ScriptTarget.Latest, true);
+      assert.deepEqual(source.parseDiagnostics, []);
+      const member = source.statements.find(ts.isClassDeclaration).members.find(m => m.name.text === 'loaded');
+      assert.ok(declaration(member));
+      assert.equal(app.cases.find(row => row.id === id).start, member.name.getStart());
+    }
+  });
+
   test('locate the loading argument, next node, fresh and stored calls and a shadow in ' + language, t => {
     const { files, cases } = stage(t, { language });
     const file = 'src/item.' + language;
