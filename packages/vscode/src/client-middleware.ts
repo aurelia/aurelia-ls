@@ -194,6 +194,11 @@ function navigationRequests(
       const hidden = unsynchronizedInput(vscode, uri => client.currentIncarnation(raw, uri.toString()) === incarnation);
       if (!hidden) return result;
       if (method === "textDocument/definition") return null as typeof result;
+      // Preserve the host's ordinary binding card and diagnostic in the
+      // same range, but never a reader inferred from unseen inputs.
+      if (marked(result) && typeof result.aureliaBindingMarkdown === "string") {
+        return { ...result, contents: { kind: "markdown", value: result.aureliaBindingMarkdown } };
+      }
       return { ...result, contents: { kind: "plaintext", value: `Routing context unavailable. ${hidden}` } };
     });
   };

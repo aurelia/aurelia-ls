@@ -630,6 +630,8 @@ export type FrameworkReportResponse =
  * before conversion, without parsing Markdown or affecting other providers. */
 export interface ActiveNavigationProjection {
   readonly aureliaNavigation: true;
+  /** When routing augments a template binding, keep the exact original for a client with unseen drafts. */
+  readonly aureliaBindingMarkdown?: string;
 }
 
 /** A single active routing operation, not a comparison or an edit request. */

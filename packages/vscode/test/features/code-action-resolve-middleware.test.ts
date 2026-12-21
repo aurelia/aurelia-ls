@@ -200,6 +200,20 @@ describe("active navigation responses", () => {
     expect(await request(h, "textDocument/hover", hover)).toBe(hover);
   });
 
+  test("a hidden draft withdraws only an added route reader, never the underlying binding or diagnostic", async () => {
+    const h = createHarness();
+    const settings = { ...h.source, uri: new StubUri("file:///tsconfig.json"), languageId: "jsonc", isDirty: true };
+    const binding = "A binding with a diagnostic and an authored Inspect Routing Context string.";
+    const value = { ...hover, aureliaBindingMarkdown: binding, range: { start: 5, end: 9 } };
+    h.vscode.workspace.textDocuments.push(settings);
+    expect(await request(h, "textDocument/hover", value)).toMatchObject({
+      contents: { kind: "markdown", value: binding }, range: value.range,
+    });
+    expect(await request(h, "textDocument/hover", value, () => h.source.version++)).toBeNull();
+    settings.isDirty = false;
+    expect(await request(h, "textDocument/hover", value)).toBe(value);
+  });
+
   test("withdraws an answer after an editor, dependent input or Worker changes", async () => {
     const h = createHarness();
     expect(await request(h, "textDocument/hover", hover, () => h.source.version++)).toBeNull();
