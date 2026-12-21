@@ -80,6 +80,55 @@ export interface SemanticNavigationParameters {
   readonly reason: string | null;
 }
 
+export interface SemanticNavigationHookContrast {
+  readonly key: string;
+  readonly hook: 'canLoad' | 'loading';
+  readonly channel: 'params' | 'next.params';
+  /** Preformatted scalar or repeated query, or the distinct markers absent / undefined.
+   * Consumers must still escape these strings for their presentation surface. */
+  readonly own: string;
+  readonly fresh: string;
+  readonly label: string | null;
+}
+
+function flatLiteral(read: SemanticNavigationParameterProjection, key: string): string | null {
+  const result = read.results.find(item => item.key === key);
+  if (!result?.values || result.reason || result.values.length > 1) return null;
+  const supplied = result.values[0];
+  if (!supplied) return result.ownUndefined ? 'undefined' : 'absent';
+  return supplied.value == null ? null : JSON.stringify(supplied.value);
+}
+
+/** For one selected plan, contrast a key actually read in the hook with
+ * the value available from a fresh helper on the same arriving component.
+ * Neither a hook invocation nor an assignment to an existing field is implied. */
+export function hookParameterContrast({ chain, reads }: SemanticNavigationParameters): SemanticNavigationHookContrast | null {
+  const depth = chain.at(-1)?.depth;
+  const local = reads.filter(r => r.depth === depth && r.ownership === 'direct' && r.owner && !r.reason);
+  const helpers = local.filter(r => !r.hook && (r.mergeStrategy === 'child-first' || r.mergeStrategy === 'parent-first'));
+  if (!helpers.length) return null;
+  // Prefer the actual first argument over next.params when both contrast.
+  for (const channel of ['params', 'next.params'] as const) {
+    for (const hook of local) {
+      if (hook.channel !== channel || !hook.hook || hook.mergeStrategy !== 'local') continue;
+      for (const key of hook.usedKeys ?? []) {
+        if (sensitiveRoutingParameterKey(key)) continue;
+        const own = flatLiteral(hook, key);
+        if (own == null) continue;
+        for (const helper of helpers) {
+          if (hook.owner !== helper.owner) continue;
+          const fresh = flatLiteral(helper, key);
+          if (fresh == null || fresh === own) continue;
+          const label = helper.label && helper.label !== hook.hook && helpers.filter(r => r.label === helper.label).length === 1
+            ? helper.label : null;
+          return { key, hook: hook.hook, channel, own, fresh, label };
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export interface SemanticNavigationParameterOwner {
   readonly activeProfile: SemanticFrameworkTarget | null;
   readonly registration: Source | null;
