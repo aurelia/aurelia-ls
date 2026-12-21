@@ -11,6 +11,7 @@ import { digest, fixtureInputs, read } from '../release-hosts/install.mjs';
 import { connectEditor, uri } from '../release-hosts/lsp.mjs';
 import { offset } from '../release-hosts/review.mjs';
 import { navigationFixture } from './navigation.mjs';
+import { parameterFixture } from './parameters.mjs';
 
 const version = '2.0.0-rc.2';
 const app = 'src/app.ts';
@@ -119,36 +120,47 @@ function connectCli(root) {
   };
 }
 
-async function savedReview(cli, root, site, expected, saved, branches) {
-  const filePath = path.join(root, site.file);
-  let request = { name: 'aurelia_explain', arguments: {
-    workspaceRoot: root, filePath, offset: site.start + 1, view: 'navigation', page: { size: 1 },
+function explain(root, site) {
+  return { name: 'aurelia_explain', arguments: {
+    workspaceRoot: root, filePath: path.join(root, site.file),
+    offset: site.start + 1, view: 'navigation', page: { size: 1 },
   } };
+}
+
+async function collect(cli, request, total, select) {
   const rows = [];
   let held;
   while (request) {
     const answer = await cli.ask(request);
     assert.equal(answer.result, 'answered', answer.summary);
     const { navigationContext, nextCall } = answer.value;
-    assert.equal(navigationContext.placementCount, expected.length);
-    assert.equal(navigationContext.rows.length, 1);
-    const [start, end] = selection(site);
-    assert.deepEqual(navigationContext.selection, { filePath, start, end });
-    rows.push(...navigationContext.rows);
-    assert.ok(rows.length <= expected.length, 'Repeated placement page');
+    const items = select(navigationContext);
+    assert.equal(items.length, 1);
+    rows.push(...items);
+    assert.ok(rows.length <= total, 'Repeated navigation page');
     held ??= nextCall;
     request = nextCall;
   }
-  check(rows, expected, site.kind, root, saved, branches);
-  assert.equal(Boolean(held), expected.length > 1);
-  return { held, second: rows[1] };
+  assert.equal(rows.length, total);
+  assert.equal(Boolean(held), total > 1);
+  return { held, second: rows[1], rows, select };
 }
 
-test('reassign the layouts while a shared link, a call and a placement page stay open', { timeout: 240_000 }, async t => {
-  const { root, files, cases, dispose } = navigationFixture();
-  const sites = ['dispatch-link', 'dispatch-call'].map(id => cases.find(site => site.id === id));
-  const owner = path.join(root, app);
-  const branches = files['src/branches.ts'];
+async function replay(cli, prior, changed) {
+  if (!prior.held) return;
+  const answer = await cli.ask(prior.held);
+  if (changed) {
+    assert.equal(answer.result, 'invalid');
+    assert.equal(answer.page.cursorProblem.kind, 'stale');
+    assert.ok(!answer.value.navigationContext && !answer.value.nextCall);
+  } else {
+    assert.equal(answer.result, 'answered');
+    assert.deepEqual(prior.select(answer.value.navigationContext), [prior.second]);
+  }
+}
+
+async function openApp(t, fixture) {
+  const { root, dispose } = fixture;
   const sessions = [];
   t.after(async () => {
     try { await Promise.all(sessions.map(session => session.close())); } finally { dispose(); }
@@ -159,6 +171,14 @@ test('reassign the layouts while a shared link, a call and a placement page stay
   sessions.push(lsp);
   const cli = connectCli(root);
   sessions.push(cli);
+  return { ...fixture, lsp, cli, inputs };
+}
+
+test('reassign the layouts while a shared link, a call and a placement page stay open', { timeout: 240_000 }, async t => {
+  const { root, files, cases, inputs, lsp, cli } = await openApp(t, navigationFixture());
+  const sites = ['dispatch-link', 'dispatch-call'].map(id => cases.find(site => site.id === id));
+  const owner = path.join(root, app);
+  const branches = files['src/branches.ts'];
   await lsp.open(owner);
   for (const { file } of sites) await lsp.open(path.join(root, file));
   const previous = new Map();
@@ -177,18 +197,7 @@ test('reassign the layouts while a shared link, a call and a placement page stay
     const before = { ...inputs, [app]: digest(saved) };
     assert.deepEqual(fixtureInputs(root), before);
     // Replay both held pages before any fresh CLI request.
-    for (const prior of previous.values()) {
-      if (!prior.held) continue;
-      const replay = await cli.ask(prior.held);
-      if (prior.saved !== saved) {
-        assert.equal(replay.result, 'invalid');
-        assert.equal(replay.page.cursorProblem.kind, 'stale');
-        assert.ok(!replay.value.navigationContext && !replay.value.nextCall);
-      } else {
-        assert.equal(replay.result, 'answered');
-        assert.deepEqual(replay.value.navigationContext.rows, [prior.second]);
-      }
-    }
+    for (const prior of previous.values()) await replay(cli, prior, prior.saved !== saved);
     for (const site of sites) {
       const file = path.join(root, site.file);
       const review = await lsp.ask('aurelia/navigationContext', { ...lsp.params(file), position: site.position });
@@ -203,10 +212,128 @@ test('reassign the layouts while a shared link, a call and a placement page stay
       assert.ok(review.evidenceKey);
       if (prior && prior.overlay !== overlay) assert.notEqual(review.evidenceKey, prior.key);
 
-      const page = await savedReview(cli, root, site, expected, saved, branches);
+      const page = await collect(cli, explain(root, site), expected.length, context => {
+        assert.equal(context.placementCount, expected.length);
+        const [start, end] = selection(site);
+        assert.deepEqual(context.selection, { filePath: file, start, end });
+        return context.rows;
+      });
+      check(page.rows, expected, site.kind, root, saved, branches);
       previous.set(site.id, { key: review.evidenceKey, overlay, saved, ...page });
     }
     assert.deepEqual(fixtureInputs(root), before);
+  }
+  assert.deepEqual(fixtureInputs(root), inputs);
+});
+
+// The first visit changes both IDs, not the shape or positions of any links.
+// Then change only the policy on the billing read. Checking the link and
+// the read in both directions catches stale values and stale source joins.
+function accountHistory(files) {
+  const links = files['src/app.html'], model = files['src/detail.ts'];
+  const edit = links.replace('account-1/details/detail-1', 'account-7/details/detail-8');
+  const strategy = model.replaceAll("'parent-first'", "'child-first'");
+  assert.notEqual(edit, links);
+  assert.notEqual(strategy, model);
+  const original = { links, model, account: 'account-1', detail: 'detail-1', parentFirst: true };
+  const changed = { ...original, links: edit, account: 'account-7', detail: 'detail-8' };
+  const child = { ...changed, model: strategy, parentFirst: false };
+  return [
+    ['original', original],
+    ['incoming draft', original, changed],
+    ['incoming saved', changed],
+    ['reader draft', changed, child],
+    ['reader saved', child],
+    ['restored', original],
+  ];
+}
+
+function parameterId(read, method, root, state) {
+  assert.equal(read.owner, 'DetailRoute');
+  const token = span(read.method, path.join(root, 'src/detail.ts'), state.model);
+  assert.deepEqual(token, [method.start, method.end]);
+  assert.equal(read.mergeStrategy, method.id === 'parent' && state.parentFirst ? 'parent-first' : 'child-first');
+  const result = read.results.find(row => row.key === 'id');
+  assert.equal(result.values.length, 1);
+  const [entry] = result.values;
+  assert.equal(entry.origin, 'path');
+  return [entry.routeId, entry.value];
+}
+
+function checkLink(context, sites, root, state) {
+  const operation = span(context.source, path.join(root, 'src/app.html'), state.links);
+  assert.deepEqual(operation, [sites.first.start - 'load="'.length, sites.first.end + 1]);
+  assert.equal(context.rows.length, 1);
+  assert.ok(context.rows[0].parameters, 'Expected parameter evidence on the first link');
+  const { reads } = context.rows[0].parameters;
+  const byMethod = site => reads.find(read =>
+    span(read.method, path.join(root, 'src/detail.ts'), state.model)[0] === site.start);
+  assert.deepEqual(parameterId(byMethod(sites.child), sites.child, root, state), ['detail', state.detail]);
+  assert.deepEqual(parameterId(byMethod(sites.parent), sites.parent, root, state),
+    state.parentFirst ? ['account', state.account] : ['detail', state.detail]);
+  const query = reads.find(read => read.includeQueryParams);
+  assert.deepEqual(query.results.find(row => row.key === 'tag').values.map(value => [value.origin, value.value]),
+    [['query', ['a', 'b']]]);
+}
+
+function checkInputs(inputs, sites, root, state) {
+  const expected = [
+    [sites.first, state.account, state.detail],
+    [sites.second, 'account-2', 'detail-1'],
+    [sites.third, 'account-1', 'detail-2'],
+  ];
+  const actual = inputs.map(({ source, text, read }) => {
+    const [start, end] = span(source, path.join(root, 'src/app.html'), state.links);
+    assert.equal(text, state.links.slice(start, end));
+    return [start, end, ...parameterId(read, sites.parent, root, state)];
+  });
+  assert.deepEqual(actual.sort((a, b) => a[0] - b[0]), expected.map(([site, account, detail]) => [
+    site.start - 'load="'.length, site.end + 1,
+    ...(state.parentFirst ? ['account', account] : ['detail', detail]),
+  ]));
+}
+
+test('follow the selected id across independent edits to an incoming link and a reader', { timeout: 240_000 }, async t => {
+  const { root, files, cases, lsp, cli, inputs } = await openApp(t, parameterFixture());
+  const sites = Object.fromEntries(cases.map(item => [item.id, item]));
+  const file = site => path.join(root, site.file);
+  const review = async site => {
+    const answer = await lsp.ask('aurelia/navigationContext', { ...lsp.params(file(site)), position: site.position });
+    assert.equal(answer.status, 'review', site.id + ': ' + (answer.reason ?? answer.status));
+    assert.equal(answer.selection.documentVersion, lsp.params(file(site)).documentVersion);
+    return answer;
+  };
+  await lsp.open(file(sites.first));
+  await lsp.open(file(sites.parent));
+  let saved, draft, held;
+  for (const [label, disk, editor = disk] of accountHistory(files)) {
+    t.diagnostic(label);
+    for (const [site, field] of [[sites.first, 'links'], [sites.parent, 'model']]) {
+      if (draft && draft[field] !== editor[field]) await lsp.change(file(site), editor[field]);
+      if (saved && saved[field] !== disk[field]) {
+        writeFileSync(file(site), disk[field]);
+        await lsp.save(file(site));
+      }
+    }
+    if (held) await replay(cli, held, saved !== disk);
+    saved = disk;
+    draft = editor;
+    checkLink(await review(sites.first), sites, root, editor);
+    const selected = await review(sites.parent);
+    assert.deepEqual(span(selected.selection, file(sites.parent), editor.model), [sites.parent.start, sites.parent.end]);
+    checkInputs(selected.reader.incoming, sites, root, editor);
+    const link = await cli.ask(explain(root, sites.first));
+    assert.equal(link.result, 'answered', link.summary);
+    checkLink(link.value.navigationContext, sites, root, disk);
+    const page = await collect(cli, explain(root, sites.parent), 3, context => {
+      assert.equal(context.reader.incomingCount, 3);
+      return context.reader.incoming;
+    });
+    checkInputs(page.rows, sites, root, disk);
+    held = page;
+    assert.deepEqual(fixtureInputs(root), {
+      ...inputs, 'src/app.html': digest(disk.links), 'src/detail.ts': digest(disk.model),
+    });
   }
   assert.deepEqual(fixtureInputs(root), inputs);
 });
