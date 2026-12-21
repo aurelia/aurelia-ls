@@ -1,5 +1,6 @@
 import { sourceTextContentRevision } from "@aurelia-ls/semantic-runtime/source-text";
 export { decodeSourceText } from "@aurelia-ls/semantic-runtime/source-text";
+export { sensitiveRoutingParameterKey } from "@aurelia-ls/semantic-runtime/navigation-parameters";
 export * from "./worker-progress-protocol.js";
 export * from "./diagnostic-failure-protocol.js";
 import type { AureliaSupportDiagnosticFailure, AureliaSupportRepeatedStaleDiagnostic } from "./diagnostic-failure-protocol.js";

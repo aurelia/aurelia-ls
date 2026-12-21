@@ -1,12 +1,13 @@
-import type {
-  SemanticNavigationParameterLevel as Level, SemanticNavigationParameterReader as Reader,
-  SemanticNavigationParameterProjection as Projection, SemanticNavigationParameters,
+import {
+  sensitiveRoutingParameterKey,
+  type SemanticNavigationParameterLevel as Level, type SemanticNavigationParameterReader as Reader,
+  type SemanticNavigationParameterProjection as Projection, type SemanticNavigationParameters,
 } from "@aurelia-ls/semantic-runtime";
 import { fitsHoverContext as fits, wholeHoverCode, wholeHoverProse } from "./hover-card.js";
 
 // Never let one decoded value reorder an adjacent label or break the pair.
 function atom(text: string): string | null {
-  return /[\p{Cf}\u2028\u2029]/u.test(text) ? null : wholeHoverCode(text);
+  return /[\p{Cc}\p{Cf}\u2028\u2029]/u.test(text) ? null : wholeHoverCode(text);
 }
 
 function declaration(level: Level): string | null {
@@ -74,7 +75,9 @@ export function parameterLinkCue({ chain, reads, query }: SemanticNavigationPara
     if (!label) return generic;
     const hint = mixed ? `Path and query share ${label}` : `${count} routes declare ${label}`;
     const fallback = fits(hint) ? hint : generic;
-    if (mixed) return fallback;
+    // Do not introduce a decoded sensitive value in a new presentation.
+    // The authored token, existing URL roles and semantic result are intact.
+    if (mixed || sensitiveRoutingParameterKey(key)) return fallback;
     const child = relevant.find(r => r.mergeStrategy === "child-first");
     const parent = relevant.find(r => r.mergeStrategy === "parent-first");
     if (child && parent && child.label !== parent.label && child.owner && child.owner === parent.owner

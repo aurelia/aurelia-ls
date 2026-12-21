@@ -119,6 +119,14 @@ test("show both fresh observations or neither; query collisions, duplicates and 
   const call = markdown({ ...context, rows: [{ ...row, parameters }] });
   expect(call).toContain("reads for this call");
   expect(call).not.toContain("this link");
+  const sensitive = (key: string) => display({ parameters: {
+    ...parameters,
+    chain: parameters.chain.map(level => ({ ...level, path: level.path.map(field => ({ ...field, key })) })),
+    reads: parameters.reads.map(read => ({ ...read, results: read.results.map(result => ({ ...result, key })) })),
+  } });
+  expect(sensitive("accessToken")).toContain("2 routes declare `accessToken`");
+  expect(sensitive("accessToken")).not.toMatch(/C8|O4/u);
+  expect(sensitive("sessionId")).toContain("Fresh `sessionId` reads");
   expect(display({ status: "failure" })).not.toMatch(/C8|O4/u);
   expect(markdown({ ...context, rows: [{ ...row, parameters }, row] })).not.toMatch(/C8|O4/u);
 });
