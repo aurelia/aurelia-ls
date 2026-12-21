@@ -3,35 +3,111 @@ import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { versionPackages } from '../release-workspace.mjs';
-import { verifyPairs } from './pairing.mjs';
+import { checkBinding, stageBinding } from './binding.mjs';
+import { baselines, verifyPairs } from './pairing.mjs';
 import { offset } from './review.mjs';
 import { stage } from './stage.mjs';
 
-test('one-host upgrades follow that host even with the same version and identical edit counts', () => {
-  const legacy = ['query'];
-  const hit = ['vendor/card-kit/src/index.js'];
-  const pair = (editor, mcp) => ({
-    editor: { archive: editor, version: '0.5.5' }, tool: { archive: mcp, version: '0.3.4' }, artifact: { sha256: mcp },
-    menus: mcp === 'old' ? { published: legacy } : { default: ['tasks'], expert: legacy },
-    linkedCard: { definition: editor === 'old' ? [] : hit, hover: editor === 'old' ? null : 'ReleaseCard',
-      alpha: mcp === 'old' ? [] : hit, beta: [] },
-    reconnected: true, cycle: { dirty: { editor: [['typo', 5, 6]], agent: [] } }, ownership: 'beta', rename: [[11, 12]],
-  });
-  const receipt = { roots: { templateImport: true }, release: pair('old', 'old'), candidate: pair('new', 'new'),
-    editorOnly: pair('new', 'old'), mcpOnly: pair('old', 'new') };
+const hit = ['vendor/card-kit/src/index.js'];
+
+function sample(baseline) {
+  const historical = baseline === 'historical';
+  const pin = baselines[baseline];
+  const queries = ['query'];
+  function pair(newEditor, newTool) {
+    const hasEditor = !historical || newEditor;
+    const hasTool = !historical || newTool;
+    const archive = newTool ? 'candidate-mcp' : pin.tarball;
+    const report = {
+      editor: { archive: newEditor ? 'candidate-vsix' : pin.archive, version: historical ? '0.5.5' : '0.6.0',
+        sha256: newEditor ? 'server2' : 'server1' },
+      tool: { archive, version: historical ? '0.3.4' : '0.4.0', runtime: { core: newTool ? 'core2' : 'core1' } },
+      artifact: { sha256: archive },
+      menus: hasTool ? { default: ['tasks'], expert: queries } : { published: queries },
+      linkedCard: { definition: hasEditor ? hit : [], hover: hasEditor ? 'ReleaseCard' : null,
+        alpha: hasTool ? hit : [], beta: [] },
+      reconnected: true, cycle: { dirty: { editor: [['typo', 5, 6]], agent: [] } }, ownership: 'beta', rename: [[11, 12]],
+    };
+    if (!historical) {
+      const implicit = blocked => blocked ? { reason: 'source-not-editable', edits: [] } : { edits: [10, 20, 30] };
+      const atTarget = () => ({ editor: implicit(newEditor), mcp: implicit(newTool) });
+      report.binding = { implicit: atTarget(), restored: atTarget(), reconnected: atTarget(), held: 'stale',
+        explicit: { editor: { edits: [11, 21, 31] }, mcp: { edits: [11, 21, 31] } } };
+    }
+    return report;
+  }
+  return { baseline, roots: { templateImport: true }, release: pair(false, false), candidate: pair(true, true),
+    editorOnly: pair(true, false), mcpOnly: pair(false, true), rollback: pair(false, false) };
+}
+
+function mutations(baseline, changes) {
+  const receipt = sample(baseline);
   verifyPairs(receipt, true);
-  for (const change of [
-    run => { run.mcpOnly = run.candidate; },
-    run => { run.editorOnly.linkedCard.alpha = hit; },
-    run => { run.mcpOnly.rename = [[13, 14]]; },
-    run => { run.mcpOnly.cycle.dirty.agent = run.mcpOnly.cycle.dirty.editor; },
-    run => { run.candidate.menus.expert = ['another-tool']; },
-    run => { run.editorOnly.artifact.sha256 = 'new'; },
-    run => { run.release.linkedCard.definition = hit; },
-  ]) {
+  for (const change of changes) {
     const changed = structuredClone(receipt);
     change(changed);
-    assert.throws(() => verifyPairs(changed, true));
+    assert.throws(() => verifyPairs(changed, true), String(change));
+  }
+}
+
+test('replay the historical HTML-only contrast only with the pre-task pins', () => {
+  mutations('historical', [
+    run => { run.baseline = 'published'; },
+    run => { run.editorOnly.linkedCard.alpha = hit; },
+    run => { run.release.linkedCard.definition = hit; },
+    run => { run.candidate.menus.expert = ['another-tool']; },
+  ]);
+});
+
+test('one-host upgrades follow that host even with the same version, menus and linked imports', () => {
+  mutations('published', [
+    run => { run.baseline = 'historical'; },
+    run => { run.release.editor.archive = baselines.historical.archive; },
+    run => { run.candidate.editor.sha256 = run.release.editor.sha256; },
+    run => { run.candidate.tool.runtime = run.release.tool.runtime; },
+    run => { run.mcpOnly = run.candidate; },
+    run => { run.mcpOnly.rename = [[13, 14]]; },
+    run => { run.mcpOnly.cycle.dirty.agent = run.mcpOnly.cycle.dirty.editor; },
+    run => { run.editorOnly.artifact.sha256 = 'candidate-mcp'; },
+    run => { run.editorOnly.binding.implicit.editor = run.release.binding.implicit.editor; },
+    run => { run.mcpOnly.binding.restored.mcp = run.release.binding.restored.mcp; },
+    run => { run.candidate.binding.implicit = run.release.binding.implicit; },
+    run => { run.release.binding.implicit = run.candidate.binding.implicit; },
+    run => { run.editorOnly.binding.explicit.mcp.edits[1]++; },
+    run => { run.mcpOnly.binding.held = 'available'; },
+    run => { run.rollback.binding.reconnected = run.candidate.binding.reconnected; },
+    run => { run.rollback.reconnected = false; },
+    run => { delete run.rollback; },
+  ]);
+});
+
+test('check both the exact property target and how to keep it intact', t => {
+  const roots = stage('5.9.3');
+  t.after(() => rmSync(roots.root, { force: true, recursive: true }));
+  const { plans, implicit, explicit } = stageBinding(roots);
+  const target = plans.implicit[0];
+  const [file, start, end] = target;
+  assert.equal(implicit.slice(start, end + 5), 'disabled.bind');
+  assert.equal(explicit.slice(start, end + 16), 'disabled.bind="disabled"');
+  assert.equal(plans.explicit[0][1], start + 'disabled.bind="'.length);
+  checkBinding({ edits: plans.explicit }, false, plans.explicit, target);
+  for (const change of [
+    edits => { edits[0] = target; },
+    edits => { edits[1][0] = file.replace('beta', 'alpha'); },
+    edits => { edits.pop(); },
+    edits => { edits.push(target); },
+    edits => { edits[2][3] = 'wrong'; },
+  ]) {
+    const edits = structuredClone(plans.explicit);
+    change(edits);
+    assert.throws(() => checkBinding({ edits }, false, plans.explicit, target));
+  }
+  const refusal = { reason: 'source-not-editable', edits: [],
+    message: 'Implicit binding ' + file + '@' + start + '..' + end + ': give it an explicit value.' };
+  checkBinding(refusal, true, plans.implicit, target);
+  for (const mutation of [{ reason: 'name-conflict' }, { edits: [target] },
+    { message: refusal.message.replace('beta', 'alpha') }, { message: refusal.message.replace('explicit', 'implicit') }]) {
+    assert.throws(() => checkBinding({ ...refusal, ...mutation }, true, plans.implicit, target));
   }
 });
 

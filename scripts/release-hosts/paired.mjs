@@ -7,9 +7,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { archive, connectMcp, fixtureInputs, inspect, install, publishedMcp, write } from './install.mjs';
+import { archive, connectMcp, fixtureInputs, inspect, install, write } from './install.mjs';
 import { connectEditor, inspectEditor, text, uri } from './lsp.mjs';
-import { verifyPairs } from './pairing.mjs';
+import { checkBinding, stageBinding, witnessBinding } from './binding.mjs';
+import { baselines, verifyPairs } from './pairing.mjs';
 import { cross, offset, plan, review, stale, target } from './review.mjs';
 import { installApps, stage } from './stage.mjs';
 
@@ -17,13 +18,11 @@ const str = { type: 'string' };
 const { values } = parseArgs({ options: {
   release: str, candidate: str, published: str, tarball: str, sha256: str,
   typescript: { ...str, default: '5.9.3' }, offline: { type: 'boolean' }, native: { type: 'boolean' }, out: str,
-  'template-import': { type: 'boolean' }, mixed: { type: 'boolean' },
+  'template-import': { type: 'boolean' }, mixed: { type: 'boolean' }, historical: { type: 'boolean' },
 } });
 assert.ok(values.out && !existsSync(values.out), 'Provide a fresh output path');
-const shipped = {
-  archive: '4786c39f65ec0f152f511d87f8f40c5510cefb06d1498f8c88ff89d59c8da7c2',
-  tarball: publishedMcp,
-};
+const baseline = values.historical ? 'historical' : 'published';
+const shipped = baselines[baseline];
 const editors = { release: await inspectEditor(values.release), candidate: await inspectEditor(values.candidate) };
 assert.equal(editors.release.archive, shipped.archive);
 assert.notEqual(editors.candidate.archive, shipped.archive);
@@ -35,7 +34,8 @@ assert.notEqual(artifacts.candidate.sha256, shipped.tarball);
 const roots = stage(values.typescript, values['template-import']);
 const { root, alphaRoot, betaRoot, neighbor } = roots;
 const installed = installApps(roots, values.offline);
-const result = { node: process.version, roots, installed, sources: fixtureInputs(root) };
+const binding = values.historical ? null : stageBinding(roots);
+const result = { baseline, node: process.version, roots, installed, sources: fixtureInputs(root) };
 const record = () => write(values.out, result);
 const view = app => path.join(app, 'src/app.html');
 const app = view(betaRoot), alpha = view(alphaRoot);
@@ -98,14 +98,84 @@ async function ownership({ lsp, mcp, tasks }, report) {
     alpha: await lookup('review-alpha'), beta: await lookup('review-beta'),
   };
   assert.deepEqual(card.beta, []);
-  // The shipped server missed the HTML-only package import. Record its
-  // behavior; absence is never the expected result for a new build.
-  if (report.editorSide === 'candidate' || !roots.templateImport) {
+  const historicMiss = values.historical && roots.templateImport;
+  if (report.editorSide === 'candidate' || !historicMiss) {
     assert.deepEqual(card.definition, [vendor]);
     assert.match(card.hover, /ReleaseCard/);
   }
-  if (report.mcpSide === 'candidate' || !roots.templateImport) assert.deepEqual(card.alpha, [vendor]);
+  if (report.mcpSide === 'candidate' || !historicMiss) assert.deepEqual(card.alpha, [vendor]);
   return { projects, unowned: relative(neighbor), unsupported: unsupported.value.unsupportedFields };
+}
+
+function editorEdits(lsp, workspaceEdit) {
+  if (!workspaceEdit) return [];
+  const edits = [];
+  assert.ok(!workspaceEdit.changes);
+  for (const change of workspaceEdit.documentChanges) {
+    const file = fileURLToPath(change.textDocument.uri);
+    assert.equal(change.textDocument.version, lsp.params(file).documentVersion);
+    for (const edit of change.edits) edits.push([relative(file), ...span(text(file), edit.range), edit.newText]);
+  }
+  return edits.sort();
+}
+const agentEdits = agent => agent.edits.map(edit => [edit.source.path, edit.source.start, edit.source.end, edit.newText]).sort();
+
+async function observeBinding({ lsp, mcp, tasks }, report, phase) {
+  const blockEditor = phase === 'implicit' && report.editorSide === 'candidate';
+  const blockAgent = phase === 'implicit' && report.mcpSide === 'candidate';
+  const expected = binding.plans[phase];
+  const target = binding.plans.implicit[0];
+  const cursor = position(ts, 'disabled');
+  const newName = 'locked';
+  const before = fixtureInputs(root);
+  const local = await lsp.ask('aurelia/renameFromTs', { ...lsp.params(ts), position: cursor, newName });
+  assert.equal(local.status, blockEditor ? 'blocked' : 'success');
+  assert.equal(Boolean(local.workspaceEdit), !blockEditor);
+  const editor = checkBinding({ ...local, edits: editorEdits(lsp, local.workspaceEdit) }, blockEditor, expected, target);
+  const raw = await query(mcp, 'template-rename-from-typescript', {
+    cursor: { filePath: 'src/voyage-card.ts', ...cursor }, newName,
+  });
+  assert.equal(raw.result, 'answered');
+  const { value } = await tasks.task('aurelia_rename', {
+    ...select('review-beta'), filePath: relative(ts), ...cursor, newName,
+  });
+  assert.equal(value.status, blockAgent ? 'not-available' : 'available');
+  assert.equal(value.editCount, value.edits.length);
+  for (const key of ['status', 'reason', 'displayText', 'edits']) assert.deepEqual(raw.value[key], value[key]);
+  const agent = checkBinding({ ...value, message: value.displayText, edits: agentEdits(value) }, blockAgent, expected, target);
+  if (blockAgent) assert.equal(value.recheckCall, null);
+  else assert.equal(value.recheckCall.name, 'aurelia_rename');
+  assert.deepEqual(fixtureInputs(root), before);
+  return { outcome: { editor, mcp: agent }, recheck: value.recheckCall };
+}
+
+async function bindingCycle(ctx, report) {
+  const { lsp, tasks } = ctx;
+  const receipt = report.binding = {};
+  receipt.implicit = (await observeBinding(ctx, report, 'implicit')).outcome;
+  let held;
+  try {
+    writeFileSync(html, binding.explicit);
+    await lsp.change(html, binding.explicit);
+    await lsp.save(html);
+    const { outcome, recheck } = await observeBinding(ctx, report, 'explicit');
+    receipt.explicit = outcome;
+    held = recheck;
+    const before = fixtureInputs(root);
+    const { value } = await tasks.task(held.name, held.arguments);
+    assert.equal(value.status, 'available');
+    assert.deepEqual(agentEdits(value), outcome.mcp.edits);
+    assert.deepEqual(fixtureInputs(root), before);
+  } finally { writeFileSync(html, binding.implicit); }
+  await lsp.change(html, binding.implicit);
+  await lsp.save(html);
+  receipt.restored = (await observeBinding(ctx, report, 'implicit')).outcome;
+  const stale = await tasks.answer(held.name, held.arguments);
+  assert.equal(stale.result, 'invalid');
+  assert.equal(stale.page.cursorProblem.kind, 'stale');
+  assert.ok(!stale.value.edits && !stale.value.recheckCall);
+  receipt.held = stale.page.cursorProblem.kind;
+  assert.deepEqual(fixtureInputs(root), result.sources);
 }
 
 async function rename({ lsp, mcp, tasks }) {
@@ -142,20 +212,15 @@ async function rename({ lsp, mcp, tasks }) {
     }
     assert.equal(editor.status, 'success');
     assert.equal(agent.status, 'available');
-    for (const change of editor.workspaceEdit.documentChanges) {
-      const file = fileURLToPath(change.textDocument.uri);
-      assert.equal(change.textDocument.version, lsp.params(file).documentVersion);
-      for (const edit of change.edits) edits.push([relative(file), ...span(text(file), edit.range), edit.newText]);
-    }
+    edits.push(...editorEdits(lsp, editor.workspaceEdit));
     const expected = [html, ts].flatMap(file => Array.from(text(file).matchAll(/labelText/g),
       match => [relative(file), match.index, match.index + 9, newName]));
     assert.equal(expected.length, 3);
     assert.deepEqual(edits.sort(), expected.sort());
-    assert.deepEqual(agent.edits.map(edit => [edit.source.path, edit.source.start, edit.source.end, edit.newText]).sort(), edits);
+    assert.deepEqual(agentEdits(agent), edits);
     if (tasks) assert.deepEqual(agent.preservedAliases.rows.map(row => row.name), ['display-label']);
   }
-  // The aliases report is candidate-only. Both hosts must return the same
-  // exact edit set, which excludes the public display-label binding.
+  // The public display-label binding is excluded from the exact edit set.
   return { declaration, edits, conflict: 'item' };
 }
 
@@ -334,10 +399,11 @@ async function paired(side, editorSide, mcpSide) {
     const { expert: mcp, tasks } = hosts;
     let comparison;
     try {
-      assert.equal(Boolean(tasks), mcpSide === 'candidate');
+      assert.equal(Boolean(tasks), mcpSide === 'candidate' || !values.historical);
       const ctx = { lsp, mcp, tasks };
       report.ownership = await ownership(ctx, report);
       report.rename = await rename(ctx);
+      if (binding) await bindingCycle(ctx, report);
       record();
       const { phases, follow } = await diagnosticCycle(ctx, report);
       report.cycle = phases;
@@ -355,6 +421,7 @@ async function paired(side, editorSide, mcpSide) {
       if (tasks) assert.notEqual(replacement.tasks.pid, tasks.pid);
       const ctx = { lsp, mcp: replacement.expert, tasks: replacement.tasks };
       assert.deepEqual(await rename(ctx), report.rename);
+      if (binding) report.binding.reconnected = (await observeBinding(ctx, report, 'implicit')).outcome;
       if (tasks) {
         // A successful restart must not silently compare against a new baseline.
         const { value } = await ctx.tasks.task(comparison.name, comparison.arguments);
@@ -381,7 +448,12 @@ try {
   if (values.mixed) {
     await paired('editorOnly', 'candidate', 'release');
     await paired('mcpOnly', 'release', 'candidate');
+    await paired('rollback', 'release', 'release');
     verifyPairs(result, true);
+  }
+  if (values.native && binding) {
+    result.native.binding = await witnessBinding(roots, binding);
+    assert.deepEqual(fixtureInputs(root), result.sources);
   }
   result.verified = true;
 } finally { record(); }

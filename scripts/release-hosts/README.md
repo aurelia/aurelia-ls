@@ -2,16 +2,16 @@
 
 These are opt-in functional probes, not a build, publish step or performance
 suite. Keep the existing VSIX artifact, installed extension, MCP release and
-project-local probes. The controls here use the **published 0.5.5 VSIX and
-0.3.4 MCP bytes**, not matching version strings. When advancing the baseline,
-check the editor pin in `paired.mjs` and the historical server pin and
-launch contract in `install.mjs` against independently verified releases.
+project-local probes. The default comparison starts at the **published VS Code
+0.6.0 and MCP 0.4.0**. Supply the actual released archives. A build from
+the same commit, even with the same version, can have a different digest.
+See the SHA-256 pins in [pairing.mjs](pairing.mjs); update them and the
+behavior that distinguishes the hosts together when the baseline moves.
 
-Exactly the pinned 0.3.4 server starts with the query menu by default.
-For candidates the probes require **two separate stdio connections** to
-the same installed `au-mcp.js`: the default task menu and explicit
-`--expert` for raw evidence. No retry in another mode. Check `menus` in
-the receipts. The SDK can check returned text and structured data, **not**
+Both the released MCP and the candidate must answer on **two separate
+stdio connections** to the same installed `au-mcp.js`: the default task
+menu and explicit `--expert` for raw evidence. Check `menus` in the
+receipts. The SDK can check returned text and structured data, **not**
 downstream tool filters, client clipping or model behavior. For real client
 setup see [verify the checker](../../packages/mcp/docs/providers/README.md#verify-the-checker).
 
@@ -93,7 +93,7 @@ node scripts/release-hosts/editor-input.mjs "$manifest" "$vsix" "$extensionDir" 
 node scripts/release-hosts/editor-input.mjs "$releaseManifest" "$releaseVsix" "$releaseDir" "$vscodeVersion" > "$out/release.json"
 node scripts/release-hosts/paired.mjs --release "$out/release.json" --candidate "$out/candidate.json" \
   --published "$publicTarball" --tarball "$tarball" --sha256 "$sha256" \
-  --typescript 5.9.3 --native --out "$out/paired.json"
+  --typescript 5.9.3 --mixed --template-import --native --out "$out/paired.json"
 node scripts/release-hosts/checker-editor.mjs "$out/candidate.json" "$out/separate.json"
 node scripts/release-hosts/checker-editor.mjs "$out/candidate.json" "$out/alias.json"
 ```
@@ -115,37 +115,59 @@ transitive dependency or launch the native compiler again.
 
 `paired.mjs` always stages clean RC.1 and RC.2 Harbor Board apps together.
 Add `--template-import` to replace alpha's global JavaScript registration
-with only a local HTML import of the linked package. The shipped control's
-definition, hover and inventory are recorded without assuming they work;
-the candidate must find the real implementation and exclude it from beta.
-Keep a run of each registration style. To get a separate workspace run
-`node scripts/release-hosts/stage.mjs --typescript 6.0.3`. Its receipt records
-importer-resolved package identities and lock evidence. The apps intentionally
-differ in registration and route IDs, so different outcomes do **not** by
-themselves establish a release regression.
+with only a local HTML import of the linked package. Both current sides
+must find the implementation in alpha and exclude it from beta. Keep a
+run of each registration style. The standalone command
+`node scripts/release-hosts/stage.mjs --typescript 6.0.3` stages just the
+base apps and records importer-resolved packages and lock evidence. The
+apps intentionally differ in registration and route IDs. A difference
+between apps does **not** by itself establish a release regression.
 
-Use **`--mixed --template-import`** for the one-host-upgrade control.
-After both matching pairs, `editorOnly` uses the candidate VSIX with the
-published MCP; `mcpOnly` uses the published VSIX with the candidate MCP.
-Check `linkedCard.definition` and `hover` against the editor's own control,
-and `linkedCard.alpha` and `beta` against the MCP's. A working definition
-in the upgraded editor does **not** prove the old server saw the package.
-All pairs use the same staged files, verifying their hashes before and
-after each session. Fresh processes test coexistence, not an in-place
-upgrade or stale processes after replacing package files.
+### Upgrade one host at a time
+
+With `--mixed`, the two matching pairs are followed by `editorOnly`
+(candidate VSIX, published MCP), `mcpOnly` (published VSIX, candidate
+MCP) and `rollback` (published pair again). All use the same staged files,
+checking hashes before and after each session. Fresh processes test
+coexistence and recovery, **not** in-place package replacement or stale
+processes that outlive an upgrade.
+
+To tell the hosts apart, the probe adds a reservation input to beta. Its
+`disabled.bind` shorthand names both a view-model field and the browser
+property. Rename the field to `locked`: the released tools also rename the
+native target, leaving the input enabled. The candidate must withhold the
+entire proposal, locate the implicit binding and suggest making the value
+explicit. With `disabled.bind="disabled"`, both builds must propose exactly
+three edits, leaving the target intact. Restoring shorthand must invalidate
+the explicit proposal's recheck. Inspect `binding` for each pair: the editor
+and the two MCP surfaces must each follow **their own** build, including
+after reconnect.
+
+Use `--historical` only with the earlier **0.5.5 VSIX and 0.3.4 MCP**
+archives as the release inputs. That separate regression control compares
+the HTML-only import with `--mixed --template-import` instead of testing
+shorthand. Only the pinned 0.3.4 digest launches the query menu by default;
+a failed task connection never selects that fallback.
+
+### Other checks
 
 1. Optional `--native` uses installed tsc, production Vite and Playwright's
    Chromium (already installed) with in-memory page responses to check the
    linked card and observed click, address, reload and nested imperative
-   outcomes. It runs the published apps, **not** a proposed router.
+   outcomes. It runs the published frameworks, **not** a proposed router.
+   In the current comparison, after the servers close it also exercises the
+   verified edit sets in the disposable app. `native.binding` records the
+   actual disabled state before and after each rename while the displayed
+   field stays true. The original source bytes are restored.
 2. All pairs compare ownership, definition, rename and
    capture refusal, and dirty editor vs saved disk diagnostics. Check the
-   candidate's workspace-relative file against a wrong project as well as
-   the intended one. Follow the task baseline through a save. A disconnected
+   workspace-relative task against a wrong project and the intended one.
+   Follow the task baseline through a save. A disconnected
    client must reject calls; a new process must recover without treating
    the old baseline as valid.
-3. Both products upgraded only: explicit [pinned comparison](../../docs/router-migration.md),
-   no active upgrade. Check sibling scope, declarations, both placements and
+3. Both products upgraded only: [router migration](../../docs/router-migration.md)
+   against `redesign-2595-a46dfd2565` (historical), no active upgrade.
+   Check sibling scope, declarations, both placements and
    history across different page sizes, and the precise one-edit proposal.
    Follow the task's own site and proof calls. Compare historical link and
    address destinations separately; don't compare opaque IDs across hosts.

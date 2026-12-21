@@ -115,9 +115,9 @@ export function inspect(root, artifact) {
   };
 }
 
-// The published default predates the tasks. Never infer the interface from
+// Only this historical digest predates the tasks. Never infer the interface from
 // the package version or retry a failed candidate as a legacy installation.
-export const publishedMcp = '5c46e61dc5a84f2e361500d747bb85c03c2cd341c6ac4599640230359b329416';
+export const legacyMcp = '5c46e61dc5a84f2e361500d747bb85c03c2cd341c6ac4599640230359b329416';
 const taskNames = [
   'aurelia_check', 'aurelia_explain', 'aurelia_find_guidance', 'aurelia_framework',
   'aurelia_map', 'aurelia_migration', 'aurelia_read_guidance', 'aurelia_rename',
@@ -194,10 +194,10 @@ async function connectSurface(tool, cwd, mode) {
 
 export async function connectMcp(tool, cwd, artifact) {
   assert.equal(tool.archive, artifact.sha256, 'MCP installation does not match the requested archive');
-  const published = artifact.sha256 === publishedMcp;
-  const tasks = published ? null : await connectSurface(tool, cwd, 'tasks');
+  const legacy = artifact.sha256 === legacyMcp;
+  const tasks = legacy ? null : await connectSurface(tool, cwd, 'tasks');
   try {
-    const expert = await connectSurface(tool, cwd, published ? 'published' : 'expert');
+    const expert = await connectSurface(tool, cwd, legacy ? 'published' : 'expert');
     return {
       tasks, expert, menus: tasks ? { default: tasks.menu, expert: expert.menu } : { published: expert.menu },
       close: () => Promise.all([tasks?.close(), expert.close()]),
