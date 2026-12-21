@@ -269,7 +269,10 @@ test('router-only comparisons keep only router rule sites and gaps, never inheri
       expect(assessment.counts.changed).toBe(2);
       expect(assessment.rows.filter(row => row.status === 'changed').map(row => row.area)).toEqual(['templates', 'routing']);
       expect(assessment.rows.every(row => row.area !== 'other' && SEMANTIC_MIGRATION_AREAS.includes(row.area))).toBe(true);
-      expect(assessment.limitations.join(' ')).toContain('not the #2595 placement inventory');
+      const limits = assessment.limitations.join(' ');
+      expect(limits).not.toContain('#2595 placement inventory');
+      expect(limits).toContain('navigation placements');
+      if (target === FREEZE_PROFILE) expect(limits).toContain('Do not add');
     }
   }
 });

@@ -172,7 +172,7 @@ test('a shadowing id on the generated path blocks a click-only repair', async ()
     status: 'refused', edit: null,
     placements: [{ before: { destination: { component: 'Archive' }, reload: { component: 'Further' } }, editedAfter: null }],
   });
-  expect(plan.reason).toMatch(/shadowing/i);
+  expect(plan.reason).toMatch(/RC\.2.*Further.*instead of Archive.*shadowing id/i);
 }, 90_000);
 
 test('the sole named viewport can lose its suffix without silently changing parameter data', async () => {

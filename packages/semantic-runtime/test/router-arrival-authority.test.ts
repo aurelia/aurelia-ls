@@ -128,11 +128,15 @@ test('cold entry normalizes the base independently of a click and a shell-only c
     expect(app.runtime.routerMigrationEdit(pending).value.status).toBe('proposed');
     app.save('index.html', '<!doctype html><base href="/app/">');
     expect(app.runtime.routerMigrationEdit(pending).value.status).toBe('stale');
-    const check = () => {
-      expect(app.edit()).toMatchObject({ status: 'refused', edit: null, reason: expect.stringContaining('Reload') });
+    const check = (matchedBy: 'id' | 'path' = 'id') => {
+      const refusal = app.edit();
+      expect(refusal).toMatchObject({ status: 'refused', edit: null });
+      expect(refusal.reason).toMatch(/Reloading the written address "\/app\/app\/archive".*RC\.2.*Shop.*instead of Archive/u);
+      expect(refusal.reason).toContain('base path');
+      expect(refusal.reason.includes('shadowing id')).toBe(matchedBy === 'id');
       expect(app.row()).toMatchObject({
         before: { href: '/app/jump', address: '/app/app/archive',
-          destination: { component: 'Archive' }, reload: { component: 'Shop' } },
+          destination: { component: 'Archive' }, reload: { component: 'Shop', match: matchedBy } },
         after: { address: '/app/jump', previousAddress: { component: 'Archive' } },
       });
     };
@@ -146,8 +150,12 @@ test('cold entry normalizes the base independently of a click and a shell-only c
       check();
     }
     app.save('index.html', '<HTML><Head><BASE HREF="/Other/"></Head></HTML>');
-    app.save('app.ts', script(".customize({basePath:'/app/index.html'})"));
+    const configured = script(".customize({basePath:'/app/index.html'})");
+    app.save('app.ts', configured);
     check();
+    // A distinct explicit id leaves the same wrong reload, this time by path.
+    app.save('app.ts', configured.replace("{path:'archive'", "{id:'shop',path:'archive'"));
+    check('path');
     app.save('app.ts', script());
     expect(app.row().before?.address).toBe('/Other/app/archive');
     expect(app.edit().status).toBe('proposed');

@@ -307,15 +307,27 @@ export function inspectMigrationSite(
   };
 }
 
-function checkIssued(effect: EffectProof, label: string): string | null {
-  if (effect.target == null || effect.outcome.address == null) return `The replacement has no proved destination in ${label}.`;
-  if (effect.outcome.href != null && effect.copy !== effect.target) {
-    return `Opening the new link in ${label} could reach a different route or parameters. Check for a shadowing id.`;
-  }
-  if (effect.reload !== effect.target) {
-    return `Reloading the written address in ${label} could reach a different route or parameters. Check for a shadowing id.`;
-  }
-  return null;
+function checkIssued(effect: EffectProof, label: string, rules: string): string | null {
+  const { address, href, destination, copied, reload } = effect.outcome;
+  if (effect.target == null || address == null) return `The replacement has no proved destination in ${label}.`;
+  const link = href != null && effect.copy !== effect.target;
+  if (!link && effect.reload === effect.target) return null;
+
+  // Report the trial that failed. A second route can win by path alone
+  // (for example after removing a repeated base), not just by id.
+  const entry = link ? copied : reload;
+  const url = link ? href : address;
+  const sample = url.length <= 120 && !/[\u2028-\u202e\u2066-\u2069]/u.test(url) ? JSON.stringify(url) : '(URL omitted)';
+  const action = link ? 'Opening the new link' : 'Reloading the written address';
+  const difference = !entry || !destination ? 'has no verified match for the planned destination'
+    : entry.component !== destination.component ? `could open ${entry.component} instead of ${destination.component}`
+      : `does not establish the same mount, parameters and viewport for ${destination.component}`;
+  // A matched id may itself have been derived from a path; it doesn't
+  // explain which segments remained after the router stripped the base.
+  const check = entry?.match === 'id'
+    ? 'Check the deployed base path and whether a shadowing id wins after URL normalization.'
+    : 'Check the deployed base path and route paths.';
+  return `${action} ${sample} in ${label} on ${rules} ${difference}. ${check}`;
 }
 
 /** Describe the failed trial without returning rejected source as an edit.
@@ -363,7 +375,7 @@ export function verifyMigrationChange(
         return `${prefix} would select ${plannedDestination(result)} instead of ${original}.`
           + (sameName ? ' The component name is the same, but the mount, parameters or viewport differ.' : '');
       }
-      const problem = checkIssued(result, label);
+      const problem = checkIssued(result, label, trialRules[arm]);
       if (problem) return problem;
       if (result.outcome.address !== expected.outcome.address) {
         if (!view || view === 'default' || result === trial.before

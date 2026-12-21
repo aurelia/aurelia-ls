@@ -727,7 +727,10 @@ export function assessFrameworkMigration(
       limitations.push('The underlying framework report has open coverage, which may include non-router evidence.');
     }
   } else {
-    limitations.push('Routing covers selected rule observations, not the #2595 placement inventory or all imperative navigation.');
+    limitations.push('Routing covers selected rule observations, not all navigation placements or imperative calls.');
+    if (proposed.profile === FREEZE_PROFILE) {
+      limitations.push('Review navigation separately. Do not add rule counts to navigation sites or placements.');
+    }
   }
   const empty = routerOnly ? 'No authored router rule sites were observed in either interpretation.'
     : 'No authored rule sites were observed in either interpretation.';
