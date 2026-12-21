@@ -44,7 +44,7 @@ import {
 import { frameworkBuildReview, frameworkEntryInspector } from '../framework/build-identity.js';
 import { FrameworkSupportAuthority } from '../framework/framework-support-authority.js';
 import {
-  FREEZE_PROFILE, SEMANTIC_FRAMEWORK_TARGETS,
+  isFullPreview, SEMANTIC_FRAMEWORK_TARGETS,
   type SemanticFrameworkProfile, type SemanticRouterMigrationTarget,
   type SemanticFrameworkSelection,
 } from '../framework/versions.js';
@@ -1166,7 +1166,7 @@ export class SemanticRuntime {
   ): T {
     return this.withInspectionApp(plan, receipt, signal, 'isolated', (active, app) => {
       const current = { store: active.runtime.workspace.store, app };
-      if (target !== FREEZE_PROFILE || app.preTemplate.framework.profile === target) return read(current);
+      if (!isFullPreview(target) || app.preTemplate.framework.profile === target) return read(current);
       return this.withInspectionApp({ ...plan, frameworkProfile: target }, receipt, signal, 'isolated',
         (next, proposal) => read(current, { store: next.runtime.workspace.store, app: proposal }), trial);
     }, trial);

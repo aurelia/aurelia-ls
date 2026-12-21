@@ -1,5 +1,5 @@
 import type { ExpressionAstNode } from '../expression/ast.js';
-import { FREEZE_PROFILE } from '../framework/versions.js';
+import { isFullPreview } from '../framework/versions.js';
 import { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
@@ -231,7 +231,7 @@ export function* templateMigrationInputs(
       const companionParams = segments.some(row => row.bindable?.reference.name === 'params');
       let context: MigrationInput['context'] = 'owner';
       let literal: string | null = null;
-      const frozenLoad = slot !== 'href' && options?.activeProfile === FREEZE_PROFILE;
+      const frozenLoad = slot !== 'href' && isFullPreview(options?.activeProfile);
       const fieldName = slot === 'href' ? 'value' : frozenLoad && slot === 'primary' ? 'path' : 'route';
       let parameters: ExpressionAstNode | null = null;
       let targetExpression: ExpressionAstNode | null = null;
@@ -291,7 +291,7 @@ export function* templateMigrationInputs(
       const customHost = customReceiver && hrefHostKind(host) === 'anchor';
       const competing = customHost || other(/^(?:\.\.\.|(?:as-element|href|load|onclick|click)(?:\.|$))/iu);
       const interception = customHost ? loadReceiverUncertainty : 'Another attribute may intercept the click or write the same address.';
-      const editProblem = index.target === FREEZE_PROFILE && failures.size
+      const editProblem = isFullPreview(index.target) && failures.size
         ? 'This template has a non-bindable target. Resolve its compiler errors before changing a link.'
         : host.namespace !== HtmlNamespaceKind.Html || host.element.recoveries.length > 0
         ? 'The link is not an ordinary, unrecovered HTML anchor.'

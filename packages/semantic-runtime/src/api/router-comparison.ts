@@ -1,7 +1,7 @@
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { TemplateCompletionCursorContext } from '../inquiry/template-completion.js';
 import type { KernelStore } from '../kernel/store.js';
-import { FREEZE_PROFILE, frameworkRevision, type SemanticFrameworkObservation } from '../framework/versions.js';
+import { CANDIDATE_PROFILE, isFullPreview, frameworkRevision, type SemanticFrameworkObservation } from '../framework/versions.js';
 import { assessRouterAttribute } from '../router/migration.js';
 import type { SemanticRouterMigrationOutcome, SemanticRouterMigrationRow } from './router-migration.js';
 import type { AddressHandle } from '../kernel/handles.js';
@@ -111,7 +111,7 @@ function hoverLine(text: string): string {
 
 function previewHeading(basis: Basis, status: SemanticRouterComparison['status']): string {
   const label = routerInterpretation(basis.activeProfile)?.label ?? 'unresolved';
-  return hoverLine(`Active ${label} → ${basis.target === FREEZE_PROFILE ? '2.0 preview' : '#2595 preview'} ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${status}.`);
+  return hoverLine(`Active ${label} → ${basis.target === CANDIDATE_PROFILE ? '2.0 candidate' : isFullPreview(basis.target) ? '2.0 preview' : '#2595 preview'} ${frameworkRevision(basis.target)?.slice(0, 10) ?? basis.target}: ${status}.`);
 }
 
 function projectMigrationLink(basis: Basis, row: SemanticRouterMigrationRow): SemanticRouterComparison {

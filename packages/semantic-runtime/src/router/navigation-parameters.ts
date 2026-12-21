@@ -3,7 +3,7 @@ import type {
   SemanticNavigationParameterProjection as Projection, SemanticNavigationParameterRead as Reader,
   SemanticNavigationParameterResult as Result, SemanticNavigationParameterValue as Value,
 } from '../api/navigation-parameters.js';
-import { FREEZE_PROFILE, publishedFrameworkTarget } from '../framework/versions.js';
+import { isFullPreview, publishedFrameworkTarget } from '../framework/versions.js';
 import type { IdentityHandle } from '../kernel/handles.js';
 import { imperativeServiceProblem } from './imperative.js';
 import { hookReads, type HookRead } from './lifecycle-parameter-target.js';
@@ -108,7 +108,7 @@ function ancestry(placement: Placement): Placement[] {
 
 function enabled(placement: Placement): boolean {
   const profile = placement.options.activeProfile;
-  return profile === FREEZE_PROFILE || publishedFrameworkTarget(profile) != null;
+  return isFullPreview(profile) || publishedFrameworkTarget(profile) != null;
 }
 
 /** Scoped to one admitted application and one request. Preserve the
@@ -219,7 +219,7 @@ export class NavigationParameters {
     const component = config.component?.localName ?? config.component?.resolvedName ?? null;
     // getRouteParameters uses the context's component-name trail when
     // cfg.id is null. In particular RC.0/.1 can lack an app-root id.
-    const configuredId = endpoint ? endpoint.id : depth > 0 && placement?.options.activeProfile === FREEZE_PROFILE
+    const configuredId = endpoint ? endpoint.id : depth > 0 && isFullPreview(placement?.options.activeProfile)
       ? previewId(config) : config.id;
     const routeId = configuredId ?? (config.component?.resolvedName && placement ? placement.table.friendlyPath : null);
     const reason = !parent ? null : repeated ? 'A parameter name repeats within one route pattern.'

@@ -51,7 +51,7 @@ export function migrationEditProblem(
 ): string | null {
   const { rows, target, selected, selectionProblem } = review.value;
   if (selectionProblem != null || revision !== review.value.revision) return 'This site or revision is stale. Refresh the router review.';
-  if (!isRouterEditTarget(target)) return 'Edit review requires the corrected #2595 revision a46dfd2565 or the Aurelia 2.0 preview (5ca34bb1f0).';
+  if (!isRouterEditTarget(target)) return 'Edit review requires the corrected #2595 revision a46dfd2565 or an Aurelia 2.0 full preview (5ca34bb1f0 or 5e3888dfe6).';
   const config = project.projectConfiguration;
   if (config.exists && config.applicationState !== SemanticProjectConfigurationApplicationState.Applied) {
     return 'The selected aurelia.project.json was not fully applied. Resolve its configuration diagnostics and review again.';

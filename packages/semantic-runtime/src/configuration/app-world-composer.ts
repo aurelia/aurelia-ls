@@ -1,7 +1,7 @@
 import type { KernelStore } from '../kernel/store.js';
 import type { ComputationRun } from '../kernel/computation-lifecycle.js';
 import { compilerTargetForRules, type AppFrameworkContexts } from '../framework/app-framework.js';
-import { FREEZE_PROFILE, frameworkRuleEnabled } from '../framework/versions.js';
+import { isFullPreview, frameworkRuleEnabled } from '../framework/versions.js';
 import { RuntimeKeyMappingConfiguration } from '../template/runtime-event-modifier.js';
 import { hasListenerOverride } from '../template/listener-services.js';
 import type { FrameworkSupportCatalogs } from '../framework/framework-support-authority.js';
@@ -183,7 +183,7 @@ export class AureliaAppWorldComposer {
     const virtualIterator = frameworkRuleEnabled(this.framework?.project.rules, 'virtual-repeat-observation', true);
     const configuredSyntax = this.configuredSyntaxMaterializer.materialize(kernelConfiguration, project.projectKey, virtualIterator);
     const configuredResources = this.configuredResourceMaterializer.materialize(
-      kernelConfiguration, typeSystem, this.framework?.project.profile === FREEZE_PROFILE ? 'path' : 'route',
+      kernelConfiguration, typeSystem, isFullPreview(this.framework?.project.profile) ? 'path' : 'route',
     );
     const configuredRenderers = this.configuredRendererMaterializer.materialize(kernelConfiguration, virtualIterator);
     const diWorld = this.constructDiWorld(

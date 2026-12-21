@@ -124,9 +124,36 @@ test('compare exception endpoints directly, including two restorations rather th
   for (const rule of ['computed-setter-lookup', 'fetch-retry-replacement-budget', 'portal-callback-context',
     'hydration-child-view', 'stop-from-started', 'router.cancel-subscriber'] as const) {
     const restored = rule === 'stop-from-started' || rule === 'router.cancel-subscriber';
-    expect(profiles.map(profile => frameworkTargetRule(profile, rule)), rule).toEqual([restored, restored, restored, false, true]);
+    expect(profiles.map(profile => frameworkTargetRule(profile, rule)), rule)
+      .toEqual([restored || rule === 'computed-setter-lookup', restored, restored, false, true]);
   }
   expect(profiles.map(profile => frameworkTargetRule(profile, 'router.navigation-recovery'))).toEqual([false, false, false, true, true]);
+});
+
+test('active preview comparisons check the selected pin, even when both previews share the compiler', () => {
+  const name = '@aurelia/runtime-html';
+  const owner = path.join(root, 'physical', name);
+  const inspect = (profile: typeof CANDIDATE_PROFILE | typeof FREEZE_PROFILE, actual: typeof candidate) => {
+    const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost());
+    const inputs = authority.capture({ projectKey: 'app', rootDir: root }).createReadScope('variants');
+    const files = actual.packages[name]!.files;
+    vi.spyOn(inputs, 'readFileContentDigest').mockImplementation(file => {
+      const digest = files[path.relative(owner, file).split(path.sep).join('/')];
+      return digest && Buffer.from(digest, 'hex').toString('base64url');
+    });
+    vi.spyOn(inputs.host, 'readFile').mockReturnValue(JSON.stringify(
+      (actual.packages[name] as unknown as { manifest: object }).manifest));
+    const row = { ...edge(name, 'app'), version: two, manifest: path.join(owner, 'package.json'),
+      runtimeFile: path.join(owner, entry), build: probe(name, two, actual.label) };
+    const review = frameworkBuildReview(inputs);
+    const selection = selectFramework(profile, [row]);
+    expect(review(selection, false).packages[0]).not.toHaveProperty('candidateDifferences');
+    return frameworkInstallation(review(selection));
+  };
+  expect(inspect(CANDIDATE_PROFILE, candidate)).not.toHaveProperty('differentFromCandidate');
+  expect(inspect(FREEZE_PROFILE, freeze)).not.toHaveProperty('differentFromFreeze');
+  expect(inspect(CANDIDATE_PROFILE, freeze)).toMatchObject({ freezeEntries: 1, differentFromCandidate: [name] });
+  expect(inspect(FREEZE_PROFILE, candidate)).toMatchObject({ candidateEntries: 1, differentFromFreeze: [name] });
 });
 
 test('check the owning declaration leaves independently of the identical facade or compiler barrel', () => {

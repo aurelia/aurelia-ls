@@ -2,7 +2,7 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import { readPropertyName, unwrapExpression } from '../evaluation/ts-syntax.js';
-import { FREEZE_PROFILE, publishedFrameworkTarget } from '../framework/versions.js';
+import { isFullPreview, publishedFrameworkTarget } from '../framework/versions.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath, isTypeSystemPathAtOrUnder } from '../type-system/source-file-path.js';
 import { literalQueryParams } from './imperative-context.js';
@@ -168,7 +168,7 @@ export function imperativeContractObservations(
       : input.receiver === 'IContextRouter' && !rules.contextRouter ? 'This router does not supply IContextRouter.'
       : contract.kind === 'open' ? contract.reason : null);
   if (input.operation === 'createViewportInstructions') {
-    const frozen = options.activeProfile === FREEZE_PROFILE;
+    const frozen = isFullPreview(options.activeProfile);
     const result = problem ?? (contract.kind === 'tree' && rules && (frozen || publishedFrameworkTarget(options.activeProfile))
       ? treeContract(contract, rules, frozen, installed)
       : 'Check the traversal and lazy-resolution overloads in this development profile.');

@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
-import { FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET, frameworkRevision, semanticFrameworkProfileLabel } from '../src/framework/versions.js';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE, LATEST_ROUTER_MIGRATION_TARGET, frameworkRevision, semanticFrameworkProfileLabel } from '../src/framework/versions.js';
 import { declarations, linkedRouterReviewApp } from './support/router-review-app.js';
 
 const target = FREEZE_PROFILE;
@@ -18,7 +18,7 @@ test('the 2.0 preview has a user-facing name without changing existing settings 
   expect(semanticFrameworkProfileLabel(rc2)).toBe('Aurelia 2.0.0-rc.2');
 });
 
-test('freeze trials use the target compiler, preserve prior links separately and do not transfer to another target or capture', async () => {
+test.each([FREEZE_PROFILE, CANDIDATE_PROFILE])('%s trials use the target compiler and do not transfer to another target or capture', async target => {
   const app = linkedRouterReviewApp();
   const source = service + declarations.replace('class App {}', `class App {
     readonly router = resolve(IRouter);
@@ -51,11 +51,13 @@ test('freeze trials use the target compiler, preserve prior links separately and
         editedLegacy: { href: '/archive', previousHref: { component: 'Archive' } },
       }],
     });
-    expect(trial.reason).toContain('5ca34bb1f0');
+    expect(trial.reason).toContain(frameworkRevision(target)!.slice(0, 10));
     const call = rows.find(row => row.text === "'reports'")!;
     const command = runtime.routerMigrationEdit({ ...request, siteId: call.siteId }).value;
     expect(command, command.reason).toMatchObject({ status: 'proposed', edit: { newText: "{ component: 'reports' }" } });
     expect(runtime.routerMigrationEdit({ ...request, target: LATEST_ROUTER_MIGRATION_TARGET }).value.status).toBe('stale');
+    const other = target === FREEZE_PROFILE ? CANDIDATE_PROFILE : FREEZE_PROFILE;
+    expect(runtime.routerMigrationEdit({ ...request, target: other }).value.status).toBe('stale');
     app.save('app.ts', source.replace("id:'reports'", "id:'other'"));
     expect(runtime.routerMigrationEdit(request).value.status).toBe('stale');
     app.save('app.ts', source);
@@ -63,9 +65,9 @@ test('freeze trials use the target compiler, preserve prior links separately and
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 180_000);
 
-test('active freeze binds path as the primary, rejects path plus route, and resolves a literal id before reading its prefix', async () => {
+test.each([FREEZE_PROFILE, CANDIDATE_PROFILE])('active %s binds path as the primary, rejects path plus route and resolves a literal id before its prefix', async target => {
   const app = linkedRouterReviewApp();
-  app.save('aurelia.project.json', selected);
+  app.save('aurelia.project.json', JSON.stringify({ version: 2, frameworkProfile: target }));
   app.save('app.ts', declarations.replace("id:'reports'", "id:'../reports'"));
   app.save('app.html', `<a load="reports">Path</a>
     <a load="route: ../reports">Id</a>

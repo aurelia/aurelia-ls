@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { frameworkInstallation, type SemanticFrameworkInstallation } from '../framework/installation.js';
 import {
-  FREEZE_PROFILE,
+  CANDIDATE_PROFILE, FREEZE_PROFILE, isFullPreview,
   isRouterRedesignProfile,
   type SemanticFrameworkObservation,
   type SemanticFrameworkProfile,
@@ -746,7 +746,7 @@ export function assessFrameworkMigration(
     }
   } else {
     limitations.push('Routing covers selected rule observations, not all navigation placements or imperative calls.');
-    if (proposed.profile === FREEZE_PROFILE) {
+    if (isFullPreview(proposed.profile)) {
       limitations.push('Review navigation separately. Do not add rule counts to navigation sites or placements.');
     }
   }
@@ -772,13 +772,19 @@ export function assessFrameworkMigration(
     limitations.push('Entry settings or alternative files differ from the reference build. The comparison uses the analyzer’s selection; check which files the app actually loads.');
   }
   if (installed.differentFromFreeze?.length) limitations.push(
-    'Check the files in ' + installed.differentFromFreeze.join(', ') + ' against the Aurelia 2.0 preview. Some differ or are missing.',
+    'Check the files in ' + installed.differentFromFreeze.join(', ') + ' against ' + FREEZE_PROFILE + '. Some differ or are missing.',
+  );
+  if (installed.differentFromCandidate?.length) limitations.push(
+    'Check the files in ' + installed.differentFromCandidate.join(', ') + ' against ' + CANDIDATE_PROFILE + '. Some differ or are missing.',
   );
   if (installed.declarationIssues) limitations.push(
     'Some declaration files differ from the advertised release or are missing. Check which copy TypeScript uses, independently of the JavaScript entry.',
   );
   if (installed.freezeEntries && active.profile !== FREEZE_PROFILE) limitations.push(
-    'Some selected files match only the Aurelia 2.0 preview, not the advertised release. Check all owners and build conditions before selecting the explicit preview.',
+    'Some selected files match only ' + FREEZE_PROFILE + ', not the advertised release. Check all owners before selecting a preview.',
+  );
+  if (installed.candidateEntries && active.profile !== CANDIDATE_PROFILE) limitations.push(
+    'Some selected files match only ' + CANDIDATE_PROFILE + ', not the advertised release. Verify all owners before selecting a candidate.',
   );
   if (installed.conflicts) limitations.push('Installed implementation does not match the advertised release. Check the resolved entry and its importer.');
   if (installed.unverified) limitations.push('Some package references lack comparable implementation evidence. Check the reported paths.');
@@ -789,7 +795,7 @@ export function assessFrameworkMigration(
   const open = answer.coverage !== SemanticRuntimeAnswerCoverage.Complete || !observed.size || total.gap > 0 || total.unknown > 0
     || installed.unresolved > 0 || !!installed.unresolvedTypes || installed.conflicts > 0 || installed.unverified > 0 || installed.multipleCopies.length > 0
     || installed.preview || !!installed.remapped?.length || !!installed.variantIssues || !!installed.declarationIssues
-    || !!installed.differentFromFreeze?.length || openRules > 0;
+    || !!installed.differentFromFreeze?.length || !!installed.differentFromCandidate?.length || openRules > 0;
   const findings = observed.size === 0 ? empty
     : total.changed + ' changed, ' + total.unknown + ' unresolved, ' + total.unchanged + ' matching rule sites.';
   const summary = direction + ': ' + findings + ' Rule gaps: ' + total.gap + '. Coverage: '

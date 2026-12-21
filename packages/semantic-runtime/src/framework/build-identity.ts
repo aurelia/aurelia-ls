@@ -3,7 +3,7 @@ import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import type { ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
 import { declarationBuilds, entryLayouts, frameworkBuilds } from './build-catalog.js';
-import { FREEZE_PROFILE, type SemanticFrameworkBuild, type SemanticFrameworkPackage, type SemanticFrameworkSelection } from './versions.js';
+import { CANDIDATE_PROFILE, FREEZE_PROFILE, isFullPreview, type FullPreview, type SemanticFrameworkBuild, type SemanticFrameworkPackage, type SemanticFrameworkSelection } from './versions.js';
 
 type Entry = (typeof frameworkBuilds)[string];
 function indexByPackage(catalog: typeof frameworkBuilds) {
@@ -102,7 +102,7 @@ export function frameworkBuild(
   if (!matches.includes(version)) {
     return Object.freeze({
       state: 'conflict', matches: Object.freeze(matches),
-      reason: matches.includes(FREEZE_PROFILE)
+      reason: matches.some(isFullPreview)
         ? 'The entry matches ' + matches.join(', ') + ', not the advertised release. This does not identify the rest of the install.'
         : 'The entry matches ' + matches.join(', ') + ', not the advertised version. Verify the installed build.',
     });
@@ -190,7 +190,7 @@ export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, s
     // A freeze-only file contradicts RC.2 but can still be checked for a
     // mixed development build. Never check it against the RC.2 layout.
     const reference = build.state === 'matched' ? version
-      : build.state === 'conflict' && build.matches.includes(FREEZE_PROFILE) ? FREEZE_PROFILE : null;
+      : build.state === 'conflict' ? build.matches.find(isFullPreview) : null;
     if (!reference) return row;
     // Importer edges stay separate. Identical entry evidence for this
     // concrete file and interpretation can be retained once per review.
@@ -221,32 +221,43 @@ export function frameworkBuildReview(inputs: SemanticRuntimeInputReadScope, sign
   // break the preview. Check that baseline separately, only when relevant
   // to the current installation. A proposed target is not an install.
   const compared = new Map<string, readonly string[]>();
-  function compareFreeze(row: SemanticFrameworkPackage): SemanticFrameworkPackage {
+  function comparePreview(row: SemanticFrameworkPackage, profile: FullPreview): SemanticFrameworkPackage {
     const { manifest, name, kind, status } = row;
-    if (!manifest || !name || status === 'mismatch' || !layouts.has(name + '@' + FREEZE_PROFILE)) return row;
+    if (!manifest || !name || status === 'mismatch' || !layouts.has(name + '@' + profile)) return row;
     const typesOnly = kind === 'type';
-    const key = JSON.stringify([manifest, typesOnly]);
+    const key = JSON.stringify([manifest, typesOnly, profile]);
     let differences = compared.get(key);
     if (!differences) {
-      const { issues } = inspectFiles(inputs, manifest, typesByPackage.get(name), FREEZE_PROFILE, signal);
+      const { issues } = inspectFiles(inputs, manifest, typesByPackage.get(name), profile, signal);
       if (!typesOnly) {
-        if (!referenceEntryLayout(inputs.host.readFile(manifest), name, FREEZE_PROFILE)) issues.unshift('package.json');
-        issues.push(...inspectFiles(inputs, manifest, byPackage.get(name), FREEZE_PROFILE, signal).issues);
+        if (!referenceEntryLayout(inputs.host.readFile(manifest), name, profile)) issues.unshift('package.json');
+        issues.push(...inspectFiles(inputs, manifest, byPackage.get(name), profile, signal).issues);
       }
       differences = Object.freeze(issues);
       compared.set(key, differences);
     }
-    return differences.length ? Object.freeze({ ...row, freezeDifferences: differences }) : row;
+    if (!differences.length) return row;
+    return profile === FREEZE_PROFILE ? Object.freeze({ ...row, freezeDifferences: differences })
+      : Object.freeze({ ...row, candidateDifferences: differences });
   }
   return (selection: SemanticFrameworkSelection, active = true): SemanticFrameworkSelection => {
-    const check = active && (selection.profile === FREEZE_PROFILE || selection.packages.some(row =>
-      row.build?.matches.length === 1 && row.build.matches[0] === FREEZE_PROFILE));
-    const packages = selection.packages.map(row => check ? compareFreeze(inspect(row)) : inspect(row));
+    const references = new Set<FullPreview>();
+    if (active && isFullPreview(selection.profile)) references.add(selection.profile);
+    else if (active) for (const row of selection.packages) {
+      const matches = row.build?.matches;
+      if (matches?.length === 1 && isFullPreview(matches[0])) references.add(matches[0]);
+    }
+    const packages = selection.packages.map(row => {
+      let result = inspect(row);
+      for (const profile of references) result = comparePreview(result, profile);
+      return result;
+    });
     let summary = selection.summary;
     if (packages.some(row => row.build?.variantIssues?.length)) {
       summary += ' Entry settings or alternative files differ. Check which entries actually run.';
     }
-    if (packages.some(row => row.freezeDifferences)) summary += ' Some package files differ from the Aurelia 2.0 preview.';
+    if (packages.some(row => row.freezeDifferences)) summary += ' Some package files differ from ' + FREEZE_PROFILE + '.';
+    if (packages.some(row => row.candidateDifferences)) summary += ' Some package files differ from ' + CANDIDATE_PROFILE + '.';
     return { ...selection, packages, summary };
   };
 }

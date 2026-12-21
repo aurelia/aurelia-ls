@@ -1,5 +1,5 @@
 import type { ProjectBootFrame } from '../boot/frames.js';
-import { FREEZE_PROFILE } from '../framework/versions.js';
+import { isFullPreview } from '../framework/versions.js';
 import type { Container } from '../di/container.js';
 import {
   EvaluationBoundaryKind,
@@ -422,7 +422,7 @@ function createRouteInstructionMaterializationState(
       resource.compilation.bindingCommandLowering.multiBindingSegments.flatMap(segment =>
         segment.attribute.productHandle != null && segment.bindable?.reference.name === RouterLoadBindableName.Route
           ? [segment.attribute.productHandle] : []))),
-    identityLookup: routeConfigContexts.routerOptions.readRouterOptions().some(row => row.activeProfile === FREEZE_PROFILE)
+    identityLookup: routeConfigContexts.routerOptions.readRouterOptions().some(row => isFullPreview(row.activeProfile))
       ? {
           configs: routeConfigIndex(routeConfigContexts),
           conflicts: new Set(routeRecognizer.readIssues().map(issue => issue.recognizer.identityHandle)),
@@ -708,7 +708,7 @@ function closeRouterResourceInstruction(
   if (site.kind === RouterResourceInstructionKind.Href && options?.useHref === false
     && interpretation?.disabledHrefLiteral) return null;
   const split = interpretation?.splitPathAndIdentity === true;
-  const pathPrimary = options?.activeProfile === FREEZE_PROFILE && site.kind === RouterResourceInstructionKind.Load;
+  const pathPrimary = isFullPreview(options?.activeProfile) && site.kind === RouterResourceInstructionKind.Load;
   const property: string = site.kind === RouterResourceInstructionKind.Href ? RouterHrefBindableName.Value
     : pathPrimary && site.authoredSlot === 'primary' ? RouterLoadBindableName.Path : RouterLoadBindableName.Route;
   if (split) {
@@ -942,7 +942,7 @@ function materializeInstructionTree(
   const location = options && rules && !(split && site.authoredSlot === 'route')
     ? routerLocationInput(closed.value, options.deployment.pathname, options.useUrlFragmentHash === true, rules.normalizedPaths, split)
     : closed.value;
-  if (options?.activeProfile === FREEZE_PROFILE && site.authoredSlot !== 'route') {
+  if (isFullPreview(options?.activeProfile) && site.authoredSlot !== 'route') {
     // createViewportInstructions keeps the page for a query/fragment on
     // its own. It is not a request for the context's empty/default route.
     const hash = options.useUrlFragmentHash;

@@ -3,7 +3,7 @@ import type {
   SemanticRouterMigrationRow,
 } from '../api/router-migration.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import { FREEZE_PROFILE, type SemanticRouterMigrationTarget } from '../framework/versions.js';
+import { CANDIDATE_PROFILE, isFullPreview, type SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
@@ -214,7 +214,7 @@ function assess(
     return { input, row: { ...base, status, before: null, after: null, legacy: null, reason,
       alternatives: [], manualChecks: status === 'not-ours' ? [] : [reason] } };
   }
-  const before = evaluate(resolver, input, input.options?.activeProfile === FREEZE_PROFILE ? 'proposal' : 'active');
+  const before = evaluate(resolver, input, isFullPreview(input.options?.activeProfile) ? 'proposal' : 'active');
   const after = evaluate(nextResolver, candidate, 'proposal');
   const legacy = evaluate(nextResolver, candidate, 'legacy');
   const previous = before.enter ? before.outcome : null;
@@ -296,7 +296,7 @@ function siteEvidence(review: MigrationReview, target: SemanticRouterMigrationTa
       && destinationKey(previous.destination) === destinationKey(compatible.destination)
       && destinationKey(previous.destination) === destinationKey(old.destination)) continue;
     const role = address === old.href ? address === old.address ? 'href and written URL' : 'href' : 'written URL';
-    const name = target === FREEZE_PROFILE ? '2.0 preview' : '#2595';
+    const name = target === CANDIDATE_PROFILE ? '2.0 candidate' : isFullPreview(target) ? '2.0 preview' : '#2595';
     const entry = (effect: Effect, match?: Match | null) => effect.misses?.(address) ? 'no matching route' : describe(match?.destination);
     history.push(`Reopen old ${role} ${address}: active → ${entry(before, previous)}; ${name} → ${entry(after, proposed)}; with LegacyUrlSyntax → ${entry(legacy, compatible)}.`);
   }
@@ -365,7 +365,7 @@ function alternatives(resolver: NavigationResolver, group: readonly MigrationRev
       return trial.valid;
     });
     if (valid) accepted.push({ value: candidate.value,
-      preserves: (resolver.index.target === FREEZE_PROFILE ? 'On the 2.0 preview only' : 'On #2595 only') + '; not a verified source edit. ' + (dropsViewport
+      preserves: (isFullPreview(resolver.index.target) ? 'On the 2.0 preview only' : 'On #2595 only') + '; not a verified source edit. ' + (dropsViewport
         ? 'Keeps the planned destination, viewport and parameters in every evaluated placement.'
         : 'Keeps the planned destination, parameters and written address in every evaluated placement.'),
       tradeoff: dropsViewport

@@ -39,7 +39,7 @@ const plugins = new Set<readonly string[]>([translation, validation, validationH
 // Evidence cells, not a version ordering. Do not assign a change to an untested later release.
 // One package can select a spelling; an instruction consumed by another package needs the pair.
 const rules = {
-  'computed-setter-lookup': [observation, 'Support writes and subsequent updates of an observed computed accessor pair (#2624).'],
+  'computed-setter-lookup': [observation, 'Preserve the setter and subsequent updates under configured automatic computed tracking (#2624).'],
   'fetch-retry-replacement-budget': [fetchClient, 'Keep the retry budget when an interceptor replaces a request (#2626).'],
   'portal-callback-context': [[html], 'Use the current portal binding context without writing back an implicit override (#2629).'],
   'hydration-child-view': [[html], 'Keep nested custom element targets with the owning view during hydration (#2628).'],
@@ -168,7 +168,7 @@ type RuleId = keyof typeof rules;
 type Release = Readonly<Partial<Record<RuleId, boolean>>>;
 
 const rc0 = {
-  'computed-setter-lookup': false,
+  'computed-setter-lookup': true,
   'fetch-retry-replacement-budget': false,
   'portal-callback-context': false,
   'hydration-child-view': false,
@@ -295,6 +295,7 @@ const rc0 = {
 } satisfies Record<RuleId, boolean>;
 const rc1 = {
   ...rc0,
+  'computed-setter-lookup': false,
   'recognizer-match-types': true,
   'symbol-predicate-types': true,
   'vite-hmr-controllers': true,
@@ -468,7 +469,7 @@ export function frameworkTargetRule(target: SemanticFrameworkTarget, id: RuleId)
 
 // Separate from the #2610 first-listener decision. A peer can retain
 // an interim item on these tested endpoints; do not infer later pins.
-const nestedIndexWitnesses = new Set<string>(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', FREEZE_PROFILE]);
+const nestedIndexWitnesses = new Set<string>(['2.0.0-rc.0', '2.0.0-rc.1', '2.0.0-rc.2', FREEZE_PROFILE, CANDIDATE_PROFILE]);
 
 export function hasNestedIndexWitness(selection: SemanticFrameworkSelection, base: SemanticFrameworkProfile): boolean {
   const profile = isRouterRedesignProfile(selection.profile) ? base : selection.profile;

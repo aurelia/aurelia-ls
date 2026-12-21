@@ -6,7 +6,7 @@ import type {
 } from '../api/router-migration.js';
 import { isHostPathWithin, sameHostPath } from '../boot/host-files.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
-import { FREEZE_PROFILE, type SemanticFrameworkPackage, type SemanticRouterMigrationTarget } from '../framework/versions.js';
+import { CANDIDATE_PROFILE, isFullPreview, type SemanticFrameworkPackage, type SemanticRouterMigrationTarget } from '../framework/versions.js';
 import type { KernelStore } from '../kernel/store.js';
 import { readTypeSystemProjectDiagnostics } from '../type-system/diagnostics.js';
 import { collectMigrationGroups, type MigrationReview, type MigrationWorld } from './migration.js';
@@ -227,7 +227,7 @@ export function inspectMigrationSite(
     || !sameHostPath(physicalSource, path.resolve(root, path.relative(workspaceRootDir, source.filePath)))) {
     return 'The project or source resolves through a link inside this workspace. Open its actual folder and review again.';
   }
-  if (target === FREEZE_PROFILE && candidate?.app.preTemplate.framework.profile !== target) {
+  if (isFullPreview(target) && candidate?.app.preTemplate.framework.profile !== target) {
     return 'Edit verification requires an independent target compiler on this capture.';
   }
   const { groups, resolver, proposed } = collectMigrationGroups(store, app, signal, target, source, candidate);
@@ -343,8 +343,8 @@ function plannedDestination({ outcome, rootTable }: EffectProof): string {
 export function verifyMigrationChange(
   entries: readonly Entry[], current: MigrationEditProof, edited: MigrationEditProof, target: SemanticRouterMigrationTarget,
 ): MigrationEditDecision | string {
-  const freeze = target === FREEZE_PROFILE;
-  const name = freeze ? 'the 2.0 preview' : 'the #2595 proposal';
+  const freeze = isFullPreview(target);
+  const name = target === CANDIDATE_PROFILE ? 'the 2.0 candidate' : freeze ? 'the 2.0 preview' : 'the #2595 proposal';
   const trialRules = { before: 'RC.2', after: name, legacy: name + ' with LegacyUrlSyntax' };
   if (!sameHostPath(current.physicalSource, edited.physicalSource)) return 'The physical source changed during review.';
   if (JSON.stringify(current.packageInputs) !== JSON.stringify(edited.packageInputs)) {
@@ -398,7 +398,7 @@ export function verifyMigrationChange(
     });
   }
   return {
-    reason: freeze ? 'Keep the original navigation on RC.2 and the 2.0 preview (5ca34bb1f0) in every assessed placement.'
+    reason: freeze ? `Keep the original navigation on RC.2 and ${name} (${target.slice(-10)}) in every assessed placement.`
       : 'Keep the original navigation on RC.2 and the corrected #2595 proposal in every assessed placement.',
     preserves: ['The planned route, parameters and viewport at every placement.', 'New links and reloads resolve to the planned route for the checked base (project index.html or assumed / unless configured).'],
     tradeoffs: [...tradeoffs],

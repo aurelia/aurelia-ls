@@ -1,7 +1,7 @@
 import type { SemanticRouterMigrationOutcome as Outcome, SemanticRouterMigrationDestination as Destination } from '../api/router-migration.js';
 import type { ImperativeNavigationValue as Value } from './imperative-types.js';
 import { routerInterpretation } from './interpretation.js';
-import { FREEZE_PROFILE, publishedFrameworkTarget } from '../framework/versions.js';
+import { isFullPreview, publishedFrameworkTarget } from '../framework/versions.js';
 import { joinRoutePath, rootOf, type Placement } from './migration-context.js';
 import type { MigrationInput } from './migration-input.js';
 import { type NavigationResolver, joinedEndpoints, legacyPath, open, type Attempt, type Match } from './migration-resolution.js';
@@ -428,7 +428,7 @@ function resolveInput(
   // explain the separate hook/helper inputs when the option is settled;
   // this does not establish migration equivalence or justify an edit.
   const projectQuery = resolver.purpose === 'inspection' && scope.options.treatQueryAsParameters === true
-    && (scope.options.activeProfile === FREEZE_PROFILE || publishedFrameworkTarget(scope.options.activeProfile) != null);
+    && (isFullPreview(scope.options.activeProfile) || publishedFrameworkTarget(scope.options.activeProfile) != null);
   if (input.kind === 'imperative' && input.operation === 'load' && scope.options.treatQueryAsParameters !== false
     && (input.queryParams != null || (!projectQuery && selected.text[path.length] === '?'))) {
     return failed(selected.scope, open('Check treatQueryAsParameters: loading can receive query values as route parameters.'));
@@ -696,7 +696,7 @@ function withLookup(input: MigrationInput, base: Placement, start: Placement, na
   if (match.kind !== 'match') return { ...navigation, outcome: { ...navigation.outcome, lookup: initial } };
   const { selected, destination } = match;
   const where = selected === start ? 'here' : 'in ' + selected.label;
-  const upward = destination.match === 'id' && start !== selected && input.options?.activeProfile === FREEZE_PROFILE;
+  const upward = destination.match === 'id' && start !== selected && isFullPreview(input.options?.activeProfile);
   // Do not call a nested child or an explicit context switch an ancestor lookup.
   let ancestor = false;
   if (upward) {
@@ -717,7 +717,7 @@ export function evaluate(
   if (!scope) return unknown('No single routing context is proved for this source.');
   const options = scope.options;
   const rules = routerInterpretation(options.activeProfile);
-  if (options.activeProfile === FREEZE_PROFILE && resolver.index.target != null && resolver.index.target !== FREEZE_PROFILE) {
+  if (isFullPreview(options.activeProfile) && resolver.index.target != null && !isFullPreview(resolver.index.target)) {
     return unknown('The Aurelia 2.0 preview is active. The historical router-only overlays require the earlier compiler surface. Compare a release under its original registration.');
   }
   const syntax = resolver.index.entrySyntax(options);
@@ -726,7 +726,7 @@ export function evaluate(
   if (syntax.legacy && reading === 'proposal') reading = 'legacy';
   // A framework comparison evaluates two independent, committed interpretations.
   // Only an inventory overlays the historical redesign on one active app.
-  const inventory = resolver.index.target != null && options.activeProfile !== FREEZE_PROFILE;
+  const inventory = resolver.index.target != null && !isFullPreview(options.activeProfile);
   if (input.native === 'disabled-href' && rules != null && options.linkOptionsClosed
     && options.registrationProblem == null && (!inventory || !rules.splitPathAndIdentity)) {
     const active = preview && inventory ? routerInterpretation(resolver.index.target) : rules;
@@ -764,7 +764,7 @@ export function evaluate(
     return unknown('Check dynamic router options or the application-wide eager recognizer.');
   }
   if (input.queryParams != null && (input.contract || input.value.kind !== 'string'
-    || (options.activeProfile !== FREEZE_PROFILE && publishedFrameworkTarget(options.activeProfile) == null)
+    || (!isFullPreview(options.activeProfile) && publishedFrameworkTarget(options.activeProfile) == null)
     || (inventory && options.installedRouterVersion !== options.activeProfile))) {
     return unknown('Review queryParams separately. Only string loads on a registered router from a release or the 2.0 preview are supported.');
   }
@@ -806,13 +806,13 @@ export function evaluate(
       ...navigation(resolver, input, scope, reading, entry.enter, plan), ...entry,
       ...(observe && { query: plan.suffix.startsWith('?') ? plan.suffix.slice(1).split('#', 1)[0]! : '' }),
     };
-    if (syntax.late && reading === 'proposal' && options.activeProfile === FREEZE_PROFILE) {
+    if (syntax.late && reading === 'proposal' && isFullPreview(options.activeProfile)) {
       result.outcome = { ...result.outcome, summary: result.outcome.summary + ' LegacyUrlSyntax was registered after app() created the router.' };
     }
     if (syntax.legacy) {
       result.outcome = { ...result.outcome, summary: result.outcome.summary + ' LegacyUrlSyntax is registered for URL entry.' };
     }
-    return resolver.index.target === FREEZE_PROFILE ? withLookup(input, scope, plan.origin ?? scope, result) : result;
+    return isFullPreview(resolver.index.target) ? withLookup(input, scope, plan.origin ?? scope, result) : result;
   } catch (error) {
     if (error instanceof URIError || error instanceof RouteExpressionParseFailure) {
       return { ...unknown('Malformed or unsupported route expression. Compare the original input at runtime.'), ...entry };

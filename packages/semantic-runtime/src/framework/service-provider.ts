@@ -6,7 +6,7 @@ import type { TypeSystemProject } from '../type-system/project.js';
 import { interfaceRequest } from './module-instances.js';
 import type { AppFrameworkContexts } from './app-framework.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import { FREEZE_PROFILE, type SemanticFrameworkPackage, type SemanticFrameworkProfile, type SemanticFrameworkSelection } from './versions.js';
+import { isFullPreview, type SemanticFrameworkPackage, type SemanticFrameworkProfile, type SemanticFrameworkSelection } from './versions.js';
 
 type Service = '@aurelia/kernel' | '@aurelia/runtime';
 
@@ -103,7 +103,7 @@ export function sharesCompilerRuntime(
     // conflict with the manifest without contradicting that active profile.
     if (edge.viteAliasRisk || edge.viteRemap || edge.tsRemap || edge.previewRequest) return true;
     return implementationContradicted(edge)
-      && !(active === FREEZE_PROFILE && edge.build?.state === 'conflict' && edge.build.matches.includes(active));
+      && !(isFullPreview(active) && edge.build?.state === 'conflict' && edge.build.matches.includes(active));
   }
   const providers = runtimeProviders(declaration, framework, contradicted);
   const app = framework.packages.filter(edge => edge.role === 'compiler' && edge.kind !== 'type'
