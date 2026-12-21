@@ -1,0 +1,224 @@
+import type {
+  SemanticNavigationParameterLevel as Level, SemanticNavigationParameterOwner as Owner, SemanticNavigationParameters,
+  SemanticNavigationParameterProjection as Projection, SemanticNavigationParameterRead as Reader,
+  SemanticNavigationParameterResult as Result, SemanticNavigationParameterValue as Value,
+} from '../api/navigation-parameters.js';
+import { FREEZE_PROFILE, publishedFrameworkTarget } from '../framework/versions.js';
+import type { IdentityHandle } from '../kernel/handles.js';
+import { imperativeServiceProblem } from './imperative.js';
+import type { MigrationContexts, Placement } from './migration-context.js';
+import type { Effect } from './migration-effect.js';
+import { previewId, type NavigationEndpoint } from './migration-resolution.js';
+import type { ConfigurableRouteModel, RouteConfigModel, RouteContextParameterReadModel as Read } from './model.js';
+import { parameterReadProblem, parameterReadReceiver } from './parameter-target.js';
+
+interface Step {
+  readonly level: Level;
+  readonly config: RouteConfigModel;
+  readonly placement: Placement | null;
+  readonly reason: string | null;
+}
+
+type Query = SemanticNavigationParameters['query'];
+
+function grouped(query: Query): ReadonlyMap<string, readonly string[]> {
+  const values = new Map<string, string[]>();
+  for (const { key, value } of query ?? []) {
+    const field = values.get(key);
+    if (field) field.push(value);
+    else values.set(key, [value]);
+  }
+  return values;
+}
+
+/** RouteContext.getRouteParameters visits the reader first, then its
+ * ancestors. Each node offers its query BEFORE its path. Append prepends
+ * a whole value (including a repeated query array); by-route overwrites
+ * the same id in place. Never zip declared keys, route ids or path lists. */
+function merge(
+  read: Read, levels: readonly Level[], key: string, query: readonly string[] | undefined,
+  includesQuery: boolean | null, problem: string | null,
+): Result {
+  if (problem) return { key, values: null, reason: problem };
+  if (query && includesQuery == null) return { key, values: null, reason: 'Check whether this read includes query parameters.' };
+  const offers: Value[] = [];
+  for (let i = levels.length - 1; i >= 0; --i) {
+    const { depth, routeId, path } = levels[i]!;
+    if (query && includesQuery) {
+      offers.push({ depth, routeId, origin: 'query', value: query.length === 1 ? query[0]! : query });
+    }
+    for (const item of path) {
+      if (item.key === key) offers.push({ depth, routeId, origin: 'path', value: item.value });
+    }
+  }
+  let values: Value[];
+  switch (read.mergeStrategy) {
+    case 'child-first': values = offers.slice(0, 1); break;
+    case 'parent-first': values = offers.slice(-1); break;
+    case 'append': values = offers.reverse(); break;
+    case 'by-route': {
+      const byRoute = new Map<string, Value>();
+      for (const item of offers) {
+        if (item.routeId == null) return { key, values: null, reason: 'The route identifier for this value is unknown.' };
+        byRoute.set(item.routeId, item);
+      }
+      values = [...byRoute.values()];
+      break;
+    }
+    default: return { key, values: null, reason: 'Check the merge strategy for this read.' };
+  }
+  return { key, values, reason: values.some(row => row.value == null)
+    ? 'A retained route supplies this parameter. Its value depends on how that route was entered.' : null };
+}
+
+function ancestry(placement: Placement): Placement[] {
+  const chain: Placement[] = [];
+  for (let cursor: Placement | null = placement; cursor; cursor = cursor.parent) chain.unshift(cursor);
+  return chain;
+}
+
+function enabled(placement: Placement): boolean {
+  const profile = placement.options.activeProfile;
+  return profile === FREEZE_PROFILE || publishedFrameworkTarget(profile) != null;
+}
+
+/** Scoped to one admitted application and one request. Preserve the
+ * selected table throughout: a component can be mounted under different
+ * configurations, or read the same method inherited from a shared base. */
+export class NavigationParameters {
+  private readonly paths = new Map<IdentityHandle, ConfigurableRouteModel[]>();
+  private readonly reads = new Map<IdentityHandle, Read[]>();
+  private readonly descriptions = new Map<Read, Reader | null>();
+  private readonly receivers = new Map<Read, ReturnType<typeof parameterReadReceiver>>();
+
+  constructor(
+    private readonly index: MigrationContexts, private readonly selected?: ReadonlySet<Read>,
+    private readonly storageMembers?: readonly string[],
+  ) {
+    const { app } = index;
+    for (const path of app.routeRecognizer.readConfigurableRoutes()) {
+      const id = path.routeConfig.identityHandle;
+      if (id == null) continue;
+      const list = this.paths.get(id) ?? [];
+      list.push(path);
+      this.paths.set(id, list);
+    }
+    for (const read of selected ?? app.routeContextParameterReads.readRouteContextParameterReads()) {
+      for (const route of read.routeConfigs) {
+        const id = route.identityHandle;
+        if (id == null) continue;
+        const list = this.reads.get(id) ?? [];
+        if (!list.includes(read)) list.push(read);
+        this.reads.set(id, list);
+      }
+    }
+  }
+
+  describe(read: Read): Reader | null {
+    if (this.descriptions.has(read)) return this.descriptions.get(read)!;
+    const source = this.index.source(read.sourceAddressHandle);
+    const description: Reader | null = source == null ? null : {
+      source, method: read.method, owner: read.componentClassName, label: read.label ?? null, ownership: read.ownershipKind,
+      mergeStrategy: read.mergeStrategy, includeQueryParams: read.includeQueryParams, declaredKeys: read.declaredParameterNames,
+      reason: parameterReadProblem(this.index.app, read),
+    };
+    this.descriptions.set(read, description);
+    return description;
+  }
+
+  private placementProblem(read: Read, placement: Placement | null): string | null {
+    if (placement == null) return 'No unique receiving route context is proved for this read.';
+    const { index } = this;
+    const owner = placement.owner.component?.resolvedIdentityHandle;
+    const options = placement.options;
+    if (!enabled(placement)) return 'No supported router version is proved for this read.';
+    if (owner == null || owner !== read.component?.resolvedIdentityHandle) return 'The receiving component could not be verified.';
+    if (index.hasLocalRegistry(placement, owner)) return 'A local dependency registry may supply another context.';
+    if (!this.receivers.has(read)) this.receivers.set(read, parameterReadReceiver(index.app, read));
+    const receiver = this.receivers.get(read);
+    if (!receiver || receiver.contract || receiver.context || receiver.receiver !== 'IRouteContext') {
+      return 'Confirm that the read uses the injected context of this route.';
+    }
+    return receiver.reason ?? imperativeServiceProblem(index.app, {
+      ...receiver, kind: 'imperative', ownerIdentity: owner, needsHydratedContext: receiver.deferred ? undefined : true,
+    }, options, index.providerProblem(options)) ?? index.serviceInputProblem(placement, owner, receiver.serviceMembers)
+      ?? index.serviceInputProblem(placement, owner, this.storageMembers)
+      ?? index.compositionProblem(owner, options);
+  }
+
+  private step(depth: number, config: RouteConfigModel, placement: Placement | null, endpoint?: NavigationEndpoint): Step {
+    const parent = endpoint?.scope ?? placement?.parent;
+    const pattern = !parent ? null : endpoint?.pattern ?? (config.paths.length === 1 ? config.paths[0]! : null);
+    // The recognizer can consume a *residual* endpoint with a synthetic
+    // suffix. Follow its actual configurable route to the authored path.
+    const path = parent && this.paths.get(config.identityHandle)?.find(route =>
+      route.routeConfigContext.identityHandle === parent.table.identityHandle && (endpoint?.configurable != null
+        ? route.identityHandle === endpoint.configurable : route.path === pattern));
+    const names = path?.parameters.map(p => p.name) ?? [];
+    const repeated = new Set(names).size !== names.length;
+    const component = config.component?.localName ?? config.component?.resolvedName ?? null;
+    const routeId = endpoint ? endpoint.id : depth > 0 && placement?.options.activeProfile === FREEZE_PROFILE
+      ? previewId(config) : config.id;
+    const reason = !parent ? null : repeated ? 'A parameter name repeats within one route pattern.'
+      : !path ? 'No unique route pattern is known for this level.'
+      : !endpoint && path.parameters.some(p => p.isOptional) ? 'A retained parent may omit an optional parameter.' : null;
+    const entries = repeated ? [] : endpoint
+      ? Object.entries(endpoint.parameters).map(([key, value]) => ({ key, value }))
+      : names.map(key => ({ key, value: null }));
+    return { placement, config, reason, level: {
+      depth, component, routeId, pattern: path?.path ?? pattern,
+      source: this.index.source(path?.sourceAddressHandle ?? config.sourceAddressHandle), path: entries,
+    } };
+  }
+
+  owners(reads: readonly Read[]): Owner[] {
+    const rows: Owner[] = [];
+    for (const placement of this.index.placements.values()) {
+      const read = this.reads.get(placement.owner.identityHandle)?.find(item => reads.includes(item));
+      if (!read) continue;
+      const chain = ancestry(placement).map((place, depth) => this.step(depth, place.owner, place).level);
+      const reason = this.describe(read)?.reason ?? this.placementProblem(read, placement);
+      rows.push({
+        chain, activeProfile: placement.options.activeProfile, registration: this.index.source(placement.options.registrationSourceAddressHandle),
+        includesQuery: reason ? null : read.includeQueryParams ?? placement.options.treatQueryAsParameters, reason,
+      });
+    }
+    return rows;
+  }
+
+  project(effect: Effect): SemanticNavigationParameters | undefined {
+    const { attempt, outcome } = effect;
+    if (attempt.kind !== 'match' || !outcome.destination || !attempt.endpoints?.length || !enabled(attempt.scope)) return;
+    const first = attempt.endpoints[0]!;
+    const steps = ancestry(first.scope).map((place, depth) => this.step(depth, place.owner, place));
+    for (const endpoint of attempt.endpoints) {
+      if (steps.at(-1)?.placement !== endpoint.scope) return;
+      steps.push(this.step(steps.length, endpoint.config, endpoint.placement, endpoint));
+    }
+    const query = effect.query == null ? null : [...new URLSearchParams(effect.query)].map(([key, value]) => ({ key, value }));
+    const chain = steps.map(item => item.level);
+    const queryValues = grouped(query);
+    const reads: Projection[] = [];
+    let problem: string | null = null;
+    const keys = new Set<string>();
+    for (const step of steps) {
+      const { depth } = step.level;
+      problem ??= step.reason;
+      for (const value of step.level.path) keys.add(value.key);
+      for (const read of this.reads.get(step.config.identityHandle) ?? []) {
+        const description = this.describe(read);
+        if (!description) continue;
+        const refusal = description.reason ?? this.placementProblem(read, step.placement);
+        const reason = refusal ?? problem;
+        const includesQuery = refusal ? null : read.includeQueryParams ?? attempt.scope.options.treatQueryAsParameters;
+        const available = chain.slice(0, depth + 1);
+        const fields = new Set([...keys, ...queryValues.keys(), ...read.declaredParameterNames]);
+        const results = [...fields].map(key => merge(read, available, key, queryValues.get(key), includesQuery, reason));
+        reads.push({ ...description, depth, includesQuery, results,
+          reason: reason ?? results.find(r => r.reason)?.reason ?? null });
+      }
+    }
+    if (!reads.length && (this.selected || (!keys.size && !queryValues.size))) return;
+    return { chain, query, reads, reason: problem ?? reads.find(r => r.reason)?.reason ?? null };
+  }
+}

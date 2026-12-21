@@ -16,6 +16,7 @@ export interface NavigationEndpoint {
   readonly config: RouteConfigModel;
   readonly placement: Placement | null;
   readonly pattern: string;
+  readonly configurable: IdentityHandle | null;
   readonly id: string | null;
   readonly parameters: Readonly<Record<string, string>>;
 }
@@ -146,7 +147,7 @@ export class NavigationResolver {
   private select(
     scope: Placement, config: RouteConfigModel, match: Destination['match'], pattern: string,
     path: string, parameters: Readonly<Record<string, string>>, viewport: string | null, preview: boolean,
-    query = '',
+    query = '', configurable: IdentityHandle | null = null,
   ): Attempt {
     if (isLazyRoute(config)) return open('The route is lazy. Recheck after module discovery and after a cold start.');
     if (config.routeKind === RouteConfigKind.Redirect) return open('A redirect must be followed in its owning route table.');
@@ -179,7 +180,7 @@ export class NavigationResolver {
     const child = this.child(pick);
     const problem = this.registration(scope) ?? (child && this.registration(child));
     if (problem || !this.keepEndpoints) return problem ?? pick;
-    return { ...pick, endpoints: [{ scope, config, placement: child, pattern, id: pick.destination.id, parameters }] };
+    return { ...pick, endpoints: [{ scope, config, placement: child, pattern, configurable, id: pick.destination.id, parameters }] };
   }
 
   /** A default viewport supplies '' even when no default attribute was
@@ -351,7 +352,7 @@ export class NavigationResolver {
           parentPath = rules.serializeRecognizedPath ? text : text.slice(0, -decodeURIComponent(hit.residue).length - 1);
         }
         const first = this.select(scope, route, 'path', hit.endpoint.path, parentPath, params,
-          hit.residue && oldGrammar ? null : viewport, preview);
+          hit.residue && oldGrammar ? null : viewport, preview, '', hit.endpoint.configurableRoute.identityHandle);
         if (first.kind !== 'match' || !hit.residue) return first;
         const child = this.descend(first, hit.residue, oldGrammar ? viewport : null, preview, oldGrammar, allowFallback, depth);
         return encoded && child.kind === 'match' ? { ...child, encodedResidue: true } : child;
@@ -398,7 +399,7 @@ export class NavigationResolver {
         return open('The eager recognizer needs a closed mount chain with one ordinary viewport per level.');
       }
       const params = Object.fromEntries(part.parameters.flatMap(p => p.value == null ? [] : [[p.name, p.value]]));
-      const pick = this.select(scope, config, 'path', part.endpoint.path, part.path, params, null, false);
+      const pick = this.select(scope, config, 'path', part.endpoint.path, part.path, params, null, false, '', part.endpoint.configurableRoute.identityHandle);
       if (pick.kind !== 'match') return pick;
       guarded ||= this.guarded(pick);
       if (pick.endpoints) endpoints.push(...pick.endpoints);

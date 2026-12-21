@@ -1,4 +1,5 @@
 import type { SemanticNavigationContext, SemanticNavigationContextRow, SemanticNavigationLevel } from '../api/navigation-context.js';
+import type { SemanticNavigationParameterIncoming } from '../api/navigation-parameters.js';
 import type { SemanticRouterMigrationSource as Source } from '../api/router-migration.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { ExpressionAstNode } from '../expression/ast.js';
@@ -17,6 +18,8 @@ import { evaluate, navigationOrigin, type Effect, type NavigationLookup } from '
 import type { MigrationInput } from './migration-input.js';
 import { NavigationResolver } from './migration-resolution.js';
 import { templateMigrationInputs } from './migration-templates.js';
+import { NavigationParameters } from './navigation-parameters.js';
+import { parameterTargetAt, type ParameterTarget } from './parameter-target.js';
 
 interface Location {
   readonly filePath: string;
@@ -34,6 +37,7 @@ interface SelectedInput {
   readonly input: MigrationInput;
   readonly selection: Source;
   readonly explicitContext: boolean;
+  readonly authored?: Pick<TemplateTarget, 'resource' | 'attribute'>;
 }
 
 function absent(reason: string | null = null): SemanticNavigationContext {
@@ -129,15 +133,20 @@ export function templateNavigationContextAt(
 }
 
 export function navigationContextAt(
-  store: KernelStore, app: AureliaAppWorldProjectEmission, at: Location, signal?: AbortSignal, _incoming = false,
+  store: KernelStore, app: AureliaAppWorldProjectEmission, at: Location, signal?: AbortSignal, incoming = false,
 ): SemanticNavigationContext {
   signal?.throwIfAborted();
   // A real script argument is not an embedded template. In particular,
   // skip the template inventory on the normal script-to-router path.
   const script = /\.(?:[cm]?[jt]s|[jt]sx)$/iu.test(at.filePath)
-    && app.project.sourceOwnership.admissionForHostPath(at.filePath) != null
-    && maybeImperativeNavigationTarget(at.filePath, app.project.inputGeneration.host.readFile(at.filePath) ?? '', at.offset);
-  if (script) return inspect(store, app, at, [], true, signal);
+    && app.project.sourceOwnership.admissionForHostPath(at.filePath) != null;
+  if (script) {
+    if (maybeImperativeNavigationTarget(at.filePath, app.project.inputGeneration.host.readFile(at.filePath) ?? '', at.offset)) {
+      const reader = parameterTargetAt(store, app, at);
+      if (reader) return readContext(store, app, reader, incoming, signal);
+      return inspect(store, app, at, [], true, signal);
+    }
+  }
   const targets: TemplateTarget[] = [];
   for (const resource of [...app.templates.resources, ...app.templates.authoringResources]) {
     signal?.throwIfAborted();
@@ -186,10 +195,11 @@ function inspect(
   if (app.project.inputGeneration.host.readFile(source.filePath)?.slice(source.start, source.end) !== text) {
     return absent('The navigation source no longer matches the authored text.');
   }
-  const resolver = new NavigationResolver(index);
+  const resolver = new NavigationResolver(index, true);
+  const parameters = new NavigationParameters(index);
   const rows = selected.map(row => {
     signal?.throwIfAborted();
-    return readPlacement(resolver, row);
+    return readPlacement(resolver, row, parameters);
   });
   return { source, selection, text, kind, operation, rows, reason: null };
 }
@@ -212,7 +222,9 @@ function statusOf({ outcome, uncertain }: Effect): SemanticNavigationContextRow[
   return outcome.disposition === 'planned' ? 'planned' : 'failure';
 }
 
-function readPlacement(resolver: NavigationResolver, { input, explicitContext }: SelectedInput): SemanticNavigationContextRow {
+function readPlacement(
+  resolver: NavigationResolver, { input, explicitContext }: SelectedInput, parameters: NavigationParameters,
+): SemanticNavigationContextRow {
   const { index } = resolver;
   const site = navigationSite(input, index);
   const chain: SemanticNavigationLevel[] = [];
@@ -254,7 +266,9 @@ function readPlacement(resolver: NavigationResolver, { input, explicitContext }:
     }
   }
   const status = statusOf(effect);
+  const evidence = parameters.project(effect);
   return {
+    ...(evidence && { parameters: evidence }),
     ...base, context: input.context, origin: level(index, navigationOrigin(input)), status,
     start: level(index, lookup?.scope ?? null), prefix: lookup?.prefix ?? null,
     parentSteps: lookup?.parentSteps ?? null, mode: lookup?.mode ?? null, matched: level(index, matched), ancestor,
@@ -262,4 +276,71 @@ function readPlacement(resolver: NavigationResolver, { input, explicitContext }:
     failureCode: status !== 'failure' || attempt.kind === 'match' ? null
       : outcome.disposition === 'no-match' ? 'AUR3401' : attempt.failureCode ?? null,
   };
+}
+
+/** A reverse inspection lists only source-backed examples landing on
+ * the selected read in this app. A method hover never runs this scan. */
+function readContext(
+  store: KernelStore, app: AureliaAppWorldProjectEmission, target: ParameterTarget, incoming: boolean, signal?: AbortSignal,
+): SemanticNavigationContext {
+  const { selection, reads, key } = target;
+  const source = target.source.start <= selection.start && target.source.end >= selection.end ? target.source : selection;
+  const text = app.project.inputGeneration.host.readFile(source.filePath)?.slice(source.start, source.end);
+  if (!text || source.filePath !== selection.filePath) return absent('The parameter read no longer matches the authored text.');
+  const index = new MigrationContexts(store, app, null, signal);
+  const parameters = new NavigationParameters(index, new Set(reads), target.storageMembers);
+  const read = parameters.describe(target.read);
+  if (!read) return absent('The selected read has no admitted source.');
+  const owners = parameters.owners(reads);
+  const examples: SemanticNavigationParameterIncoming[] | null = incoming ? [] : null;
+  let reason = read.reason ?? owners.find(owner => owner.reason)?.reason
+    ?? (owners.length ? null : 'No routed owner was proved for this parameter read.');
+  if (examples && owners.some(owner => !owner.reason)) {
+    const resolver = new NavigationResolver(index, true);
+    for (const site of candidates(index)) {
+      signal?.throwIfAborted();
+      const { source, operation, kind, text } = site.input;
+      const row = readPlacement(resolver, site, parameters);
+      if (!row.parameters?.reads.length) continue;
+      if (app.project.inputGeneration.host.readFile(source.filePath)?.slice(source.start, source.end) !== text) continue;
+      if (examples.length + row.parameters.reads.length > 128) {
+        reason = 'The incoming example limit was reached. Other matching inputs may exist.';
+        break;
+      }
+      // Only refine the operand for admitted examples, and use the exact
+      // same path/fragment and entity boundaries as the outbound cursor.
+      let operand = site.selection;
+      if (site.authored) {
+        const { attribute, resource } = site.authored;
+        const cursor = { filePath: source.filePath, offset: operand.start };
+        const target = templateTarget(store, app, resource, cursor, attribute);
+        if (!target) continue;
+        if (target.selection.end < operand.end) operand = target.selection;
+      }
+      for (const projection of row.parameters.reads) {
+        examples.push({ source, selection: operand, operation, kind, text, row, read: projection });
+        reason ??= row.parameters.reason ?? row.reason;
+      }
+    }
+    if (!examples.length) reason ??= 'No static incoming example was proved in this app. Runtime inputs and browser entries are not searched.';
+  }
+  return {
+    source, selection, text, kind: null, operation: 'getRouteParameters', rows: [], reason: null,
+    reader: { read, owners, key, incoming: examples, reason },
+  };
+}
+
+function* candidates(index: MigrationContexts): Iterable<SelectedInput> {
+  // The imperative pass indexes guard declarations for both kinds of site.
+  for (const input of imperativeInputs(index)) {
+    const selection = input.call?.selection;
+    if (selection && input.call?.ownership === 'router' && input.operation === 'load') {
+      yield { input, selection, explicitContext: input.call.explicitContext === true };
+    }
+  }
+  for (const input of templateMigrationInputs(index, undefined, true)) {
+    if (!input.authored || input.excluded || input.customReceiver) continue;
+    const selection = boundSelection(input.authored.selection, input.targetExpression);
+    if (selection) yield { input, selection, explicitContext: input.authored.explicitContext, authored: input.authored };
+  }
 }

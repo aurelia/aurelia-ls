@@ -146,7 +146,16 @@ function hostBehavior(
 export function* templateMigrationInputs(
   index: MigrationContexts,
   locus?: { readonly resource: TemplateResourceRuntimeAnalysisEmission; readonly attribute: ProductHandle },
-): Iterable<MigrationInput & { readonly targetExpression?: ExpressionAstNode }> {
+  incoming = false,
+): Iterable<MigrationInput & {
+  readonly targetExpression?: ExpressionAstNode;
+  readonly authored?: {
+    readonly selection: NonNullable<ReturnType<MigrationContexts['source']>>;
+    readonly explicitContext: boolean;
+    readonly resource: TemplateResourceRuntimeAnalysisEmission;
+    readonly attribute: ProductHandle;
+  };
+}> {
   const { app, store } = index;
   const texts = new AuthoredSourceTextCache('', app.project.inputGeneration.host);
   for (const resource of locus == null ? [...app.templates.resources, ...app.templates.authoringResources] : [locus.resource]) {
@@ -257,7 +266,16 @@ export function* templateMigrationInputs(
       }
       // Only a cursor needs the accepted target AST. Keep it off project
       // inventories, and never let a companion params or context win.
-      const site = locus && targetExpression && targetsSeen === 1 ? { ...base, targetExpression } : base;
+      const authored = incoming && index.source(!segments.length ? attribute.valueAddressHandle
+        : segments.find(s => s.bindable?.reference.name === fieldName)?.sourceAddressHandle);
+      const site = {
+        ...base,
+        ...((locus || incoming) && targetExpression && targetsSeen === 1 && { targetExpression }),
+        ...(authored && { authored: {
+          selection: authored, resource, attribute: handle,
+          explicitContext: segments.some(s => s.bindable?.reference.name === 'context'),
+        } }),
+      };
       const grouped = new Map<Placement, RouteInstructionOccurrence[]>();
       for (const occurrence of index.occurrences.get(handle) ?? []) {
         const placement = index.placements.get(occurrence.context);
