@@ -73,6 +73,46 @@ invalidate the CLI's earlier page, not silently continue with new rows.
 These checks compare static answers and their source locations. They
 don't establish that the router ran a hook or a button saved a record.
 
+## Does a warning describe what happens in the app?
+
+With the framework checkout built, repository dependencies and local
+Playwright Chromium available, run the [browser controls](everyday-browser.mjs):
+
+```sh
+node --test scripts/application-histories/orders.test.mjs scripts/application-histories/lifecycle.test.mjs
+node scripts/application-histories/everyday-browser.mjs
+```
+
+The second command bundles the staged sources with esbuild, runs Aurelia
+in fresh, offline Chromium pages and prints the observations. It tests app
+behavior, not compiler diagnostics, VS Code or the agent's advice.
+
+- In [Orders](orders.mjs), choose 10, choose 5, then go to page two.
+  With 13 rows, the text `"5"` makes `start + pageSize` concatenate, so
+  rows 6–13 appear. The same bug hides in a ten-row list. With numeric
+  options, changing the option to `model.bind` keeps the number and
+  returns 6–10. Inspect the component field: the DOM select reports
+  `"5"` either way. Compare the intentionally text-backed preference,
+  explicit conversion, and one-way control before suggesting a change.
+  A bare `<option model="5">Five</option>` is different: selecting it
+  writes the label `"Five"`. It needs a property binding, not just
+  a different attribute name, to carry the number `5`.
+- Click **Review order**. An ordinary anchor and a router-controlled
+  anchor reach the same address and heading. Only the former fetches a
+  new document. Registering the router but disabling `useHref` also
+  leaves the click to the browser.
+- In the [review queue](lifecycle.mjs), `loaded: 'collision'` uses
+  `loaded` as a data field on a routed class. Check the first click's
+  navigation ID: an error can be followed by a successful navigation
+  **back to the list**. With the field renamed or a callable `loaded`
+  method instead, the delivery opens and the button saves record 42.
+
+`ordersFixture({ options: 'literal', binding: 'model' })` and
+`lifecycleFixture({ loaded: 'collision' })` return the same
+`{ root, files, cases, dispose }` shape as the other routing histories.
+Both accept `language: 'js'` or `'ts'`. They don't install dependencies.
+Always call `dispose()` after the last consumer has finished.
+
 ## Why does the wrong shift still answer?
 
 The dispatch app always imports `@dispatch/shift`. Its package link can
