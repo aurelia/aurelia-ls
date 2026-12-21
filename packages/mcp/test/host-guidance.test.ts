@@ -196,7 +196,8 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
         },
       });
       expect(result.text).toMatch(/in place|membership/iu);
-      expect(result.text).toContain('Matcher: app.html@');
+      expect(result.text).toContain('Matcher same: app.html@');
+      expect(result.text).toContain('Supplied value area: app.html@');
       expect(result.text).toContain('Bound property: app.ts@');
     }
     for (const offset of [at('area'), at('same'), at('selected.length')]) {
@@ -208,6 +209,60 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
     expect(display.text).not.toMatch(/in place|membership/iu);
     app.save(filePath, markup);
     expect((await explain(at('checked'))).answer.value).toMatchObject({ formWrite: { effect: 'array-membership' } });
+  } finally {
+    await sessions.disposeAll();
+    app.dispose();
+  }
+}, 90_000);
+
+test('explain distinguishes the collection getter from the setter, and the control type from the converted write', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  const tasks = aureliaTaskOperations(sessions);
+  const source = `import { Aurelia, StandardConfiguration, customElement, valueConverter } from '@aurelia/runtime-html';
+import template from './app.html';
+@valueConverter('minutes') class Minutes {
+  toView(n: number) { return String(n); }
+  fromView(v: string) { return Number(v); }
+}
+@customElement({ name: 'alerts-form', template, dependencies: [Minutes] })
+export class App {
+  lead = 15;
+  enabled = false;
+  get selected() { return ['summary']; }
+  set selected(value: string[]) { this.enabled = true; }
+}
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`;
+  const markup = '<input type="checkbox" value="summary" checked.bind="selected">'
+    + '<select value.bind="lead | minutes"><option value="30">Half hour</option></select>';
+  const explain = (token: string) => ask(tasks, 'aurelia_explain', {
+    workspaceRoot: app.root, filePath: 'app.html', offset: markup.indexOf(token) + 1,
+  });
+  try {
+    app.save('app.ts', source);
+    app.save('app.html', markup);
+    const box = await explain('selected');
+    const getter = source.indexOf('get selected') + 4;
+    const setter = source.indexOf('set selected') + 4;
+    expect(box.answer.value).toMatchObject({
+      formWrite: {
+        effect: 'array-membership', setter: 'bypassed',
+        getterSource: { path: 'app.ts', start: getter }, setterSource: { path: 'app.ts', start: setter },
+      },
+    });
+    expect(box.text).toContain(`Getter: app.ts@${getter}..`);
+    expect(box.text).toContain(`Setter: app.ts@${setter}..`);
+    expect(box.text).not.toContain('Write type:');
+    const select = await explain('lead');
+    expect(select.answer.value).toMatchObject({
+      formWrite: {
+        effect: 'assignment', converters: ['minutes'], controlText: true,
+        writeType: 'number', destinationType: 'number',
+        fromViewSource: { path: 'app.ts', start: source.indexOf('fromView') },
+      },
+    });
+    expect(select.text).toContain('Control: text. Write type: number. Property type: number.');
+    expect(select.text).toContain('fromView: app.ts@');
   } finally {
     await sessions.disposeAll();
     app.dispose();

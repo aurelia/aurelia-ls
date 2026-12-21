@@ -283,6 +283,36 @@ function adjacentAttributeValue(answer: SemanticRuntimeAnswer<SemanticTemplateCu
     && attributeValueSource.start < attributeValueSource.end ? attributeValueSource : null;
 }
 
+// Name the two ends of the write separately. An item isn't a replacement
+// array, and the control's text can become a number before assignment.
+function formWriteLines(
+  write: NonNullable<SemanticTemplateCursorInfoResult['formWrite']>,
+  member?: SemanticSourceReference | null,
+) {
+  const lines = [write.summary];
+  if (write.detail) lines.push(write.detail);
+  if (write.writeType && write.destinationType) {
+    const incoming = write.controlText && write.converters.length ? 'Control: text. ' : '';
+    lines.push(`${incoming}Write type: ${write.textWrite ? 'text' : write.writeType}. Property type: ${write.destinationType}.`);
+  }
+  const links = new Map<string, string>();
+  const add = (label: string, source?: SemanticSourceReference | null, name?: string) => {
+    if (!source) return;
+    const location = sourceLocation(source);
+    if (!links.has(location)) links.set(location, name ? `${label} ${name}` : label);
+  };
+  add('Converter', write.converterSource);
+  add('fromView', write.fromViewSource);
+  add('Getter', write.getterSource);
+  add('Setter', write.setterSource);
+  add('Bound property', write.declarationSource);
+  add('Supplied value', write.valueSource, write.valueName);
+  add('Matcher', write.matcherSource, write.matcherName);
+  add('Member', member);
+  for (const [location, role] of links) lines.push(`${role}: ${location}`);
+  return lines;
+}
+
 interface ExplainInput extends PointTask {
   readonly view?: 'bindables' | 'navigation';
 }
@@ -356,15 +386,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
     details.unshift(`Multiple template owners: ${sharedOwnerContexts.length}. The cursor preview is not a shared contract.`);
   }
   if (route) details.unshift(...route.lines);
-  if (formWrite) {
-    // The control may change a collection without assigning the source.
-    // Use the issuer's explanation, not a reconstruction from the mode.
-    details.push(formWrite.summary);
-    if (formWrite.detail) details.push(formWrite.detail);
-    if (formWrite.valueSource) details.push('Control value: ' + sourceLocation(formWrite.valueSource));
-    if (formWrite.matcherSource) details.push('Matcher: ' + sourceLocation(formWrite.matcherSource));
-    if (formWrite.declarationSource) details.push('Bound property: ' + sourceLocation(formWrite.declarationSource));
-  }
+  if (formWrite) details.push(...formWriteLines(formWrite, selectedMember?.source));
   if (activeSource) details.push('Source: ' + sourceLocation(activeSource));
   details.push(...review.lines);
   const attributeValueSource = adjacentAttributeValue(answer);
@@ -383,10 +405,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
     if (binding.attributeSource) details.push('Attribute: ' + sourceLocation(binding.attributeSource));
     if (binding.propertySource) details.push('Property: ' + sourceLocation(binding.propertySource));
   }
-  if (selectedMember?.source && (!formWrite?.declarationSource
-    || sourceLocation(selectedMember.source) !== sourceLocation(formWrite.declarationSource))) {
-    details.push('Member: ' + sourceLocation(selectedMember.source));
-  }
+  if (!formWrite && selectedMember?.source) details.push('Member: ' + sourceLocation(selectedMember.source));
   if (selectedRouteTarget?.source) {
     details.push((route ? 'Template route declaration: ' : 'Route: ') + sourceLocation(selectedRouteTarget.source));
   }
