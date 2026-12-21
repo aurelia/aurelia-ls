@@ -174,6 +174,11 @@ The reverse is possible too: you can select preview rules in
 [package evidence](framework-versions.md#which-version-is-the-app-using)
 and the bundle your app serves before changing the link.
 
+Already on the preview? **Review Router Migration to 2.0** then checks
+the same rules on both sides. To see how a published RC would interpret
+this source, run **Aurelia: Review Framework Version** and choose that
+release. This won’t change the active profile.
+
 ## Can VS Code change the link for me?
 
 For some migrations, yes. The fix for **Check access** above is a

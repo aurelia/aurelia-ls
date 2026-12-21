@@ -391,6 +391,15 @@ test.each(["edit", "self", "rules"])("dedicated freeze command ignores target ar
   await h.recorded.commandHandlers.get(AureliaCommand.ReviewFrozenRouterMigration)!({ target, uri: "file:///other" });
   expect(h.getRouterMigrationSites.mock.calls[0]?.[0]).toEqual({ ...siteRequest, target: freeze });
   expect(h.pick.mock.calls[0]?.[1]?.title).toContain("2.0 preview 5ca34bb1f0");
+  const [summary, rules] = h.pick.mock.calls[0]![0];
+  if (mode === "self") {
+    expect(summary?.label).toMatch(/^No version change · \d+ sites? · \d+ placements?$/u);
+    expect(summary?.detail).toContain("2.0 preview already active");
+    expect(rules?.detail).toContain("Aurelia: Review Framework Version");
+  } else {
+    expect(summary?.label).toContain("changed");
+    expect(rules?.detail).not.toContain("Same rules");
+  }
   if (mode === "rules") {
     const items = h.pick.mock.calls[1]![0];
     expect(items.some(i => i.label === "Native text")).toBe(true);

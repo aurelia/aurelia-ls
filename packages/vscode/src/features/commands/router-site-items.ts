@@ -105,7 +105,8 @@ export function projectItems(
   const limited = wholeProject.some(site => site.omissions.length);
   const actions = projectActions(review, filter, placements, marks, limited);
   const filtered = Object.values(filter).some(Boolean);
-  const active = review.activeProfile === review.target ? "Proposal already active" : `Active: ${routerProfile(review.activeProfile)}`;
+  const sameRules = review.activeProfile === review.target;
+  const active = sameRules ? `${routerName(review.target)} already active` : `Active: ${routerProfile(review.activeProfile)}`;
   const mode = allowPreview && previewTarget(review) ? "" : " · read-only";
   const title = `${review.projectKey} · ${routerName(review.target)} ${review.targetRevision.slice(0, 10)}${mode}`;
   const issues = [totals.unknown && `${totals.unknown} unresolved`, totals.gap && countText(totals.gap, "gap")]
@@ -116,6 +117,7 @@ export function projectItems(
     action: "summary",
     label: filtered && totals.rows > 0
       ? `Filtered · ${selected.sites} of ${countText(totals.sites, "site")} · ${selected.rows} of ${countText(totals.rows, "placement")}`
+      : sameRules ? `No version change · ${countText(totals.sites, "site")} · ${countText(totals.rows, "placement")}`
       : `${totals.sitesByStatus.changed} of ${countText(totals.sites, "site")} changed · ${totals.changed} of ${countText(totals.rows, "placement")}`,
     description: filtered ? scopeText(filter) : "Project options",
     detail: [active, unsaved && "unsaved", review.configuration?.diagnosticCount && "check configuration",
@@ -126,7 +128,8 @@ export function projectItems(
   const items: MigrationItem[] = [summary, {
     action: "rules", label: review.target === freeze ? "Review Framework Rules" : "Review Router Rules",
     description: "Whole app · read-only",
-    detail: review.target === freeze ? "Inspect the full 2.0 preview comparison, including changes outside the router."
+    detail: sameRules ? "Same rules on both sides. To compare with an RC, run Aurelia: Review Framework Version."
+      : review.target === freeze ? "Inspect the full 2.0 preview comparison, including changes outside the router."
       : "Check route configuration and rule changes separately, even with no navigation sites.",
   }];
   if (filtered) {
