@@ -47,6 +47,7 @@ export function createTestOperation(
     projectConfigurationDiagnostics: unsupportedTestOperationMethod,
     templateCompletions: unsupportedTestOperationMethod,
     appDiagnostics: unsupportedTestOperationMethod,
+    navigationContext: unsupportedTestOperationMethod,
     templateCursorInfo: unsupportedTestOperationMethod,
     templateReferences: unsupportedTestOperationMethod,
     templateRename: unsupportedTestOperationMethod,

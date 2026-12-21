@@ -170,17 +170,19 @@ function* sourcePaths(rows: Inventory["rows"]) {
     for (const span of [row.ownerSource, row.placementSource, row.registration]) {
       if (span != null) yield span.filePath;
     }
-    for (const outcome of [row.before, row.after, row.legacy]) {
-      if (!outcome) continue;
-      for (const result of [outcome.destination, outcome.copied, outcome.reload, outcome.saved,
-        outcome.previousHref, outcome.previousAddress]) {
-        if (result?.declaration) yield result.declaration.filePath;
-      }
-    }
+    for (const outcome of [row.before, row.after, row.legacy]) yield* routerOutcomePaths(outcome);
   }
 }
 
-// Only the inventory has navigable declarations. Trial edits retain both
+export function* routerOutcomePaths(outcome: SemanticRouterMigrationOutcome | null) {
+  if (!outcome) return;
+  for (const result of [outcome.destination, outcome.copied, outcome.reload, outcome.saved,
+    outcome.previousHref, outcome.previousAddress]) {
+    if (result?.declaration) yield result.declaration.filePath;
+  }
+}
+
+// Inventory and inspection can navigate declarations. Trial edits retain both
 // historical roles for comparison, never a path from the hypothetical app.
 type Locate = (span: ReviewSpan | null | undefined) => ReviewLocation | null;
 export function projectRouterOutcome(value: SemanticRouterMigrationOutcome | null, locate?: Locate): RouterMigrationEditOutcome | null {
@@ -197,7 +199,7 @@ export function projectRouterOutcome(value: SemanticRouterMigrationOutcome | nul
   };
 }
 
-function inventoryOutcome(value: SemanticRouterMigrationOutcome | null, locate: Locate): RouterMigrationOutcome | null {
+export function inventoryOutcome(value: SemanticRouterMigrationOutcome | null, locate: Locate): RouterMigrationOutcome | null {
   const projected = projectRouterOutcome(value, locate);
   if (!projected || value?.previousHref !== undefined || value?.previousAddress !== undefined) return projected;
   // Absence of the pair is not evidence that both entries failed to resolve.

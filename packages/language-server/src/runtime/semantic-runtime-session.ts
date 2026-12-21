@@ -50,6 +50,7 @@ import {
   type SemanticRuntimeSourceCursorInput,
   type SemanticRuntimeSummary,
   type SemanticNativeProjectConfigurationsResult,
+  type SemanticNavigationContext,
   type SemanticAuthoredSourceOwnershipResult,
   type SemanticProjectCandidateSummary,
   type SemanticProjectConfigurationDiagnosticsResult,
@@ -138,6 +139,7 @@ export interface SemanticRuntimeLspOperation {
   projectConfigurationDiagnostics(uri: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticProjectConfigurationDiagnosticsResult>>;
   templateCompletions(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCompletionResult>>;
   appDiagnostics(document: TextDocument): Promise<SemanticRuntimeAnswer<SemanticAppDiagnosticsResult>>;
+  navigationContext(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticNavigationContext>>;
   templateCursorInfo(uri: DocumentUri, position: Position, routerComparison?: RouterComparison): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>>;
   templateReferences(uri: DocumentUri, position: Position, includeDeclaration: boolean): Promise<SemanticRuntimeAnswer<SemanticTemplateReferencesResult>>;
   templateRename(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
@@ -1046,6 +1048,7 @@ export class SemanticRuntimeLspSession {
       projectConfigurationDiagnostics: (uri) => this.projectConfigurationDiagnostics(uri, token),
       templateCompletions: (uri, position) => this.templateCompletions(uri, position, token),
       appDiagnostics: (document) => this.appDiagnostics(document, token),
+      navigationContext: (uri, position) => this.navigationContext(uri, position, token),
       templateCursorInfo: (uri, position, routerComparison) => this.templateCursorInfo(uri, position, token, routerComparison),
       templateReferences: (uri, position, includeDeclaration) =>
         this.templateReferences(uri, position, includeDeclaration, token),
@@ -1283,6 +1286,21 @@ export class SemanticRuntimeLspSession {
         presentation: appDiagnosticPresentation(rows, true),
       }),
     });
+  }
+
+  private async navigationContext(
+    uri: DocumentUri,
+    position: Position,
+    token: SemanticRuntimeLspRequestToken,
+  ): Promise<SemanticRuntimeAnswer<SemanticNavigationContext>> {
+    const runtime = this.runtimeForOperation(token);
+    const cursor = this.operationSourceCursor(uri, position, token);
+    const answer = await runtime.answerAppQuery({
+      kind: SemanticAppQueryKind.NavigationContext, sourceFilePath: cursor.filePath, cursor,
+      inquiryProfile: "lsp-cursor", includeAuthoringTemplates: true, appRetention: "retain-app",
+    }) as SemanticRuntimeAnswer<SemanticNavigationContext>;
+    this.assertRequestTokenActive(token);
+    return answer;
   }
 
   private async templateCursorInfo(
