@@ -1,14 +1,18 @@
 # Aurelia 2 for VS Code
 
 Open your app folder and choose a template in Explorer. Put the cursor
-on a property name and press **F1** for the Command Palette.
+on a binding or a link and press **F1** for the Command Palette.
 
+- **Aurelia: Inspect Binding** shows [what a form control writes](#what-changes-when-i-check-the-box).
+  A checkbox can change the selected items without calling your setter.
+- **Aurelia: Inspect Routing Context** shows [where the router looks](#review-a-router-link)
+  and which route supplies a parameter.
 - **Aurelia: Check Active File** shows whether the editor checked this
   template, even when **Problems** is empty.
 - **Aurelia: Preview Rename** lets you review edits across scripts and
   templates before applying them.
 
-[Rename](#rename) · [Diagnostics](#diagnostics) · [Form bindings](#what-changes-when-i-check-the-box) · [Aurelia Resources](#resource-discovery) · [Upgrades](#review-the-framework-version) · [Project file](#sharing-project-settings) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
+[Rename](#rename) · [Diagnostics](#diagnostics) · [Aurelia Resources](#resource-discovery) · [Upgrades](#review-the-framework-version) · [Project file](#sharing-project-settings) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
 
 ## Getting started
 
@@ -24,9 +28,11 @@ HTML template. If several files match, pick one.
 [active Aurelia project](#workspace-activation).
 
 Check your version under **Extensions → Aurelia 2** (`AureliaEffect.aurelia-2`).
-[Version 0.5.5](https://github.com/aurelia/aurelia-ls/blob/vscode-v0.5.5/packages/vscode/README.md)
-supports F2. Check Active File, Preview Rename and the framework, router
-and build reviews are new in 0.6.0.
+Inspect Binding and Inspect Routing Context need **0.7.0**. If you also
+use [Aurelia MCP](https://github.com/aurelia/aurelia-ls/blob/main/packages/mcp/README.md),
+check its version separately. Your agent needs **MCP 0.5.0**
+for the same rename checks. Updating VS Code doesn't
+change the edits an older server can propose.
 
 ## Rename
 
@@ -103,8 +109,8 @@ If you're working on a draft, there's a difference between the two commands:
 
 ### When the template only shows the total
 
-**In this source build, after 0.6.0:** a rename can stay in one script and
-still need Aurelia. Suppose a quote displays `${total}`, never `${price}`:
+A quote displays `${total}`. There's no `${price}` in the template,
+but renaming `price` can still break the display:
 
 ```ts
 import { computed } from '@aurelia/runtime';
@@ -143,12 +149,13 @@ and check their uses.
 
 An F2 name box can still appear after Aurelia has refused the edit.
 Press Escape to close it. If you already submitted a name, VS Code can
-announce both “Successfully renamed” and “Made no edits”. Check the name
-in Aurelia's warning. If it refused that attempt, there's nothing to undo.
+announce both “Successfully renamed” and “Made no edits”. Look for **No edits**
+and the name you submitted in Aurelia's warning. If it refused that
+attempt, there's nothing to undo.
 
-In this source build, the warning can offer **Show Location**. Choose it
-to select the disputed use, which may be in another file. **Details**
-explains the refusal. If the file has changed, start a fresh preview
+Choose **Show Location** when the warning offers it. It selects the use
+that stopped the rename, which may be in another file. **Details**
+explains why. If the file has changed, start a fresh preview
 rather than following an old warning.
 
 For example, `@computed('pr\x69ce')` in the quote still observes `price`.
@@ -158,9 +165,10 @@ name alone.
 
 In `<button disabled.bind>Approve</button>`, `disabled` names both the
 button property and the value on your view model. Renaming them together
-could leave the button enabled. Write `disabled.bind="disabled"` first,
-then press **F2** on `disabled` **inside the quotes**. If you choose `isDisabled`,
-the result should be `disabled.bind="isDisabled"`.
+could leave the button enabled. Aurelia stops that rename even if you
+start in the script. Write `disabled.bind="disabled"` first,
+then press **F2** on `disabled` **inside the quotes**. If you choose
+`isDisabled`, the result should be `disabled.bind="isDisabled"`.
 
 The same distinction matters in a listener. If `book({ ticket })` sends
 an object to a handler that reads `input.ticket`, spell out
@@ -252,8 +260,7 @@ report](#troubleshooting) before reloading.
 
 ### Five orders per page, eight on page two
 
-**In this source build, after 0.6.0:** if the warning is under `pageSize`,
-look at what the option sends back.
+If the warning is under `pageSize`, check what the option sends back.
 
 ```html
 <select value.bind="pageSize">
@@ -289,10 +296,10 @@ open it. The router calls `loaded` as a method. If the field holds an
 ID, rename it to `loadedId` and update its uses. If you meant to run
 code after loading, define a method instead.
 
-In this source build, look for the warning on the field in the routed
-component's script. An ordinary child component can use the same name
-for data. The warning depends on being able to connect the component
-to a route and show that the value isn't callable.
+Look for the warning on the field in the routed component's script.
+An ordinary child component can use the same name for data.
+The warning depends on being able to connect the component to a route
+and show that the value isn't callable.
 
 ### Quick fixes
 
@@ -445,18 +452,17 @@ a short explanation. For the full list of bindables and origins, open
 
 ### What changes when I check the box?
 
-**In this source build, after 0.6.0:** put the text cursor on
-`checked.bind` or on `selected` inside the quotes. Press **F1** and run
-**Aurelia: Inspect Binding**. Press Enter on the first row for the full
-explanation, or choose a source to visit it. If an edit makes the links
-disappear, choose **Recheck Binding**. If the editor is still catching up
-with a save, wait for it to finish and recheck again.
-
 ```html
 <label repeat.for="area of areas">
-  <input type="checkbox" model.bind="area" matcher.bind="sameArea" checked.bind="selected"> ${area.name}
+  <input type="checkbox" model.bind="area"
+         matcher.bind="sameArea" checked.bind="selected">
+  ${area.name}
 </label>
 ```
+
+Put the cursor on `checked.bind` or on `selected` inside the quotes.
+Press **F1** and run **Aurelia: Inspect Binding**. Press Enter on the
+first row for the full explanation or choose a source to open it.
 
 In the [delivery alerts example](https://github.com/aurelia/aurelia-ls/blob/main/scripts/application-histories/alerts.mjs),
 North is already checked. Check South too. The form still says **Up to
@@ -483,8 +489,9 @@ necessarily restore the original selection.
 Inspect the binding that handles the change, not just another use of
 the property. A getter or converter can return a copy. Check which
 array the form saves before concluding that a change reaches storage.
-For a select that's writing text instead of numbers, see
-[the orders example](#five-orders-per-page-eight-on-page-two).
+If the links disappear after an edit, choose **Recheck Binding** once
+the editor has caught up. For a select that's writing text instead of
+numbers, see [the orders example](#five-orders-per-page-eight-on-page-two).
 
 ### Completions
 
@@ -519,22 +526,28 @@ Framework Version**. **Inspect active interpretation** shows which rules the
 editor uses. A development profile can change those rules without installing
 anything.
 
-**In this source build, after 0.6.0:** use **Choose App…** if you have several
-apps. Without an active source, start the command in an active workspace and
-choose an app. The editor opens a file it can associate with that app.
+If you have several apps, use **Choose App…**. You can also run the
+command without opening a file first. Choose an app and the editor
+opens a file it can associate with that app.
 
 #### Compare with the 2.0 preview
 
 Choose **Compare with Aurelia 2.0 candidate (5e3888dfe6, unreleased)**.
-This compares the current source, including synchronized drafts, against
-the full framework rules. **Review Router Sites** opens the same target
-for a read-only check of destinations, addresses and reloads. Neither
-command downloads Aurelia or changes the active profile.
+You can leave RC.2 installed and check how the candidate would interpret
+the same files, including unsaved edits the editor has picked up.
+**Review Router Sites** opens a read-only comparison for that target.
+Neither command downloads Aurelia or changes the active profile.
 
-The candidate, the earlier preview at `5ca34bb1f0` and published RC.2 all
-advertise RC.2. Even a file that matches only one build identifies just
-that file. Check the dependencies, aliases and JavaScript your build and
-dev server actually use. The extension doesn't provide either build.
+In [the shipping example](https://github.com/aurelia/aurelia-ls/blob/main/docs/freeze-upgrades.md),
+a button has both `click.trigger` and `click.trigger:left.stop.prevent`.
+RC.2 treats the second attribute as plain text.
+The candidate runs both handlers. Look for `event-modifier-fallback`
+to see why one click would queue two labels.
+
+The candidate, the earlier preview at `5ca34bb1f0` and published RC.2
+all report the same package version. Check the dependencies, aliases and
+JavaScript your build and dev server actually use. A matching file
+identifies just that file.
 
 Only if you're developing against the verified **candidate**, set the following
 fields in the app's `aurelia.project.json`, keeping other settings intact:
@@ -567,17 +580,17 @@ a patch, link, preview request or stale install. A match concerns that entry,
 not the entire package or the file your build runs. A type-only import doesn't
 establish a runtime version.
 
-**Check types vs published release** names declaration files that are missing or differ from
-the advertised release, even when the JavaScript matches. An unchanged
+**Check types vs published release** lists declaration files that are
+missing or differ from the advertised release, even when the JavaScript
+matches. An unchanged
 `index.d.ts` can re-export a different type from another file. Check which
 copy TypeScript resolves. Differences from published RC.2 can be expected
 in the preview build; they don't establish which code runs.
 
-**Differs from 2.0 candidate** and **Differs from 2.0 preview** identify
-two separate references. Restoring a
-published RC.2 declaration can clear a difference from RC.2 while
-introducing a difference from the preview. Inspect the named import
-rather than treating a lower count as progress. Neither check certifies
+**Differs from 2.0 candidate** and **Differs from 2.0 preview** refer
+to two different builds. Restoring a published RC.2 declaration can
+clear a difference from RC.2 while introducing one from the preview.
+Inspect the named import rather than treating a lower count as progress. Neither check certifies
 a build.
 
 **Unchanged** and **not verified for rename** can describe the same binding.
@@ -613,8 +626,8 @@ For a [worked RC upgrade and rollback](https://github.com/aurelia/aurelia-ls/blo
 change the name on a shipping label. One release shows the right name
 but misses the correction. Another records the change but shows the buyer.
 
-In the source build, **Show active file only** lists just the sites located
-in that file. Go **Back to whole app** to check other consumers and gaps.
+**Show active file only** limits the review to the current file.
+Go **Back to whole app** to check other consumers and gaps.
 The same line can have different effects in two routes. **Open Placement**
 goes to the registration when its source is available.
 
@@ -697,10 +710,8 @@ On the same screen, `load="security"` can work beside a viewport and
 fail inside it. The first link belongs to the layout. The second
 belongs to the page the layout displays.
 
-In the [source build](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md#try-an-edit-in-vs-code),
-hover over `security`. For more detail, put the cursor there, press
-**F1** and run **Aurelia: Inspect Routing Context**. In JavaScript or
-TypeScript, point at the argument in `this.router.load('security')`,
+Hover over `security` or put the cursor there, press **F1** and run
+**Aurelia: Inspect Routing Context**. In JavaScript or TypeScript, point at the argument in `this.router.load('security')`,
 not the word `load`. The command uses the active project rules.
 You don’t need to choose an upgrade.
 
@@ -742,7 +753,7 @@ still use the active project rules.
 Suppose `accounts/:id` contains `details/:id`. In the detail page,
 two fields can both say `id: string` but refer to different records.
 
-In the source build, hover over the last `id` in `this.billing.id`
+Hover over the last `id` in `this.billing.id`
 or over `getRouteParameters` where `billing` is initialized. Look for
 the merge strategy. Put the cursor there and run **Aurelia: Inspect Routing Context**.
 Choose an example from a link and use **Open incoming link** to see
@@ -760,8 +771,14 @@ the same name can refer to an entirely different object.
 
 **Starting in a hook?** Inspect `itemId` in `params.itemId` or
 `next.params.itemId` in a routed component’s `loading` or `canLoad`.
-The hook and a call to `getRouteParameters()` can read different IDs
-from [the same link](https://github.com/aurelia/aurelia-ls/blob/main/docs/delivery-review.md).
+For example, open `items/42?itemId=99&ref=nav#details` on a fresh visit to the
+[delivery page](https://github.com/aurelia/aurelia-ls/blob/main/docs/delivery-review.md).
+The heading says **Delivery 99**. **Mark reviewed** updates **42**.
+
+The page uses `items/:itemId` and `treatQueryAsParameters: true`.
+The heading reads the result of `getRouteParameters()`, which picks up
+the query value here. The button uses `params.itemId` saved by `loading`,
+where the path wins. Inspect both reads before changing either one.
 
 The inspector shows inputs **if the hook runs** and predictions for
 a fresh call. A field can still hold an earlier value.

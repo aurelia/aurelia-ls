@@ -9,15 +9,12 @@ The Aurelia MCP server answers questions like that from the saved files in
 your project. It runs locally over stdio. It doesn't write to your project
 or run your app. Your coding agent may have other tools that do both.
 
-[Install the release](#install-the-published-release) · [Connect a client](docs/providers/README.md) · [Try the CLI](#try-the-cli) · [Using 0.3.4?](#using-the-query-tools)
+[Install](#install-the-published-release) · [Connect a client](docs/providers/README.md) · [Try the CLI](#try-the-cli) · [Check a rename](#check-a-rename) · [Compare versions](#compare-with-the-20-preview)
 
-**Trying the Aurelia 2.0 preview?** The published 0.4.0 download predates
-that target. [Build from source](#develop-from-source), confirm
-`aurelia_framework` lists `candidate-5e3888dfe6`, then
-[compare the same saved project](docs/task-comparison.md#compare-with-the-20-preview-source-build).
-The candidate and the earlier `freeze-5ca34bb1f0` preview both advertise
-RC.2. That label alone doesn’t select either. The offline guides have
-their own revision: a framework comparison doesn’t switch the guide text.
+**MCP 0.5.0** adds rename checks, route inspection and comparisons with
+the Aurelia 2.0 candidate. The published download below is **0.4.0**.
+The calendar example works in both. If you're working from this checkout,
+[build the server and CLI](#develop-from-source).
 
 ## Install the published release
 
@@ -154,6 +151,55 @@ Check version-sensitive findings with the app's own build. In a
 Even `same-package` doesn't tell you which command built the app. Server
 0.3.4 can report the wrapper's version rather than the API's version.
 
+## Check a rename
+
+In `<button disabled.bind>Approve</button>`, `disabled` names both a
+property on the button and one on the view model. A rename to
+`isDisabled.bind` would change the button property too. **Approve**
+could stay enabled.
+
+MCP 0.5.0 refuses that edit. If you also use VS Code, update the Aurelia
+extension to **0.7.0**. Each tool checks its own edits. An older one
+can still propose the unsafe rename.
+
+Write `disabled.bind="disabled"` first and save. Ask your agent to run
+`aurelia_rename` on the name **inside the quotes** with
+`newName: "isDisabled"`. Look for `disabled.bind="isDisabled"`.
+[Review the other edits](docs/task-comparison.md#explain-and-rename-a-token)
+before applying any of them. Then check that the button stays disabled
+when `isDisabled` is true.
+
+## Which record will the button update?
+
+In the [delivery example](../../docs/delivery-review.md), the heading
+says **Delivery 99** but **Mark reviewed** updates delivery **42**.
+Both numbers came from the same link: `items/42?itemId=99&ref=nav#details`.
+
+With MCP 0.5.0, ask your agent to run `aurelia_explain` on `itemId` in
+the heading's `${routeParams.itemId}`, then on `itemId` in
+`params.itemId` in the `loading` hook. Follow `incomingCall` when
+offered. Compare the two reads for the **same link**.
+
+In this app, `getRouteParameters()` supplies the query value to the
+heading. The button uses the path value that `loading` received.
+[Trace both reads](docs/task-comparison.md#when-the-hook-and-helper-disagree)
+on a fresh visit, then check what the button actually saves.
+
+## Compare with the 2.0 preview
+
+With MCP 0.5.0, ask `aurelia_framework` which packages the app uses.
+Then ask `aurelia_migration` to [compare the same saved files](docs/task-comparison.md#compare-with-the-20-preview-source-build)
+with `compareTo: "candidate-5e3888dfe6"`. Start without filters so
+you can see the cases the tool couldn't resolve.
+
+The candidate and the earlier `freeze-5ca34bb1f0` preview are
+**unreleased**. Both report RC.2. Comparing with either one leaves
+your packages and active project settings alone.
+
+The [offline guides](docs/task-comparison.md#look-up-offline-guidance)
+come from the published RC.2 documentation, with corrections in the
+reader. Choosing a comparison target doesn't switch the guides.
+
 ## Develop from source
 
 From a [prepared checkout](../../docs/development.md#build-from-source),
@@ -165,19 +211,9 @@ pnpm --filter @aurelia-ls/mcp build
 node packages/mcp/out/query.js explain --workspaceRoot /work/report-export --filePath src/daily-report.html --line 3 --character 16
 ```
 
-To [trace a navigation](docs/task-comparison.md#where-does-this-navigation-start-source-build)
-in a source build, point `explain` at the link value or the first argument
-of a router call. This uses the active rules; it doesn't run the app.
-
-For the binding above, look for `Mode here`. Use `node packages/mcp/out/query.js list` to see the
-other commands. The [agent walkthrough](../../docs/agent-workflows.md)
-shows how to find the other callers before changing a shared default.
-
-Reviewing a framework upgrade? The source build can also list
-[the packages each importer resolves](../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
-and [separate the effects of two changes](../../docs/rc-upgrades.md#why-did-both-findings-disappear)
-that disappear from a filtered report. These examples go beyond the
-published 0.4.0 CLI.
+Look for `Mode here`. Use `node packages/mcp/out/query.js list` to
+see the other commands. To [trace a navigation](docs/task-comparison.md#where-does-this-navigation-start-source-build),
+point `explain` at the link value or the first argument of a router call.
 
 To connect your MCP client, give `node` the absolute path to
 `packages/mcp/out/server.js` instead. Restart the server after rebuilding.
@@ -192,15 +228,15 @@ in both cases.
 
 | If you see… | Start here |
 | --- | --- |
-| `aurelia_map` or `aurelia_check` | [Tasks and CLI](docs/task-comparison.md). These eight tools are the default in 0.4.0. |
-| `aurelia_app_query` or `aurelia_workspace_overview` | [Query tools](#using-the-query-tools). This is the 0.3.4 interface or expert mode on 0.4.0. |
+| `aurelia_map` or `aurelia_check` | [Tasks and CLI](docs/task-comparison.md). The eight tasks are the default in 0.4.0 and 0.5.0. |
+| `aurelia_app_query` or `aurelia_workspace_overview` | [Query tools](#using-the-query-tools). The 0.3.4 interface or expert mode in 0.4.0 and 0.5.0. |
 | Neither | Check the script path and [client permissions](docs/providers/README.md#verify-the-checker). |
 
 ### Using the query tools
 
 If you're staying on [0.3.4](release-notes/mcp-v0.3.4.md#install-after-publication), launch
 `au-mcp.js` without a flag. That version has no CLI. For the query names
-on 0.4.0, put `--expert` **after** the script path, then reconnect.
+on 0.4.0 or 0.5.0, put `--expert` **after** the script path, then reconnect.
 Check [permissions and saved instructions](docs/task-comparison.md#switching-clients)
 if you change menus.
 
@@ -223,8 +259,8 @@ or [the query reference](docs/reference-v0.3.0.md).
 ## Check the setup before sharing a report
 
 - **Can't start?** Check Node, the installed package and the TypeScript
-  version the server loads. npm can stop with `ERESOLVE`. Both 0.4.0
-  launchers check the TypeScript API at startup. If it's unsupported,
+  version the server loads. npm can stop with `ERESOLVE`. Both the server
+  and CLI check the TypeScript API at startup. If it's unsupported,
   use [separate tools](#if-the-app-uses-typescript-7) instead of forcing
   the installation.
 - **Unexpected results?** [Verify the checker](docs/providers/README.md#verify-the-checker)
@@ -235,4 +271,4 @@ or [the query reference](docs/reference-v0.3.0.md).
   and what happened when you built the app. Review logs and replies first:
   they can contain file paths, project names and source code.
 
-[Project instructions for agents](docs/ai-authoring.md) · [Project configuration](../../docs/project-configuration.md) · [Framework versions](../../docs/framework-versions.md) · [Router migration](../../docs/router-migration.md) · [0.4.0 release notes](release-notes/mcp-v0.4.0.md)
+[Project instructions for agents](docs/ai-authoring.md) · [Project configuration](../../docs/project-configuration.md) · [Framework versions](../../docs/framework-versions.md) · [Router migration](../../docs/router-migration.md) · [0.5.0 release notes](release-notes/mcp-v0.5.0.md) · [0.4.0 release notes](release-notes/mcp-v0.4.0.md)

@@ -1,153 +1,68 @@
 # Changelog
 
-## Unreleased
+## VS Code 0.7.0 and MCP 0.5.0
 
-[Build from source](docs/development.md#build-from-source) · [VS Code changes](packages/vscode/CHANGELOG.md#unreleased) · [MCP and CLI changes](packages/mcp/release-notes/unreleased.md)
+[VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/mcp-v0.5.0.md) · [Current downloads](README.md)
 
-### Up to date, with an unsaved change
+**Use both tools? Update both.** The extension and the MCP server each
+plan renames. Updating one leaves the other’s behavior unchanged. If
+you’ve already applied a rename, check the template and any `@computed`
+dependencies before relying on the result.
 
-We checked South in [Delivery alerts](scripts/application-histories/README.md#did-changing-the-selection-call-the-setter).
-The list changed, but the setter that marks the form dirty never ran.
-The checkbox added South to the existing array.
+### The heading says Delivery 99. Which record gets updated?
 
-**Aurelia: Inspect Binding** in VS Code and `aurelia_explain` in MCP and
-the CLI now distinguish a change to the collection from a write to the
-property. [Follow the binding](packages/vscode/README.md#what-changes-when-i-check-the-box)
-to see which object the form is changing.
+Open `items/42?itemId=99&ref=nav#details` in the
+[delivery example](docs/delivery-review.md) on RC.2. Click **Mark reviewed**
+and the app writes `record:42` to local storage.
 
-### Five orders per page, eight on page two
+Both numbers come from the same link. With `treatQueryAsParameters: true`
+in this app, `getRouteParameters()` gives the heading the query value.
+The `loading` hook gets the path value for `params.itemId`. That’s the
+one the button uses.
 
-With ten orders, our pager looked right. With thirteen, the third page
-repeated the last three orders from page two. The page size had changed
-from `5` to `"5"`.
+Start on the link or either read. **Aurelia: Inspect Routing Context**
+in VS Code and `aurelia_explain` in MCP and the CLI now show which
+route or query supplied the value. Follow it into the handler to see
+what gets saved. This inspection uses your app’s active rules.
 
-The editor and `aurelia_check` now flag the [write to the numeric field](packages/vscode/README.md#five-orders-per-page-eight-on-page-two)
-even when the list of sizes is written directly in the template. The
-option itself is allowed to turn a number into text.
+### Renames and form bindings
 
-### Trace a route parameter from a link to the page
+- **One name can do two jobs.** In `<input disabled.bind>`, renaming
+  the field to `locked` could leave the input enabled even when
+  `locked` was `true`. Both tools now refuse that edit. Expand the
+  binding to `disabled.bind="disabled"` first, then rename the value
+  inside the quotes. The result should be `disabled.bind="locked"`.
+- **A rename can miss a string.** In a quote for two tickets at 7 each,
+  a rename from `price` to `fare` left the total at 14 as the price went
+  up. Both tools now include the literal key in `@computed('price')`.
+  [Check the preview](packages/vscode/README.md#when-the-template-only-shows-the-total)
+  for `@computed('fare')`, then raise the price twice: **14 → 16 → 18**.
+- **A checkbox can skip the setter.** In [Delivery alerts](scripts/application-histories/README.md#did-changing-the-selection-call-the-setter),
+  checking South changes the list that Save reads. The form still says
+  **Up to date** because nothing assigned a new list. Use **Aurelia:
+  Inspect Binding** or `aurelia_explain` to distinguish a change to the
+  existing array from a write to the property.
 
-Start on a link, a `loading` or `canLoad` argument, or a template
-expression like `${routeParams.itemId}`. **Aurelia: Inspect Routing
-Context** and `aurelia_explain` show where the value comes from. See
-[which delivery the button updates](docs/delivery-review.md) and why
-the number in the heading can differ.
+### Before changing framework packages
 
-Aurelia also declines a member rename when changing a TypeScript
-annotation and its uses would leave the router supplying the old key.
-You can still find references and rename the local field.
+Compare the same app across [RC.0, RC.1 and RC.2](docs/rc-upgrades.md)
+or against the [Aurelia 2.0 candidate](docs/freeze-upgrades.md). For
+example, a [Print label](docs/freeze-upgrades.md#one-click-two-listeners)
+button queues one job on each published RC. The candidate recognizes a
+second listener on the button, so the same click queues two jobs.
 
-### Two accounts, one review mark
+The candidate (`5e3888dfe6`) and the earlier preview (`5ca34bb1f0`)
+are **unreleased**. Both report `2.0.0-rc.2`. Check the
+[files each package imports](docs/framework-versions.md#which-version-is-the-app-using)
+rather than relying on that label. A comparison doesn’t install
+packages or switch the rules used for editing.
 
-We marked a request as reviewed in the [Account desk example](docs/routing-context.md#which-id-does-the-page-read),
-switched accounts and marked it again. The billing account changed.
-The request ID didn’t. Both clicks wrote the same entry in browser
-storage.
+### Fixes in both tools
 
-The account and request routes both capture `id`. **Inspect Routing Context**
-in VS Code and `aurelia_explain` in MCP now show which route supplies
-each read for a given link. Follow the value into the button handler
-to check what gets saved.
-
-### The copied link works. Why doesn’t the click?
-
-In our example on the unreleased 2.0 preview, two links on the same
-screen both copy as `/accounts/42/security`. Paste that address and
-the sign-in settings open. Click the link in the layout and it works
-too. Click the one inside Profile and you stay on Profile.
-
-Use **Aurelia: Inspect Routing Context** or `aurelia_explain` to
-[see which route table gets the first look](docs/routing-context.md).
-You can inspect a link or a router call without comparing versions.
-
-### The price went up. Why did the total stay at 14?
-
-Two tickets cost 7 each. Here’s how our example calculates the total:
-
-```ts
-@computed('price')
-get total() { return this.price * this.qty; }
-```
-
-After we renamed `price` to `fare`, the quote still looked right.
-We clicked **Change** twice. The unit price rose to 8 and then 9,
-but the total stayed at 14. The rename changed `this.price` in the
-getter but missed the string that tells Aurelia which property to watch.
-
-**Aurelia: Preview Rename** and `aurelia_rename` now include
-`@computed('fare')` alongside the declaration, getter, button handler
-and template. If you already renamed a property, check the decorator
-too. After saving, change the price twice. In this example the total
-now goes **14 → 16 → 18**.
-
-### When a new name changes the binding
-
-On RC.2, `<invoice-card caption="panel">` displays **panel**.
-We renamed `caption` to `ref` in both the card and its caller.
-The card went back to its default caption: `ref="panel"` gives
-the caller a reference to the element instead. The tools now
-refuse that rename. Choose `heading` and the card still says **panel**.
-
-If the only caller already uses `caption.bind="panel"`, the rename
-to `ref` still works here. `ref.bind="panel"` passes the value of
-the caller’s `panel` property to the card.
-
-### One click can queue two shipping labels
-
-On every published RC, clicking [Print label](docs/freeze-upgrades.md#one-click-two-listeners)
-calls `queueLabel()` once. The 2.0 preview recognizes a second
-listener on the button, so the same click queues two jobs.
-
-In a source build, compare your app with `candidate-5e3888dfe6` before
-changing packages. The candidate, the earlier `freeze-5ca34bb1f0`
-preview and published RC.2 all report `2.0.0-rc.2`.
-
-### A retry limit belongs to the operation
-
-Suppose your HTTP client refreshes a token by returning a new request.
-You allow one retry. How many times does the server see your order?
-On the earlier preview, replacing the request could reset the allowance.
-The candidate keeps the limit. Check the method, address and body of
-each attempt as well as the count. A successful response alone doesn’t
-show that the retry reached the right endpoint.
-
-### A watch can start firing after an upgrade
-
-Correct the recipient’s name in the [shipping example](docs/rc-upgrades.md).
-On Aurelia RC.0 the label updates, but the correction count stays at zero.
-On RC.1 both update. On RC.2 the count goes up, but the label shows the
-buyer’s name.
-
-The 0.6.0 extension and MCP 0.4.0 already flag the RC.2 change to the
-`<let>` binding. The source builds also point to the `IObservation.watch`
-call. With `immediate: false`, RC.0 waits for an explicit `run()` before
-subscribing. RC.1 and RC.2 subscribe right away and skip just the
-initial callback.
-
-Compare RC.0 directly with RC.2 in **Aurelia: Review Framework Version**
-or `aurelia_migration` to see both changes. [Compare again after the repair](docs/rc-upgrades.md#why-did-both-findings-disappear).
-Planning a rollback? From RC.2, compare your current code with RC.0,
-then test the label and the counter on RC.0.
-
-### Other changes in both tools
-
-- **Package checks.** Framework reviews now compare the JavaScript file
-  selected for an import with published RC files. A mismatch can leave
-  the affected rules unresolved. A match doesn’t tell you which file
-  your bundler used.
-- **Router links.** One line can now have a separate result for each
-  parent route. [A leading slash](docs/router-migration.md#which-page-did-the-slash-select)
-  can change the destination even when both pages exist.
-- **Collection counts.** A review can now flag a count displayed inside
-  an `if.bind` block. In the [cart example](docs/rc-upgrades.md#does-the-cart-count-change-after-you-reopen-it),
-  add an item while the count is hidden. Show the count and remove that
-  item. On RC.2 the list returns to two rows but the count stays at three.
-- **TypeScript.** Reviews now flag changes to declarations such as
-  `DialogOpenPromise.whenClosed()`. Run your own type check too. The
-  review can miss a test double that implements `IConnectable` but lacks
-  `observeExpression`, required from RC.1 onward.
-- **Private fields.** Fixed a failure that could stop a router review
-  when a base class and a subclass both declared a field named `#state`.
+- An HTML-only edit could make the tools lose track of an attribute
+  pattern registered in unchanged TypeScript.
+- A router review could fail when a base class and a subclass both
+  declared a private field named `#state`.
 
 ## VS Code 0.6.0 and MCP 0.4.0
 

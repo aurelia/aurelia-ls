@@ -1,164 +1,102 @@
 # Changelog
 
-## Unreleased
-
-### The list changed. Why didn’t the setter run?
-
-Hover `checked.bind` on a checkbox. When the binding changes an existing
-array, the hover can now tell you that it skips the setter. Put the text
-cursor there and run **Aurelia: Inspect Binding** to follow the getter,
-supplied item or matcher.
-
-The same command can help with radio buttons, selects and text inputs.
-For a write of the wrong type, the hover can show the type the property
-receives instead of repeating the repair advice from **Problems**.
-
-### Which binding should change?
-
-A warning under `pageSize` can mean the fix belongs on the option.
-If `size` and `pageSize` are numbers, use `model.bind="size"` on the option
-and keep `value.bind="pageSize"` on the select. The warning now also
-covers inline lists such as `repeat.for="size of [5, 10, 20]"`.
-
-An ordinary `href.bind` or `<img load.trigger="ready = true">` no
-longer prompts you to register the router. On a routed page, check the
-script for fields like `loaded = ''` that the router would try to call.
-
-### Start at the number on screen
-
-Put the cursor on `itemId` in `${routeParams.itemId}`. Run
-**Aurelia: Inspect Routing Context** to trace a direct template
-read back to `getRouteParameters()`. In [the delivery example](https://github.com/aurelia/aurelia-ls/blob/main/docs/delivery-review.md),
-compare it with `params.itemId` in `loading`. The heading and the
-button use different IDs.
-
-### Does `id` mean the account or the request?
-
-Put the cursor on `id` in `this.billing.id`. Run **Aurelia: Inspect Routing Context**
-to compare incoming links. In the [Account desk example](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#which-id-does-the-page-read),
-two links give `current.id` the same request ID but supply different
-account IDs to `billing.id`. Check when the page reads them: a field
-can still hold an earlier value.
-
-### Where does `../reports` start?
-
-One Dispatch page serves two branches. Hover over `../reports` in
-the template or in `this.local.load('../reports')`. Press **F1** and
-run **Aurelia: Inspect Routing Context** to see how the same code
-reaches NorthReports under North and SouthReports under South.
-
-Choose a placement to see where lookup starts. You can
-[trace the link or call](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#one-link-under-two-parents)
-with `aurelia.routerComparison` off.
+## 0.7.0
 
 ### Why F2 stops at `disabled.bind`
-
-Here `disabled` names a property on the view model and one on the
-button:
 
 ```html
 <button disabled.bind>Approve</button>
 ```
 
-Changing `disabled.bind` to `isDisabled.bind` would rename the target
-on the button too. **Approve** could stay enabled when it shouldn’t.
-Aurelia now stops that edit in **F2** and **Aurelia: Preview Rename**,
-even when you start on the property in TypeScript.
+Here `disabled` names both the button property and the value on your
+view model. Renaming the field to `isDisabled` could turn this into
+`isDisabled.bind` and leave **Approve** enabled when it shouldn’t be.
 
-Write `disabled.bind="disabled"` first. Press **F2** on the name
-**inside the quotes** and enter `isDisabled`. Look for
-`disabled.bind="isDisabled"`, then check that the button stays
-disabled when `isDisabled` is true.
+**F2** and **Aurelia: Preview Rename** now refuse that edit, even
+when you start on the TypeScript field. Write `disabled.bind="disabled"`
+first. Press **F2** on the name **inside the quotes** and look for
+`disabled.bind="isDisabled"` in the result.
 
-### Before pressing Undo again
+**If you also use Aurelia MCP, update it to 0.5.0.** The extension
+can’t stop an older server from proposing the same edit.
 
-You undid a rename and chose **Save All**, but the build still sees the
-new name. Check the files VS Code just opened. If they already show the
-old name, save those changes. An early **Save All** can miss them.
+- **Check earlier renames.** If the price changed but the total didn’t,
+  look for an old property name in `@computed('price')`. A preview of
+  `price` → `fare` now includes `@computed('fare')`, even when the
+  [template only shows the total](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#when-the-template-only-shows-the-total).
+- **Check the reason before pressing Undo.** A refusal now says
+  **No edits**. If VS Code also announces success, there’s still
+  nothing to undo. Choose **Show Location** when offered to see the
+  use that stopped the rename.
+- **Check unsaved files.** Preview flags drafts in the files you’re
+  about to change. If you did undo a multi-file rename, an early
+  **Save All** can miss tabs VS Code is still opening.
+  [Check their contents](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#why-is-the-new-name-still-on-disk-after-undo)
+  before undoing another edit.
+- **Check linked templates.** If a symbolic link now points to a different
+  file, a rename can stop rather than edit the old draft. Keep a copy of
+  your edits and reopen the linked file before trying again.
 
-**Aurelia: Preview Rename** now flags unsaved changes in the files you're
-about to edit. If Aurelia refuses a name you submitted with **F2**, the
-warning now says **No edits**. There's no rename to undo in that case,
-even if VS Code announces success.
+### Follow an ID from a link to the button that uses it
 
-### One slash made the error disappear
+In the [delivery example](https://github.com/aurelia/aurelia-ls/blob/main/docs/delivery-review.md),
+open `items/42?itemId=99&ref=nav#details`. The heading says **Delivery 99**.
+**Mark reviewed** writes to `record:42`.
 
-In `aurelia.project.json`, the exclusion `src/views/` is invalid.
-Remove the trailing slash and the error on `discountCode` in
-`src/views/quote.html` can disappear before you even save.
+Put the cursor on `itemId` in the heading’s `${routeParams.itemId}`.
+Press **F1** and run **Aurelia: Inspect Routing Context**. Choose the
+incoming link and follow **Open parameter read** to `getRouteParameters()`.
+Compare that query value with the path value in `loading`. Follow
+`params.itemId` into the button handler.
 
-Run **Aurelia: Check Active File** in the template. The result now
-shows **Not checked** and the exclusion. Look for **unsaved settings**
-beside **Open aurelia.project.json**. If you meant to keep checking
-this template, remove the exclusion and recheck the binding.
+Try the same expression at the bottom of the template. There,
+`routeParams` is a repeat local. It’s a different read.
 
-### When a link starts pointing to a different file
+You can also inspect a link or a router call without comparing versions.
+Choose a placement to see [where `../reports` starts under each parent](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#one-link-under-two-parents).
 
-If you opened a template through a symbolic link, your draft may
-still belong to the old file. Aurelia can now stop a rename in
-another project that uses that draft. Keep a copy of your edits,
-reopen the linked file and check which template you’re editing
-before you retry.
+### What does the form write?
 
-### Compare an app with the 2.0 preview
+Hover over `checked.bind`, then run **Aurelia: Inspect Binding**.
+If a checkbox changes an existing array, the setter that marks the
+form dirty may never run. Follow the [getter, item and matcher](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#what-changes-when-i-check-the-box)
+to see which object changes. The command also covers text inputs,
+radio buttons and selects.
 
-In **Inspect Routing Context**, choose **Review for Aurelia 2.0**
-to compare that link or call in all its placements. For the whole
-app, run **Aurelia: Review Router Migration to 2.0**. With RC.2
-installed and active, **Review Change** checks whether the editor
-can propose [one change you can preview and apply](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#can-vs-code-change-the-link-for-me).
+If a warning points to `pageSize` on a select, check the option.
+In [Five orders per page, eight on page two](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#five-orders-per-page-eight-on-page-two),
+the number `5` comes back as the string `"5"`. Change the option to
+`model.bind="size"` and keep `value.bind="pageSize"` on the select.
+The warning now covers inline lists such as `repeat.for="size of [5, 10, 20]"`.
 
-**Aurelia: Review Framework Version** covers the full framework.
-Its **Review Router Sites** option is read-only.
+### Review an upgrade while the app still runs on an RC
 
-The default 2.0 comparison now uses the candidate at `5e3888dfe6`.
-You can still select the earlier preview at `5ca34bb1f0`. Both report RC.2.
-[Check which build your app uses](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#compare-with-the-20-preview)
-before choosing an active profile. No command installs either build.
+- **Aurelia: Review Framework Version** compares the current app,
+  including unsaved edits, with another RC or the unreleased
+  [2.0 candidate](https://github.com/aurelia/aurelia-ls/blob/main/docs/freeze-upgrades.md)
+  at `5e3888dfe6`. The earlier preview at `5ca34bb1f0` is still available.
+  Both report RC.2. **Inspect packages by importer** shows which
+  JavaScript files the editor found. Choose **Recheck** after a
+  package change, even if the version number didn’t change.
+- **Aurelia: Review Router Migration to 2.0** checks destinations,
+  copied addresses and reloads. One shared link can open different
+  pages under different parents. With RC.2 installed and active,
+  **Review Change** can [preview one replacement](https://github.com/aurelia/aurelia-ls/blob/main/docs/routing-context.md#can-vs-code-change-the-link-for-me)
+  across those uses. **Apply Change** edits the source now. It doesn’t
+  install a different router.
 
-### One link, two places to check
+### Other fixes
 
-Sales and Support share a template with this link. Each section has
-its own `target` route, and there’s another at the app root.
-
-```html
-<a load="/target">Open</a>
-```
-
-With the app mounted at `/`, that link opens `/sales/target` or
-`/support/target` on RC.1. On RC.2 both clicks open `/target`.
-In this layout, `load="target"` without the slash keeps both links local.
-
-In the [source build](https://github.com/aurelia/aurelia-ls/blob/main/docs/development.md#try-an-edit-in-vs-code),
-run **Aurelia: Review Framework Version** on the RC.1 app and choose
-**Compare with Aurelia 2.0.0-rc.2**. You’ll now see two results for
-that line, one for each parent.
-
-**Open Source** takes you to the link. **Open Placement**, when available,
-takes you to the route that puts it under that parent.
-
-### Reviewing more than one app
-
-- **Choose App…** switches to another app in the workspace.
-  **Show active file only** narrows the review to the current file,
-  including unsaved edits.
-- **Inspect packages by importer** compares the version in the manifest
-  with the JavaScript file the editor found. The production ES module for
-  `@aurelia/template-compiler` is identical in RC.0 and RC.1. A match to
-  both is expected. Finding that file in a package marked RC.2 is a conflict.
-- Use **Recheck** after replacing packages, even if the version number
-  didn’t change.
-
-### When a property and a local could share a name
-
-A property rename can change what a template reads even when TypeScript
-accepts the edit. The editor now checks both the old name and the proposed
-one against [locals declared with `<let>`](https://github.com/aurelia/aurelia-ls/blob/main/docs/framework-versions.md#compare-before-you-upgrade).
-If the compiler could bind the name two ways, the editor can refuse the
-rename instead of changing just the TypeScript.
-
-Also fixed a review failure when a base class and a subclass both declared
-a private field with the same name.
+- A corrected exclusion in `aurelia.project.json` can clear a warning
+  before you save. **Aurelia: Check Active File** now shows **Not checked**
+  and the exclusion. Look for **unsaved settings**.
+- A plain `href.bind` or `<img load.trigger="ready = true">` no longer
+  prompts you to register the router. A field such as `loaded = ''` on
+  a routed page can now trigger a warning where the router expects a method.
+- An HTML-only edit could make Resource Discovery lose track of an
+  attribute pattern registered in TypeScript.
+- A router review could fail if a base class and a subclass both
+  declared `#state`.
 
 ## 0.6.0
 
