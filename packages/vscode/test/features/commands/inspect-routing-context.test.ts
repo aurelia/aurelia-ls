@@ -563,6 +563,27 @@ test.each(["open", undefined] as const)("an unproved lookup cannot borrow a comp
   await pending;
 });
 
+test("a supplied path id cannot make the query look partly included", async () => {
+  const h = trace({ ...first, query: [{ key: "id", value: "Q" }, ...first.query!], reads: [
+    { ...child, results: [...child.results, { key: "tag", values: [], reason: null }] },
+    { ...child, label: "search", includesQuery: true, results: [
+      { key: "id", values: [{ ...detailId, origin: "query", value: "Q" }], reason: null },
+      { key: "tag", values: [{ ...detailId, origin: "query", value: ["a", "b"] }], reason: null },
+      { key: "mode", values: [], reason: null },
+    ] },
+  ] });
+  const pending = h.run();
+  const list = await readParameters(h);
+  expect(list.items[0]?.label).toBe('current.id → "D-52"');
+  expect(list.items[0]?.detail).toContain("From details/:id · Query excluded");
+  expect(list.items[0]?.detail).not.toContain("1 query key");
+  expect(list.items[1]?.label).toBe('search.id → "Q"');
+  expect(list.items[1]?.detail).toContain("Check 2 other keys");
+  expect(list.items[1]?.detail).not.toContain("excluded");
+  list.pick.hide();
+  await pending;
+});
+
 test("reverse examples keep a concrete mount separate from an excluded query collision", async () => {
   const example = input("A-24", 2);
   const projected = { ...example, row: { ...example.row, parameters: {
@@ -591,7 +612,8 @@ test("a declared but absent key stays visible beside another key and excluded qu
   const pending = h.run();
   const list = await readParameters(h);
   expect(list.items[0]?.label).toBe("current.id → absent");
-  expect(list.items[0]?.detail).toContain("+2 keys");
+  expect(list.items[0]?.detail).toContain("Query excluded");
+  expect(list.items[0]?.detail).toContain("Check 1 other key");
   list.pick.accept(0);
   const detail = await h.picker(2);
   expect(detail.items[0]?.label).toBe('request → "D-53"');

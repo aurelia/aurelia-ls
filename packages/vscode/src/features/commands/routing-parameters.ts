@@ -165,14 +165,17 @@ export function parameterChoices(
       // Separate the first key's source from other keys (such as a query
       // field). All projections stay available in the selected read.
       const { label, result } = primary(read, null);
-      const count = read.results.length - 1;
-      const excluded = read.results.filter(item => item !== result && item.values?.length === 0 && excludedQuery(read, item, data));
-      const countLabel = count === excluded.length ? (count === 1 ? "1 query key excluded" : `${count} query keys excluded`)
-        : (count === 1 ? "+1 key" : `+${count} keys`);
+      // Excluding the query also excludes a same-named query value, even
+      // when the path provides that key. The results list can include absent
+      // keys, so its length is not the number of fields the call returns.
+      const excludesQuery = read.includesQuery === false && (data.query?.length ?? 0) > 0;
+      const others = read.results.filter(item => item !== result
+        && !(item.values?.length === 0 && excludedQuery(read, item, data))).length;
+      const more = others === 1 ? "Check 1 other key" : `Check ${others} other keys`;
       items.push({ action: "parameters", view: { kind: "read", from: view, read },
         label, description: read.mergeStrategy,
         detail: short(join(result ? origin(result, data.chain) : read.reason,
-          sourceName(ctx, read.method ?? read.source), count > 0 && countLabel)) });
+          excludesQuery && "Query excluded", others > 0 && more, sourceName(ctx, read.method ?? read.source))) });
     }
     if (data.reason || !data.reads.length) {
       const why = data.reason ?? "No getRouteParameters call established. Check loading(params) and guards separately.";
