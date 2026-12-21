@@ -86,8 +86,11 @@ function origin(read: NavigationParameterProjection, result: Result, data?: Navi
   const path = result.ownUndefined || result.values?.some(value => value.origin === "path");
   const collision = path && read.channel === "params" && read.includesQuery
     && data?.query?.some(item => item.key === result.key);
+  const notInherited = read.hook && !result.ownUndefined && result.values?.length === 0
+    && data?.chain.some(level => level.depth < read.depth && level.path.some(field => field.key === result.key));
   return join(result.ownUndefined ? "Optional path left the key present but undefined" : sources && `From ${sources}`, result.reason,
-    collision && "Path wins over query", read.channel === "next.params" && "Own path only");
+    collision && "Path wins over query", notInherited && "Parent path not inherited",
+    read.channel === "next.params" && "Own path only");
 }
 
 function queryInputs(data: NavigationParameters | undefined) {
@@ -162,15 +165,19 @@ export function parameterChoices(
     for (const example of incoming ?? []) {
       const { row } = example;
       const data = row.parameters;
-      const supplied = paths(localLevels(example.read, data));
       const { label, result } = primary(example.read, key);
+      // The selected hook value is already in the label. Name the local
+      // supplier once and leave room for a competing query value. For
+      // helpers, retain parent values to distinguish identical child keys.
+      const supplied = example.read.hook && result
+        ? origin(example.read, result, data)
+        : paths(localLevels(example.read, data));
       const query = result && excludedQuery(example.read, result, data) ? `Query ${result.key} excluded`
         : example.read.includesQuery && data?.query?.length ? "Query: " + queryInputs(data).join(", ") : null;
       items.push({
         action: "parameters", view: { kind: "example", from: view, example },
         label, description: sourceName(ctx, example.source),
-        detail: short(join(example.read.hook && result && origin(example.read, result, data),
-          supplied, query, example.read.reason, row.placement, routerProfile(row.activeProfile))),
+        detail: short(join(supplied, query, example.read.reason, row.placement, routerProfile(row.activeProfile))),
       });
     }
     const message = reason ?? read.reason ?? review.reason;
@@ -190,7 +197,7 @@ export function parameterChoices(
     const { row, data } = view;
     const hooks = data.reads.some(read => read.hook);
     subject = join(hooks ? "If called" : "Fresh reads", sourceName(ctx, review.source), routerProfile(row.activeProfile));
-    placeholder = join(row.placement, hooks ? "Hook inputs and fresh calls · no execution assumed"
+    placeholder = join(row.placement, hooks ? "Hook inputs only if invoked · stored values can differ"
       : "A stored value can differ · choose a read");
     back = { action: "parameters", label: "Back to Routing Context" };
     for (const read of data.reads) {

@@ -752,3 +752,41 @@ test.each(["params", "next.params"] as const)("a reverse %s example keeps its ex
     selection: { start: method.range.start, end: method.range.start } });
   expect(h.write).not.toHaveBeenCalled();
 });
+
+test("a callback does not see an ancestor's path key, even when a helper can", async () => {
+  const local = { ...billed, results: [{ key: "id", values: [], reason: null }] };
+  const chain = [first.chain[0]!, { ...first.chain[1]!, path: [], pattern: "open" }];
+  const h = trace({ ...first, chain, reads: [local, parent] });
+  const pending = h.run();
+  const list = await readParameters(h);
+  expect(list.items[0]).toMatchObject({ label: "loading · params.id → absent",
+    detail: expect.stringContaining("Parent path not inherited") });
+  expect(list.items[1]?.label).toBe('billing.id → "A-17"');
+  list.pick.accept(0);
+  const localView = await h.picker(2);
+  expect(localView.items.some(item => item.label.includes("accounts/:id"))).toBe(false);
+  localView.pick.accept(0);
+  await pending;
+  expect(h.message.mock.calls[0]?.[1]?.detail).not.toContain("A-17");
+});
+
+test("a template use of a captured field traces only fresh calls and offers the original helper source", async () => {
+  const example = input("A-24", 2);
+  const active = readSite([example]);
+  const template = '<div>${billing.id}</div>';
+  const expression = { ...source, contentRevision: revision(template),
+    range: { start: { line: 0, character: 7 }, end: { line: 0, character: 17 } } };
+  const h = harness({ ...active, text: "billing.id", source: expression,
+    selection: { ...expression, range: { ...expression.range, start: position } } });
+  h.doc.text = template;
+  const pending = h.run();
+  const list = await h.picker();
+  expect(list.pick.title).toContain("billing.id");
+  expect(list.pick.title).toContain("Fresh reads");
+  expect(list.pick.placeholder).toContain("stored value");
+  expect(list.items.some(row => row.label.includes("Open loading input"))).toBe(false);
+  list.pick.accept(list.items.findIndex(item => item.label === "Open parameter read"));
+  await pending;
+  expect(h.show).toHaveBeenCalledWith(h.peer, { preview: true,
+    selection: { start: method.range.start, end: method.range.start } });
+});
