@@ -10,12 +10,16 @@ const filePath = 'src/my-app.html';
 const select = (source: string, items: string, binding = 'value', field = 'size', extra = '') =>
   `<select value.bind="${source}">${extra}<option repeat.for="size of ${items}" ${binding}.bind="${field}">\${size}</option></select>`;
 
-async function fixture(fields: string, html: string) {
+async function fixture(fields: string, html: string, converter = false) {
   const overlay = new MutableProjectSourceOverlay();
   const writeModel = (body: string) => overlay.write(path.join(root, 'src/my-app.ts'), `
-    import { customElement } from 'aurelia';
+    import { customElement, valueConverter } from 'aurelia';
     import template from './my-app.html';
-    @customElement({ name: 'my-app', template })
+    ${converter ? `@valueConverter('asNumber') class AsNumber {
+      toView(value: number) { return String(value); }
+      fromView(value: string) { return Number(value); }
+    }` : ''}
+    @customElement({ name: 'my-app', template, dependencies: [${converter ? 'AsNumber' : ''}] })
     export class MyApp { ${body} }`);
   const writeView = (view: string) => overlay.write(path.join(root, filePath), view);
   writeModel(fields);
@@ -57,6 +61,7 @@ test('a writable select reports string writeback through either repeat source, i
         sourceAssignmentReasonKinds: ['target-to-source-type-mismatch'],
       });
       const writes = diagnostics.filter(d => d.diagnosticKind === 'binding-source-assignment-strictness');
+      expect(diagnostics).toEqual(writes);
       expect(writes).toMatchObject([{
         severity: 'warning',
         source: { path: filePath, start: html.indexOf('pageSize'), end: html.indexOf('pageSize') + 8 },
@@ -73,12 +78,42 @@ test('a writable select reports string writeback through either repeat source, i
     f.writeModel("pageSize = '5'; sizes = [5, 10, 20];");
     const text = await f.read();
     expect(text.selectFlow('pageSize').targetToSourceAssignable).toBe(true);
+    expect(text.diagnostics).toEqual([]);
     f.writeModel(fields);
     const restored = await f.read();
     expect(text.app.isCurrent()).toBe(false);
     expect(restored.selectFlow('pageSize').targetToSourceAssignable).toBe(false);
   } finally { f.runtime.retireWorkspaceIncarnation(); }
 }, 60_000);
+
+test('native option value accepts primitive writes independently of the select direction and converter', async () => {
+  const html = [
+    select('oneWay', '[5,10]').replace('value.bind="oneWay"', 'value.to-view="oneWay"'),
+    select('writeOnly', '[5,10]').replace('value.bind="writeOnly"', 'value.from-view="writeOnly"'),
+    select('converted | asNumber', '[5,10]'),
+    select('plain', '[5,10]'),
+    select('ok', '[5,10]', 'model'),
+    '<select value.bind="text"><option value.bind="flag">Entry</option></select>',
+    '<select multiple value.bind="numbers"><option repeat.for="id of [5,10]" value.bind="id"></option></select>',
+    '<select multiple value.bind="numeric"><option repeat.for="id of [5,10]" model.bind="id"></option></select>',
+  ].join('\n');
+  const fields = `oneWay=5; writeOnly=5; converted=5; plain=5; ok=5; text=''; flag=true;
+    numbers: number[]=[]; numeric: number[]=[];`;
+  const f = await fixture(fields, html, true);
+  try {
+    const { diagnostics, flows, selectFlow } = await f.read();
+    expect(selectFlow('oneWay')).toMatchObject({sourceToTargetAssignable: true, targetToSourceAssignable: null});
+    expect(selectFlow('writeOnly')).toMatchObject({sourceToTargetAssignable: null, targetToSourceAssignable: false});
+    expect(selectFlow('converted')).toMatchObject({targetToSourceAssignable: true, targetToSourceValueType: 'number'});
+    expect(selectFlow('text').targetToSourceAssignable).toBe(true);
+    const writes = flows.filter(row => row.valueChannelKind === 'raw-property' && row.targetProperty === 'value');
+    expect(writes).toHaveLength(6);
+    for (const write of writes) expect(write).toMatchObject({sourceToTargetAssignable: true, targetPropertyType:'string'});
+    expect(flows.find(row => row.sourceName === 'numbers')).toMatchObject({targetToSourceAssignable:false,sourceAssignmentKind:null});
+    expect(flows.find(row => row.sourceName === 'numeric')).toMatchObject({targetToSourceAssignable:true,sourceAssignmentKind:null});
+    expect(diagnostics.map(row => html.slice(row.source!.start!,row.source!.end!)).sort()).toEqual(['numbers','plain','writeOnly']);
+  } finally { f.runtime.retireWorkspaceIncarnation(); }
+}, 30_000);
 
 test('repeated models use the whole literal union, including projected fields, not just its display or first item', async () => {
   const html = [

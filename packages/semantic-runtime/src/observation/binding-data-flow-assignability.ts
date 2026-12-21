@@ -236,7 +236,11 @@ export class BindingDataFlowAssignabilityEvaluator {
     if (!(element instanceof HtmlElement) || element.namespace !== HtmlNamespaceKind.Html) return null;
     const tag = element.tagName.toLowerCase();
     if (tag.includes('-') || tag === 'script') return null;
-    if (property !== 'textContent' && tag !== 'input' && !(tag === 'textarea' && property === 'value')) return null;
+    // An option accepts a primitive via its DOMString setter. The select
+    // observer separately reads the resulting string (or the own model)
+    // back into the binding source; only that edge may lose the number.
+    if (property !== 'textContent' && tag !== 'input'
+      && !(property === 'value' && (tag === 'textarea' || tag === 'option'))) return null;
     if (tag === 'input' && property === 'value' && this.nodesWithBoundType.has(element.productHandle)) return 'type-dependent';
     for (const ref of element.attributes) {
       const attr = ref.productHandle == null ? null : read.readProductDetail(TemplateProductDetails.HtmlAttribute, ref.productHandle);
