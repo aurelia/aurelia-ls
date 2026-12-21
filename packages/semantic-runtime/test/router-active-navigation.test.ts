@@ -197,3 +197,56 @@ test.each([true, false])('the registered attribute pattern, not the written name
     }
   } finally { close(); }
 }, 90_000);
+
+test('only the compiler-selected object target is an instruction, even beside identical decoded strings', async () => {
+  const { read, one, close } = await fixture(FREEZE_PROFILE, {
+    'page.html': `📦 <a load.bind="{params: {user:'sign-in'}, route: 'sign&#45;in', viewport: 'default'}">Named</a>
+      <a load.bind="this.destination">Dynamic</a>
+      <a load.bind="getDestination('security')">Computed</a>`,
+  });
+  try {
+    expect((await read('page.html', 'sign-in', 'sign-in')).selection).toBeNull();
+    expect((await read('page.html', 'default', 'default')).selection).toBeNull();
+    const named = await one('page.html', 'sign&#45;in');
+    expect(named).toMatchObject({
+      mode:'id', start:{component:'Profile'}, matched:{component:'Account'}, outcome:{destination:{component:'Security'}},
+    });
+    expect((await read('page.html', 'this.destination', 'this')).selection).toBeNull();
+    expect(await one('page.html', 'destination')).toMatchObject({
+      status:'unknown', origin:{component:'Profile'}, start:null, matched:null,
+    });
+    expect((await read('page.html', 'getDestination', 'getDestination')).selection).toBeNull();
+    expect((await read('page.html', 'security', 'security')).selection).toBeNull();
+  } finally { close(); }
+}, 90_000);
+
+test('a literal id with punctuation beats the prefix retry; a sibling path still ascends one level', async () => {
+  const { one, close } = await fixture(FREEZE_PROFILE, {
+    'app.ts': source.replace("@customElement({ name: 'profile-page'", `@customElement({name:'my-key',template:'Key'}) class Key {}
+@route({routes:[{id:'../security',path:'own-key',component:Key}]})
+@customElement({ name: 'profile-page'`),
+    'page.html': '<a load="route: ../security">Named</a><a load="../security">Path</a>' + viewport,
+  });
+  try {
+    expect(await one('page.html', 'route: ../security', '../security')).toMatchObject({
+      status:'planned', mode:'id', prefix:'relative', parentSteps:0, ancestor:false,
+      start:{component:'Profile'}, matched:{component:'Profile'}, outcome:{destination:{component:'Key'}, href:'/account/profile/own-key'},
+    });
+    expect(await one('page.html', 'load="../security"', '../security')).toMatchObject({
+      status:'planned', mode:'path', prefix:'parent', parentSteps:1, ancestor:false,
+      start:{component:'Account'}, matched:{component:'Account'}, outcome:{destination:{component:'Security'}},
+    });
+  } finally { close(); }
+}, 90_000);
+
+test('a query and fragment affect address evidence but are not the path hover', async () => {
+  const { read, close } = await fixture(null, {
+    'page.html': '<a load="../security?ref=featured#details">Details</a>',
+  });
+  try {
+    const link = await read('page.html', '../security', 'security');
+    expect(link.selection?.end).toBe(link.selection!.start + '../security'.length);
+    expect(link.rows[0]?.outcome?.href).toBe('/account/security?ref=featured#details');
+    for (const token of ['ref', 'details']) expect((await read('page.html', token, token)).selection).toBeNull();
+  } finally { close(); }
+}, 90_000);

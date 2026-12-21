@@ -146,7 +146,7 @@ function hostBehavior(
 export function* templateMigrationInputs(
   index: MigrationContexts,
   locus?: { readonly resource: TemplateResourceRuntimeAnalysisEmission; readonly attribute: ProductHandle },
-): Iterable<MigrationInput> {
+): Iterable<MigrationInput & { readonly targetExpression?: ExpressionAstNode }> {
   const { app, store } = index;
   const texts = new AuthoredSourceTextCache('', app.project.inputGeneration.host);
   for (const resource of locus == null ? [...app.templates.resources, ...app.templates.authoringResources] : [locus.resource]) {
@@ -255,6 +255,9 @@ export function* templateMigrationInputs(
           }
         }
       }
+      // Only a cursor needs the accepted target AST. Keep it off project
+      // inventories, and never let a companion params or context win.
+      const site = locus && targetExpression && targetsSeen === 1 ? { ...base, targetExpression } : base;
       const grouped = new Map<Placement, RouteInstructionOccurrence[]>();
       for (const occurrence of index.occurrences.get(handle) ?? []) {
         const placement = index.placements.get(occurrence.context);
@@ -280,7 +283,7 @@ export function* templateMigrationInputs(
             ? 'The compiler did not select a single unrecovered binding with exact source text.' : undefined;
       if (slot === 'href' && literal != null && /^(?:[a-z][a-z0-9+.-]*:|\/\/)/iu.test(literal.trim())) {
         const reason = 'Absolute or external href, not an Aurelia navigation.';
-        yield { ...base, slot, context, placement: null, value: openValue(reason), excluded: 'not-ours', reason };
+        yield { ...site, slot, context, placement: null, value: openValue(reason), excluded: 'not-ours', reason };
         continue;
       }
       // A repeated static host can reach this source through a wrapper
@@ -290,11 +293,11 @@ export function* templateMigrationInputs(
         if (host.options !== options || grouped.has(host)) continue;
         missing = true;
         const reason = 'A hosting template can reach this link without a confirmed routing context. Check that placement before editing.';
-        yield { ...base, slot, context, placement: host, value: openValue(reason), excluded: 'gap', reason };
+        yield { ...site, slot, context, placement: host, value: openValue(reason), excluded: 'gap', reason };
       }
       if (grouped.size === 0 && !missing) {
         const reason = options?.registrationProblem ?? 'No registered routing placement could be established for this template.';
-        yield { ...base, slot, context, placement: null, value: openValue(reason), excluded: 'gap', reason, ...behavior };
+        yield { ...site, slot, context, placement: null, value: openValue(reason), excluded: 'gap', reason, ...behavior };
       }
       for (const [placement, occurrences] of grouped) {
         const value = frozenLoad && (targetsSeen !== 1 || (slot === 'route'
@@ -306,7 +309,7 @@ export function* templateMigrationInputs(
         // A selected resource isn't proof of exclusive control over the
         // rendered link. The edit veto also applies to a concrete prediction.
         const effect = competing && !behavior.excluded ? { excluded: 'unknown' as const, reason: interception } : behavior;
-        yield { ...base, slot, context, placement, value, bound, companionParams, compound, customAttribute, customReceiver, editProblem, ...effect };
+        yield { ...site, slot, context, placement, value, bound, companionParams, compound, customAttribute, customReceiver, editProblem, ...effect };
       }
     }
   }

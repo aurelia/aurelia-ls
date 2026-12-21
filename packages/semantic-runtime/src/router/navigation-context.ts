@@ -1,6 +1,7 @@
 import type { SemanticNavigationContext, SemanticNavigationContextRow, SemanticNavigationLevel } from '../api/navigation-context.js';
 import type { SemanticRouterMigrationSource as Source } from '../api/router-migration.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import type { ExpressionAstNode } from '../expression/ast.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import { TemplateProductDetails } from '../template/product-details.js';
@@ -70,6 +71,35 @@ function templateTarget(
   return null;
 }
 
+/** Bound objects carry several independent strings. The parser supplies
+ * authored spans (including any entity decoding); never search raw text
+ * for the first occurrence of a decoded route or a parameter value. */
+function templateSelection(value: Source, input: MigrationInput & { readonly targetExpression?: ExpressionAstNode }): Source | null {
+  const expression = input.targetExpression;
+  if (!expression) {
+    // A scalar path hover and F12 exclude the query and fragment. Keep
+    // context prefixes, literal IDs and hash-mode paths, and still resolve
+    // the complete instruction (including the suffix) for address evidence.
+    if (input.value.kind !== 'string' || input.slot === 'route' || input.options?.useUrlFragmentHash !== false) return value;
+    const suffix = input.value.value.search(/[?#]/u);
+    if (suffix <= 0) return value;
+    const raw = input.text.slice(value.start - input.source.start, value.end - input.source.start);
+    if (raw.startsWith(input.value.value.slice(0, suffix))) return { ...value, end: value.start + suffix };
+    return value;
+  }
+  let target = expression;
+  if (target.$kind === 'ObjectLiteral') {
+    const { keys, values } = target;
+    const operands = values.filter((_, n) => keys[n] === 'route' || keys[n] === 'path' || keys[n] === 'component');
+    if (operands.length !== 1) return null;
+    target = operands[0]!;
+  }
+  const span = target.$kind === 'AccessMember' || target.$kind === 'AccessScope' ? target.name.span
+    : target.$kind === 'PrimitiveLiteral' ? target.span : null;
+  if (span == null || span.start < value.start || span.end > value.end) return null;
+  return { filePath: value.filePath, start: span.start, end: span.end };
+}
+
 /** Reuse the cursor query's already selected owner. If more than one
  * owner is eligible, use navigationContextAt to keep the complete set. */
 export function templateNavigationContextAt(
@@ -119,7 +149,8 @@ function inspect(
   } else {
     for (const target of targets) {
       for (const input of templateMigrationInputs(index, target)) {
-        selected.push({ input, selection: target.selection, explicitContext: target.explicitContext });
+        const selection = templateSelection(target.selection, input);
+        if (contains(selection, at)) selected.push({ input, selection, explicitContext: target.explicitContext });
       }
     }
     if (!selected.some(s => s.input.excluded !== 'not-ours')) return absent();
