@@ -92,6 +92,118 @@ test("activates the language client and product contributions once", async () =>
   expect(disposed).toBe(1);
 });
 
+test("the workbench can invoke commands and change policy while the first folder check is pending", async () => {
+  const { vscode, recorded } = createVscodeApi();
+  const client = new StubLanguageClient(stubProtocolClient(), false);
+  const gate = deferred<void>();
+  const start = vi.spyOn(client, "start").mockImplementation(() => gate.promise);
+  const activate = vi.fn();
+  const app = createApp(vscode, client, [{ id: "test.commands", activate }]);
+  // VS Code waits for the activation promise even for an already registered
+  // support command. Registering the command early isn't sufficient.
+  const ready = vi.fn();
+  const activated = app.activate().then(ready);
+  try {
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    await settleAsyncWork();
+    expect(ready).toHaveBeenCalledOnce();
+    expect(activate).toHaveBeenCalledOnce();
+    expect(recorded.contextValues.get("aurelia.active")).toBe(false);
+    recorded.fireConfigurationChanged("aurelia.activationMode");
+    await settleAsyncWork();
+    expect(client.reconcileCalls).toBe(1);
+    client.setActive(true);
+    await settleAsyncWork();
+    expect(recorded.contextValues.get("aurelia.active")).toBe(true);
+  } finally {
+    gate.resolve();
+    await activated;
+    await app.deactivate();
+  }
+  expect(activate).toHaveBeenCalledOnce();
+  expect(client.listenerCount).toBe(0);
+});
+
+test("teardown does not depend on the initial folder check and ignores its late rejection", async () => {
+  const { vscode, recorded } = createVscodeApi();
+  const client = new StubLanguageClient(stubProtocolClient(), false);
+  let reject!: (reason: Error) => void;
+  const start = vi.spyOn(client, "start").mockImplementation(() => new Promise<void>((_, fail) => { reject = fail; }));
+  const app = createApp(vscode, client, []);
+  await app.activate();
+  expect(start).toHaveBeenCalledOnce();
+  await app.deactivate();
+  reject(new Error("late rejection"));
+  await settleAsyncWork();
+  expect(client.stopCalls).toBe(1);
+  expect(client.listenerCount).toBe(0);
+  expect(app.ctx).toBeNull();
+  expect(recorded.outputLogs.join("\n")).not.toContain("late rejection");
+});
+
+test("embedded validation cannot hold shutdown behind a server that ignores cancellation", async () => {
+  const uri = "file:///workspace/src/card.html";
+  const { vscode } = createVscodeApi({
+    openDocuments: [{ uri, languageId: "html", text: '<div style="width: ${width}px"></div>' }],
+  });
+  const late = deferred<ReturnType<typeof sourceOwnershipResponse>>();
+  const lsp = stubProtocolClient({ sourceOwnership: () => late.promise });
+  const client = new StubLanguageClient(lsp, false);
+  const app = createApp(vscode, client, []);
+  await app.activate();
+  client.setActive(true);
+  await vi.waitFor(() => expect(lsp.sendRequestMock).toHaveBeenCalledOnce());
+  const done = vi.fn();
+  const closing = app.deactivate().then(done);
+  await settleAsyncWork();
+  expect(client.stopCalls).toBe(1);
+  expect(done).toHaveBeenCalledOnce();
+  expect(lsp.sendRequestMock.mock.calls[0]?.[2]).toMatchObject({ isCancellationRequested: true });
+  late.resolve(sourceOwnershipResponse(uri, true, "retired"));
+  await closing;
+  await settleAsyncWork();
+  expect(vscode.workspace.textDocuments[0]?.languageId).toBe("html");
+});
+
+test.each(["Canceled", "workbench fault"])("distinguishes teardown cancellation from a failed reset: %s", async message => {
+  const { vscode, recorded } = createVscodeApi();
+  const client = new StubLanguageClient(stubProtocolClient(), false);
+  const app = createApp(vscode, client, []);
+  await app.activate();
+  const fault = new Error(message);
+  const pending = deferred<void>();
+  const started = deferred<void>();
+  vscode.commands.executeCommand = vi.fn(async () => {
+    started.resolve();
+    await pending.promise;
+    throw fault;
+  });
+  client.setActive(true);
+  await started.promise;
+  const closing = app.deactivate();
+  pending.resolve();
+  await closing;
+  const logs = recorded.outputLogs.join("\n");
+  if (message === "Canceled") {
+    expect(logs).not.toMatch(/context (?:reset|commit|transition) failed/);
+  } else {
+    expect(logs).toContain("context reset failed");
+  }
+  expect(client.stopCalls).toBe(1);
+});
+
+test("a failed initial pass remains observable without taking the reporting UI down", async () => {
+  const { vscode, recorded } = createVscodeApi();
+  const client = new StubLanguageClient(stubProtocolClient(), false);
+  vi.spyOn(client, "start").mockRejectedValue(new Error("unexpected discovery failure"));
+  const app = createApp(vscode, client, []);
+  await app.activate();
+  expect(recorded.outputLogs.join("\n")).toContain("workspace discovery failed");
+  expect(app.ctx).not.toBeNull();
+  expect(recorded.contextValues.get("aurelia.active")).toBe(false);
+  await app.deactivate();
+});
+
 test("holds feature activation behind delayed initial document ownership", async () => {
   const ownership = deferred<ReturnType<typeof sourceOwnershipResponse>>();
   const { vscode: stubVscode, recorded } = createVscodeApi();
@@ -192,6 +304,42 @@ test("bounds initial context readiness and activates features with neutral owner
     expect(featureActivated).toHaveBeenCalledOnce();
     const token = lsp.sendRequestMock.mock.calls[0]?.[2] as { readonly isCancellationRequested?: boolean } | undefined;
     expect(token?.isCancellationRequested).toBe(true);
+    await app.deactivate();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the first published folder gets a bounded ownership read even after the UI has activated", async () => {
+  vi.useFakeTimers();
+  try {
+    const { vscode, recorded } = createVscodeApi();
+    const uri = "file:///workspace/src/slow.html";
+    const document = { uri: vscode.Uri.parse(uri), languageId: "html" };
+    vscode.window.activeTextEditor = { document };
+    const late = deferred<ReturnType<typeof sourceOwnershipResponse>>();
+    const lsp = stubProtocolClient({
+      sourceOwnership: (_uri, index) => index < 2 ? late.promise : sourceOwnershipResponse(uri, true, "fresh"),
+    });
+    const client = new StubLanguageClient(lsp, false);
+    const app = createApp(vscode, client, []);
+    await app.activate();
+    expect(lsp.sendRequestMock).not.toHaveBeenCalled();
+    client.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lsp.sendRequestMock).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(lsp.sendRequestMock).toHaveBeenCalledTimes(2);
+    for (const call of lsp.sendRequestMock.mock.calls) {
+      expect(call[2]).toMatchObject({ isCancellationRequested: true });
+    }
+    late.resolve(sourceOwnershipResponse(uri, true, "late"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorded.contextValues.get("aurelia.active")).toBe(true);
+    expect(recorded.contextValues.get("aurelia.documentOwned")).toBe(false);
+    recorded.fireActiveTextEditorChanged({ document });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorded.contextValues.get("aurelia.documentOwned")).toBe(true);
     await app.deactivate();
   } finally {
     vi.useRealTimers();

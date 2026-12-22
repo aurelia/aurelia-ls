@@ -1,5 +1,4 @@
 import type {
-  CancellationToken,
   CancellationTokenSource,
   Disposable,
   ExtensionContext,
@@ -10,7 +9,7 @@ import type { AureliaLanguageClient } from "./client-core.js";
 import type { ClientLogger } from "./log.js";
 import type { VscodeApi } from "./vscode-api.js";
 import { createClientContext, type ClientContext } from "./core/context.js";
-import { INITIAL_CONTEXT_READINESS_TIMEOUT_MS, settlesBeforeDeadline } from "./core/context-readiness.js";
+import { INITIAL_CONTEXT_READINESS_TIMEOUT_MS, settlesBeforeDeadline, untilContextCancellation } from "./core/context-readiness.js";
 import { ErrorReporter } from "./core/errors.js";
 import type { ClientFeature } from "./core/feature.js";
 import { LspFacade } from "./core/lsp-facade.js";
@@ -24,13 +23,6 @@ import { emitWorkerRestartContextObservation } from "./worker-restart-host-contr
 import type { SupportReportService } from "./support-report.js";
 
 const INITIAL_CONTEXT_RETRY_DELAY_MS = 1_000;
-
-class ContextTransitionCancelledError extends Error {
-  constructor() {
-    super("Aurelia client context transition was superseded.");
-    this.name = "Canceled";
-  }
-}
 
 /** Owns feature contributions even when extension teardown races an asynchronous feature activation. */
 class FeatureActivationScope implements Disposable {
@@ -118,7 +110,7 @@ export class ClientApp {
     const errors = new ErrorReporter(logger, vscode);
     try {
       await setClientContextKeys(vscode, false, false, false, null);
-      await languageClient.start(this.#extension);
+      if (this.#deactivation != null) return;
 
       const lsp = new LspFacade(languageClient, logger);
       this.#lsp = lsp;
@@ -137,17 +129,24 @@ export class ClientApp {
       this.#templateLanguage = templateLanguage;
 
       this.#subscriptions = this.#registerStateListeners(ctx);
-      // A restored visible feature may issue workspace-wide requests as soon as it activates. Settle the value-neutral
-      // active-document context first; owned, unowned, and absent-document outcomes all release this readiness barrier.
+      // Start with neutral ownership. The same listeners handle the first
+      // confirmed session and every later change of workspace ownership.
       void this.#queueContextTransition(ctx);
       await this.#awaitInitialContextReadiness(ctx);
       if (this.#ctx !== ctx || this.#deactivation != null) return;
-      // Reconcile every open template after the active editor has had the first ownership read. The controller remains
-      // independently authoritative for language-mode projection, but no longer competes with cold-start context work.
       templateLanguage.start();
       const featureActivation = new FeatureActivationScope(ctx.logger);
       this.#featureActivation = featureActivation;
       await activateFeatures(ctx, features, featureActivation);
+      if (this.#ctx !== ctx || this.#deactivation != null) return;
+
+      // The workbench waits for activate() before dispatching palette commands,
+      // including Create Support Report. Register the consumers first, then let
+      // the manager publish each workspace as it becomes ready. Its stop()
+      // owns cancellation and draining even during an unfinished initial pass.
+      void languageClient.start(this.#extension).catch((error: unknown) => {
+        if (this.#ctx === ctx) logger.error("[client] workspace discovery failed", undefined, error);
+      });
     } catch (error) {
       this.#deactivation ??= this.#deactivate(error);
       await this.#deactivation;
@@ -209,13 +208,14 @@ export class ClientApp {
     }
   }
 
-  #queueContextTransition(ctx: ClientContext): Promise<void> {
+  #queueContextTransition(ctx: ClientContext, retry = false): Promise<void> {
     const request = ++this.#contextRequest;
     this.#cancelContextRequest();
     const cancellation = new ctx.vscode.CancellationTokenSource();
     this.#contextCancellation = cancellation;
-    const transition = this.#resolveContextTransition(ctx, request, cancellation);
+    const transition = this.#resolveContextTransition(ctx, request, cancellation, retry);
     const settled = transition.catch((error) => {
+      if (this.#ctx !== ctx && isContextCancellation(error)) return;
       ctx.logger.warn(`[client] context transition failed: ${errorMessage(error)}`);
     }).finally(() => {
       if (this.#contextCancellation === cancellation) {
@@ -236,7 +236,7 @@ export class ClientApp {
       if (remaining <= 0 || !await settlesBeforeDeadline(transition, remaining)) {
         ctx.logger.warn(
           `[client] initial document context did not settle within ${INITIAL_CONTEXT_READINESS_TIMEOUT_MS}ms; `
-          + "activating features with value-neutral ownership",
+          + "activating features without assuming ownership",
         );
         this.#cancelContextRequest();
         this.#scheduleContextReadinessRetry(ctx, this.#contextRequest);
@@ -253,7 +253,7 @@ export class ClientApp {
     this.#contextReadinessRetry = setTimeout(() => {
       this.#contextReadinessRetry = null;
       if (this.#ctx === ctx && this.#contextRequest === request) {
-        void this.#queueContextTransition(ctx);
+        void this.#queueContextTransition(ctx, true);
       }
     }, INITIAL_CONTEXT_RETRY_DELAY_MS);
   }
@@ -262,6 +262,7 @@ export class ClientApp {
     ctx: ClientContext,
     request: number,
     cancellation: CancellationTokenSource,
+    retry: boolean,
   ): Promise<void> {
     const active = ctx.languageClient.hasSessions;
     const document = ctx.vscode.window.activeTextEditor?.document;
@@ -296,6 +297,15 @@ export class ClientApp {
         session.client,
         session.incarnation,
       )) return;
+      // The first real session normally arrives after activation now. Bound
+      // that read too, without making support or other folders wait for it.
+      // A newer editor, incarnation or analysis cancels this attempt.
+      const deadline = this.#featureActivation == null ? null : setTimeout(() => {
+        if (this.#contextCancellation !== cancellation || this.#ctx !== ctx) return;
+        this.#cancelContextRequest();
+        if (!retry) this.#scheduleContextReadinessRetry(ctx, request);
+        ctx.logger.warn(`[client] document ownership timed out; ${retry ? "waiting for a change" : "retrying once"}`);
+      }, INITIAL_CONTEXT_READINESS_TIMEOUT_MS);
       try {
         ownership = await untilContextCancellation(
           ctx.lsp.getSourceOwnership(uri, cancellation.token),
@@ -305,6 +315,8 @@ export class ClientApp {
         if (!cancellation.token.isCancellationRequested) {
           ctx.logger.warn(`[client] source ownership unavailable for ${uri}: ${errorMessage(error)}`);
         }
+      } finally {
+        if (deadline != null) clearTimeout(deadline);
       }
     }
 
@@ -388,6 +400,7 @@ export class ClientApp {
       });
     });
     this.#contextCommit = commit.catch((error) => {
+      if (this.#ctx !== ctx && isContextCancellation(error)) return;
       ctx.logger.warn(`[client] context commit failed: ${errorMessage(error)}`);
     });
     return commit;
@@ -431,20 +444,15 @@ export class ClientApp {
 
     disposeOwned(logger, "client subscriptions", [...this.#subscriptions].reverse());
     this.#subscriptions = [];
-    await Promise.all([
-      this.#contextTransition.catch(() => {}),
-      this.#contextCommit.catch(() => {}),
-    ]);
     this.#analysisVersions.clear();
     const templateLanguage = this.#templateLanguage;
     this.#templateLanguage = null;
-    if (templateLanguage != null) {
-      try {
-        await templateLanguage.disposeAsync();
-      } catch (error) {
-        logger.error("[client] template language restoration failed", undefined, error);
-      }
-    }
+    // Cancel template reads and withdraw consumers before stopping the
+    // manager. Waiting here can deadlock on a request to that same server,
+    // or let another folder publish a client during teardown.
+    const restored = templateLanguage?.disposeAsync().catch((error: unknown) => {
+      logger.error("[client] template language restoration failed", undefined, error);
+    });
     const featureActivation = this.#featureActivation;
     this.#featureActivation = null;
     featureActivation?.dispose();
@@ -456,10 +464,15 @@ export class ClientApp {
     } catch (error) {
       logger.error("[client] language client shutdown failed", undefined, error);
     }
+    await Promise.all([this.#contextTransition, this.#contextCommit, restored]);
     try {
       await setClientContextKeys(vscode, false, false, false, null);
     } catch (error) {
-      logger.error("[client] context reset failed", undefined, error);
+      // During window shutdown the workbench can already be gone. A rejected
+      // reset on a live host (including activation rollback) is still useful.
+      if (activationError != null || !isContextCancellation(error)) {
+        logger.error("[client] context reset failed", undefined, error);
+      }
     }
     if (activationError != null) {
       logger.error("[client] activation rolled back", undefined, activationError);
@@ -468,22 +481,8 @@ export class ClientApp {
   }
 }
 
-async function untilContextCancellation<T>(
-  operation: Promise<T>,
-  token: CancellationToken,
-): Promise<T> {
-  if (token.isCancellationRequested) throw new ContextTransitionCancelledError();
-  let subscription: Disposable | undefined;
-  const cancellation = new Promise<never>((_resolve, reject) => {
-    subscription = token.onCancellationRequested(() => {
-      reject(new ContextTransitionCancelledError());
-    });
-  });
-  try {
-    return await Promise.race([operation, cancellation]);
-  } finally {
-    subscription?.dispose();
-  }
+function isContextCancellation(error: unknown): boolean {
+  return error instanceof Error && (error.name === "Canceled" || error.message === "Canceled");
 }
 
 async function activateFeatures(

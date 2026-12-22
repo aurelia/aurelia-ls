@@ -45,7 +45,6 @@ export class OwnedTemplateLanguageController implements Disposable {
   readonly #subscriptions: Disposable[] = [];
   readonly #generationByDocument = new Map<string, number>();
   readonly #cancellationByDocument = new Map<string, CancellationTokenSource>();
-  readonly #pending = new Set<Promise<void>>();
   readonly #controllerOwnedDocuments = new Set<string>();
   readonly #settledOwnershipDocuments = new Set<string>();
   readonly #dirtyOwnershipDocuments = new Set<string>();
@@ -167,7 +166,10 @@ export class OwnedTemplateLanguageController implements Disposable {
       subscription.dispose();
     }
     for (const key of [...this.#generationByDocument.keys()]) this.#invalidate(key);
-    const settledPending = await Promise.allSettled([...this.#pending]);
+    // Superseded ownership reads can never change a document again, even if
+    // the server ignores cancellation. Only actual language switches must
+    // finish before restoring the documents we changed.
+    const settledPending = await Promise.allSettled(this.#modeChangeTailByDocument.values());
     this.#reportRejected("template language transition", settledPending);
     const restore = this.#ctx.vscode.workspace.textDocuments
       .filter((document) => {
@@ -235,7 +237,7 @@ export class OwnedTemplateLanguageController implements Disposable {
     };
     this.#generationByDocument.set(key, request.generation);
     this.#cancellationByDocument.set(key, cancellation);
-    const pending = this.#resolve(key, request)
+    void this.#resolve(key, request)
       .then((settled) => {
         if (
           settled
@@ -258,7 +260,6 @@ export class OwnedTemplateLanguageController implements Disposable {
         }
       })
       .finally(() => {
-        this.#pending.delete(pending);
         const ownsRequestSlot = this.#cancellationByDocument.get(key) === cancellation;
         if (ownsRequestSlot) {
           this.#cancellationByDocument.delete(key);
@@ -272,7 +273,6 @@ export class OwnedTemplateLanguageController implements Disposable {
           this.#schedule(current);
         }
       });
-    this.#pending.add(pending);
   }
 
   async #restoreControllerOwnedAfterOwnershipFailure(key: string, request: LanguageRequest): Promise<void> {
