@@ -331,7 +331,7 @@ function isAureliaPackageName(name: string): boolean {
   return name === "aurelia" || name.startsWith("@aurelia/");
 }
 
-function workspaceHasOpenAureliaSource(vscode: VscodeApi, folder: WorkspaceFolder): boolean {
+export function workspaceHasOpenAureliaSource(vscode: VscodeApi, folder: WorkspaceFolder): boolean {
   return vscode.workspace.textDocuments.some((document) =>
     isCandidateSourceDocument(document)
     && workspaceFolderContainsUri(folder, document.uri)

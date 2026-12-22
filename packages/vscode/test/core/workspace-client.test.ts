@@ -205,6 +205,508 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await manager.stop();
   });
 
+  test.each(["initialize", "status"])("coalesces restored scripts while %s is pending and preserves F2 ownership", async phase => {
+    vi.useFakeTimers();
+    const app = "file:///work/app";
+    const plain = "file:///work/plain";
+    const off = `${app}/excluded`;
+    const { vscode, recorded } = createVscodeApi({
+      workspaceFolders: [{ name: "app", uri: app }, { name: "plain", uri: plain }, { name: "off", uri: off }],
+      workspaceConfiguration: { [off]: { "aurelia.activationMode": "off" } },
+      files: { [`${app}/package.json`]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+    });
+    const ready = deferred<void>();
+    const harness = createClientHarness(new Map(), {
+      clientStart: () => phase === "initialize" ? ready.promise : undefined,
+      workspaceStatus: async () => {
+        if (phase === "status") await ready.promise;
+        return workspaceStatus("app-world");
+      },
+    });
+    const manager = createManager(vscode, harness);
+    const trace = () => manager.supportState(kind => kind).admission;
+    try {
+      const starting = manager.start(stubExtensionContext(vscode));
+      expect(manager.semanticSessionStateForUri(`${app}/app.ts`)).toBe(AureliaSemanticSessionState.Transitioning);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.semanticSessionStateForUri(`${app}/app.html`)).toBe(AureliaSemanticSessionState.Transitioning);
+      for (const root of [off, plain, "file:///outside"]) {
+        expect(manager.semanticSessionStateForUri(`${root}/app.ts`)).toBe(AureliaSemanticSessionState.Unowned);
+      }
+      for (const languageId of ["typescript", "javascript", "typescriptreact", "javascriptreact"]) {
+        recorded.fireDocumentOpened({
+          uri: vscode.Uri.parse(`${app}/${languageId}.ts`), languageId, getText: () => "export const x = 1",
+        } as never);
+        await vi.advanceTimersByTimeAsync(350);
+      }
+      expect(trace().current).toMatchObject({
+        generation: 1, workspaceId: "workspace", reason: "initial", attempt: 1, elapsedMs: 1_400,
+        phase: phase === "status" ? "workspace-status" : "initialize-client", outcome: "pending",
+      });
+      expect(JSON.stringify(trace())).not.toContain("file:");
+      expect(manager.sessions).toEqual([]);
+      expect(harness.clients).toHaveLength(1);
+      expect(harness.clients[0]!.stop).not.toHaveBeenCalled();
+      ready.resolve(undefined);
+      await starting;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(manager.clientForUri(`${app}/app.ts`)).toBe(harness.clients[0]!.raw);
+      expect(manager.semanticSessionStateForUri(`${app}/app.ts`)).toBe(AureliaSemanticSessionState.Active);
+      expect(harness.clients[0]!.sendRequest).toHaveBeenCalledOnce();
+      expect(trace().current).toBeNull();
+      expect(trace().recent.at(-1)).toMatchObject({ outcome: "confirmed", phase: "workspace-status" });
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test("does not lose an open in a source-only sibling whose preflight already completed", async () => {
+    vi.useFakeTimers();
+    const { vscode, recorded } = twoWorkspaceApi();
+    recorded.deleteFile("file:///work/b/package.json");
+    const gate = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (_uri, i) => i === 0 ? gate.promise : workspaceStatus("app-world"),
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(0);
+      const document = {
+        languageId: "javascript", uri: vscode.Uri.parse("file:///work/b/main.js"), getText: () => 'import "aurelia";',
+      };
+      recorded.fireDocumentOpened(document as never);
+      recorded.fireDocumentOpened({ ...document, uri: vscode.Uri.parse("file:///outside/extra.js") } as never);
+      expect(manager.semanticSessionStateForUri(document.uri.toString())).toBe(AureliaSemanticSessionState.Transitioning);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(manager.semanticSessionStateForUri(document.uri.toString())).toBe(AureliaSemanticSessionState.Transitioning);
+      expect(harness.clients).toHaveLength(1);
+      expect(harness.clients[0]!.stop).not.toHaveBeenCalled();
+      gate.resolve(workspaceStatus("app-world"));
+      await start;
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.sessions.map(s => s.activationEvidence)).toEqual(["package-manifest", "open-source-document"]);
+      expect(manager.clientForUri(document.uri.toString())).toBe(harness.clients[1]!.raw);
+      expect(harness.clients[0]!.sendRequest).toHaveBeenCalledOnce();
+      expect(manager.supportState(kind => kind).admission.recent.at(-1)).toMatchObject({ reason: "source-open" });
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test("bounds automatic proof, admits a healthy sibling and ignores late status after scoped recovery", async () => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const gate = deferred<WorkspaceStatusResponse>();
+    const replacement = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (_uri, i) => i === 0 ? gate.promise : i === 2 ? replacement.promise : workspaceStatus("app-world"),
+    });
+    const support = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    const manager = createManager(vscode, harness, support);
+    const a = "file:///work/a/app.ts";
+    const b = "file:///work/b/app.ts";
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(manager.sessions).toEqual([]);
+      expect(manager.semanticSessionStateForUri(b)).toBe(AureliaSemanticSessionState.Transitioning);
+      const stale = harness.clients[0]!;
+      const token = stale.sendRequest.mock.calls[0]![2];
+      expect(token.isCancellationRequested).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await start;
+      expect(token.isCancellationRequested).toBe(true);
+      expect(stale.stop).toHaveBeenCalledWith(30_000);
+      expect(manager.semanticSessionStateForUri(a)).toBe(AureliaSemanticSessionState.Transitioning);
+      expect(manager.clientForUri(b)).toBe(harness.clients[1]!.raw);
+      expect(manager.supportState(kind => kind).admission.recent).toContainEqual(expect.objectContaining({
+        phase: "workspace-status", outcome: "timed-out", attempt: 1, elapsedMs: 30_000,
+      }));
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(manager.semanticSessionStateForUri(a)).toBe(AureliaSemanticSessionState.Transitioning);
+      expect(manager.clientForUri(a)).toBeUndefined();
+      expect(manager.supportState(kind => kind).admission.current).toMatchObject({ reason: "recovery" });
+      replacement.resolve(workspaceStatus("app-world"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.clientForUri(a)).toBe(harness.clients[2]!.raw);
+      expect(harness.clients[1]!.sendRequest).toHaveBeenCalledOnce();
+      gate.resolve(workspaceStatus("outside-aurelia"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.clientForUri(a)).toBe(harness.clients[2]!.raw);
+      expect((await support.createReport()).firstWorkspaceStartupFailure).toMatchObject({
+        code: "AURELIA_WORKSPACE_STATUS_TIMEOUT", stage: "workspace-status",
+        nextSuccessfulStart: { incarnation: 2 },
+      });
+    } finally {
+      await manager.stop();
+      support.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test.each(["reconcile", "topology"])("retires a stalled %s recheck and does not dispatch the obsolete answer", async reason => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const gate = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (_uri, i) => i === 2 ? gate.promise : workspaceStatus("app-world"),
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      await manager.start(stubExtensionContext(vscode));
+      const [old, sibling] = manager.sessions;
+      const check = reason === "topology"
+        ? manager.reconfirmSessionTopology(old!, { changeKind: "topology", fingerprint: "changed" })
+        : manager.reconcile({ reconfirmExisting: true });
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(manager.clientForUri(old!.workspace.uri)).toBe(old!.client);
+      expect(manager.supportState(kind => kind).admission.current).toMatchObject({ phase: "workspace-status", reason });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await check).toBe(reason === "topology" ? false : undefined);
+      expect(manager.clientForUri(old!.workspace.uri)).toBeUndefined();
+      expect(harness.clients[0]!.stop).toHaveBeenCalledOnce();
+      expect(harness.clients[0]!.sendRequest.mock.calls[1]![2].isCancellationRequested).toBe(true);
+      await vi.advanceTimersByTimeAsync(2_001);
+      gate.resolve(workspaceStatus("outside-aurelia", { fingerprint: "changed" }));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.clientForUri(old!.workspace.uri)).toBe(harness.clients[2]!.raw);
+      expect(manager.clientForUri(sibling!.workspace.uri)).toBe(sibling!.client);
+      expect(harness.clients[1]!.stop).not.toHaveBeenCalled();
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test("installs lifecycle synchronously and a settings change supersedes a pending proof without a late publication", async () => {
+    vi.useFakeTimers();
+    const settings: Record<string, Record<string, unknown>> = {};
+    const uri = "file:///work/project";
+    const { vscode, recorded } = createVscodeApi({
+      workspaceFolders: [{ name: "project", uri }], workspaceConfiguration: settings,
+      files: { [`${uri}/package.json`]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+    });
+    const gate = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), { workspaceStatus: () => gate.promise });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      const firstPass = manager.reconcile({ reconfirmExisting: true });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.clients[0]!.sendRequest).toHaveBeenCalledOnce();
+      expect(recorded.fileWatchers.some(watcher => watcher.globPattern === "**/package.json")).toBe(true);
+      settings[uri] = { "aurelia.activationMode": "off" };
+      await Promise.all([start, firstPass, manager.reconcile({ reconfirmExisting: true })]);
+      const old = harness.clients[0]!;
+      expect(old.sendRequest.mock.calls[0]![2].isCancellationRequested).toBe(true);
+      expect(manager.semanticSessionStateForUri(uri)).toBe(AureliaSemanticSessionState.Unowned);
+      expect(manager.supportState(kind => kind).admission.recent.at(-1)).toMatchObject({
+        phase: "workspace-status", outcome: "superseded",
+      });
+      gate.resolve(workspaceStatus("app-world"));
+      await vi.advanceTimersByTimeAsync(90_000);
+      expect(harness.clients).toHaveLength(1);
+      expect(old.stop).toHaveBeenCalledOnce();
+      expect(manager.sessions).toEqual([]);
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test("shares one 30 s status deadline across attempts, bounds repeated stalls and recovers on fresh activity", async () => {
+    vi.useFakeTimers();
+    const { vscode, recorded } = twoWorkspaceApi();
+    const first = deferred<WorkspaceStatusResponse>();
+    let healthy = false;
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (uri, index) => {
+        if (healthy || uri.endsWith("/b")) return workspaceStatus("app-world");
+        if (index === 0) return first.promise.then(() => {
+          throw Object.assign(new Error("stale"), { code: LSPErrorCodes.ContentModified });
+        });
+        return new Promise<never>(() => {});
+      },
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(29_000);
+      first.resolve(workspaceStatus("app-world"));
+      await vi.advanceTimersByTimeAsync(999);
+      expect(manager.supportState(kind => kind).admission.current).toMatchObject({ attempt: 2, elapsedMs: 999 });
+      await vi.advanceTimersByTimeAsync(1);
+      await start;
+      expect(harness.clients[0]!.sendRequest.mock.calls[1]![2].isCancellationRequested).toBe(true);
+      await vi.advanceTimersByTimeAsync(240_000);
+      expect(harness.clients.filter(c => c.workspaceUri.endsWith("/a"))).toHaveLength(3);
+      expect(manager.supportState(kind => kind).sessions).toContainEqual(expect.objectContaining({
+        availability: "unavailable", recovery: expect.objectContaining({ phase: "circuit-open", automaticRetryScheduled: false }),
+      }));
+      expect(manager.semanticSessionStateForUri("file:///work/a/app.ts")).toBe(AureliaSemanticSessionState.Unavailable);
+      healthy = true;
+      recorded.fireDocumentOpened({ uri: vscode.Uri.parse("file:///work/a/app.html"), languageId: "html" } as never);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.sessions.map(s => s.workspace.name)).toEqual(["a", "b"]);
+      expect(manager.clientForUri("file:///work/b/app.ts")).toBe(harness.clients[1]!.raw);
+      expect(harness.clients[1]!.sendRequest).toHaveBeenCalledOnce();
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test.each([true, false])("allows one delayed RequestFailed read, preserves failure evidence; recovery=%s", async recover => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    let injecting = true;
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (uri, index) => {
+        if (injecting && uri.endsWith("/a") && (!recover || index === 0)) {
+          throw Object.assign(new Error("private diagnostic"), { code: LSPErrorCodes.RequestFailed });
+        }
+        return workspaceStatus("app-world");
+      },
+    });
+    const support = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    const manager = createManager(vscode, harness, support);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(249);
+      expect(harness.clients[0]!.sendRequest).toHaveBeenCalledOnce();
+      expect(manager.hasSessions).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await start;
+      expect(harness.clients[0]!.sendRequest).toHaveBeenCalledTimes(2);
+      expect(harness.clients[0]!.stop).toHaveBeenCalledTimes(recover ? 0 : 1);
+      expect(manager.sessions.map(s => s.workspace.name)).toEqual(recover ? ["a", "b"] : ["b"]);
+      const report = await support.createReport();
+      expect(report.firstWorkspaceStartupFailure).toMatchObject({
+        stage: "workspace-status", code: -32803, nextSuccessfulStart: recover ? { incarnation: 1 } : null,
+      });
+      expect(JSON.stringify(report)).not.toMatch(/private diagnostic|file:\/\/\/work/u);
+      const statusSteps = manager.supportState(kind => kind).admission.recent.filter(row => row.phase === "workspace-status");
+      expect(statusSteps.map(row => [row.attempt, row.outcome])).toEqual([
+        [1, "retry"], [2, recover ? "confirmed" : "failed"], [1, "confirmed"],
+      ]);
+      injecting = false;
+      for (let i = 0; i < 10; i++) await manager.reconcile();
+      expect(manager.supportState(kind => kind).admission.recent).toHaveLength(32);
+    } finally {
+      await manager.stop();
+      support.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test.each([
+    { exit: "accounted", code: -32097, warning: false },
+    { exit: "unaccounted", code: -32097, warning: true },
+    { exit: "before-retirement", code: -32097, warning: true },
+    { exit: "accounted", code: -32603, warning: true },
+  ])("keeps stop failures visible except a closed pending request on a recorded retirement: $exit $code",
+    async ({ exit, code, warning }) => {
+      const uri = "file:///work/project";
+      const { vscode, recorded } = createVscodeApi({
+        workspaceFolders: [{ name: "project", uri }],
+        files: { [`${uri}/package.json`]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+      });
+      let lifecycle!: { isRetiring(): boolean; recordRetiringWorkerExit(): void };
+      const harness = createClientHarness(new Map([[uri, workspaceStatus("app-world")]]), {
+        clientStop: () => {
+          if (exit === "accounted") lifecycle.recordRetiringWorkerExit();
+          throw Object.assign(new Error("shutdown fault"), { code });
+        },
+      });
+      const manager = createManager(vscode, harness);
+      await manager.start(stubExtensionContext(vscode));
+      lifecycle = harness.createClient.mock.calls[0]![4];
+      expect(lifecycle.isRetiring()).toBe(false);
+      if (exit === "before-retirement") lifecycle.recordRetiringWorkerExit();
+      await manager.stop();
+      expect(lifecycle.isRetiring()).toBe(true);
+      expect(recorded.outputLogs.some(line => line.includes("[WARN] [client] failed to stop"))).toBe(warning);
+      expect(recorded.outputLogs.some(line => line.includes("[DEBUG] [client] retiring Worker exited"))).toBe(!warning);
+    });
+
+  test.each(["stopped", "restarted"])("finishes global admission if the first published Worker %s during a sibling proof", async outcome => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const blocked = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (_uri, i) => i === 1 ? blocked.promise : workspaceStatus("app-world"),
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(0);
+      const [a, b] = harness.clients;
+      expect(manager.clientForUri("file:///work/a")).toBe(a!.raw);
+      expect(b!.sendRequest).toHaveBeenCalledOnce();
+      a!.transitionState(CLIENT_STATE.Stopped);
+      if (outcome === "restarted") {
+        a!.transitionState(CLIENT_STATE.Starting);
+        a!.transitionState(CLIENT_STATE.Running);
+      }
+      await start;
+      await vi.advanceTimersByTimeAsync(2_500);
+      expect(manager.supportState(kind => kind).lifecycle.pendingGlobalReconciliation).toBe(false);
+      expect(manager.sessions.map(s => s.workspace.name)).toEqual(["a", "b"]);
+      expect(manager.clientForUri("file:///work/b")).not.toBe(b!.raw);
+      expect(b!.stop).toHaveBeenCalledOnce();
+      expect(a!.stop).toHaveBeenCalledTimes(outcome === "stopped" ? 1 : 0);
+      expect(manager.sessions[0]!.incarnation).toBe(outcome === "stopped" ? 3 : 2);
+      blocked.resolve(workspaceStatus("outside-aurelia"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.sessions).toHaveLength(2);
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test.each(["a", "b"])("restores a superseded automatic attempt after a package change in %s", async changed => {
+    vi.useFakeTimers();
+    const { vscode, recorded } = twoWorkspaceApi();
+    const gate = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (uri, _request, client) =>
+        uri.endsWith("/a") && client < 3 ? gate.promise : workspaceStatus("app-world"),
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(30_100);
+      await start;
+      expect(harness.clients[2]!.sendRequest).toHaveBeenCalledOnce();
+      const watcher = recorded.fileWatchers.find(item => item.globPattern === "**/package.json")!;
+      watcher.fireChange(vscode.Uri.parse(`file:///work/${changed}/package.json`));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.clients[2]!.sendRequest.mock.calls[0]![2].isCancellationRequested).toBe(true);
+      expect(manager.supportState(kind => kind).sessions).toContainEqual(expect.objectContaining({
+        recovery: { phase: "backoff", consecutiveFailureCount: 1, automaticRetryScheduled: true },
+      }));
+      gate.resolve(workspaceStatus("outside-aurelia"));
+      await vi.advanceTimersByTimeAsync(2_001);
+      expect(manager.clientForUri("file:///work/a")).toBe(harness.clients[3]!.raw);
+      expect(manager.clientForUri("file:///work/b")).toBe(harness.clients[1]!.raw);
+      expect(harness.clients).toHaveLength(4);
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test("a newer settled topology cancels the stalled older fingerprint on that client only", async () => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const gate = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (_uri, i) => i === 2 ? gate.promise : workspaceStatus("app-world", {
+        fingerprint: i === 3 ? "fresh" : "initial",
+      }),
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      await manager.start(stubExtensionContext(vscode));
+      const session = manager.sessions[0]!;
+      const previous = manager.reconfirmSessionTopology(session, { changeKind: "topology", fingerprint: "old" });
+      await vi.advanceTimersByTimeAsync(0);
+      const token = harness.clients[0]!.sendRequest.mock.calls[1]![2];
+      const latest = manager.reconfirmSessionTopology(session, { changeKind: "topology", fingerprint: "fresh" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(token.isCancellationRequested).toBe(true);
+      expect(await Promise.all([previous, latest])).toEqual([false, true]);
+      gate.resolve(workspaceStatus("outside-aurelia", { fingerprint: "old" }));
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(manager.sessions[0]!.status!.fingerprint).toBe("fresh");
+      expect(harness.clients[0]!.stop).not.toHaveBeenCalled();
+      expect(harness.clients[1]!.sendRequest).toHaveBeenCalledOnce();
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test.each(["activation-preflight", "project-root-hints"])("bounds a stalled %s without claiming it or stranding the sibling", async phase => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const { findFiles } = vscode.workspace;
+    const { stat } = vscode.workspace.fs;
+    let stall = true;
+    if (phase === "activation-preflight") {
+      vscode.workspace.findFiles = (...args) => {
+        if (stall) {
+          stall = false;
+          return new Promise<never>(() => {});
+        }
+        return findFiles(...args);
+      };
+    } else {
+      vscode.workspace.fs.stat = uri => {
+        if (stall && uri.toString() === "file:///work/a") {
+          stall = false;
+          return new Promise<never>(() => {});
+        }
+        return stat(uri);
+      };
+    }
+    const harness = createClientHarness(new Map(), { workspaceStatus: () => workspaceStatus("app-world") });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(manager.supportState(kind => kind).admission.current).toMatchObject({ phase });
+      await vi.advanceTimersByTimeAsync(1);
+      await start;
+      expect(manager.sessions.map(s => s.workspace.name)).toEqual(["b"]);
+      expect(manager.supportState(kind => kind).admission.recent).toContainEqual(expect.objectContaining({
+        phase, elapsedMs: 30_000, outcome: "timed-out",
+      }));
+      await manager.reconcile();
+      expect(manager.sessions.map(s => s.workspace.name)).toEqual(["a", "b"]);
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test("recovers a closed pre-publication connection without relabeling it a semantic rejection", async () => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (_uri, i) => {
+        if (i === 0) throw Object.assign(new Error("connection closed"), { code: -32097 });
+        return workspaceStatus("app-world");
+      },
+    });
+    const support = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    const manager = createManager(vscode, harness, support);
+    try {
+      await manager.start(stubExtensionContext(vscode));
+      expect(manager.sessions.map(session => session.workspace.name)).toEqual(["b"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(harness.clients[0]!.stop).toHaveBeenCalledOnce();
+      expect(manager.clientForUri("file:///work/a")).toBe(harness.clients[2]!.raw);
+      expect((await support.createReport()).firstWorkspaceStartupFailure).toMatchObject({
+        stage: "workspace-status", code: -32097, nextSuccessfulStart: { incarnation: 2 },
+      });
+    } finally {
+      await manager.stop();
+      support.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   test("bounds a never-settling Worker initialization and force-terminates its transport", async () => {
     vi.useFakeTimers();
     try {
@@ -435,7 +937,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
       await vi.advanceTimersByTimeAsync(250);
       expect(manager.sessions).toEqual([]);
       expect(manager.semanticSessionStateForUri(`${workspaceUri}/src/app.html`))
-        .toBe(AureliaSemanticSessionState.Unavailable);
+        .toBe(AureliaSemanticSessionState.Transitioning);
       expect(manager.supportState((kind) => `${kind}:test`).sessions).toEqual([
         expect.objectContaining({
           availability: "unavailable",
@@ -602,7 +1104,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
       expect(harness.clients).toEqual([]);
       expect(manager.sessions).toEqual([]);
       expect(manager.semanticSessionStateForUri(`${workspaceUri}/src/app.html`))
-        .toBe(AureliaSemanticSessionState.Unavailable);
+        .toBe(AureliaSemanticSessionState.Transitioning);
       expect(manager.supportState((kind) => `${kind}:test`)).toMatchObject({
         lifecycle: { clientFreeRecoveryCount: 1 },
         sessionCount: 0,
@@ -1231,7 +1733,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     expect(manager.sessions).toHaveLength(1);
     expect(client.sendRequest).toHaveBeenLastCalledWith("aurelia/workspaceStatus", {
       nativeProjectConfigurationUris: [configUri],
-    });
+    }, expect.anything());
 
     recorded.fireDocumentClosed(vscode.workspace.textDocuments[0]!);
     statusByWorkspace.set("file:///work/configured", workspaceStatus("outside-aurelia", {
@@ -1241,7 +1743,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await vi.waitFor(() => expect(manager.sessions).toHaveLength(0));
     expect(client.sendRequest).toHaveBeenLastCalledWith("aurelia/workspaceStatus", {
       nativeProjectConfigurationUris: [],
-    });
+    }, expect.anything());
 
     facade.dispose();
     await manager.stop();
@@ -1383,6 +1885,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await vi.waitFor(() => expect(workspaceA!.sendRequest).toHaveBeenCalledWith(
       "aurelia/workspaceStatus",
       { nativeProjectConfigurationUris: [] },
+      expect.anything(),
     ));
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(workspaceB!.sendNotification).not.toHaveBeenCalled();
@@ -1783,6 +2286,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await vi.waitFor(() => expect(harness.clients[0]?.sendRequest).toHaveBeenCalledWith(
       "aurelia/workspaceStatus",
       { nativeProjectConfigurationUris: [] },
+      expect.anything(),
     ));
     const stopping = manager.stop();
     statusGate.resolve(workspaceStatus("app-world"));
@@ -1811,6 +2315,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await vi.waitFor(() => expect(harness.clients[0]?.sendRequest).toHaveBeenCalledWith(
       "aurelia/workspaceStatus",
       { nativeProjectConfigurationUris: [] },
+      expect.anything(),
     ));
     const stopping = manager.stop();
     const stopped = await Promise.race([
