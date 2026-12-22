@@ -1,5 +1,11 @@
 # Changelog
 
+## VS Code 0.7.1
+
+Fixed an unnecessary language server restart that could interrupt
+workspace detection. You can now [create a support report](packages/vscode/README.md#troubleshooting)
+while Aurelia is still checking the folder.
+
 ## VS Code 0.7.0 and MCP 0.5.0
 
 [VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/mcp-v0.5.0.md) · [Current downloads](README.md)

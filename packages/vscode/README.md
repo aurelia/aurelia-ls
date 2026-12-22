@@ -893,6 +893,16 @@ Language Server (`<workspace-folder-name>`)** for a particular folder.
 Check [workspace activation](#workspace-activation) and whether your
 TypeScript or JavaScript project includes the source file.
 
+If the folder isn’t ready yet, you can still run **Aurelia: Create Support
+Report**. Check `client.admission.current` for the pending step and
+`elapsedMs`. A `resolved server module` line in **Aurelia LS (Client)**
+means the extension found the server file, not that the server finished
+checking the folder.
+
+If `firstWorkspaceStartupFailure` shows `AURELIA_WORKSPACE_STATUS_TIMEOUT`,
+the server didn’t confirm the folder in time. Check `nextSuccessfulStart`
+to see whether a later attempt succeeded.
+
 In the report, look at `firstWorkspaceStartupFailure`. If the stage is
 `resolve-server-module` and the code is `AURELIA_SERVER_MODULE_UNAVAILABLE`,
 VS Code couldn't find the server entry point. Check the extension installation.

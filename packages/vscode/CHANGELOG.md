@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.1
+
+Opening a TypeScript or JavaScript file no longer starts a second
+language server just because Aurelia is still checking the same folder.
+
+In `auto` mode, the folder check now times out if the server doesn’t
+respond. While you wait, run **Aurelia: Create Support Report** to see
+which startup step is pending.
+
+A connection closed during planned shutdown no longer makes a pending
+diagnostic request look like a failed check. The extension also avoids
+a spurious **Open Related File** warning on exit. Forced stops are still reported.
+
 ## 0.7.0
 
 ### Why F2 stops at `disabled.bind`
