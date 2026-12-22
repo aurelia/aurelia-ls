@@ -843,7 +843,7 @@ export class AureliaLanguageClient {
         // A save/close can remove the only activation evidence. It must not
         // disappear behind an open, even when both share one debounce.
         this.#pendingSourceReconfirmation = false;
-        this.#pendingOpenFolders.clear();
+        this.#consumePendingOpens();
         this.#requestReconcile({ reconfirmExisting: true });
         return;
       }
@@ -851,6 +851,21 @@ export class AureliaLanguageClient {
         this.#logger.warn(`[client] source admission failed: ${errorMessage(error)}`);
       });
     }, 300);
+  }
+
+  #consumePendingOpens(): boolean {
+    // Both debounce paths must transfer source-only rename protection to
+    // the next preflight before relinquishing the pending-open keys.
+    let needsAdmission = false;
+    for (const folder of this.#vscode.workspace.workspaceFolders ?? []) {
+      const key = workspaceFolderKey(folder);
+      if (!this.#pendingOpenFolders.has(key) || this.sessionForUri(folder.uri) != null
+        || this.#isDisabledUri(folder.uri) || this.#workspaceRecoveryForUri(folder.uri) != null) continue;
+      needsAdmission = true;
+      if (workspaceHasOpenAureliaSource(this.#vscode, folder)) this.#pendingAdmissionKeys.add(key);
+    }
+    this.#pendingOpenFolders.clear();
+    return needsAdmission;
   }
 
   async #drainPendingOpens(): Promise<void> {
@@ -866,16 +881,7 @@ export class AureliaLanguageClient {
         await tail;
         if (!this.#acceptingLifecycleRequests || this.#sourceAdmissionTimer != null) return;
       } while (tail !== this.#transitionTail);
-      const candidates = (this.#vscode.workspace.workspaceFolders ?? []).filter(folder =>
-        this.#pendingOpenFolders.has(workspaceFolderKey(folder))
-        && this.sessionForUri(folder.uri) == null
-        && !this.#isDisabledUri(folder.uri)
-        && this.#workspaceRecoveryForUri(folder.uri) == null);
-      for (const folder of candidates) {
-        if (workspaceHasOpenAureliaSource(this.#vscode, folder)) this.#pendingAdmissionKeys.add(workspaceFolderKey(folder));
-      }
-      this.#pendingOpenFolders.clear();
-      if (candidates.length === 0) return;
+      if (!this.#consumePendingOpens()) return;
       this.#pendingGlobalReconciliation = true;
     } finally {
       this.#waitingForSourceAdmission = false;

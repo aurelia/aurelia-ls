@@ -707,6 +707,43 @@ describe("AureliaLanguageClient workspace ownership", () => {
     }
   });
 
+  test("a save sharing a source-only open debounce keeps rename guarded throughout the next preflight", async () => {
+    vi.useFakeTimers();
+    const { vscode, recorded } = twoWorkspaceApi();
+    recorded.deleteFile("file:///work/b/package.json");
+    const harness = createClientHarness(new Map(), { workspaceStatus: () => workspaceStatus("app-world") });
+    const manager = createManager(vscode, harness);
+    const gate = deferred<void>();
+    try {
+      await manager.start(stubExtensionContext(vscode));
+      const document = {
+        languageId: "typescript", uri: vscode.Uri.parse("file:///work/b/main.ts"), getText: () => 'import "aurelia";',
+      };
+      const state = () => manager.semanticSessionStateForUri(document.uri.toString());
+      expect(state()).toBe(AureliaSemanticSessionState.Unowned);
+      const { findFiles } = vscode.workspace;
+      vscode.workspace.findFiles = async (...args) => {
+        await gate.promise;
+        return findFiles(...args);
+      };
+      recorded.fireDocumentOpened(document as never);
+      expect(state()).toBe(AureliaSemanticSessionState.Transitioning);
+      recorded.fireDocumentSaved(document as never);
+      expect(state()).toBe(AureliaSemanticSessionState.Transitioning);
+      await vi.advanceTimersByTimeAsync(301);
+      expect(manager.supportState(kind => kind).admission.current?.phase).toBe("activation-preflight");
+      expect(state()).toBe(AureliaSemanticSessionState.Transitioning);
+      gate.resolve(undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(state()).toBe(AureliaSemanticSessionState.Active);
+      expect(manager.sessions.map(s => s.activationEvidence)).toEqual(["package-manifest", "open-source-document"]);
+    } finally {
+      gate.resolve(undefined);
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
   test("bounds a never-settling Worker initialization and force-terminates its transport", async () => {
     vi.useFakeTimers();
     try {
