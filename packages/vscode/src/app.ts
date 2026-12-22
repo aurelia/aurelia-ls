@@ -23,6 +23,7 @@ import { emitWorkerRestartContextObservation } from "./worker-restart-host-contr
 import type { SupportReportService } from "./support-report.js";
 
 const INITIAL_CONTEXT_RETRY_DELAY_MS = 1_000;
+const INITIAL_PROVIDER_GRACE_MS = 6_000;
 
 /** Owns feature contributions even when extension teardown races an asynchronous feature activation. */
 class FeatureActivationScope implements Disposable {
@@ -89,6 +90,7 @@ export class ClientApp {
   #analysisSequence = 0;
   readonly #analysisVersions = new Map<string, WorkspaceAnalysisVersion>();
   #activationStarted = false;
+  #releaseActivation: (() => void) | null = null;
   #deactivation: Promise<void> | null = null;
 
   constructor(extension: ExtensionContext, services: ClientAppServices) {
@@ -140,13 +142,21 @@ export class ClientApp {
       await activateFeatures(ctx, features, featureActivation);
       if (this.#ctx !== ctx || this.#deactivation != null) return;
 
-      // The workbench waits for activate() before dispatching palette commands,
-      // including Create Support Report. Register the consumers first, then let
-      // the manager publish each workspace as it becomes ready. Its stop()
-      // owns cancellation and draining even during an unfinished initial pass.
-      void languageClient.start(this.#extension).catch((error: unknown) => {
+      // Returning before provider registration loses the very first native
+      // completion: VS Code does not replay it. But the workbench also waits
+      // for activate() before dispatching Create Support Report. Give the
+      // first session one bounded head start, not a deadline per folder.
+      const firstSessionOrStop = new Promise<void>(resolve => { this.#releaseActivation = resolve; });
+      const discovery = languageClient.start(this.#extension).catch((error: unknown) => {
         if (this.#ctx === ctx) logger.error("[client] workspace discovery failed", undefined, error);
       });
+      try {
+        await settlesBeforeDeadline(Promise.race([discovery, firstSessionOrStop]), INITIAL_PROVIDER_GRACE_MS);
+      } finally {
+        // Expiry releases commands only. The manager still owns admission,
+        // cancellation and the eventual publication of each workspace.
+        this.#releaseActivation = null;
+      }
     } catch (error) {
       this.#deactivation ??= this.#deactivate(error);
       await this.#deactivation;
@@ -170,6 +180,7 @@ export class ClientApp {
     const subscriptions: Disposable[] = [];
     try {
       subscriptions.push(ctx.languageClient.onDidChangeSessions(() => {
+        if (ctx.languageClient.hasSessions) this.#releaseActivation?.();
         const activeWorkspaceKeys = new Set(
           ctx.languageClient.sessions.map((session) => session.workspace.key),
         );
@@ -297,8 +308,8 @@ export class ClientApp {
         session.client,
         session.incarnation,
       )) return;
-      // The first real session normally arrives after activation now. Bound
-      // that read too, without making support or other folders wait for it.
+      // A real session may arrive after activation. Bound this read too,
+      // without making support or other folders wait for it.
       // A newer editor, incarnation or analysis cancels this attempt.
       const deadline = this.#featureActivation == null ? null : setTimeout(() => {
         if (this.#contextCancellation !== cancellation || this.#ctx !== ctx) return;
@@ -435,6 +446,7 @@ export class ClientApp {
   async #deactivate(activationError: unknown): Promise<void> {
     const { vscode, logger, languageClient } = this.#services;
     this.#ctx = null;
+    this.#releaseActivation?.();
     this.#contextRequest += 1;
     this.#cancelContextRequest();
     if (this.#contextReadinessRetry != null) {

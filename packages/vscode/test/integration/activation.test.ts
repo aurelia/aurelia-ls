@@ -92,7 +92,45 @@ test("activates the language client and product contributions once", async () =>
   expect(disposed).toBe(1);
 });
 
-test("the workbench can invoke commands and change policy while the first folder check is pending", async () => {
+test("the first confirmed session releases activation without waiting for a slow sibling", async () => {
+  const { vscode } = createVscodeApi();
+  const client = new StubLanguageClient(stubProtocolClient(), false);
+  const sibling = deferred<void>();
+  const start = vi.spyOn(client, "start").mockImplementation(() => sibling.promise);
+  const app = createApp(vscode, client, []);
+  const ready = vi.fn();
+  const activation = app.activate().then(ready);
+  try {
+    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+    await settleAsyncWork();
+    expect(ready).not.toHaveBeenCalled();
+    client.setActive(true);
+    await settleAsyncWork();
+    expect(ready).toHaveBeenCalledOnce();
+  } finally {
+    sibling.resolve();
+    await activation;
+    await app.deactivate();
+  }
+});
+
+test("a completed discovery pass without an owner releases activation immediately", async () => {
+  const { vscode } = createVscodeApi();
+  const client = new StubLanguageClient(stubProtocolClient(), false);
+  const app = createApp(vscode, client, []);
+  const ready = vi.fn();
+  const activation = app.activate().then(ready);
+  try {
+    await settleAsyncWork();
+    expect(client.startCalls).toBe(1);
+    expect(ready).toHaveBeenCalledOnce();
+  } finally {
+    await app.deactivate();
+    await activation;
+  }
+});
+
+test("a slow first folder cannot keep commands pending beyond the one startup grace period", async () => {
   const { vscode, recorded } = createVscodeApi();
   const client = new StubLanguageClient(stubProtocolClient(), false);
   const gate = deferred<void>();
@@ -102,20 +140,24 @@ test("the workbench can invoke commands and change policy while the first folder
   // VS Code waits for the activation promise even for an already registered
   // support command. Registering the command early isn't sufficient.
   const ready = vi.fn();
+  vi.useFakeTimers();
   const activated = app.activate().then(ready);
   try {
-    await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
-    await settleAsyncWork();
-    expect(ready).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(start).toHaveBeenCalledOnce();
     expect(activate).toHaveBeenCalledOnce();
     expect(recorded.contextValues.get("aurelia.active")).toBe(false);
+    await vi.advanceTimersByTimeAsync(5_999);
+    expect(ready).not.toHaveBeenCalled();
     recorded.fireConfigurationChanged("aurelia.activationMode");
-    await settleAsyncWork();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(ready).toHaveBeenCalledOnce();
     expect(client.reconcileCalls).toBe(1);
     client.setActive(true);
-    await settleAsyncWork();
+    await vi.advanceTimersByTimeAsync(0);
     expect(recorded.contextValues.get("aurelia.active")).toBe(true);
   } finally {
+    vi.useRealTimers();
     gate.resolve();
     await activated;
     await app.deactivate();
@@ -130,9 +172,14 @@ test("teardown does not depend on the initial folder check and ignores its late 
   let reject!: (reason: Error) => void;
   const start = vi.spyOn(client, "start").mockImplementation(() => new Promise<void>((_, fail) => { reject = fail; }));
   const app = createApp(vscode, client, []);
-  await app.activate();
-  expect(start).toHaveBeenCalledOnce();
+  const ready = vi.fn();
+  const activation = app.activate().then(ready);
+  await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
+  expect(ready).not.toHaveBeenCalled();
   await app.deactivate();
+  await settleAsyncWork();
+  expect(ready).toHaveBeenCalledOnce();
+  await activation;
   reject(new Error("late rejection"));
   await settleAsyncWork();
   expect(client.stopCalls).toBe(1);
