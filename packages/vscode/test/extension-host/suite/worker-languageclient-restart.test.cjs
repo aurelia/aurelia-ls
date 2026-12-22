@@ -103,7 +103,21 @@ suite("Worker LanguageClient restart", () => {
     const target = await vscode.workspace.openTextDocument(path.join(aureliaWorkspace, "src/my-app.html"));
     const neighbor = await vscode.workspace.openTextDocument(path.join(aureliaWorkspace, "src/components/product-card.html"));
     await vscode.window.showTextDocument(neighbor, { viewColumn: vscode.ViewColumn.Two, preview: false });
-    await vscode.window.showTextDocument(target, { viewColumn: vscode.ViewColumn.One, preview: false });
+    // The SDK can pull for a visible editor before its workspace session is published.
+    const workspaceKey = vscode.Uri.file(aureliaWorkspace).toString();
+    let publishedIncarnation;
+    const observeTarget = event => {
+      if (vscode.window.activeTextEditor?.document === target && isOwnedTemplateContext(event, workspaceKey, 1)) {
+        publishedIncarnation = event.incarnation;
+      }
+    };
+    process.on(extensionHostObservationEvent, observeTarget);
+    try {
+      await vscode.window.showTextDocument(target, { viewColumn: vscode.ViewColumn.One, preview: false });
+      await waitFor(() => publishedIncarnation != null, "published ownership of the diagnostic target", 60_000);
+    } finally {
+      process.removeListener(extensionHostObservationEvent, observeTarget);
+    }
     assert(!target.isDirty && !neighbor.isDirty);
     const replaceMember = (edit, document, from, to) => {
       const offset = document.getText().indexOf("${" + from + "}");
@@ -115,7 +129,7 @@ suite("Worker LanguageClient restart", () => {
       diagnosticCode(diagnostic) === "missing-expression-member" && document.getText(diagnostic.range) === token
       && diagnostic.message.includes(token));
     const send = Worker.prototype.postMessage;
-    let injected = false;
+    let injectedVersion;
     const canaries = [
       "CobaltJetty42", "TinySecret", "private.example", "Bearer a.b.c", "<b>quay</b>", "NoticesTable",
     ];
@@ -126,17 +140,25 @@ suite("Worker LanguageClient restart", () => {
       assert(await vscode.workspace.applyEdit(baseline));
       await waitFor(() => hasProblem(target, "baselineDiagnosticMember"), "initial authored diagnostic", 60_000);
 
-      // Deliver one ordinary JSON-RPC error to the real language client. Limit the
-      // intervention to this document and restore the genuine transport immediately.
+      // Pull params have no version. A refresh for the baseline can still arrive during
+      // applyEdit, so only inject after the same Worker receives the failed edit's didChange.
+      const baselineVersion = target.version;
+      const synchronized = new WeakMap();
       Worker.prototype.postMessage = function(message, ...rest) {
-        if (message?.method === "textDocument/diagnostic" && message.params?.identifier === "aurelia"
-          && vscode.Uri.parse(message.params.textDocument.uri).toString() === target.uri.toString()) {
+        const document = message?.params?.textDocument;
+        const matches = typeof document?.uri === "string" && vscode.Uri.parse(document.uri).toString() === target.uri.toString();
+        if (matches && message.method === "textDocument/didChange") synchronized.set(this, document.version);
+        if (matches && message.method === "textDocument/didClose") synchronized.delete(this);
+        if (matches && message.method === "textDocument/diagnostic" && message.params.identifier === "aurelia"
+          && !target.isClosed && target.version > baselineVersion && synchronized.get(this) === target.version
+          && target.getText().includes("${failedDiagnosticMember}")) {
+          const version = target.version;
           Worker.prototype.postMessage = send;
           setImmediate(() => {
             this.emit("message", {
               jsonrpc: "2.0", id: message.id, error: { code: -32603, message: failure },
             });
-            injected = true;
+            injectedVersion = version;
           });
           return;
         }
@@ -145,9 +167,10 @@ suite("Worker LanguageClient restart", () => {
       const failed = new vscode.WorkspaceEdit();
       replaceMember(failed, target, "baselineDiagnosticMember", "failedDiagnosticMember");
       assert(await vscode.workspace.applyEdit(failed));
-      await waitFor(() => injected, "one failed Aurelia diagnostic pull", 30_000);
-
       const failedVersion = target.version;
+      await waitFor(() => injectedVersion != null, "one failed pull after synchronizing the failed edit", 30_000);
+      assert.strictEqual(injectedVersion, failedVersion);
+
       await holdDiagnostic(target, "obsoleteRecoveryMember", async received => {
         const superseded = new vscode.WorkspaceEdit();
         replaceMember(superseded, target, "failedDiagnosticMember", "obsoleteRecoveryMember");
@@ -170,6 +193,7 @@ suite("Worker LanguageClient restart", () => {
         const parsed = JSON.parse(text);
         const first = parsed.firstDiagnosticFailure;
         assert.strictEqual(first.code, -32603);
+        assert.strictEqual(first.incarnation, publishedIncarnation);
         assert.strictEqual(first.documentVersion, failedVersion);
         assert.strictEqual(first.documentId, parsed.workspace.activeDocument.documentId);
         assert.strictEqual(first.workspaceId, parsed.workspace.activeDocument.workspaceId);
