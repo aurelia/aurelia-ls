@@ -2,7 +2,6 @@ import * as vscode from "vscode";
 import {
   LanguageClient,
   TransportKind,
-  type LanguageClientOptions,
   type ServerOptions,
 } from "vscode-languageclient/node";
 import { ClientApp } from "./app.js";
@@ -71,10 +70,7 @@ const createLanguageClient = (
   logger: ClientLogger,
   support: SupportReportService,
 ): LanguageClientFactory => (
-  id: string,
-  name: string,
-  serverModule: string,
-  clientOptions: LanguageClientOptions,
+  id, name, serverModule, clientOptions, lifecycle,
 ): LanguageClient => {
   const transportLogger = logger.child("client", { id, name });
   if (shouldUseWorkerTransport()) {
@@ -83,15 +79,19 @@ const createLanguageClient = (
       id,
       name,
       () => {
+        // A LanguageClient can own successive Workers. A forced exit of
+        // this transport says nothing about the health of its replacement.
+        let forced = false;
         const transport = createWorkerMessageTransports(serverModule, {
-          onEvent: (event) => {
-            support.recordWorkerTransportEvent({ id, name }, event);
+          onEvent: (event, workerInstance) => {
+            const retiring = lifecycle?.isRetiring() ?? false;
+            support.recordWorkerTransportEvent({ id, name, workerInstance, retiring }, event);
             switch (event.type) {
               case "progress":
                 // Bounded, source-free samples are retained by the support report without output-channel traffic.
                 break;
               case "online":
-                transportLogger.debug("Worker transport is online");
+                transportLogger.debug("Worker transport is online", { workerInstance });
                 break;
               case "stdout":
                 transportLogger.debug("Worker stdout", { text: event.text.trimEnd() });
@@ -103,15 +103,17 @@ const createLanguageClient = (
                 transportLogger.error("Worker transport failed", undefined, event.error);
                 break;
               case "exit":
-                if (event.code === 0) {
-                  transportLogger.debug("Worker transport exited", { code: event.code });
+                if (event.code === 0 || forced) {
+                  if (retiring) lifecycle?.recordRetiringWorkerExit();
+                  transportLogger.debug("Worker transport exited", { workerInstance, code: event.code, forced });
                 } else {
-                  transportLogger.warn("Worker transport exited abnormally", { code: event.code });
+                  transportLogger.warn("Worker transport exited abnormally", { workerInstance, code: event.code });
                 }
                 break;
               case "force-terminate":
-                transportLogger.warn("Worker transport exceeded its shutdown grace", {
-                  graceMilliseconds: event.graceMilliseconds,
+                forced = true;
+                transportLogger.warn("Worker transport exceeded its shutdown grace; forcing it to stop.", {
+                  workerInstance, retiring, graceMilliseconds: event.graceMilliseconds,
                 });
                 break;
             }

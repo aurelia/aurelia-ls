@@ -41,7 +41,7 @@ export type WorkerTransportEvent =
 export interface WorkerTransportOptions {
   readonly shutdownGraceMilliseconds?: number;
   readonly createWorker?: (serverModule: string) => Worker;
-  readonly onEvent?: (event: WorkerTransportEvent) => void;
+  readonly onEvent?: (event: WorkerTransportEvent, workerInstance: number) => void;
 }
 
 export interface WorkerMessageTransports extends MessageTransports {
@@ -123,7 +123,7 @@ class WorkerLifetime {
   readonly #worker: Worker;
   readonly #retiring: Int32Array;
   readonly #shutdownGraceMilliseconds: number;
-  readonly #onEvent: ((event: WorkerTransportEvent) => void) | undefined;
+  readonly #onEvent: WorkerTransportOptions["onEvent"];
   readonly exited: Promise<number>;
   #resolveExited!: (code: number) => void;
   #reader: OwnedWorkerMessageReader | undefined;
@@ -138,7 +138,7 @@ class WorkerLifetime {
     worker: Worker,
     retiring: Int32Array,
     shutdownGraceMilliseconds: number,
-    onEvent: ((event: WorkerTransportEvent) => void) | undefined,
+    onEvent: WorkerTransportOptions["onEvent"],
   ) {
     this.#worker = worker;
     this.#retiring = retiring;
@@ -227,7 +227,7 @@ class WorkerLifetime {
 
   #report(event: WorkerTransportEvent): void {
     try {
-      this.#onEvent?.(event);
+      this.#onEvent?.(event, this.#workerInstance);
     } catch {
       // Observability must not change transport lifetime semantics.
     }
