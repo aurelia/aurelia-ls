@@ -120,7 +120,13 @@ interface WorkerEventRecord {
   readonly recordedAt: string;
   readonly clientIdDigest: string;
   readonly clientNameDigest: string;
+  readonly lifecycle?: WorkerLifecycleEvidence;
   readonly event: WorkerEventEvidence;
+}
+
+interface WorkerLifecycleEvidence {
+  readonly workerInstance?: number;
+  readonly retiring?: boolean;
 }
 
 type WorkerEventEvidence =
@@ -225,6 +231,7 @@ export class SupportReportService implements Disposable {
     workspaceUri: string,
     currentIncarnation: () => number | null,
     logger: Pick<ClientLogger, "warn">,
+    isRetiring?: () => boolean,
   ): NonNullable<Middleware["sendRequest"]> {
     return (type, params, token, next) => {
       const method = typeof type === "string" ? type : type.method;
@@ -256,6 +263,10 @@ export class SupportReportService implements Disposable {
           const serverIncident = readAureliaDiagnosticFailureData(
             error != null && typeof error === "object" && "data" in error ? error.data : null,
           );
+          // JSON-RPC rejects pending pulls when stop disposes the connection. Query this client's
+          // intent now: the request can predate publication and another client can already own the URI.
+          // Leave the original rejection to the SDK; cancellation alone isn't evidence of retirement.
+          if (code === ErrorCodes.PendingResponseRejected && serverIncident == null && isRetiring?.() === true) throw error;
           this.#firstDiagnosticFailure = {
             workspaceUri, documentUri: uri, documentVersion, incarnation, recordedAt: this.#now().toISOString(),
             code: typeof code === "number" && Number.isSafeInteger(code) ? code : null,
@@ -294,15 +305,22 @@ export class SupportReportService implements Disposable {
   }
 
   recordWorkerTransportEvent(
-    client: Readonly<{ id: string; name: string }>,
+    client: Readonly<{ id: string; name: string }> & WorkerLifecycleEvidence,
     event: WorkerTransportEvent,
   ): void {
     if (this.#disposed) return;
     const records = event.type === "progress" ? this.#workerProgress : this.#workerEvents;
+    const { workerInstance, retiring } = client;
+    const lifecycleEvent = event.type === "online" || event.type === "error"
+      || event.type === "exit" || event.type === "force-terminate";
     records.push({
       recordedAt: this.#now().toISOString(),
       clientIdDigest: privateIngressIdentity(this.#workerIdentityKey, "language-client", client.id),
       clientNameDigest: privateIngressIdentity(this.#workerIdentityKey, "language-client-name", client.name),
+      lifecycle: lifecycleEvent ? {
+        ...(workerInstance != null && Number.isSafeInteger(workerInstance) && workerInstance > 0 ? { workerInstance } : {}),
+        ...(typeof retiring === "boolean" ? { retiring } : {}),
+      } : undefined,
       event: projectWorkerEventAtIngress(event),
     });
     const limit = event.type === "progress" ? MAX_WORKER_PROGRESS_SAMPLES : MAX_WORKER_EVENTS;
@@ -357,7 +375,7 @@ export class SupportReportService implements Disposable {
         persistedLogs: "bounded log classifications and per-report line fingerprints, without log message text",
         persistedLogCaveat:
           "Local Output channels can contain project data. Their messages are not included here. Review the report before sharing.",
-        diagnosticFailure: "First failed diagnostic request this activation and the next accepted pull for that document. No error message text is copied.",
+        diagnosticFailure: "First unexpected diagnostic failure this activation and the next accepted pull for that document. No error message text is copied.",
         reviewBeforeSharing: true,
       },
       product: this.#productState(),
@@ -379,7 +397,7 @@ export class SupportReportService implements Disposable {
         documentVersion: first.documentVersion,
         incarnation: first.incarnation,
         code: first.code,
-        connectionClosed: first.code === ErrorCodes.PendingResponseRejected || first.code === ErrorCodes.ConnectionInactive,
+        connectionClosed: diagnosticConnectionClosed(first),
         message: diagnosticFailureSummary(first),
         serverIncident: first.serverIncident,
         nextSuccessfulPull: first.nextSuccessfulPull,
@@ -1078,6 +1096,7 @@ function projectWorkerEvent(
     clientId: identities.id("language-client", record.clientIdDigest),
     clientNameId: identities.id("language-client-name", record.clientNameDigest),
     type: record.event.type,
+    ...record.lifecycle,
   };
   switch (record.event.type) {
     case "progress":
@@ -1172,9 +1191,14 @@ const supportCodes = new Set([
   "SUPPORT_SNAPSHOT_TIMEOUT", "SUPPORT_SNAPSHOT_INCOMPATIBLE", "SUPPORT_SNAPSHOT_SESSION_CHANGED",
 ]);
 
+function diagnosticConnectionClosed(first: DiagnosticFailureRecord): boolean {
+  return first.serverIncident == null
+    && (first.code === ErrorCodes.PendingResponseRejected || first.code === ErrorCodes.ConnectionInactive);
+}
+
 function diagnosticFailureSummary(first: DiagnosticFailureRecord): string {
   if (first.serverIncident) return "Aurelia diagnostics failed during " + first.serverIncident.stage + ".";
-  if (first.code === ErrorCodes.PendingResponseRejected || first.code === ErrorCodes.ConnectionInactive) {
+  if (diagnosticConnectionClosed(first)) {
     return "The language server connection closed during diagnostics.";
   }
   return first.code === ErrorCodes.InternalError
@@ -1220,6 +1244,7 @@ function errorCode(error: unknown): string | number | null {
 
 const WORKSPACE_STARTUP_CODES = new Set([
   "AURELIA_SERVER_MODULE_UNAVAILABLE", "AURELIA_SERVER_START_TIMEOUT",
+  "AURELIA_WORKSPACE_DISCOVERY_TIMEOUT", "AURELIA_WORKSPACE_STATUS_TIMEOUT",
   "MODULE_NOT_FOUND", "ERR_MODULE_NOT_FOUND", "ERR_WORKER_OUT_OF_MEMORY",
   "EACCES", "EPERM", "ENOENT", "ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT",
 ]);

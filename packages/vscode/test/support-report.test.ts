@@ -2,7 +2,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHmac } from "node:crypto";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { CancellationTokenSource, createMessageConnection, ErrorCodes, ResponseError } from "vscode-jsonrpc/node";
 import {
   AURELIA_SUPPORT_REPORT_SCHEMA,
   readPersistedSupportLogTails,
@@ -83,6 +85,70 @@ describe("SupportReportService", () => {
     }
     service.dispose();
   });
+
+  test.each([null, 1])("attributes a pending pull to its own client at disposal (initial incarnation %j)", async incarnation => {
+    const workspace = "file:///private/project";
+    const uri = workspace + "/app.html";
+    const { vscode } = createVscodeApi({ openDocuments: [{ uri, languageId: "html", text: "" }] });
+    const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    const logger = { warn: vi.fn() };
+    let retiring = false;
+    const old = service.diagnosticRequestMiddleware(workspace, () => incarnation, logger, () => retiring);
+    // Both clients can have the same workspace, document and incarnation, even no incarnation before publication.
+    const replacement = service.diagnosticRequestMiddleware(workspace, () => incarnation, logger, () => false);
+    const pull = (send: typeof old) => {
+      const connection = createMessageConnection(new PassThrough(), new PassThrough());
+      connection.listen();
+      const params = { textDocument: { uri } };
+      const cancellation = new CancellationTokenSource();
+      const pending = send("textDocument/diagnostic", params, cancellation.token,
+        () => connection.sendRequest("textDocument/diagnostic", params, cancellation.token));
+      return async () => {
+        if (incarnation != null) cancellation.cancel();
+        connection.dispose();
+        await expect(pending).rejects.toMatchObject({ code: ErrorCodes.PendingResponseRejected });
+        cancellation.dispose();
+      };
+    };
+    const disposeOld = pull(old);
+    const loseReplacement = pull(replacement);
+    retiring = true;
+    await disposeOld();
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect((await service.createReport()).firstDiagnosticFailure).toBeNull();
+    await loseReplacement();
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect((await service.createReport()).firstDiagnosticFailure).toMatchObject({
+      incarnation, code: ErrorCodes.PendingResponseRejected, connectionClosed: true, serverIncident: null,
+    });
+    service.dispose();
+  });
+
+  test.each([ErrorCodes.InternalError, ErrorCodes.ConnectionInactive, ErrorCodes.PendingResponseRejected])(
+    "keeps independent diagnostic errors during retirement (code %i)", async code => {
+      const { vscode } = createVscodeApi();
+      const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+        transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+      });
+      const logger = { warn: vi.fn() };
+      const send = service.diagnosticRequestMiddleware("file:///private", () => null, logger, () => true);
+      const incident = code === ErrorCodes.PendingResponseRejected
+        ? { incidentId: "0ee15932-3502-4363-b5b1-87ed63080f58", stage: "analysis", failureKind: "response-error" }
+        : null;
+      const error = new ResponseError(code, "DO_NOT_RETAIN", incident && { aureliaDiagnosticFailure: incident });
+      const params = { textDocument: { uri: "file:///private/app.html" } };
+      await expect(send("textDocument/diagnostic", params, undefined, () => Promise.reject(error))).rejects.toBe(error);
+      const report = await service.createReport();
+      expect(report.firstDiagnosticFailure).toMatchObject({
+        code, serverIncident: incident, connectionClosed: code === ErrorCodes.ConnectionInactive,
+      });
+      expect(logger.warn).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify({ report, warnings: logger.warn.mock.calls })).not.toContain("DO_NOT_RETAIN");
+      service.dispose();
+    },
+  );
 
   test("only a genuine accepted conversion can recover a failed pull, even after a Worker replacement", async () => {
     const uri = "file:///project/view.html";
@@ -226,6 +292,57 @@ describe("SupportReportService", () => {
     expect(first.message).toBe("Aurelia diagnostics failed during analysis.");
     expect(first.message).not.toContain("failed to evaluate");
     for (const secret of ["private tail", "private noise", "secret stack", "/private"]) expect(JSON.stringify(report)).not.toContain(secret);
+    service.dispose();
+  });
+
+  test("correlates forced retirement separately from a replacement Worker failure", async () => {
+    const { vscode } = createVscodeApi();
+    const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    const client = { id: "DO_NOT_RETAIN", name: "private", workerInstance: 1, retiring: false };
+    service.recordWorkerTransportEvent(client, { type: "online" });
+    client.retiring = true;
+    service.recordWorkerTransportEvent(client, { type: "force-terminate", graceMilliseconds: 2000 });
+    client.workerInstance = 2;
+    client.retiring = false;
+    service.recordWorkerTransportEvent(client, { type: "online" });
+    service.recordWorkerTransportEvent({ ...client, workerInstance: 1, retiring: true }, { type: "exit", code: 1 });
+    service.recordWorkerTransportEvent(client, { type: "error", error: new Error("DO_NOT_RETAIN") });
+    service.recordWorkerTransportEvent({ ...client, workerInstance: -1, retiring: "DO_NOT_RETAIN" } as never, { type: "exit", code: 1 });
+    const report = await service.createReport() as any;
+    expect(report.worker.recentEvents).toMatchObject([
+      { type: "online", workerInstance: 1, retiring: false },
+      { type: "force-terminate", workerInstance: 1, retiring: true, graceMilliseconds: 2000 },
+      { type: "online", workerInstance: 2, retiring: false },
+      { type: "exit", workerInstance: 1, retiring: true, code: 1 },
+      { type: "error", workerInstance: 2, retiring: false },
+      { type: "exit", code: 1 },
+    ]);
+    expect(report.worker.recentEvents.at(-1)).not.toHaveProperty("workerInstance");
+    expect(report.worker.recentEvents.at(-1)).not.toHaveProperty("retiring");
+    expect(JSON.stringify(report)).not.toContain("DO_NOT_RETAIN");
+    service.dispose();
+  });
+
+  test.each([
+    ["workspace-status", "AURELIA_WORKSPACE_STATUS_TIMEOUT"],
+    ["activation-preflight", "AURELIA_WORKSPACE_DISCOVERY_TIMEOUT"],
+    ["workspace-status", "AURELIA_WORKSPACE_STATUS_TIMEOUT_DO_NOT_RETAIN"],
+  ] as const)("retains only known deadline codes and same-workspace recovery: %s %s", async (stage, code) => {
+    const { vscode } = createVscodeApi();
+    const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    const workspace = "file:///DO_NOT_RETAIN";
+    service.recordWorkspaceStartupFailure(workspace, stage, null, { code, message: "DO_NOT_RETAIN" });
+    service.recordWorkspaceStarted("file:///other", 2);
+    service.recordWorkspaceStarted(workspace, 3);
+    const report = await service.createReport();
+    expect(report.firstWorkspaceStartupFailure).toMatchObject({
+      stage, code: code.endsWith("DO_NOT_RETAIN") ? null : code, nextSuccessfulStart: { incarnation: 3 },
+    });
+    expect(JSON.stringify(report)).not.toContain("DO_NOT_RETAIN");
     service.dispose();
   });
 
