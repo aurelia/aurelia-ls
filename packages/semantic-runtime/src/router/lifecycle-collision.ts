@@ -65,13 +65,13 @@ function dataKind(types: TypeSystemProject, expression: ts.Expression): string |
 
 /** An app root, an unmounted @route declaration or just implementing
  * IRouteViewModel doesn't establish a ComponentAgent receiver. */
-function routedInstances(app: RouteLifecycleInputs, placements: readonly Placement[]) {
-  const mounted = new Map<IdentityHandle, RouteConfigModel[]>();
-  const providers = new Map<RouterOptionsModel, boolean>();
+function routedInstances(placements: readonly Placement[]) {
+  const mounted = new Map<IdentityHandle, Placement[]>();
   const knownTables = new Set<IdentityHandle>();
   // Materialization emits each parent before its children. A getRouteConfig
   // hook can replace those children, even when the decorator listed them.
-  for (const { context, routeConfig: route, options } of placements) {
+  for (const placement of placements) {
+    const { context, routeConfig: route, options } = placement;
     if (!context.appRoot || !options?.activeProfile || options.registrationProblem) continue;
     if (context.parent && (!context.parent.identityHandle || !knownTables.has(context.parent.identityHandle))) continue;
     const component = route.component;
@@ -83,10 +83,8 @@ function routedInstances(app: RouteLifecycleInputs, placements: readonly Placeme
       && component.componentKind !== RouteableComponentKind.ResourceDefinition) continue;
     if (!route.openFields.includes('children')) knownTables.add(context.identityHandle);
     if (!context.parent) continue;
-    if (!providers.has(options)) providers.set(options, !routerProviderProblem(app, options));
-    if (!providers.get(options)) continue;
     const list = mounted.get(id) ?? [];
-    list.push(route);
+    list.push(placement);
     mounted.set(id, list);
   }
   return mounted;
@@ -140,8 +138,21 @@ function instanceMember(
 export function routeLifecycleIssues(
   store: KernelStoreReadView, project: ProjectBootFrame, app: RouteLifecycleInputs, placements: readonly Placement[],
 ) {
-  const mounted = routedInstances(app, placements);
+  const mounted = routedInstances(placements);
   if (!mounted.size) return [];
+
+  // Provider checks walk the registration graph. Only a potential collision
+  // needs that proof, once per registration even for multiple paths or hooks.
+  const providers = new Map<RouterOptionsModel, boolean>();
+  function confirmedMounts(routes: readonly Placement[]) {
+    const mounts: RouteConfigModel[] = [];
+    for (const { options, routeConfig } of routes) {
+      if (!options) continue;
+      if (!providers.has(options)) providers.set(options, !routerProviderProblem(app, options));
+      if (providers.get(options)) mounts.push(routeConfig);
+    }
+    return mounts;
+  }
 
   const candidates = new Map<ts.Node, Candidate>();
   const declarations = new Map<ts.Declaration, Set<Candidate>>();
@@ -149,20 +160,23 @@ export function routeLifecycleIssues(
     for (const header of source.emission.definitions) {
       if (header.resourceKind !== ResourceDefinitionKind.CustomElement || !header.targetReference?.identityHandle) continue;
       const owner = header.targetReference.identityHandle;
-      const mounts = mounted.get(owner);
-      if (!mounts) continue;
+      const routes = mounted.get(owner);
+      if (!routes) continue;
       const target = resourceTargetClassLikeNode(source.observations[header.observationIndex]?.definition?.target ?? null);
       if (!target) continue;
       const types = app.typeSystem.forSourceFile(target.getSourceFile().fileName);
       const component = types.readProgramDeclaration(target);
       if (!component || !ts.isClassLike(component)) continue;
       const chain = types.readClassPrototypeChain(component);
-      let forwarded: boolean | undefined;
+      let mounts: RouteConfigModel[] | undefined;
       for (const hook of routerLifecycleHooks) {
         const field = instanceMember(app, chain, hook);
         if (!field) continue;
-        forwarded ??= chain.some(openInstance);
-        if (forwarded) break;
+        if (!mounts) {
+          if (chain.some(openInstance)) break;
+          mounts = confirmedMounts(routes);
+          if (!mounts.length) break;
+        }
         const { declaration, token, type } = field;
         const candidate = candidates.get(token) ?? { owner, hook, type, token, mounts: new Set<RouteConfigModel>() };
         for (const mount of mounts) candidate.mounts.add(mount);

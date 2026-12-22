@@ -1,8 +1,9 @@
 import path from 'node:path';
-import { expect, onTestFinished, test } from 'vitest';
+import { expect, onTestFinished, test, vi } from 'vitest';
 import type { SemanticAppDiagnosticsResult, SemanticRouterIssuesResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { FREEZE_PROFILE } from '../src/framework/versions.js';
+import * as imperative from '../src/router/imperative.js';
 import { linkedRouterReviewApp } from './support/router-review-app.js';
 
 const kind = 'non-callable-route-hook';
@@ -50,6 +51,28 @@ async function fixture(body: string, language = 'ts', routes = mount, additional
 }
 
 const item = (body: string) => `@customElement({name:'item-page', template:'Item'}) export class Item { ${body} }`;
+
+test('check the provider only for a possible collision, once for all paths and fields of one registration', async () => {
+  const providers = vi.spyOn(imperative, 'routerProviderProblem');
+  onTestFinished(() => { providers.mockRestore(); });
+  const paths = mount + ", { path:'orders/:id', component:Item }";
+  const t = await fixture(item("loading() {} loaded() {}"), 'ts', paths);
+  expect(await t.issues()).toEqual([]);
+  expect(providers).not.toHaveBeenCalled();
+
+  t.change(item("loading = false; loaded = '';"));
+  expect((await t.issues()).map(row => row.property).sort()).toEqual(['loaded', 'loading']);
+  expect(providers).toHaveBeenCalledTimes(1);
+
+  const custom = "import { Registration } from '@aurelia/kernel';\nimport { IRouter } from '@aurelia/router';\n"
+    + registration(paths).replace('StandardConfiguration,RouterConfiguration',
+      'StandardConfiguration,Registration.instance(IRouter, {} as IRouter),RouterConfiguration');
+  t.app.save('app.ts', custom);
+  expect(await t.issues()).toEqual([]);
+  expect(providers).toHaveBeenCalledTimes(2);
+  t.app.save('app.ts', registration(paths));
+  expect(await t.issues()).toHaveLength(2);
+}, 90_000);
 
 test.each(['ts', 'js'])('a loaded field updated from route data breaks a routed %s component, not the app or its peers', async language => {
   const body = item("loaded = ''; loading(params) { this.loaded = String(params.id ?? ''); }");
