@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { LSPErrorCodes } from "vscode-languageserver-protocol";
 import { AureliaCommand } from "../../out/product-contract.js";
 import { createMiddleware } from "../../out/client-middleware.js";
 import { EXTENSION_HOST_OBSERVATION_EVENT } from "../../out/extension-host-observation.js";
@@ -172,6 +173,87 @@ function createHarness(options: {
     setIncarnation: (value: number | null) => { currentIncarnation = value; },
   };
 }
+
+describe("stale template hover recovery", () => {
+  const stale = { code: LSPErrorCodes.ContentModified };
+  const method = "textDocument/hover";
+  const params = { textDocument: { uri: "file:///app.html" }, position: { line: 1, character: 2 } };
+  const fresh = { contents: "current" };
+  afterEach(() => { vi.useRealTimers(); });
+
+  test("lets the triggering file batch arrive, then checks the fresh route projection against hidden inputs", async () => {
+    vi.useFakeTimers();
+    const h = createHarness();
+    h.source.languageId = "aurelia-html";
+    const config = {
+      ...h.source, uri: new StubUri("file:///tsconfig.json"), languageId: "jsonc", isDirty: true,
+    };
+    h.vscode.workspace.textDocuments.push(config);
+    const next = vi.fn().mockRejectedValueOnce(stale).mockResolvedValueOnce({ ...fresh, aureliaNavigation: true });
+    const answer = h.middleware.sendRequest!(method, params, undefined, next);
+    await vi.advanceTimersByTimeAsync(250);
+    expect(next).toHaveBeenCalledOnce();
+    await h.middleware.workspace!.didChangeWatchedFile!({ uri: "file:///owner.ts", type: 2 }, async () => {});
+    await vi.runAllTimersAsync();
+    expect(next).toHaveBeenCalledTimes(2);
+    expect(await answer).toMatchObject({
+      contents: { kind: "plaintext", value: expect.stringMatching(/Routing context.*tsconfig\.json/u) },
+    });
+  });
+
+  test.each(["worker", "mode", "cancellation"])("withdraws during the delay after %s changes", async change => {
+    vi.useFakeTimers();
+    const h = createHarness();
+    const dispose = vi.fn();
+    let cancel!: () => void;
+    const token = {
+      isCancellationRequested: false,
+      onCancellationRequested(listener: (event: unknown) => void) {
+        cancel = () => listener(undefined);
+        return { dispose };
+      },
+    };
+    const next = vi.fn().mockRejectedValueOnce(stale).mockResolvedValueOnce(fresh);
+    const answer = expect(h.middleware.sendRequest!(method, params, token, next)).rejects.toBe(stale);
+    await vi.advanceTimersByTimeAsync(1);
+    if (change === "worker") h.setIncarnation(2);
+    if (change === "mode") h.source.languageId = "aurelia-html";
+    if (change === "cancellation") {
+      token.isCancellationRequested = true;
+      cancel();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    await vi.runAllTimersAsync();
+    await answer;
+    expect(next).toHaveBeenCalledOnce();
+    expect(dispose).toHaveBeenCalledOnce();
+  });
+
+  test("drops an ordinary retry invalidated by a new dependency edit without a third read", async () => {
+    vi.useFakeTimers();
+    const h = createHarness();
+    const next = vi.fn().mockRejectedValueOnce(stale).mockImplementationOnce(async () => {
+      await h.middleware.didChange!({ contentChanges: [{}] } as never, async () => {});
+      return fresh;
+    });
+    const answer = h.middleware.sendRequest!(method, params, undefined, next);
+    await vi.runAllTimersAsync();
+    expect(await answer).toBeNull();
+    expect(next).toHaveBeenCalledTimes(2);
+  });
+
+  test("does not replay definitions, script hovers or an unconfirmed client's request", async () => {
+    const h = createHarness();
+    const send = h.middleware.sendRequest!;
+    const next = vi.fn().mockRejectedValue(stale);
+    await expect(send("textDocument/definition", params, undefined, next)).rejects.toBe(stale);
+    await expect(send(method, { textDocument: { uri: "file:///app.ts" } }, undefined, next)).rejects.toBe(stale);
+    h.setIncarnation(null);
+    await expect(send(method, params, undefined, next)).rejects.toBe(stale);
+    expect(next).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("active navigation responses", () => {
   const request = <T>(h: ReturnType<typeof createHarness>, method: string, value: T, during?: () => void) =>

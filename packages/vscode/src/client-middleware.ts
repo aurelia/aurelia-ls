@@ -17,7 +17,8 @@ import {
 import { AureliaCommand } from "./product-contract.js";
 import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
-import { hasSynchronizedLanguage } from "./client-languages.js";
+import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
+import { isContentModifiedError } from "./core/lsp-facade.js";
 import { sameDocumentUri } from "./core/uri-identity.js";
 import { unsynchronizedInput } from "./features/project-inputs.js";
 import type { VscodeApi } from "./vscode-api.js";
@@ -167,6 +168,24 @@ export function createMiddleware(
   };
 }
 
+// The server can detect a changed dependency before the client's 250ms
+// watched-file batch arrives. Yield once to that batch, never per change.
+const HOVER_RETRY_DELAY_MS = 300;
+
+async function waitForHoverRetry(token: CancellationToken | undefined): Promise<void> {
+  let subscription: { dispose(): void } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await new Promise<void>(resolve => {
+      timer = setTimeout(resolve, HOVER_RETRY_DELAY_MS);
+      subscription = token?.onCancellationRequested(() => resolve());
+    });
+  } finally {
+    clearTimeout(timer);
+    subscription?.dispose();
+  }
+}
+
 /** Inspect the typed projection before conversion drops its wire metadata.
  * A hidden draft can change routing or a form's data types without changing
  * the cursor. Never infer the kind of hover from its Markdown. */
@@ -188,12 +207,31 @@ function contextualRequests(
     const incarnation = raw && key ? client.currentIncarnation(raw, key) : null;
     const document = vscode.workspace.textDocuments.find(open => !open.isClosed && open.uri.toString() === key);
     const version = document?.version;
-    const inputs = revision();
-    return next(type, params, token).then(result => {
-      if (!(Array.isArray(result) ? result.some(marked) : marked(result))) return result;
-      if (!raw || incarnation == null || client.currentIncarnation(raw, key) !== incarnation
-        || token?.isCancellationRequested || !document || document.isClosed || document.version !== version
-        || !vscode.workspace.textDocuments.includes(document) || revision() !== inputs) return null as typeof result;
+    const language = document?.languageId;
+    const current = () => raw != null && client.client === raw && incarnation != null
+      && client.currentIncarnation(raw, key) === incarnation && !token?.isCancellationRequested
+      && document != null && !document.isClosed && document.version === version
+      && document.languageId === language && document.uri.toString() === key
+      && vscode.workspace.textDocuments.includes(document);
+    let inputs = revision();
+    let retried = false;
+    return next(type, params, token).catch(async (error: unknown) => {
+      // The SDK otherwise converts ContentModified to an empty hover. Only
+      // retry that explicit refusal, not an intentional null or cancellation.
+      if (method !== "textDocument/hover" || !language || !TEMPLATE_LANGUAGE_IDS.has(language)
+        || !isContentModifiedError(error) || !current()) throw error;
+      await waitForHoverRetry(token);
+      if (!current()) throw error;
+      // Incremental edits go over this same connection. The dependency
+      // change that invalidated the first read is input to the second.
+      inputs = revision();
+      retried = true;
+      return next(type, params, token);
+    }).then(result => {
+      const contextual = Array.isArray(result) ? result.some(marked) : marked(result);
+      if (!contextual && !retried) return result;
+      if (!raw || !current() || revision() !== inputs) return null as typeof result;
+      if (!contextual) return result;
       const hidden = unsynchronizedInput(vscode, uri => client.currentIncarnation(raw, uri.toString()) === incarnation);
       if (!hidden) return result;
       if (method === "textDocument/definition") return null as typeof result;
