@@ -2,6 +2,7 @@ import Module, { createRequire } from "node:module";
 import path from "node:path";
 import { CancellationTokenSource, Emitter } from "vscode-jsonrpc/node";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import type { DocumentSelector, HoverProvider, Position, TextDocument } from "vscode";
 import type { ClientContext } from "../out/core/context.js";
 import { createVscodeApi, stubExtensionContext } from "./helpers/vscode-stub.js";
 
@@ -14,9 +15,10 @@ const { vscode, recorded } = createVscodeApi({
 const document = Object.assign(vscode.workspace.textDocuments[0], { version: 1, isClosed: false });
 const publish = vi.fn();
 const listen = () => new vscode.Disposable();
+const registerHoverProvider = vi.fn((_selector: DocumentSelector, _provider: HoverProvider) => listen());
 Object.assign(vscode.workspace, { notebookDocuments: [], getWorkspaceFolder: () => vscode.workspace.workspaceFolders[0] });
 Object.assign(vscode.languages, {
-  registerRenameProvider: listen, match: () => 10, getDiagnostics: () => [],
+  registerRenameProvider: listen, registerHoverProvider, match: () => 10, getDiagnostics: () => [],
   createDiagnosticCollection: () => ({ set: publish, clear() {}, delete() {}, dispose() {} }),
 });
 const channel = vscode.window.createOutputChannel;
@@ -29,6 +31,16 @@ const host = {
   ...vscode, version: "1.110.0", env: { appName: "test", language: "en" }, extensions: undefined,
   Uri: Object.assign(class {}, vscode.Uri), EventEmitter: Emitter, CancellationTokenSource,
   LogLevel: { Info: 3, Trace: 1 }, CancellationError: class extends Error {}, CodeActionKind: {},
+  MarkdownString: class { constructor(readonly value: string) {} },
+  Hover: class {
+    readonly contents: unknown[];
+    constructor(content: unknown, readonly range: unknown) { this.contents = [content]; }
+  },
+  Range: class extends vscode.Range {
+    constructor(line: number, character: number, endLine: number, endCharacter: number) {
+      super(new vscode.Position(line, character), new vscode.Position(endLine, endCharacter));
+    }
+  },
   CodeAction: class {}, Diagnostic: class {}, CallHierarchyItem: class {}, CodeLens: class {},
   CompletionItem: class {}, SymbolInformation: class {}, InlayHint: class {}, DocumentLink: class {}, TypeHierarchyItem: class {},
 };
@@ -67,6 +79,7 @@ afterEach(async () => {
   recorded.outputLogs.length = 0;
   recorded.errorMessages.length = 0;
   publish.mockClear();
+  registerHoverProvider.mockClear();
   vi.unstubAllEnvs();
 });
 
@@ -152,4 +165,73 @@ test("keeps an unexpected disconnect and distinguishes the Worker that recovers"
     { type: "online", workerInstance: second, retiring: false },
     { type: "exit", workerInstance: second, retiring: true, code: 0 },
   ]);
+});
+
+test.each([
+  ["fresh first read", ["fresh"]],
+  ["one stale read", ["stale", "fresh"]],
+  ["two stale reads", ["stale", "stale"]],
+  ["no hover", ["empty"]],
+  ["server error", ["failed"]],
+  ["server error on retry", ["stale", "failed"]],
+  ["cancel before reply", ["stale"]],
+  ["edit before reply", ["stale"]],
+  ["reopen at the same URI and version", ["stale"]],
+  ["edit during retry", ["stale", "fresh"]],
+] as const)("the registered SDK hover provider handles %s", async (scenario, replies) => {
+  const { client } = ctx.languageClient.sessions[0];
+  await client.sendNotification("test/finish", "healthy");
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce(), 10_000);
+  const template = {
+    uri: vscode.Uri.parse("file:///app/app.html"), languageId: "html", version: 1, isClosed: false, isDirty: false,
+    text: "<time-slot></time-slot>", getText(this: { text: string }) { return this.text; },
+  };
+  let open = template;
+  recorded.fireDocumentOpened(open);
+  const token = new CancellationTokenSource();
+  const requests: unknown[] = [];
+  const script = client.onRequest("test/hoverResult", params => {
+    requests.push(params);
+    if (scenario === "cancel before reply") token.cancel();
+    if (scenario === "edit before reply" || (scenario === "edit during retry" && requests.length === 2)) {
+      template.text = "<div></div>";
+      template.version++;
+    }
+    if (scenario === "reopen at the same URI and version") {
+      recorded.fireDocumentClosed(open);
+      open = { ...template, text: "<div></div>" };
+      recorded.fireDocumentOpened(open);
+    }
+    // Terminate an erroneous retry instead of letting it loop in the test.
+    return replies[requests.length - 1] ?? "failed";
+  });
+  try {
+    const doc = template as unknown as TextDocument;
+    const provider = client.getFeature("textDocument/hover").getProvider(doc);
+    if (!provider) throw new Error("SDK did not register a hover provider for the template.");
+    expect(registerHoverProvider).toHaveBeenCalledOnce();
+    const [selector, registered] = registerHoverProvider.mock.calls[0];
+    expect(selector).toContainEqual(expect.objectContaining({ language: "html", scheme: "file" }));
+    expect(registered).toBe(provider);
+    // One native invocation, irrespective of how many requests the Worker receives.
+    const position = new vscode.Position(0, 4) as Position;
+    const result = provider.provideHover(doc, position, token.token);
+    if (replies.at(-1) === "failed") {
+      await expect(result).rejects.toMatchObject({ code: -32803, message: "Hover failed", data: { source: "fixture" } });
+    } else if (scenario === "fresh first read" || scenario === "one stale read") {
+      expect(await result).toMatchObject({
+        contents: [{ value: "`<time-slot>`\n\nAurelia custom element. Implementation: TimeSlot." }],
+        range: { start: { line: 0, character: 1 }, end: { line: 0, character: 10 } },
+      });
+    } else {
+      expect(await result ?? null).toBeNull();
+    }
+    expect(requests).toEqual(replies.map(() => ({
+      textDocument: { uri: "file:///app/app.html" }, position: { line: 0, character: 4 },
+    })));
+  } finally {
+    script.dispose();
+    token.dispose();
+    recorded.fireDocumentClosed(open);
+  }
 });
