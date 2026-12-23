@@ -788,6 +788,10 @@ function assertRenamePersistencePolicy(before, renamed, targetMode, label) {
         `${label}: VS Code files.refactoring.autoSave should persist ${rel}`);
       assert.strictEqual(renamedFile.diskSha256, renamedFile.effectiveSha256,
         `${label}: ${rel} renamed disk and effective content should agree`);
+      // The write can be visible on disk before the editor acknowledges
+      // the save. Undo must not race a late clearing of the dirty flag.
+      assert.strictEqual(renamedFile.isDirty, false,
+        `${label}: ${rel} should have finished its refactoring save`);
     } else {
       assert.strictEqual(renamedFile.diskSha256, beforeFile.diskSha256,
         `${label}: disabled files.refactoring.autoSave should leave ${rel} disk unchanged`);
