@@ -142,6 +142,15 @@ export class WorkspaceDocumentUris {
       : `${hostPathDomain(filePath) ?? "host"}:${canonicalHostPath(filePath)}`;
   }
 
+  /** Cheap index probe, not proof of workspace membership. A remote
+   * projection can change path domains or separators; fall back to the
+   * actual URI for those spellings and for relative or directory inputs. */
+  hostFileLookupKey(fileName: string): string | null {
+    if (this.rootFilePath == null || !sameHostPathDomain(fileName, this.rootFilePath)
+      || /[\\/]$/u.test(fileName) || (path.sep === "/" && fileName.includes("\\"))) return null;
+    return this.key(fileName);
+  }
+
   sameDocument(left: DocumentUri, right: DocumentUri): boolean {
     return this.key(left) === this.key(right);
   }

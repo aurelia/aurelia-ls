@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
   NodeSemanticRuntimeProjectInputHost,
@@ -11,6 +11,7 @@ import {
   SemanticRuntimeProjectInputChange,
   SemanticRuntimeProjectInputChangeKind,
   SemanticRuntimeProjectInputCurrentnessMode,
+  SemanticRuntimeProjectInputReadKind,
 } from "@aurelia-ls/semantic-runtime";
 
 import {
@@ -99,7 +100,7 @@ describe("OpenDocumentSourceTextOverlay", () => {
     expect(documents.allCalls).toBe(1);
   });
 
-  test("does not scan the open set for unopened dependency lookups", () => {
+  test("rejects unopened dependency probes without URI projection or document-store lookups", () => {
     const root = path.resolve("workspace/open-document-overlay");
     const documentUris = new WorkspaceDocumentUris();
     documentUris.configure(pathToFileURL(root).toString());
@@ -112,15 +113,66 @@ describe("OpenDocumentSourceTextOverlay", () => {
     ));
     const overlay = new OpenDocumentSourceTextOverlay(documents, documentUris);
 
+    const project = vi.spyOn(documentUris, "uriForHostPath");
     for (let index = 0; index < 2_000; index += 1) {
       const dependency = path.join(root, "node_modules", `dependency-${index}.d.ts`);
       expect(overlay.fileExists(dependency)).toBeUndefined();
       expect(overlay.readFile(dependency)).toBeUndefined();
+      expect(overlay.authorityForRead({
+        kind: SemanticRuntimeProjectInputReadKind.FileContent, fileName: dependency,
+      })).toBeNull();
     }
 
-    expect(documents.getCalls).toBe(4_000);
+    expect(project.mock.calls.length).toBe(0);
+    expect(documents.getCalls).toBe(0);
     expect(documents.allCalls).toBe(1);
     expect(documents.allDocumentsVisited).toBe(1);
+
+    // Neither physical existence nor an earlier miss decides a future read.
+    const file = path.join(root, "node_modules", "dependency-0.d.ts");
+    const uri = pathToFileURL(file).href.replace(/dependency-0\.d\.ts$/u, "%64ependency-0.d.ts");
+    documents.add(TextDocument.create(uri, "typescript", 1, "draft"));
+    expect(overlay.readFile(file)).toBe("draft");
+    expect(overlay.fileExists(file)).toBe(true);
+    expect(overlay.authorityForRead({
+      kind: SemanticRuntimeProjectInputReadKind.FileContent, fileName: file,
+    })?.mode).toBe(SemanticRuntimeProjectInputCurrentnessMode.PushObserved);
+    documents.remove(uri);
+    project.mockClear();
+    expect(overlay.readFile(file)).toBeUndefined();
+    expect(project).not.toHaveBeenCalled();
+  });
+
+  test("still discovers new and replaced buffers from a measurement store without events", () => {
+    const root = path.resolve("workspace/open-document-overlay");
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(root).href);
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay({
+      get: store.get.bind(store), all: store.all.bind(store),
+    } as OpenTextDocumentStore, uris);
+    const file = path.join(root, "new.html");
+    const uri = uris.uriForHostPath(file);
+    expect(overlay.readFile(file)).toBeUndefined();
+    store.add(TextDocument.create(uri, "html", 1, "new"));
+    expect(overlay.readFile(file)).toBe("new");
+    store.add(TextDocument.create(uri, "html", 2, "edited"));
+    expect(overlay.readFile(file)).toBe("edited");
+  });
+
+  test("an indexed document outside this workspace cannot grant host or push authority", () => {
+    const root = path.resolve("workspace/open-document-overlay");
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(root).href);
+    const outside = path.join(root, "..", "sibling", "other.ts");
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(store, uris);
+    store.add(TextDocument.create(uris.uriForHostPath(outside), "typescript", 1, "other draft"));
+    expect(overlay.readFile(outside)).toBeUndefined();
+    expect(overlay.fileExists(outside)).toBeUndefined();
+    expect(overlay.authorityForRead({
+      kind: SemanticRuntimeProjectInputReadKind.FileContent, fileName: outside,
+    })).toBeNull();
   });
 
   test("resolves host paths in a remote workspace URI space", () => {
@@ -133,6 +185,7 @@ describe("OpenDocumentSourceTextOverlay", () => {
     const overlay = new OpenDocumentSourceTextOverlay(documents, documentUris);
 
     expect(overlay.readFile(fileName)).toBe("export class App {}");
+    expect(overlay.readFile("/home/user/my app/src/app.ts")).toBe("export class App {}");
   });
 
   test("shares one live same-workspace dependency in either direction without granting URI or push authority", () => {

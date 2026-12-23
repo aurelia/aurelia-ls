@@ -325,6 +325,14 @@ export class OpenDocumentSourceTextOverlay implements
   }
 
   private openDocumentForFileName(fileName: string): TextDocument | null {
+    // Most dependency probes have no editor. Only the event-backed index
+    // can prove a direct miss; a hit still needs the live workspace checks.
+    // readFile separately checks physical aliases, including moved links.
+    if (this.documents.onDidOpen != null) {
+      if (this.documentsByCanonicalKey.size === 0) return null;
+      const key = this.documentUris.hostFileLookupKey(fileName);
+      if (key != null && !this.documentsByCanonicalKey.has(key)) return null;
+    }
     const uri = this.documentUris.uriForHostPath(fileName);
     return this.openDocument(uri);
   }
