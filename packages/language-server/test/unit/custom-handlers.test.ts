@@ -2,7 +2,9 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test, expect, describe, vi } from "vitest";
 import { TextDocument } from "vscode-languageserver-textdocument";
+import { SemanticApplicationEntrypointSelectionRequiredError } from "@aurelia-ls/semantic-runtime";
 import {
+  handleRelatedFileSources,
   handleRenameFromTs,
   handleSourceOwnership,
   handleWorkspaceStatus,
@@ -301,6 +303,96 @@ describe("handleSourceOwnership", () => {
 
     expect(response.templateOwned).toBe(true);
     expect(templateDocumentOwnership.mock.calls).toEqual([["first"], ["second"]]);
+  });
+});
+
+describe("related file admission", () => {
+  const uri = (name: string) => defaultDocumentUris.uriForWorkspaceRelativePath(name)!;
+  const view = uri("src/panel.html");
+  const script = uri("src/panel.ts");
+  const other = uri("example/page.html");
+  const shared = uri("shared.html");
+  const refusal = new SemanticApplicationEntrypointSelectionRequiredError(
+    "example", 2, 2, 2, "authored-direct", "connectivity-inconclusive", 1,
+  );
+
+  function setup() {
+    const ctx = createMockContext();
+    const owners = new Map([
+      [view, ["ui"]], [script, ["ui"]], [other, ["example"]], [shared, ["example", "ui"]],
+    ]);
+    const workspaceSummary = vi.fn(async () => ({
+      value: { projects: [
+        { projectKey: "example", analysisKind: "app-world" },
+        { projectKey: "ui", analysisKind: "resource-library-authoring" },
+        { projectKey: "unrelated", analysisKind: "app-world" },
+      ] },
+    }));
+    const authoredSourceOwnership = vi.fn(async (source: string) => ({
+      value: { owners: (owners.get(source) ?? []).map(projectKey => ({
+        projectKey, projectRootDir: defaultWorkspaceRoot, role: "template",
+      })) },
+    }));
+    const templateDocumentOwnership = vi.fn(async (projectKey: string) => {
+      if (projectKey === "example") throw refusal;
+      const source = (path: string) => ({ path });
+      return { value: {
+        projectKey,
+        sources: [source("src/panel.html"), source("shared.html")],
+        components: projectKey !== "ui" ? [] : [
+          { elementName: "panel", templateSource: source("src/panel.html"), targetDeclarationSource: source("src/panel.ts") },
+          { elementName: "shared", templateSource: source("shared.html"), targetDeclarationSource: source("src/panel.ts") },
+        ],
+      } };
+    });
+    const operation = createTestOperation({ workspaceSummary, authoredSourceOwnership, templateDocumentOwnership });
+    const read = (scope?: readonly string[], previous?: string) =>
+      handleRelatedFileSources(ctx as never, operation, previous, scope);
+    return { read, ctx, operation, templateDocumentOwnership, authoredSourceOwnership, workspaceSummary };
+  }
+
+  test("opens only the exact visible owner once, retaining its paired shortcut but not an ambiguous one", async () => {
+    const h = setup();
+    const result = await h.read([view, script, view, shared]);
+    expect(h.templateDocumentOwnership.mock.calls).toEqual([["ui"]]);
+    expect(result.uris).toEqual([view, script]);
+    expect(await h.read([script], result.resultId)).toEqual({ resultId: result.resultId, uris: null });
+  });
+
+  test("empty, ambiguous, excluded and foreign scopes open no projects and cost no summary read", async () => {
+    const h = setup();
+    await expect(h.read(null as never)).rejects.toMatchObject({ code: -32602 });
+    for (const scope of [[], [uri("readme.html"), shared, "vscode-remote://other/app.ts", view + "?preview"]]) {
+      expect((await h.read(scope)).uris).toEqual([]);
+    }
+    expect(h.templateDocumentOwnership).not.toHaveBeenCalled();
+    expect(h.workspaceSummary).not.toHaveBeenCalled();
+    expect(h.authoredSourceOwnership.mock.calls).toEqual([[uri("readme.html")], [shared]]);
+  });
+
+  test("keeps a healthy sibling and reports a typed refusal even when the proof did not change", async () => {
+    const h = setup();
+    const initial = await h.read([view]);
+    expect(await h.read([view, other], initial.resultId)).toEqual({
+      uris: null, resultId: initial.resultId, entrypointSelectionRequired: ["example"],
+    });
+    expect((await h.read([other], initial.resultId)).uris).toEqual([]);
+    expect(await h.read()).toMatchObject({ entrypointSelectionRequired: ["example"], uris: [view, script] });
+  });
+
+  test("does not mistake an unrelated operation failure for an unsupported application", async () => {
+    const h = setup();
+    for (const error of [new Error(refusal.message), refusal]) {
+      h.templateDocumentOwnership.mockRejectedValueOnce(error);
+      await expect(h.read([view])).rejects.toBe(error);
+    }
+  });
+
+  test("a refused owner cannot prove template mode or block a separate exact template proof", async () => {
+    const h = setup();
+    const check = (uri: string) => handleSourceOwnership(h.ctx as never, { uri }, h.operation);
+    expect(await check(other)).toMatchObject({ templateOwned: false, entrypointSelectionRequired: ["example"] });
+    expect(await check(shared)).toMatchObject({ templateOwned: true, entrypointSelectionRequired: ["example"] });
   });
 });
 

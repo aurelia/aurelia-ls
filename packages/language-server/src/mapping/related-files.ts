@@ -57,14 +57,17 @@ export function relatedFileCandidates(
   return [...candidates.values()].sort((left, right) => left.uri.localeCompare(right.uri));
 }
 
-/** Exactly the editor documents for which relatedFileCandidates can offer a destination. */
+/** Include a counterpart ahead of an editor switch only if it has an actual outgoing edge. */
 export function relatedFileSourceUris(
   ownership: SemanticTemplateDocumentOwnershipResult,
   documentUris: WorkspaceDocumentUris,
+  visiblePaths?: ReadonlySet<string>,
 ): readonly string[] {
   const origins = new Map<string, string>();
   for (const edge of relatedFileEdges(ownership, documentUris)) {
-    origins.set(canonicalTypeSystemPath(edge.from), documentUris.uriForHostPath(edge.from));
+    const key = canonicalTypeSystemPath(edge.from);
+    if (visiblePaths && !visiblePaths.has(key) && !visiblePaths.has(canonicalTypeSystemPath(edge.to))) continue;
+    origins.set(key, documentUris.uriForHostPath(edge.from));
   }
   return [...origins.values()].sort();
 }

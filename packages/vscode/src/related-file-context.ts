@@ -1,21 +1,25 @@
 import type { CancellationTokenSource, Disposable } from "vscode";
 import type { AureliaLanguageClientSession } from "./client-core.js";
+import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import type { ClientContext } from "./core/context.js";
-import { INITIAL_CONTEXT_READINESS_TIMEOUT_MS, settlesBeforeDeadline } from "./core/context-readiness.js";
+import { INITIAL_CONTEXT_READINESS_TIMEOUT_MS, settlesBeforeDeadline, untilContextCancellation } from "./core/context-readiness.js";
 import { analysisCanChangeTemplateOwnership } from "./template-language.js";
 
 interface WorkspaceSources {
   readonly session: AureliaLanguageClientSession;
   readonly incarnation: number;
+  visible: readonly string[];
   uris: readonly string[];
   pending?: CancellationTokenSource;
+  failed?: boolean;
   ready?: Promise<void>;
   resultId?: string;
 }
 
 /**
  * VS Code evaluates resource-scoped when clauses in its renderer, before an extension-host editor-change listener
- * can prove the newly focused document. Publish actual pairs by URI; they authorize offering the command only.
+ * can prove the newly focused document. Ask for the visible editors and publish both ends of proven pairs
+ * in advance. No reason to open the other applications in a monorepo or to start on an empty window.
  * The command still reads current destinations and refuses an obsolete invocation.
  */
 export class RelatedFileContext implements Disposable {
@@ -27,7 +31,9 @@ export class RelatedFileContext implements Disposable {
 
   constructor(private readonly ctx: ClientContext) {
     this.#subscriptions = [
-      ctx.languageClient.onDidChangeSessions(() => this.#reconcile()),
+      ctx.languageClient.onDidChangeSessions(() => this.#reconcile(true)),
+      ctx.vscode.window.onDidChangeVisibleTextEditors(() => this.#reconcile()),
+      ctx.vscode.window.onDidChangeActiveTextEditor(() => this.#reconcile()),
       ctx.lsp.onAnalysisChanged((change) => {
         const entry = this.#sources.get(change.workspace.key);
         if (entry && analysisCanChangeTemplateOwnership(ctx, change)) this.#refresh(entry);
@@ -43,8 +49,7 @@ export class RelatedFileContext implements Disposable {
     while (!this.#disposed) {
       const uri = this.ctx.vscode.window.activeTextEditor?.document.uri;
       const session = uri && this.ctx.languageClient.sessionForUri(uri);
-      // Startup can precede the first editor. In that case await the already-issued reads so a newly opened
-      // file does not inherit an extension-ready state with no workbench keybinding context yet.
+      // Only wait for reads already issued for actual editors. A later editor creates its own demand.
       const workspaces = session ? [this.#sources.get(session.workspace.key)] : [...this.#sources.values()];
       const reads = workspaces.flatMap(entry => entry?.pending && entry.ready && !entry.resultId ? [entry.ready] : []);
       if (this.#publishing) reads.push(this.#publishing);
@@ -63,21 +68,53 @@ export class RelatedFileContext implements Disposable {
     this.#sources.clear();
   }
 
-  #reconcile(): void {
+  #reconcile(sessionsChanged = false): void {
     if (this.#disposed) return;
-    const current = this.ctx.languageClient.sessions;
+    const window = this.ctx.vscode.window;
+    const sessions = this.ctx.languageClient.sessions;
+    const demand = new Map<string, { session: AureliaLanguageClientSession; uris: Set<string> }>();
+    const editors = sessions.length ? [...window.visibleTextEditors, window.activeTextEditor] : [];
+    for (const editor of editors) {
+      const doc = editor?.document;
+      if (!doc || doc.isClosed || !(SCRIPT_LANGUAGE_IDS.has(doc.languageId) || TEMPLATE_LANGUAGE_IDS.has(doc.languageId))) continue;
+      const session = this.ctx.languageClient.sessionForUri(doc.uri);
+      if (!session) continue;
+      const key = session.workspace.key;
+      const group = demand.get(key) ?? { session, uris: new Set<string>() };
+      group.uris.add(doc.uri.toString());
+      demand.set(key, group);
+    }
     let withdrawn = false;
     for (const [key, entry] of this.#sources) {
-      if (current.some(session => session.client === entry.session.client && session.incarnation === entry.incarnation)) continue;
+      const session = demand.get(key)?.session;
+      if (session?.client === entry.session.client && session.incarnation === entry.incarnation) {
+        if (sessionsChanged) {
+          // A surviving parent may have lost a subtree. Forget the previous proof,
+          // not just its published keys, so a later withdrawal cannot revive it.
+          const retained = this.#ownedUris(session, entry.uris);
+          if (retained.length !== entry.uris.length) {
+            entry.uris = retained;
+            delete entry.resultId;
+            withdrawn = true;
+          }
+        }
+        continue;
+      }
       entry.pending?.cancel();
       this.#sources.delete(key);
       withdrawn = true;
     }
     if (withdrawn) void this.#publish();
-    for (const session of current) {
-      if (this.#sources.has(session.workspace.key)) continue;
-      const entry: WorkspaceSources = { session, incarnation: session.incarnation, uris: [] };
-      this.#sources.set(session.workspace.key, entry);
+    for (const [key, { session, uris }] of demand) {
+      const visible = [...uris].sort();
+      const existing = this.#sources.get(key);
+      if (existing && !existing.failed && visible.length === existing.visible.length
+        && visible.every((uri, i) => uri === existing.visible[i])) continue;
+      const entry: WorkspaceSources = existing ?? { session, incarnation: session.incarnation, visible, uris: [] };
+      entry.visible = visible;
+      this.#sources.set(key, entry);
+      // Switching to a confirmed counterpart should not repeat the very query that offered Alt+R.
+      if (!entry.pending && !entry.failed && visible.every(uri => entry.uris.includes(uri))) continue;
       this.#refresh(entry);
     }
   }
@@ -86,21 +123,34 @@ export class RelatedFileContext implements Disposable {
     entry.pending?.cancel();
     const cancellation = new this.ctx.vscode.CancellationTokenSource();
     entry.pending = cancellation;
-    entry.ready = this.ctx.lsp.getRelatedFileSources(entry.session, cancellation.token, entry.resultId).then(({ uris, resultId }) => {
+    entry.failed = false;
+    const request = this.ctx.lsp.getRelatedFileSources(entry.session, cancellation.token, entry.resultId, entry.visible);
+    entry.ready = untilContextCancellation(request, cancellation.token).then(({ uris, resultId }) => {
       if (cancellation.token.isCancellationRequested || this.#sources.get(entry.session.workspace.key) !== entry) return;
       if (uris != null) {
-        entry.uris = uris;
-        entry.resultId = resultId;
+        entry.uris = this.#ownedUris(entry.session, uris);
+        // A filtered list cannot honor a future "unchanged" response for the complete set.
+        if (entry.uris.length === uris.length) entry.resultId = resultId;
+        else delete entry.resultId;
       }
       // resultId confirms the source list, not whether VS Code accepted the last aggregate key.
       return this.#publish(uris != null);
     }).catch((error: unknown) => {
       if (!cancellation.token.isCancellationRequested) {
+        entry.failed = true;
         this.ctx.logger.warn("Could not refresh Open Related File command contexts.", undefined, error);
       }
     }).finally(() => {
       if (entry.pending === cancellation) delete entry.pending;
       cancellation.dispose();
+    });
+  }
+
+  #ownedUris(session: AureliaLanguageClientSession, uris: readonly string[]): string[] {
+    // VS Code and the server can serialize the same file URI differently.
+    return uris.flatMap(text => {
+      const uri = this.ctx.vscode.Uri.parse(text, true);
+      return this.ctx.languageClient.sessionForUri(uri)?.client === session.client ? [uri.toString()] : [];
     });
   }
 
@@ -117,11 +167,8 @@ export class RelatedFileContext implements Disposable {
   async #writeContext(): Promise<void> {
     try {
       const values: Record<string, boolean> = Object.create(null) as Record<string, boolean>;
-      for (const { session, uris } of this.#sources.values()) {
-        for (const text of uris) {
-          const uri = this.ctx.vscode.Uri.parse(text, true);
-          if (this.ctx.languageClient.sessionForUri(uri)?.client === session.client) values[uri.toString()] = true;
-        }
+      for (const { uris } of this.#sources.values()) {
+        for (const uri of uris) values[uri] = true;
       }
       await this.ctx.vscode.commands.executeCommand("setContext", "aurelia.relatedFileUris", values);
     } catch (error) {

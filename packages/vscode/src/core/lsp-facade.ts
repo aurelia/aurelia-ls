@@ -356,10 +356,11 @@ export class LspFacade implements Disposable {
   async getRelatedFileSources(
     session: AureliaLanguageClientSession,
     token: CancellationToken,
-    previousResultId?: string,
+    previousResultId: string | undefined,
+    sourceUris: readonly string[],
   ): Promise<RelatedFileSourcesResponse> {
     return this.#sendRequest(
-      session, AureliaProtocolRequest.RelatedFileSources, { previousResultId }, token, "read-currentness",
+      session, AureliaProtocolRequest.RelatedFileSources, { previousResultId, sourceUris }, token, "read-currentness",
     );
   }
 

@@ -4,12 +4,15 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AureliaProtocolRequest,
+  type AureliaSupportSnapshotResponse,
+  type RelatedFileSourcesResponse,
   type RelatedFilesResponse,
   type ResourceInventoryResponse,
   type TemplateResourceAvailabilityResponse,
 } from "../../src/protocol.js";
 import {
   copyFixtureDirectory,
+  createFixture,
   changeDocument,
   fileUri,
   initialize,
@@ -213,6 +216,60 @@ test("resource discovery transports exact project inventory and cursor-selected 
     fs.rmSync(fixture, { recursive: true, force: true });
   }
 });
+
+test("related file keys only open visible projects and survive an independent entrypoint refusal", async () => {
+  const component = [
+    "import Aurelia, { customElement } from 'aurelia';",
+    "import template from './panel.html';",
+    "@customElement({ name: 'demo-panel', template }) export class Panel {}",
+    "Aurelia.app({ host: document.body, component: Panel }).start();",
+  ].join("\n");
+  const projects = ["dashboard", "gallery", "reports"];
+  const files = Object.fromEntries(projects.flatMap(name => [
+    [`${name}/package.json`, JSON.stringify({ name, private: true, dependencies: { aurelia: "2.0.0-rc.2" } })],
+    [`${name}/tsconfig.json`, JSON.stringify({ compilerOptions: { types: [], module: "ESNext" }, include: ["src"] })],
+    [`${name}/src/panel.ts`, component],
+    [`${name}/src/panel.html`, "<template>Panel</template>"],
+  ]));
+  const second = "gallery/src/standalone.ts";
+  const root = createFixture({
+    ...files,
+    [second]: "import Aurelia from 'aurelia'; class Splash {} Aurelia.app(Splash).start();",
+  });
+  const { connection, child, dispose, getStderr } = startServer(root);
+  try {
+    await initialize(connection, child, getStderr, root, { projectRootHintUris: projects.map(name => fileUri(root, name)) });
+    const sources = (sourceUris: string[], previousResultId?: string) =>
+      connection.sendRequest<RelatedFileSourcesResponse>(AureliaProtocolRequest.RelatedFileSources, { sourceUris, previousResultId });
+    const view = (name: string) => fileUri(root, `${name}/src/panel.html`);
+    const pair = (name: string) => [view(name), fileUri(root, `${name}/src/panel.ts`)];
+    const initial = await sources([view("dashboard")]);
+    expect(initial.uris).toEqual(pair("dashboard"));
+    const snapshot = await connection.sendRequest<AureliaSupportSnapshotResponse>(
+      AureliaProtocolRequest.SupportSnapshot, { identitySalt: Buffer.alloc(32, 1).toString("base64url") },
+    );
+    expect(snapshot.analysisCache).toMatchObject({ cachedAppCount: 1 });
+    const visible = [view("dashboard"), view("gallery")];
+    expect(await sources(visible, initial.resultId)).toEqual({
+      uris: null, resultId: initial.resultId, entrypointSelectionRequired: ["gallery"],
+    });
+    expect(await connection.sendRequest(AureliaProtocolRequest.SourceOwnership, { uri: view("gallery") }))
+      .toMatchObject({ templateOwned: false, entrypointSelectionRequired: ["gallery"] });
+    expect(await connection.sendRequest(AureliaProtocolRequest.RelatedFiles, { uri: view("dashboard") }))
+      .toEqual([expect.objectContaining({ uri: pair("dashboard")[1] })]);
+
+    // An unsaved repair removes the second application graph; no restart or aggregate policy.
+    openDocument(connection, fileUri(root, second), "typescript", "export class Splash {}");
+    const repaired = await sources(visible, initial.resultId);
+    expect(repaired.entrypointSelectionRequired).toBeUndefined();
+    expect(repaired.uris).toEqual([...pair("dashboard"), ...pair("gallery")].sort());
+  } finally {
+    dispose();
+    child.kill("SIGKILL");
+    await waitForExit(child);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
 
 test("related files follow a deeply nested convention pair in both directions", async () => {
   const fixture = copyFixtureDirectory(conventionFixture);

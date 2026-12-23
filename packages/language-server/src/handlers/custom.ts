@@ -19,6 +19,7 @@ import {
 import {
   canonicalTypeSystemPath,
   frameworkRegistrationCapabilityFromString,
+  isSemanticApplicationEntrypointSelectionRequiredError,
   SemanticRuntimeAnswerSelection,
   SemanticRuntimeAnswerResult,
   type SemanticRuntimeAnswer,
@@ -512,7 +513,10 @@ export async function handleSourceOwnership(
   const answer = await operation.authoredSourceOwnership(params.uri);
   // Runtime template-edit ownership intentionally includes script-side inline-template carriers. The document-language
   // protocol is narrower: only converged external/HTML template sources may opt an HTML document into Aurelia mode.
-  const templateOwned = await authoredTemplateDocumentOwned(ctx, operation, sourceFilePath, answer.value.owners);
+  const entrypointSelectionRequired: string[] = [];
+  const templateOwned = await authoredTemplateDocumentOwned(
+    ctx, operation, sourceFilePath, answer.value.owners, entrypointSelectionRequired,
+  );
   const request = params.embeddedValidation;
   let embeddedValidation: SourceOwnershipResponse["embeddedValidation"];
   if (templateOwned && answer.value.owners.length === 1 && request && (request.styles || request.scripts)) {
@@ -539,6 +543,7 @@ export async function handleSourceOwnership(
     sourceUri: ctx.documentUris.resolve(params.uri).uri,
     answer: mapRuntimeAnswer(answer),
     templateOwned,
+    ...(entrypointSelectionRequired.length > 0 && { entrypointSelectionRequired }),
     ...(embeddedValidation && { embeddedValidation }),
     owners: answer.value.owners.map((owner) => ({
       projectKey: owner.projectKey,
@@ -549,11 +554,27 @@ export async function handleSourceOwnership(
   };
 }
 
+/** A refused project cannot establish a pair, but does not invalidate a sibling's independent proof. */
+async function projectTemplateOwnership(
+  operation: SemanticRuntimeLspOperation,
+  projectKey: string,
+  entrypointSelectionRequired: string[],
+) {
+  try {
+    return (await operation.templateDocumentOwnership(projectKey)).value;
+  } catch (error) {
+    if (!isSemanticApplicationEntrypointSelectionRequiredError(error) || error.projectKey !== projectKey) throw error;
+    entrypointSelectionRequired.push(projectKey);
+    return null;
+  }
+}
+
 async function authoredTemplateDocumentOwned(
   ctx: ServerContext,
   operation: SemanticRuntimeLspOperation,
   sourceFilePath: string,
   owners: readonly { readonly projectKey: string; readonly role: string }[],
+  entrypointSelectionRequired: string[],
 ): Promise<boolean> {
   const templateProjectKeys = [...new Set(
     owners
@@ -568,8 +589,8 @@ async function authoredTemplateDocumentOwned(
   for (const projectKey of templateProjectKeys) {
     // The converged ownership set belongs to the project generation, not the requested document. One retained bounded
     // answer can therefore recheck every open HTML document in the project without materializing application topology.
-    const ownership = await operation.templateDocumentOwnership(projectKey);
-    if (semanticTemplateDocumentOwnershipOwnsSource(ownership.value, (source) => {
+    const ownership = await projectTemplateOwnership(operation, projectKey, entrypointSelectionRequired);
+    if (ownership && semanticTemplateDocumentOwnershipOwnsSource(ownership, (source) => {
       const candidate = semanticSourceReferenceFilePath(source, ctx.documentUris);
       return candidate != null && canonicalTypeSystemPath(candidate) === requested;
     })) {
@@ -933,22 +954,61 @@ function renameFromTsBlocked(
   };
 }
 
+function isRelatedFileScope(value: unknown): value is readonly string[] {
+  return Array.isArray(value) && value.every(uri => typeof uri === "string");
+}
+
 /** File URIs whose current project has an actual navigable counterpart. */
 export async function handleRelatedFileSources(
   ctx: ServerContext,
   operation: SemanticRuntimeLspOperation,
   previousResultId?: string,
+  sourceUris?: readonly string[],
 ): Promise<RelatedFileSourcesResponse> {
-  const summary = await operation.workspaceSummary(true);
+  if (sourceUris !== undefined && !isRelatedFileScope(sourceUris)) {
+    throw new ResponseError(ErrorCodes.InvalidParams, "Expected an array of related-file source URIs.");
+  }
+  // Match the exact-owner requirement of getRelatedFiles. Authored ownership is a boot-index
+  // lookup; template ownership, by contrast, can build an entire app on a cold project.
+  const owners = new Map<string, string | null>();
+  const ownerOf = async (uri: string) => {
+    const file = ctx.documentUris.authoredHostPath(uri);
+    if (file == null) return null;
+    const key = canonicalTypeSystemPath(file);
+    if (!owners.has(key)) {
+      const { owners: matches } = (await operation.authoredSourceOwnership(uri)).value;
+      owners.set(key, matches.length === 1 ? matches[0]!.projectKey : null);
+    }
+    const projectKey = owners.get(key);
+    return projectKey == null ? null : { projectKey, key };
+  };
+  const visible = new Map<string, Set<string>>();
+  for (const uri of sourceUris ?? []) {
+    const owner = await ownerOf(uri);
+    if (!owner) continue;
+    const paths = visible.get(owner.projectKey) ?? new Set<string>();
+    paths.add(owner.key);
+    visible.set(owner.projectKey, paths);
+  }
+  const entrypointSelectionRequired: string[] = [];
   const sources = new Set<string>();
-  for (const project of summary.value.projects) {
+  const projects = sourceUris && !visible.size ? [] : (await operation.workspaceSummary(true)).value.projects;
+  for (const project of projects) {
     if (project.analysisKind !== "app-world" && project.analysisKind !== "resource-library-authoring") continue;
-    const ownership = await operation.templateDocumentOwnership(project.projectKey);
-    for (const uri of relatedFileSourceUris(ownership.value, ctx.documentUris)) sources.add(uri);
+    const paths = visible.get(project.projectKey);
+    if (sourceUris && !paths) continue;
+    const ownership = await projectTemplateOwnership(operation, project.projectKey, entrypointSelectionRequired);
+    if (!ownership) continue;
+    for (const uri of relatedFileSourceUris(ownership, ctx.documentUris, paths)) {
+      if ((await ownerOf(uri))?.projectKey === project.projectKey) sources.add(uri);
+    }
   }
   const uris = [...sources].sort();
   const resultId = createHash("sha256").update(JSON.stringify(uris)).digest("hex");
-  return { resultId, uris: previousResultId === resultId ? null : uris };
+  return {
+    resultId, uris: previousResultId === resultId ? null : uris,
+    ...(entrypointSelectionRequired.length > 0 && { entrypointSelectionRequired }),
+  };
 }
 
 export async function handleGetRelatedFiles(
@@ -1073,7 +1133,8 @@ export function registerCustomHandlers(ctx: ServerContext): void {
         (guard) => handleTemplateResourceAvailability(ctx, params, guard)),
   );
   connection.onRequest(AureliaProtocolRequest.RelatedFileSources, (params, token) =>
-    request(ctx, "relatedFileSources", token, undefined, (guard) => handleRelatedFileSources(ctx, guard, params?.previousResultId)));
+    request(ctx, "relatedFileSources", token, undefined,
+      (guard) => handleRelatedFileSources(ctx, guard, params?.previousResultId, params?.sourceUris)));
 
   connection.onRequest(AureliaProtocolRequest.RelatedFiles, (params, token) =>
     documentRequest(ctx, "getRelatedFiles", token, params.uri,

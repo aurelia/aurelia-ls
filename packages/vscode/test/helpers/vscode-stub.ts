@@ -122,6 +122,7 @@ interface RecordedActions {
   fireWorkspaceFoldersChanged(): void;
   fireConfigurationChanged(section?: string, resource?: string): void;
   fireActiveTextEditorChanged(editor: unknown): void;
+  fireVisibleTextEditorsChanged(editors: readonly unknown[]): void;
   fireDocumentOpened(document: StubDocument): void;
   fireDocumentChanged(document: StubDocument): void;
   fireDocumentSaved(document: StubDocument): void;
@@ -158,6 +159,8 @@ export interface StubVscodeApi {
   };
   window: {
     activeTextEditor: unknown;
+    visibleTextEditors: readonly unknown[];
+    onDidChangeVisibleTextEditors: (listener: (editors: readonly unknown[]) => void) => Disposable;
     showInformationMessage: (message: string, ...items: string[]) => Promise<string | undefined>;
     showErrorMessage: (message: string, ...items: string[]) => Promise<string | undefined>;
     showTextDocument: (doc: StubDocument, opts?: unknown) => Promise<{ document: StubDocument }>;
@@ -510,6 +513,7 @@ export function createVscodeApi(options: CreateVscodeApiOptions = {}): { vscode:
   const documentSaved = new EventEmitter<StubDocument>();
   const documentClosed = new EventEmitter<StubDocument>();
   const activeTextEditorChanged = new EventEmitter<unknown>();
+  const visibleTextEditorsChanged = new EventEmitter<readonly unknown[]>();
   const workspaceFolders = options.workspaceFolders?.map((folder, index) => ({
     name: folder.name,
     index,
@@ -657,6 +661,8 @@ export function createVscodeApi(options: CreateVscodeApiOptions = {}): { vscode:
   };
 
   const window = {
+    visibleTextEditors: [] as readonly unknown[],
+    onDidChangeVisibleTextEditors: (listener: (editors: readonly unknown[]) => void) => visibleTextEditorsChanged.event(listener),
     get activeTextEditor() {
       return options.activeTextEditor ?? null;
     },
@@ -784,6 +790,10 @@ export function createVscodeApi(options: CreateVscodeApiOptions = {}): { vscode:
       fireActiveTextEditorChanged: (editor) => {
         options.activeTextEditor = editor;
         activeTextEditorChanged.fire(editor);
+      },
+      fireVisibleTextEditorsChanged: (editors) => {
+        window.visibleTextEditors = editors;
+        visibleTextEditorsChanged.fire(editors);
       },
       fireDocumentOpened: (document) => {
         if (!textDocuments.includes(document)) textDocuments.push(document);

@@ -115,7 +115,7 @@ export type AureliaServerRequests = Pick<{
   [AureliaProtocolRequest.TemplateResourceAvailability]: Rpc<TemplateResourceAvailabilityParams, TemplateResourceAvailabilityResponse>;
   [AureliaProtocolRequest.ResourceAvailabilityExplanation]: Rpc<ResourceAvailabilityExplanationParams, ResourceAvailabilityExplanationResponse>;
   [AureliaProtocolRequest.RelatedFiles]: Rpc<DocumentUriParams, RelatedFilesResponse>;
-  [AureliaProtocolRequest.RelatedFileSources]: Rpc<{ previousResultId?: string }, RelatedFileSourcesResponse>;
+  [AureliaProtocolRequest.RelatedFileSources]: Rpc<RelatedFileSourcesParams, RelatedFileSourcesResponse>;
   [AureliaProtocolRequest.WorkspaceStatus]: Rpc<WorkspaceStatusParams, WorkspaceStatusResponse | null>;
   [AureliaProtocolRequest.RenameFromTypeScript]: Rpc<RenameFromTsParams, RenameFromTsResponse>;
 }, ServerMethod>;
@@ -1661,7 +1661,7 @@ export type ActiveFileCheckResponse =
       }
   ));
 
-export interface SourceOwnershipResponse {
+export interface SourceOwnershipResponse extends TemplateOwnershipLimits {
   /** Exact revision examined for embedded validation. Null diagnostics keep the native language mode. */
   readonly embeddedValidation?: {
     readonly revision: string;
@@ -2003,8 +2003,19 @@ export interface RelatedFileCandidate {
 
 export type RelatedFilesResponse = readonly RelatedFileCandidate[];
 
-/** Omit the unchanged URI list when the client already holds this exact set of navigable files. */
-export interface RelatedFileSourcesResponse {
+interface TemplateOwnershipLimits {
+  /** Projects where multiple application graphs prevented a template proof. Never combined implicitly. */
+  readonly entrypointSelectionRequired?: readonly string[];
+}
+
+export interface RelatedFileSourcesParams {
+  readonly previousResultId?: string;
+  /** Visible origins and their immediate counterparts only. Omit for the entire workspace. */
+  readonly sourceUris?: readonly string[];
+}
+
+/** Omit only the unchanged URI list; limits describe this read even when the keys are unchanged. */
+export interface RelatedFileSourcesResponse extends TemplateOwnershipLimits {
   readonly resultId: string;
   readonly uris: readonly string[] | null;
 }
