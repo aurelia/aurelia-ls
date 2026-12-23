@@ -91,7 +91,7 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
   directoryExists(directoryName: string): boolean {
     this.beforeHostOperation?.();
     try {
-      return statSync(directoryName).isDirectory();
+      return statSync(directoryName, { throwIfNoEntry: false })?.isDirectory() === true;
     } catch {
       return false;
     }

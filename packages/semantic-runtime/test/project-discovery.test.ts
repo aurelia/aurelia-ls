@@ -8,6 +8,9 @@ import {
   SemanticRuntimeProjectInputAuthority,
 } from '../src/index.js';
 import { bootWorkspace } from '../src/boot/boot-workspace.js';
+import { AuthoredSourceBoundary } from '../src/boot/source-boundary.js';
+import { discoverSourceFiles } from '../src/boot/source-discovery.js';
+import { NodeSemanticRuntimeProjectInputHost } from '../src/kernel/project-input.js';
 import { KernelStore } from '../src/kernel/store.js';
 
 const temporaryRoots: string[] = [];
@@ -17,6 +20,30 @@ afterEach(async () => {
 });
 
 describe('boot project discovery', () => {
+  test('probes file existence only for eligible names, without pruning directories that look like assets', async () => {
+    const root = await createWorkspace();
+    const view = await writeWorkspaceFile(root, 'assets.pack/view.html', '<template></template>');
+    const image = await writeWorkspaceFile(root, 'image.SVG', '<svg/>');
+    const hidden = await writeWorkspaceFile(root, 'deleted.ts', '');
+    const probed: string[] = [];
+    const host = new NodeSemanticRuntimeProjectInputHost({
+      fileExists(file) {
+        probed.push(file);
+        return file === hidden ? false : undefined;
+      },
+      readFile: () => undefined,
+    });
+    const boundary = new AuthoredSourceBoundary(root);
+    expect(discoverSourceFiles(host, root, boundary).sourceFiles.map(f => f.path)).toEqual(['assets.pack/view.html']);
+    expect(probed).toEqual([view, hidden]);
+    probed.length = 0;
+    expect(discoverSourceFiles(host, root, boundary, { extensions: new Set(['.svg']) })
+      .sourceFiles.map(f => f.path)).toEqual(['image.SVG']);
+    expect(probed).toEqual([image]);
+    expect(host.directoryExists(path.join(root, 'absent'))).toBe(false);
+    expect(host.directoryExists(path.join(image, 'child'))).toBe(false);
+  });
+
   test('retains application ownership across nested module-format and compiler scopes', async () => {
     const root = await createWorkspace();
     await writeWorkspaceFile(root, 'package.json', JSON.stringify({ name: 'workspace', workspaces: ['src/member'] }));

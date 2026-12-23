@@ -108,7 +108,7 @@ function visitSourceDiscoveryDirectory(frame: SourceDiscoveryFrame, directory: s
     const entryPath = join(directory, entryName);
     if (frame.host.directoryExists(entryPath)) {
       visitChildSourceDirectory(frame, directory, entryName);
-    } else if (frame.host.fileExists(entryPath)) {
+    } else {
       admitSourceFileEntry(frame, entryPath);
     }
   }
@@ -156,7 +156,7 @@ function admitExplicitOutputFiles(frame: SourceDiscoveryFrame, roots: readonly s
     const key = canonicalTypeSystemPath(fileName);
     if (!roots.some(root => isTypeSystemPathAtOrUnder(key, root)) || !frame.boundary.contains(fileName)) continue;
     if (sourceDiscoveryShouldStop(frame)) return;
-    if (frame.host.fileExists(fileName)) admitSourceFileEntry(frame, fileName);
+    admitSourceFileEntry(frame, fileName);
   }
 }
 
@@ -164,7 +164,8 @@ function admitSourceFileEntry(
   frame: SourceDiscoveryFrame,
   absolutePath: string,
 ): void {
-  if (!frame.extensions.has(extname(absolutePath).toLowerCase())) {
+  // Only capture existence as a workspace input if it can change admission.
+  if (!frame.extensions.has(extname(absolutePath).toLowerCase()) || !frame.host.fileExists(absolutePath)) {
     return;
   }
   const projectPath = relative(frame.rootDir, absolutePath).replace(/\\/g, '/');
