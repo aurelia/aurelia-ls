@@ -1100,6 +1100,77 @@ describe("ViewsFeature resource inventory lifecycle", () => {
     harness.dispose();
   });
 
+  test("hiding the view cancels passive discovery and defers one replacement until reveal", async () => {
+    const first = deferred<unknown>();
+    const getResourceInventory = vi.fn()
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValue(navigableInventorySnapshot());
+    const harness = createHarness({ visible: true, getResourceInventory });
+    const firstToken = getResourceInventory.mock.calls[0]![1];
+    harness.setVisible(false);
+    expect(firstToken.isCancellationRequested).toBe(true);
+    await vi.waitFor(() => expect(harness.readSupportState()).toMatchObject({
+      dirtyAll: true, refreshInFlight: false,
+    }));
+    harness.fireAnalysisChanged();
+    expect(getResourceInventory).toHaveBeenCalledOnce();
+    expect(harness.getAnalysisLimitations).not.toHaveBeenCalled();
+
+    harness.setVisible(true);
+    await waitForRootCount(harness.treeDataProvider, 1);
+    first.resolve(failedInventorySnapshot("file:///work/a"));
+    await Promise.resolve();
+    expect(JSON.stringify(await resourceRoots(harness.treeDataProvider))).toContain("product-card");
+    expect(getResourceInventory).toHaveBeenCalledTimes(2);
+    expect(harness.getAnalysisLimitations).toHaveBeenCalledOnce();
+    harness.dispose();
+  });
+
+  test("requeues the same scope when a hidden view cancels passive limitation decoration", async () => {
+    const held = deferred<unknown>();
+    const getAnalysisLimitations = vi.fn()
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(() => held.promise)
+      .mockResolvedValue(null);
+    const harness = createHarness({
+      visible: true, getAnalysisLimitations, getResourceInventory: async () => navigableInventorySnapshot(),
+    });
+    await waitForRootCount(harness.treeDataProvider, 1);
+    const retained = await resourceRoots(harness.treeDataProvider);
+    harness.fireAnalysisChanged();
+    await vi.waitFor(() => expect(getAnalysisLimitations).toHaveBeenCalledTimes(2));
+    harness.setVisible(false);
+    expect(getAnalysisLimitations.mock.calls[1]![1].isCancellationRequested).toBe(true);
+    await vi.waitFor(() => expect(harness.readSupportState()).toMatchObject({
+      dirtyAll: false, dirtyWorkspaceCount: 1, refreshInFlight: false,
+    }));
+    expect(await resourceRoots(harness.treeDataProvider)).toEqual(retained);
+    harness.setVisible(true);
+    await vi.waitFor(() => expect(getAnalysisLimitations).toHaveBeenCalledTimes(3));
+    expect(getAnalysisLimitations.mock.calls[2]![0]).toMatchObject({ workspaceKey: "file:///work/a" });
+    held.resolve(null);
+    harness.dispose();
+  });
+
+  test("hiding the view does not cancel a user-requested refresh", async () => {
+    const explicit = deferred<unknown>();
+    const getResourceInventory = vi.fn()
+      .mockResolvedValueOnce(navigableInventorySnapshot())
+      .mockImplementationOnce(() => explicit.promise);
+    const harness = createHarness({ visible: true, getResourceInventory });
+    await waitForRootCount(harness.treeDataProvider, 1);
+    const refresh = harness.refreshCommand();
+    const token = getResourceInventory.mock.calls[1]![1];
+    harness.setVisible(false);
+    expect(token.isCancellationRequested).toBe(false);
+    explicit.resolve(navigableInventorySnapshot(false));
+    await refresh;
+    expect(JSON.stringify(await resourceRoots(harness.treeDataProvider))).not.toContain("product-card");
+    harness.setVisible(true);
+    expect(getResourceInventory).toHaveBeenCalledTimes(2);
+    harness.dispose();
+  });
+
   test("retains a forced hidden demand across a superseded trailing refresh", async () => {
     const first = deferred<null>();
     const getResourceInventory = vi.fn()

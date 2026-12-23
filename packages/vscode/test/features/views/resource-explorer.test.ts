@@ -348,6 +348,48 @@ function findNode(nodes: readonly Node[], label: string): Node | undefined {
 }
 
 describe("ResourceExplorerProvider", () => {
+  test("does not issue teardown context writes or warn when the workbench cancels pending writes", async () => {
+    const inventory = response([readyProject([], "app", "open")]);
+    const harness = createHarness(
+      async () => inventory,
+      async () => limitationsResponse([{ projectKey: "app", rows: [limitationRow()] }]),
+    );
+    const pending = deferred<void>();
+    const publish = vi.spyOn(harness.vscode.commands, "executeCommand")
+      .mockImplementation(async () => { await pending.promise; throw new Error("Canceled"); });
+    await harness.provider.refresh();
+    expect(publish).toHaveBeenCalledWith("setContext", "aurelia.resourceExplorerHasIssues", true);
+    expect(publish).toHaveBeenCalledWith("setContext", "aurelia.resourceExplorerHasAnalysisReview", true);
+    harness.provider.dispose();
+    pending.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(publish).toHaveBeenCalledTimes(2);
+    expect(harness.logger.warn).not.toHaveBeenCalled();
+  });
+
+  test("retries rejected live context updates on the next publication, even for the same values", async () => {
+    const inventory = response([readyProject([], "app", "open")]);
+    const harness = createHarness(
+      async () => inventory,
+      async () => limitationsResponse([{ projectKey: "app", rows: [limitationRow()] }]),
+    );
+    const publish = vi.spyOn(harness.vscode.commands, "executeCommand")
+      .mockRejectedValueOnce(new Error("Canceled"))
+      .mockRejectedValueOnce(new Error("live failure"));
+    await harness.provider.refresh();
+    expect(harness.logger.warn).toHaveBeenCalledWith("resourceExplorer.context.failed", { message: "Canceled" });
+    expect(harness.logger.warn).toHaveBeenCalledWith("resourceExplorer.analysisReviewContext.failed", {
+      message: "live failure",
+    });
+    await harness.provider.refresh();
+    expect(harness.recorded.contextValues.get("aurelia.resourceExplorerHasIssues")).toBe(true);
+    expect(harness.recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(true);
+    await harness.provider.refresh();
+    expect(publish).toHaveBeenCalledTimes(4);
+    harness.provider.dispose();
+  });
+
   test("a malformed resource length cannot poison the retained inventory or its support counts", async () => {
     const invalid = response([{ ...readyProject([]), resources: { length: "SyntheticCanary" } }]);
     const valid = response([readyProject([resource({ identityKey: "local:usable", name: "usable" })])]);

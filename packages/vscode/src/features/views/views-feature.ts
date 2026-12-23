@@ -60,6 +60,7 @@ export const ViewsFeature: ClientFeature = {
     let dirtyAll = true;
     const dirtyWorkspaceKeys = new Set<string>();
     let forceWhileHidden = false;
+    let drainWhileHidden = false;
     let refreshDrain: Promise<void> | null = null;
     const noActiveRefresh = Symbol("no-active-resource-refresh");
     let activeRefreshScope: string | null | typeof noActiveRefresh = noActiveRefresh;
@@ -89,7 +90,7 @@ export const ViewsFeature: ClientFeature = {
       // analysis invalidations can supersede that attempt while it is in
       // flight, so retain the permission until this drain has consumed the
       // causally requeued work.
-      let drainWhileHidden = forceWhileHidden;
+      drainWhileHidden = forceWhileHidden;
       forceWhileHidden = false;
 
       const operation = (async () => {
@@ -126,6 +127,7 @@ export const ViewsFeature: ClientFeature = {
       })();
       refreshDrain = operation.finally(() => {
         refreshDrain = null;
+        drainWhileHidden = false;
         if (acceptingRefreshes && hasDirtyRefresh() && (view.visible || forceWhileHidden)) {
           void drainRefresh();
         }
@@ -148,7 +150,7 @@ export const ViewsFeature: ClientFeature = {
       if (force) forceWhileHidden = true;
       return drainRefresh();
     };
-    const invalidateWorkspace = (workspaceKey: string): Promise<void> => {
+    const invalidateWorkspace = (workspaceKey: string, force = false): Promise<void> => {
       observe("invalidation", { scope: "workspace", workspaceKey, visible: view.visible });
       if (activeRefreshScope === null || dirtyAll) {
         explorer.markUpdating(null);
@@ -168,12 +170,20 @@ export const ViewsFeature: ClientFeature = {
         if (!dirtyAll) dirtyWorkspaceKeys.add(workspaceKey);
         observe("requeued", { scope: "workspace", workspaceKey });
       }
+      if (force) forceWhileHidden = true;
       return drainRefresh();
     };
 
     own(view.onDidChangeVisibility((event) => {
       observe("visibility", { visible: event.visible, viewId: AureliaView.ResourceExplorer });
-      if (event.visible) void drainRefresh();
+      if (event.visible) {
+        void drainRefresh();
+      } else if (!drainWhileHidden && !forceWhileHidden && activeRefreshScope !== noActiveRefresh) {
+        // A collapsed view no longer needs a passive read. Preserve the exact
+        // pending scope for reveal; explicit commands still own their result.
+        if (activeRefreshScope == null) void invalidateAll();
+        else void invalidateWorkspace(activeRefreshScope);
+      }
     }));
     // The server publishes only after a newer semantic generation has settled.
     own(ctx.lsp.onAnalysisChanged((payload) => {
@@ -236,7 +246,7 @@ export const ViewsFeature: ClientFeature = {
           );
           observe("recovery-choice", { action, choice: recovery ?? "dismissed" });
           if (recovery === "Retry") {
-            await invalidateWorkspace(request.workspaceKey);
+            await invalidateWorkspace(request.workspaceKey, true);
             continue;
           }
           if (recovery === "Open Aurelia Output") {
@@ -279,7 +289,7 @@ export const ViewsFeature: ClientFeature = {
       (target: unknown) => {
         const workspaceKey = explorer.retryWorkspaceFor(target);
         observe("retry", { workspaceKey, admitted: workspaceKey != null });
-        return workspaceKey == null ? Promise.resolve() : invalidateWorkspace(workspaceKey);
+        return workspaceKey == null ? Promise.resolve() : invalidateWorkspace(workspaceKey, true);
       },
     ));
     own(ctx.vscode.commands.registerCommand(

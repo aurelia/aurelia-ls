@@ -894,8 +894,7 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
   #refreshGeneration = 0;
   #publicationWorkspaceKey: string | null = null;
   #publicationFingerprint: string | null = null;
-  #issueContext: boolean | null = null;
-  #analysisReviewContext: boolean | null = null;
+  readonly #contexts = new Map<string, { readonly value: boolean; failed: boolean }>();
   #analysisLimitations: readonly AnalysisLimitationPublication[] = [];
   #activeRefreshCancellation: CancellationTokenSource | null = null;
 
@@ -931,8 +930,9 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
     this.#updatingAll = false;
     this.#updatingWorkspaceKeys.clear();
     this.#view = null;
-    this.#setIssueContext(false);
-    this.#setAnalysisReviewContext(false);
+    // VS Code can already be closing. attachView resets both keys on the
+    // next activation; previous writes no longer own a live publication.
+    this.#contexts.clear();
     this.#changeEmitter.dispose();
   }
 
@@ -1019,8 +1019,8 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
       updatingAll: this.#updatingAll,
       updatingWorkspaceCount: this.#updatingWorkspaceKeys.size,
       staleWorkspaceCount: this.#staleWorkspaceKeys.size,
-      hasIssues: this.#issueContext === true,
-      hasAnalysisReview: this.#analysisReviewContext === true,
+      hasIssues: this.#contexts.get(AureliaContext.ResourceExplorerHasIssues)?.value === true,
+      hasAnalysisReview: this.#contexts.get(AureliaContext.ResourceExplorerHasAnalysisReview)?.value === true,
       counts: Object.freeze({ ...counts }),
     });
   }
@@ -1251,32 +1251,31 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
   }
 
   #publishViewState(): void {
+    if (this.#view == null) return;
     const counts = resourceResponseCounts(this.#response);
-    if (this.#view != null) {
-      this.#view.description = counts.projects === 0
-        ? undefined
-        : counts.failures > 0 || counts.incomplete > 0 || this.#staleWorkspaceKeys.size > 0
-          ? formatKnownResourceCount(counts.resources)
-          : formatResourceCount(counts.resources);
-      this.#view.message = this.#viewMessage(counts);
-    }
-    this.#setIssueContext(
-      this.#phase.kind === "failed"
+    this.#view.description = counts.projects === 0
+      ? undefined
+      : counts.failures > 0 || counts.incomplete > 0 || this.#staleWorkspaceKeys.size > 0
+        ? formatKnownResourceCount(counts.resources)
+        : formatResourceCount(counts.resources);
+    this.#view.message = this.#viewMessage(counts);
+    const hasIssues = this.#phase.kind === "failed"
       || this.#staleWorkspaceKeys.size > 0
       || counts.failures > 0
-      || counts.incomplete > 0,
-    );
-    this.#setAnalysisReviewContext(hasCurrentAnalysisLimitationRows(this.#analysisLimitations));
+      || counts.incomplete > 0;
+    const hasAnalysisReview = hasCurrentAnalysisLimitationRows(this.#analysisLimitations);
+    void this.#setContext(AureliaContext.ResourceExplorerHasIssues, hasIssues);
+    void this.#setContext(AureliaContext.ResourceExplorerHasAnalysisReview, hasAnalysisReview);
     this.#observe("view-state", {
       generation: this.#refreshGeneration,
       state: this.#phase.kind,
       message: this.#view?.message ?? null,
       description: this.#view?.description ?? null,
-      hasIssues: this.#issueContext === true,
+      hasIssues,
       updatingAll: this.#updatingAll,
       updatingWorkspaceCount: this.#updatingWorkspaceKeys.size,
       staleWorkspaceCount: this.#staleWorkspaceKeys.size,
-      hasAnalysisReview: this.#analysisReviewContext === true,
+      hasAnalysisReview,
     });
   }
 
@@ -1346,32 +1345,22 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
     if (!this.#updatingAll) this.#updatingWorkspaceKeys.delete(workspaceKey);
   }
 
-  #setIssueContext(value: boolean): void {
-    if (this.#issueContext === value) return;
-    this.#issueContext = value;
-    void this.#vscode.commands.executeCommand(
-      "setContext",
-      AureliaContext.ResourceExplorerHasIssues,
-      value,
-    ).then(undefined, (error) => {
-      this.#logger.warn("resourceExplorer.context.failed", {
-        message: error instanceof Error ? error.message : String(error),
-      });
-    });
-  }
-
-  #setAnalysisReviewContext(value: boolean): void {
-    if (this.#analysisReviewContext === value) return;
-    this.#analysisReviewContext = value;
-    void this.#vscode.commands.executeCommand(
-      "setContext",
-      AureliaContext.ResourceExplorerHasAnalysisReview,
-      value,
-    ).then(undefined, (error) => {
-      this.#logger.warn("resourceExplorer.analysisReviewContext.failed", {
-        message: error instanceof Error ? error.message : String(error),
-      });
-    });
+  async #setContext(key: typeof AureliaContext[keyof typeof AureliaContext], value: boolean): Promise<void> {
+    const previous = this.#contexts.get(key);
+    if (previous?.value === value && !previous.failed) return;
+    const request = { value, failed: false };
+    this.#contexts.set(key, request);
+    try {
+      await this.#vscode.commands.executeCommand("setContext", key, value);
+    } catch (error) {
+      if (this.#contexts.get(key) !== request) return;
+      // Remember the semantic state, but retry the rejected write on the next publication.
+      request.failed = true;
+      const event = key === AureliaContext.ResourceExplorerHasIssues
+        ? "resourceExplorer.context.failed"
+        : "resourceExplorer.analysisReviewContext.failed";
+      this.#logger.warn(event, { message: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   #observeTreePublication(publicationKind: string): void {
