@@ -29,6 +29,7 @@ export type OpenTextDocumentListener = (
 interface IndexedOpenDocument {
   readonly document: TextDocument;
   readonly canonicalKey: string;
+  readonly directLeaf: string | null;
   /** Pin the link at open: a later junction replacement must not move this buffer's edits. */
   readonly physical: PhysicalSource | null;
   readonly sequence: number;
@@ -79,14 +80,23 @@ interface CanonicalOpenDocumentBucket {
   current: IndexedOpenDocument;
 }
 
+function countLeaf(counts: Map<string, number>, leaf: string, delta: 1 | -1): void {
+  const count = (counts.get(leaf) ?? 0) + delta;
+  if (count === 0) counts.delete(leaf);
+  else counts.set(leaf, count);
+}
+
 export class OpenDocumentSourceTextOverlay implements
   SemanticRuntimeSourceTextOverlay,
   SemanticRuntimeProjectInputCurrentnessPolicy
 {
   private readonly documentsByUri = new Map<string, IndexedOpenDocument>();
   private readonly documentsByCanonicalKey = new Map<string, CanonicalOpenDocumentBucket>();
+  // An unsaved or excluded document may have no physical pin; a linked
+  // editor can have a different physical leaf. Neither index grants text.
+  private readonly directLeafCounts = new Map<string, number>();
   private readonly physicalDocuments = new Map<string, Set<IndexedOpenDocument>>();
-  private readonly openLeafCounts = new Map<string, number>();
+  private readonly physicalLeafCounts = new Map<string, number>();
   // didClose reaches lifecycle after it reaches the overlay. Retain the old pin for the
   // closing event, without keeping the document (or its lookup history) alive.
   private readonly pins = new WeakMap<TextDocument, PhysicalSource>();
@@ -111,8 +121,9 @@ export class OpenDocumentSourceTextOverlay implements
     const previous = new Map(this.documentsByUri);
     this.documentsByUri.clear();
     this.documentsByCanonicalKey.clear();
+    this.directLeafCounts.clear();
     this.physicalDocuments.clear();
-    this.openLeafCounts.clear();
+    this.physicalLeafCounts.clear();
     for (const document of this.documents.all()) {
       this.synchronize(document, previous.get(document.uri)?.physical ?? undefined);
     }
@@ -282,7 +293,7 @@ export class OpenDocumentSourceTextOverlay implements
   private linkedPresentations(fileName: string): ReadonlySet<IndexedOpenDocument> | undefined {
     // Directory links preserve the leaf name. Only a plausible open dependency can
     // trigger a realpath probe; existence checks and ordinary misses remain lexical.
-    if (!this.openLeafCounts.has(path.basename(fileName).toLowerCase())) return undefined;
+    if (!this.physicalLeafCounts.has(path.basename(fileName).toLowerCase())) return undefined;
     // A nested project in a junction-backed workspace can resolve a sibling to
     // its actual path outside the lexical root. Its original presentation still
     // has to prove it is part of this workspace before we can use its text.
@@ -340,6 +351,12 @@ export class OpenDocumentSourceTextOverlay implements
     // readFile separately checks physical aliases, including moved links.
     if (this.documents.onDidOpen != null) {
       if (this.documentsByCanonicalKey.size === 0) return null;
+      // Avoid normalizing the entire path for ordinary dependency misses.
+      // Both separators occur in host paths. Leave terminal dot segments
+      // and nonstandard spellings to the existing projection rules.
+      const leaf = path.win32.basename(fileName);
+      if (path.isAbsolute(fileName) && /^[\w.-]*\w$/u.test(leaf)
+        && !this.directLeafCounts.has(leaf.toLowerCase())) return null;
       const key = this.documentUris.hostFileLookupKey(fileName);
       if (key != null && !this.documentsByCanonicalKey.has(key)) return null;
     }
@@ -354,20 +371,23 @@ export class OpenDocumentSourceTextOverlay implements
       : pin ?? workspacePhysicalSource(this.documentUris, fileName);
     this.close(document.uri);
     const canonicalKey = this.documentUris.key(document.uri);
+    const hostPath = fileName ?? this.documentUris.hostPath(document.uri);
     const indexed: IndexedOpenDocument = {
       document,
       canonicalKey,
+      directLeaf: hostPath == null ? null : path.win32.basename(hostPath).toLowerCase(),
       physical,
       sequence: ++this.sequence,
     };
     this.documentsByUri.set(document.uri, indexed);
+    if (indexed.directLeaf != null) countLeaf(this.directLeafCounts, indexed.directLeaf, 1);
     if (physical) this.pins.set(document, physical);
     else this.pins.delete(document);
     if (physical?.workspacePath != null) {
       let linked = this.physicalDocuments.get(physical.key);
       if (linked == null) this.physicalDocuments.set(physical.key, linked = new Set());
       linked.add(indexed);
-      this.openLeafCounts.set(physical.leaf, (this.openLeafCounts.get(physical.leaf) ?? 0) + 1);
+      countLeaf(this.physicalLeafCounts, physical.leaf, 1);
     }
 
     const bucket = this.documentsByCanonicalKey.get(canonicalKey);
@@ -386,14 +406,13 @@ export class OpenDocumentSourceTextOverlay implements
     const indexed = this.documentsByUri.get(uri);
     if (indexed == null) return;
     this.documentsByUri.delete(uri);
+    if (indexed.directLeaf != null) countLeaf(this.directLeafCounts, indexed.directLeaf, -1);
     const physical = indexed.physical;
     if (physical?.workspacePath != null) {
       const linked = this.physicalDocuments.get(physical.key)!;
       linked.delete(indexed);
       if (linked.size === 0) this.physicalDocuments.delete(physical.key);
-      const count = this.openLeafCounts.get(physical.leaf)! - 1;
-      if (count === 0) this.openLeafCounts.delete(physical.leaf);
-      else this.openLeafCounts.set(physical.leaf, count);
+      countLeaf(this.physicalLeafCounts, physical.leaf, -1);
     }
     const bucket = this.documentsByCanonicalKey.get(indexed.canonicalKey);
     if (bucket == null) return;

@@ -101,7 +101,7 @@ describe("OpenDocumentSourceTextOverlay", () => {
     expect(documents.allCalls).toBe(1);
   });
 
-  test("rejects unopened dependency probes without URI projection or document-store lookups", () => {
+  test("rejects absent dependency leaves without building host keys, projecting URIs or probing the store", () => {
     const root = path.resolve("workspace/open-document-overlay");
     const documentUris = new WorkspaceDocumentUris();
     documentUris.configure(pathToFileURL(root).toString());
@@ -114,6 +114,7 @@ describe("OpenDocumentSourceTextOverlay", () => {
     ));
     const overlay = new OpenDocumentSourceTextOverlay(documents, documentUris);
 
+    const lookup = vi.spyOn(documentUris, "hostFileLookupKey");
     const project = vi.spyOn(documentUris, "uriForHostPath");
     for (let index = 0; index < 2_000; index += 1) {
       const dependency = path.join(root, "node_modules", `dependency-${index}.d.ts`);
@@ -124,6 +125,7 @@ describe("OpenDocumentSourceTextOverlay", () => {
       })).toBeNull();
     }
 
+    expect(lookup.mock.calls.length).toBe(0);
     expect(project.mock.calls.length).toBe(0);
     expect(documents.getCalls).toBe(0);
     expect(documents.allCalls).toBe(1);
@@ -140,8 +142,51 @@ describe("OpenDocumentSourceTextOverlay", () => {
     })?.mode).toBe(SemanticRuntimeProjectInputCurrentnessMode.PushObserved);
     documents.remove(uri);
     project.mockClear();
+    lookup.mockClear();
     expect(overlay.readFile(file)).toBeUndefined();
+    expect(lookup).not.toHaveBeenCalled();
     expect(project).not.toHaveBeenCalled();
+  });
+
+  test("keeps a shared leaf until the last distinct editor path and spelling close", () => {
+    const root = path.resolve("workspace/open-document-overlay");
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(root).href);
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(store, uris);
+    const file = (dir: string) => path.join(root, dir, "index.ts");
+    const first = uris.uriForHostPath(file("first"));
+    const second = uris.uriForHostPath(file("second"));
+    const alias = second.replace(/index\.ts$/u, "%69ndex.ts");
+    const open = (uri: string, value: string) => store.add(TextDocument.create(uri, "typescript", 1, value));
+    open(first, "one");
+    open(second, "two");
+    open(alias, "alias");
+    open(uris.uriForHostPath(path.join(root, "active.ts")), "another leaf");
+    overlay.reindexOpenDocuments();
+    expect(overlay.readFile(file("third"))).toBeUndefined();
+    expect(overlay.readFile(file("first"))).toBe("one");
+    store.remove(first);
+    expect(overlay.readFile(file("second"))).toBe("alias");
+    store.remove(alias);
+    expect(overlay.readFile(file("second"))).toBe("two");
+    store.remove(second);
+    const lookup = vi.spyOn(uris, "hostFileLookupKey");
+    expect(overlay.readFile(file("first"))).toBeUndefined();
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  test("keeps encoded UNC dependencies readable through mixed separators and final dot segments", () => {
+    // Excluded dependencies can supply text but don't consult a physical network location.
+    const root = "file://server/share/root";
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(root, [root + "/shared"]);
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(store, uris);
+    store.add(TextDocument.create(root + "/shared/%69ndex.ts", "typescript", 1, "draft"));
+    for (const suffix of ["", "/.", "/temporary/.."]) {
+      expect(overlay.readFile("//SERVER/share/root/shared\\INDEX.ts" + suffix)).toBe("draft");
+    }
   });
 
   test("still discovers new and replaced buffers from a measurement store without events", () => {
