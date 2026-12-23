@@ -20,6 +20,7 @@ import {
   type OpenTextDocumentStore,
 } from "../../src/runtime/open-document-source-text-overlay.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
+import { WatchedFileValues } from "../../src/runtime/watched-file-values.js";
 
 class DirectDocumentStore implements OpenTextDocumentStore {
   private readonly documents = new Map<string, TextDocument>();
@@ -329,6 +330,42 @@ describe("OpenDocumentSourceTextOverlay", () => {
     store.remove(uri);
     store.add(TextDocument.create(uri, "typescript", 1, "new buffer"));
     expect(overlay.readFile(fs.realpathSync.native(target("replacement")))).toBe("new buffer");
+  });
+
+  test("root aliases never authorize a nested link, excluded file or competing editor for repeated writes", () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "aurelia-watch-root-")));
+    temporaryRoots.push(root);
+    const real = path.join(root, "physical");
+    const logical = path.join(root, "logical");
+    const type = process.platform === "win32" ? "junction" : "dir";
+    fs.mkdirSync(path.join(real, "src"), { recursive: true });
+    fs.mkdirSync(path.join(real, "nested"));
+    fs.symlinkSync(real, logical, type);
+    fs.symlinkSync(path.join(real, "src"), path.join(logical, "link"), type);
+    const direct = path.join(logical, "src", "component.ts");
+    const alias = path.join(logical, "link", "component.ts");
+    const physical = path.join(real, "src", "component.ts");
+    const excluded = path.join(logical, "nested", "component.ts");
+    fs.writeFileSync(direct, "disk");
+    fs.writeFileSync(excluded, "disk");
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(logical).href, [pathToFileURL(path.dirname(excluded)).href]);
+    const store = new DirectDocumentStore();
+    const host = new WatchedFileValues(uris, new OpenDocumentSourceTextOverlay(store, uris));
+    const repeat = (file: string) => host.isRepeatedWrite(file, f => fs.readFileSync(f, "utf8"));
+    for (const other of [alias, excluded, physical]) {
+      expect(repeat(other)).toBe(false);
+      expect(repeat(other)).toBe(false);
+    }
+    for (const editor of [direct, alias, physical]) {
+      expect(repeat(direct)).toBe(false);
+      expect(repeat(direct)).toBe(true);
+      const uri = pathToFileURL(editor).href;
+      store.add(TextDocument.create(uri, "typescript", 1, "unsaved"));
+      expect(repeat(direct)).toBe(false);
+      expect(repeat(direct)).toBe(false);
+      store.remove(uri);
+    }
   });
 
   test("tracks dynamic equivalent remote aliases without caching misses", () => {

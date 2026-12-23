@@ -1091,6 +1091,62 @@ describe("repeated closed input writes", () => {
     expect(h.invalidations).toHaveBeenLastCalledWith([linked, file]);
   });
 
+  test("a workspace below a stable alias keeps its direct-file proof across physical reads, not retargets", () => {
+    const h = fixture();
+    const link = path.join(root, "alias");
+    const workspace = path.join(link, "app");
+    const locate = (parent: string) => path.join(root, parent, "app", "src", "counter.ts");
+    const aliasTo = (parent: string) => symlinkSync(
+      path.join(root, parent), link, process.platform === "win32" ? "junction" : "dir",
+    );
+    const original = locate("first");
+    const replacement = locate("second");
+    for (const file of [original, replacement]) mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(original, "original");
+    aliasTo("first");
+    h.ctx.configureWorkspace(pathToFileURL(workspace).href);
+    const file = locate("alias");
+    h.signal(file);
+    expect(h.ctx.documentUris.sameDocument(h.host.realpath(file), original)).toBe(true);
+    expect(h.host.readFile(original)).toBe("original");
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledOnce();
+
+    writeFileSync(original, "different");
+    expect(h.host.readFile(original)).toBe("different");
+    writeFileSync(original, "original");
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(2);
+    renameSync(original, replacement);
+    expect(h.host.fileExists(original)).toBe(false);
+    renameSync(replacement, original);
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(3);
+
+    // Keep the *file* inode and text identical. A new workspace projection
+    // must not be mistaken for another write through the old locator.
+    renameSync(original, replacement);
+    unlinkSync(link);
+    aliasTo("second");
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(4);
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(4);
+    // Replace the file at the very same path during the comparison.
+    // Even matching text and stable realpath cannot prove identity here.
+    const read = h.ctx.readWorkspaceHostFile.getMockImplementation()!;
+    h.ctx.readWorkspaceHostFile.mockImplementationOnce(name => {
+      renameSync(replacement, original);
+      writeFileSync(replacement, "original");
+      return read(name);
+    });
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(5);
+    writeFileSync(file, "changed");
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(6);
+  });
+
   test("mass writes and large files bound extra reads without excluding any input", () => {
     const h = fixture();
     const files = Array.from({ length: 65 }, (_, i) => h.create(`part${i}.ts`));

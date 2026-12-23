@@ -253,6 +253,16 @@ export class OpenDocumentSourceTextOverlay implements
     return this.pins.get(document)?.linked ? this.synchronizedInputs(document, fileName).paths : [];
   }
 
+  /** A root alias can change the prefix, never the workspace-relative path.
+   * Even a physical editor outside that URI space can veto a negative proof;
+   * this grants no text or push authority to another workspace. */
+  isClosedWatchTarget(fileName: string, resolvedPath: string): boolean {
+    const source = workspacePhysicalSource(this.documentUris, fileName, resolvedPath);
+    return source?.workspacePath != null && this.documentUris.sameDocument(source.workspacePath, fileName)
+      && this.openDocumentForFileName(fileName) == null
+      && !this.documentsByCanonicalKey.has(source.key) && !this.physicalDocuments.has(source.key);
+  }
+
   /** Invalidate the editor path, its pinned target and known dependent spellings together. */
   synchronizedInputs(document: TextDocument, fileName: string): SynchronizedSourceInputs {
     const pin = this.pins.get(document);
@@ -402,11 +412,12 @@ export class OpenDocumentSourceTextOverlay implements
 function workspacePhysicalSource(
   uris: WorkspaceDocumentUris,
   fileName: string,
+  resolvedPath?: string,
 ): PhysicalSource | null {
   const root = uris.workspaceRoot;
   if (root == null || !uris.ownsDocument(fileName)) return null;
   try {
-    const real = realpathSync.native(fileName);
+    const real = resolvedPath ?? realpathSync.native(fileName);
     const physicalRoot = realpathSync.native(root);
     const rebased = isHostPathAtOrUnder(real, physicalRoot)
       ? path.join(root, path.relative(physicalRoot, real)) : null;

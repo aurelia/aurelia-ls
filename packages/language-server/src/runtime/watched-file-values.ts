@@ -9,6 +9,7 @@ const MAX_FILE_BYTES = 64 * 1024;
 
 interface ObservedFile {
   readonly key: string;
+  readonly physicalKey: string;
   readonly device: bigint;
   readonly inode: bigint;
   readonly text: string;
@@ -51,16 +52,23 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
     if (!found && this.files.size) {
       const leaf = fileLeaf(fileName);
       const previous = this.files.get(leaf);
-      if (previous && previous.key === canonicalTypeSystemPath(fileName)) this.files.delete(leaf);
+      if (previous) {
+        const key = canonicalTypeSystemPath(fileName);
+        if (previous.key === key || previous.physicalKey === key) this.files.delete(leaf);
+      }
     }
     return found;
   }
 
   override realpath(fileName: string): string {
     const target = super.realpath(fileName);
-    if (this.files.size && target !== fileName
-      && canonicalTypeSystemPath(target) !== canonicalTypeSystemPath(fileName)) {
-      this.forget([fileName, target]);
+    if (this.files.size) {
+      const previous = this.files.get(fileLeaf(fileName));
+      if (previous || target !== fileName) {
+        const key = canonicalTypeSystemPath(fileName);
+        const expected = previous?.key === key ? previous.physicalKey : key;
+        if (canonicalTypeSystemPath(target) !== expected) this.forget([fileName, target]);
+      }
     }
     return target;
   }
@@ -75,19 +83,25 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
     try {
       if (!this.uris.ownsDocument(fileName)) return false;
       const target = realpathSync.native(fileName);
-      if (canonicalTypeSystemPath(target) !== key) {
+      if (!this.overlay.isClosedWatchTarget(fileName, target)) {
         this.forget([target]);
         return false;
       }
-      if (this.overlay.metadata(this.uris.uriForHostPath(fileName)) != null
-        || this.overlay.linkedPresentationUri(fileName) !== undefined) return false;
+      const physicalKey = canonicalTypeSystemPath(target);
       const stat = statSync(fileName, { bigint: true });
       if (!stat.isFile() || stat.nlink !== 1n || stat.ino === 0n || stat.size > MAX_FILE_BYTES) return false;
       const text = readDisk(fileName);
       if (text === undefined || text.length > MAX_FILE_BYTES) return false;
+      // Re-resolve the locator after reading. An atomic replace can retain
+      // the real path but not the inode; a root move can do the opposite.
+      if (physicalKey !== key && canonicalTypeSystemPath(realpathSync.native(fileName)) !== physicalKey) return false;
+      const after = statSync(fileName, { bigint: true });
+      if (after.dev !== stat.dev || after.ino !== stat.ino || after.nlink !== 1n
+        || after.size !== stat.size || after.ctimeNs !== stat.ctimeNs || after.mtimeNs !== stat.mtimeNs) return false;
       if (this.files.size === MAX_FILES) this.files.delete(this.files.keys().next().value!);
-      this.files.set(leaf, { key, device: stat.dev, inode: stat.ino, text });
-      return previous?.key === key && previous.device === stat.dev && previous.inode === stat.ino
+      this.files.set(leaf, { key, physicalKey, device: stat.dev, inode: stat.ino, text });
+      return previous?.key === key && previous.physicalKey === physicalKey
+        && previous.device === stat.dev && previous.inode === stat.ino
         && previous.text === text;
     } catch {
       return false;
