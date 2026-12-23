@@ -86,6 +86,7 @@ export class ClientApp {
   #contextCommit: Promise<void> = Promise.resolve();
   #contextCancellation: CancellationTokenSource | null = null;
   #contextReadinessRetry: ReturnType<typeof setTimeout> | null = null;
+  readonly #ownershipReadinessChecked = new WeakMap<object, number>();
   #contextRequest = 0;
   #analysisSequence = 0;
   readonly #analysisVersions = new Map<string, WorkspaceAnalysisVersion>();
@@ -308,20 +309,27 @@ export class ClientApp {
         session.client,
         session.incarnation,
       )) return;
-      // A real session may arrive after activation. Bound this read too,
-      // without making support or other folders wait for it.
-      // A newer editor, incarnation or analysis cancels this attempt.
-      const deadline = this.#featureActivation == null ? null : setTimeout(() => {
+      // The first real session may arrive after activation. Give each
+      // incarnation one startup retry, not a deadline on every read. A busy
+      // server may still answer the retry or a later edit; a newer request,
+      // editor, incarnation or shutdown can still revoke that answer.
+      const needsReadiness = !retry && this.#featureActivation != null
+        && this.#ownershipReadinessChecked.get(session.client) !== session.incarnation;
+      const deadline = !needsReadiness ? null : setTimeout(() => {
         if (this.#contextCancellation !== cancellation || this.#ctx !== ctx) return;
+        this.#ownershipReadinessChecked.set(session.client, session.incarnation);
         this.#cancelContextRequest();
-        if (!retry) this.#scheduleContextReadinessRetry(ctx, request);
-        ctx.logger.warn(`[client] document ownership timed out; ${retry ? "waiting for a change" : "retrying once"}`);
+        this.#scheduleContextReadinessRetry(ctx, request);
+        ctx.logger.warn("[client] initial document ownership timed out; retrying once");
       }, INITIAL_CONTEXT_READINESS_TIMEOUT_MS);
       try {
         ownership = await untilContextCancellation(
           ctx.lsp.getSourceOwnership(uri, cancellation.token),
           cancellation.token,
         );
+        if (this.#contextCancellation === cancellation) {
+          this.#ownershipReadinessChecked.set(session.client, session.incarnation);
+        }
       } catch (error) {
         if (!cancellation.token.isCancellationRequested) {
           ctx.logger.warn(`[client] source ownership unavailable for ${uri}: ${errorMessage(error)}`);

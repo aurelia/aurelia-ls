@@ -357,7 +357,7 @@ test("bounds initial context readiness and activates features with neutral owner
   }
 });
 
-test("the first published folder gets a bounded ownership read even after the UI has activated", async () => {
+test("retry first ownership once, but accept a slow current answer without another editor event", async () => {
   vi.useFakeTimers();
   try {
     const { vscode, recorded } = createVscodeApi();
@@ -365,8 +365,9 @@ test("the first published folder gets a bounded ownership read even after the UI
     const document = { uri: vscode.Uri.parse(uri), languageId: "html" };
     vscode.window.activeTextEditor = { document };
     const late = deferred<ReturnType<typeof sourceOwnershipResponse>>();
+    const current = deferred<ReturnType<typeof sourceOwnershipResponse>>();
     const lsp = stubProtocolClient({
-      sourceOwnership: (_uri, index) => index < 2 ? late.promise : sourceOwnershipResponse(uri, true, "fresh"),
+      sourceOwnership: (_uri, index) => index === 0 ? late.promise : current.promise,
     });
     const client = new StubLanguageClient(lsp, false);
     const app = createApp(vscode, client, []);
@@ -377,18 +378,82 @@ test("the first published folder gets a bounded ownership read even after the UI
     expect(lsp.sendRequestMock).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(lsp.sendRequestMock).toHaveBeenCalledTimes(2);
-    for (const call of lsp.sendRequestMock.mock.calls) {
-      expect(call[2]).toMatchObject({ isCancellationRequested: true });
-    }
+    expect(lsp.sendRequestMock.mock.calls[0]?.[2]).toMatchObject({ isCancellationRequested: true });
     late.resolve(sourceOwnershipResponse(uri, true, "late"));
     await vi.advanceTimersByTimeAsync(0);
     expect(recorded.contextValues.get("aurelia.active")).toBe(true);
     expect(recorded.contextValues.get("aurelia.documentOwned")).toBe(false);
-    recorded.fireActiveTextEditorChanged({ document });
+    expect(lsp.sendRequestMock.mock.calls[1]?.[2]).toMatchObject({ isCancellationRequested: false });
+    current.resolve(sourceOwnershipResponse(uri, true, "current"));
     await vi.advanceTimersByTimeAsync(0);
     expect(recorded.contextValues.get("aurelia.documentOwned")).toBe(true);
     await app.deactivate();
   } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an established session can recheck ownership under load without restarting the startup timer", async () => {
+  vi.useFakeTimers();
+  const { vscode, recorded } = createVscodeApi();
+  const uri = "file:///workspace/src/slow.html";
+  const document = { uri: vscode.Uri.parse(uri), languageId: "html" };
+  vscode.window.activeTextEditor = { document };
+  const slow = deferred<ReturnType<typeof sourceOwnershipResponse>>();
+  const lsp = stubProtocolClient({
+    sourceOwnership: (_uri, index) => index === 0 ? sourceOwnershipResponse(uri, true, "initial") : slow.promise,
+  });
+  const client = new StubLanguageClient(lsp, false);
+  const app = createApp(vscode, client, []);
+  try {
+    await app.activate();
+    client.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorded.contextValues.get("aurelia.activeTemplateOwned")).toBe(true);
+    recorded.fireActiveTextEditorChanged({ document });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(recorded.contextValues.get("aurelia.activeTemplateOwned")).toBe(false);
+    expect(lsp.sendRequestMock).toHaveBeenCalledTimes(2);
+    expect(recorded.outputLogs.join("\n")).not.toContain("ownership timed out");
+    slow.resolve(sourceOwnershipResponse(uri, true, "rechecked"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorded.contextValues.get("aurelia.activeTemplateOwned")).toBe(true);
+  } finally {
+    await app.deactivate();
+    vi.useRealTimers();
+  }
+});
+
+test("a replacement Worker gets its own readiness retry and shutdown cancels even a stuck retry", async () => {
+  vi.useFakeTimers();
+  const { vscode, recorded } = createVscodeApi();
+  const uri = "file:///workspace/src/restarted.html";
+  const document = { uri: vscode.Uri.parse(uri), languageId: "html" };
+  vscode.window.activeTextEditor = { document };
+  const lsp = stubProtocolClient({
+    sourceOwnership: (_uri, index) => index === 0
+      ? sourceOwnershipResponse(uri, true, "initial")
+      : new Promise(() => undefined),
+  });
+  const client = new StubLanguageClient(lsp, false);
+  const app = createApp(vscode, client, []);
+  try {
+    await app.activate();
+    client.setActive(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(recorded.contextValues.get("aurelia.activeTemplateOwned")).toBe(true);
+    client.replaceIncarnationWithoutEvent();
+    recorded.fireActiveTextEditorChanged({ document });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(recorded.contextValues.get("aurelia.activeTemplateOwned")).toBe(false);
+    expect(lsp.sendRequestMock).toHaveBeenCalledTimes(3);
+    expect(lsp.sendRequestMock.mock.calls[1]?.[2]).toMatchObject({ isCancellationRequested: true });
+    const last = lsp.sendRequestMock.mock.calls[2]?.[2];
+    expect(last).toMatchObject({ isCancellationRequested: false });
+    await app.deactivate();
+    expect(last).toMatchObject({ isCancellationRequested: true });
+  } finally {
+    await app.deactivate();
     vi.useRealTimers();
   }
 });
