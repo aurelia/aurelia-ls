@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { CancellationTokenSource, CodeActionTriggerKind, LSPErrorCodes } from "vscode-languageserver-protocol";
 import { createMiddleware } from "../../out/client-middleware.js";
 
-function fixture() {
+function fixture(initialConfirmation?: Promise<boolean>) {
   const uri = "file:///workspace/view.html";
   const doc = { uri: { toString: () => uri }, languageId: "html", version: 1, isClosed: false };
   const documents = [doc];
@@ -11,7 +11,7 @@ function fixture() {
   const middleware = createMiddleware(
     { workspace: { textDocuments: documents } } as never,
     { warn: vi.fn() } as never,
-    { client, currentIncarnation: () => incarnation } as never,
+    { client, currentIncarnation: () => incarnation, initialConfirmation } as never,
   );
   const send = middleware.sendRequest!;
   const calls: string[] = [];
@@ -40,6 +40,37 @@ const answer = async () => "answer";
 
 describe("passive editor reads", () => {
   afterEach(() => vi.useRealTimers());
+
+  test("holds cold decorations behind admission and diagnostics without holding a hover", async () => {
+    vi.useFakeTimers();
+    const admission = held(), diagnostics = held();
+    const { ask, calls } = fixture(admission.read().then(() => true));
+    const tokens = "textDocument/semanticTokens/full";
+    const queued = ask(tokens, answer);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(calls).toEqual([]);
+    admission.release();
+    const pull = ask("textDocument/diagnostic", diagnostics.read);
+    await vi.advanceTimersByTimeAsync(5);
+    expect(await ask(hover, answer)).toBe("answer");
+    expect(calls).toEqual(["textDocument/diagnostic", hover]);
+    diagnostics.release();
+    await pull;
+    expect(await queued).toBe("answer");
+    expect(calls.at(-1)).toBe(tokens);
+  });
+
+  test.each(["reject", "edit"])("withdraws early decoration work after %s during admission", async outcome => {
+    const admission = held();
+    const { ask, calls, doc } = fixture(admission.read().then(() => outcome !== "reject"));
+    const read = ask(fold, answer);
+    if (outcome === "edit") doc.version++;
+    admission.release();
+    await expect(read).rejects.toMatchObject({
+      code: outcome === "edit" ? LSPErrorCodes.ContentModified : LSPErrorCodes.RequestCancelled,
+    });
+    expect(calls).toEqual([]);
+  });
 
   test("lets a hover pass waiting work and keeps the slot through its single stale retry", async () => {
     vi.useFakeTimers();

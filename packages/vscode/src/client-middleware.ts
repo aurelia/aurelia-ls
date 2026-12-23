@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { CancellationToken, CodeAction, TextDocument, Uri } from "vscode";
 import type { Middleware } from "vscode-languageclient/node";
 import type * as LanguageClientProtocol from "vscode-languageclient/node";
+import { LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import {
   AureliaProtocolRequest,
   AURELIA_TEMPLATE_CODE_ACTION_RESOLVE_SCHEMA,
@@ -45,6 +46,7 @@ type MiddlewareRawClient = {
 
 type MiddlewareLanguageClient = {
   readonly client: MiddlewareRawClient | undefined;
+  readonly initialConfirmation?: Promise<boolean> | undefined;
   /** Exact active server-process incarnation for this client and optional source URI. */
   currentIncarnation(client: MiddlewareRawClient, uri?: string): number | null;
 };
@@ -178,13 +180,14 @@ function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient
   const document = key == null ? null : vscode.workspace.textDocuments.find(open => open.uri.toString() === key);
   const version = document?.version;
   const language = document?.languageId;
+  const sameBuffer = () => raw != null && client.client === raw
+    && (key == null || (document != null && !document.isClosed && document.version === version
+      && document.languageId === language && document.uri.toString() === key
+      && vscode.workspace.textDocuments.includes(document)));
   return {
-    raw, incarnation, language,
-    current: () => raw != null && client.client === raw && incarnation != null
-      && client.currentIncarnation(raw, key) === incarnation
-      && (key == null || (document != null && !document.isClosed && document.version === version
-        && document.languageId === language && document.uri.toString() === key
-        && vscode.workspace.textDocuments.includes(document))),
+    raw, incarnation, language, sameBuffer,
+    current: () => raw != null && incarnation != null && sameBuffer()
+      && client.currentIncarnation(raw, key) === incarnation,
   };
 }
 
@@ -194,19 +197,41 @@ function prioritizeEditorReads(
   send: NonNullable<Middleware["sendRequest"]>,
 ): NonNullable<Middleware["sendRequest"]> {
   const reads = new EditorReadWindow();
+  const admission = client.initialConfirmation;
+  if (admission) {
+    // Let initial diagnostic pulls enter first. A separate cold graph for
+    // folding or semantic tokens can otherwise block the diagnostic and
+    // everything the user asks for behind it.
+    void reads.run(async () => {
+      if (await admission) await new Promise<void>(resolve => setImmediate(resolve));
+    });
+  }
   return (type, params, token, next) => {
     const method = typeof type === "string" ? type : type.method;
     const dispatch = () => send(type, params, token, next);
     if (method === "textDocument/hover" || method === "textDocument/completion"
-      || method === "textDocument/definition" || method === AureliaProtocolRequest.RelatedFiles) {
+      || method === "textDocument/definition" || method === AureliaProtocolRequest.RelatedFiles
+      || method === "textDocument/diagnostic") {
       return reads.run(dispatch);
     }
     if (!isBackgroundRead(method, params)) return dispatch();
 
     // The SDK already chose a connection and synchronized its open documents.
-    // Never apply a queued position to a different buffer or Worker. Before
-    // initial admission there is no session to pin: count, but don't delay it.
+    // Never apply a queued position to a different buffer or Worker.
     const target = captureEditorTarget(vscode, client, params);
+    const pending = client.initialConfirmation;
+    if (pending) {
+      return pending.then(accepted => {
+        if (token?.isCancellationRequested || !accepted) {
+          throw new ResponseError(LSPErrorCodes.RequestCancelled, "Workspace confirmation interrupted.");
+        }
+        if (!target.sameBuffer()) {
+          throw new ResponseError(LSPErrorCodes.ContentModified, "Editor changed during workspace confirmation.");
+        }
+        const admitted = captureEditorTarget(vscode, client, params);
+        return reads.background(token, admitted.current, dispatch);
+      });
+    }
     return target.incarnation == null ? reads.run(dispatch) : reads.background(token, target.current, dispatch);
   };
 }

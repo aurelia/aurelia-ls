@@ -1525,8 +1525,14 @@ export class AureliaLanguageClient {
     const nativeOwnership = new NativeTypeScriptProblemOwnership(uri => this.#vscode.languages.getDiagnostics(uri));
     const restartControl = createClientRestartControl(() =>
       this.#workspaceMayUseAutomaticRestart(key));
+    const admissionReady = admission.mode === AureliaActivationMode.Auto
+      ? initialWorkspaceConfirmation(restartControl)
+      : undefined;
     const isRetiring = () => restartControl.retiring;
     const middlewareClient = {
+      get initialConfirmation() {
+        return restartControl.settleInitialPulls ? admissionReady : undefined;
+      },
       get client() {
         return client;
       },
@@ -1571,8 +1577,8 @@ export class AureliaLanguageClient {
         ),
       ),
     };
-    if (admission.mode === AureliaActivationMode.Auto && clientOptions.middleware) {
-      deferInitialDiagnostics(clientOptions.middleware, restartControl);
+    if (admissionReady && clientOptions.middleware) {
+      deferInitialDiagnostics(clientOptions.middleware, restartControl, admissionReady);
     }
     const workspace: AureliaWorkspaceIdentity = {
       key,
@@ -2410,6 +2416,15 @@ function createLifecycleIntent(generation: number): LifecycleIntent {
   };
 }
 
+function initialWorkspaceConfirmation(control: ClientRestartControl): Promise<boolean> {
+  return new Promise(resolve => {
+    control.settleInitialPulls = accepted => {
+      delete control.settleInitialPulls;
+      resolve(accepted);
+    };
+  });
+}
+
 /** The SDK starts visible-document pulls during provider registration. Running
  * them immediately can put full template compilation ahead of the much smaller
  * workspace proof, consuming its whole budget. Defer the pulls, not didOpen:
@@ -2418,15 +2433,12 @@ function createLifecycleIntent(generation: number): LifecycleIntent {
 function deferInitialDiagnostics(
   middleware: NonNullable<LanguageClientOptions["middleware"]>,
   control: ClientRestartControl,
+  published: Promise<boolean>,
 ): void {
   const provide = middleware.provideDiagnostics;
   if (!provide) return;
-  const published = new Promise<boolean>(resolve => {
-    control.settleInitialPulls = accepted => {
-      if (accepted) middleware.provideDiagnostics = provide;
-      delete control.settleInitialPulls;
-      resolve(accepted);
-    };
+  void published.then(accepted => {
+    if (accepted) middleware.provideDiagnostics = provide;
   });
   middleware.provideDiagnostics = async (document, previous, token, next) => {
     if (!await published || control.retiring || token.isCancellationRequested) return undefined;

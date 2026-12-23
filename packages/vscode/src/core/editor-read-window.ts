@@ -1,4 +1,4 @@
-import type { CancellationToken, Disposable } from "vscode";
+import type { CancellationToken } from "vscode";
 import { CodeActionTriggerKind, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import { AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
 
@@ -31,7 +31,6 @@ export class EditorReadWindow {
     if (!this.#running) return this.run(request);
 
     return new Promise<T>(resolve => {
-      let cancellation: Disposable | undefined;
       const resume = () => {
         if (!this.#waiting.delete(resume)) return;
         clearTimeout(deadline);
@@ -51,7 +50,9 @@ export class EditorReadWindow {
       // request stops responding. This is a queue bound, not an RPC timeout.
       const deadline = setTimeout(resume, MAX_QUEUE_WAIT_MS);
       this.#waiting.add(resume);
-      cancellation = token?.onCancellationRequested(resume);
+      // Registration may itself observe cancellation. Dispose only once
+      // the subscription has been returned, even for a synchronous listener.
+      const cancellation = token?.onCancellationRequested(() => queueMicrotask(resume));
       if (token?.isCancellationRequested) resume();
     });
   }
