@@ -301,8 +301,8 @@ import { exactTemplateSourceTextForSourceSpan } from '../resources/template-sour
 
 type TemplateCompilationLane = SemanticTemplateCompilationRow['compilationLane'];
 
-const templateOverlayDiagnosticsByEmission = new WeakMap<AureliaAppWorldProjectEmission, {
-  result: TemplateOverlayDiagnosticCache;
+const templateOverlayCheckers = new WeakMap<AureliaAppWorldProjectEmission, {
+  result: TemplateOverlayChecker;
   reads: readonly SemanticRuntimeProjectInputRead[];
 }>();
 
@@ -324,10 +324,7 @@ interface TemplateOverlayDiagnosticSelection {
   readonly emission: TemplateTypeSystemOverlayEmission;
 }
 
-interface TemplateOverlayDiagnosticCache {
-  /** Full overlay diagnostic set retained once for exact checker consumers such as selected-call resolution. */
-  readonly allDiagnostics: readonly TypeSystemOverlayDiagnostic[];
-  readonly diagnostics: readonly TypeSystemOverlayDiagnostic[];
+interface TemplateOverlayChecker {
   readonly selectionsByOriginKey: ReadonlyMap<string, TemplateOverlayDiagnosticSelection>;
   readonly typeSystem: TypeSystemProject | null;
 }
@@ -611,18 +608,16 @@ function readTemplateCursorInfoValue(
     store,
     cursorContext,
     () => {
-      const cache = templateOverlayDiagnosticCache(store, emission);
-      const overlay = cache.selectionsByOriginKey.get(
-        templateOverlayOriginKey(readContext.selection.resource),
-      )?.emission ?? null;
+      const cache = templateOverlayChecker(store, emission);
+      const origin = templateOverlayOriginKey(readContext.selection.resource);
+      const overlay = cache.selectionsByOriginKey.get(origin)?.emission ?? null;
       return overlay == null
         ? null
         : {
             emission: overlay,
             typeSystem: overlay.overlaySource == null ? null : cache.typeSystem?.forSourceFile(overlay.overlaySource.fileName) ?? null,
-            diagnostics: cache.allDiagnostics.filter((diagnostic) =>
-              diagnostic.overlayOriginKey === overlay.overlaySource?.originKey
-            ),
+            // Selected calls need the complete checker evidence, including non-public rows.
+            diagnostics: cache.typeSystem ? readTypeSystemOverlayDiagnostics(cache.typeSystem, new Set([origin])) : [],
           };
     },
   );
@@ -2006,7 +2001,8 @@ function templateOverlayTypeDiagnosticRows(
   diagnosticProjection: SemanticDiagnosticProjectionPolicy,
 ): readonly SemanticTemplateDiagnosticRow[] {
   if (
-    diagnosticProjection !== SemanticDiagnosticProjectionPolicy.TypeProjection
+    selections.length === 0
+    || diagnosticProjection !== SemanticDiagnosticProjectionPolicy.TypeProjection
     || !semanticAppAnalysisDepthSatisfies(emission.analysisDepth, SemanticAppAnalysisDepth.BindingObservation)
   ) {
     return [];
@@ -2014,9 +2010,10 @@ function templateOverlayTypeDiagnosticRows(
   const allowedOriginKeys = new Set(selections.map((selection) =>
     templateOverlayOriginKey(selection.resource)
   ));
-  const cache = templateOverlayDiagnosticCache(store, emission);
-  return cache.diagnostics.flatMap((diagnostic) => {
-    if (!allowedOriginKeys.has(diagnostic.overlayOriginKey)) {
+  const cache = templateOverlayChecker(store, emission);
+  if (!cache.typeSystem) return [];
+  return readTypeSystemOverlayDiagnostics(cache.typeSystem, allowedOriginKeys).flatMap((diagnostic) => {
+    if (!templateOverlayDiagnosticIsPublic(diagnostic)) {
       return [];
     }
     const selection = cache.selectionsByOriginKey.get(diagnostic.overlayOriginKey);
@@ -2037,12 +2034,12 @@ function templateOverlayTypeDiagnosticRows(
   });
 }
 
-function templateOverlayDiagnosticCache(
+function templateOverlayChecker(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
-): TemplateOverlayDiagnosticCache {
+): TemplateOverlayChecker {
   const generation = emission.project.inputGeneration;
-  const cached = templateOverlayDiagnosticsByEmission.get(emission);
+  const cached = templateOverlayCheckers.get(emission);
   if (cached != null) {
     // The overlay checker can resolve additional imports and negative probes
     // not in the base Program. A hit must prove them just like the first read.
@@ -2051,15 +2048,15 @@ function templateOverlayDiagnosticCache(
     return cached.result;
   }
   const scope = generation.createReadScope('template-overlay-diagnostics');
-  const result = generation.withReadScope(scope, () => buildTemplateOverlayDiagnostics(store, emission));
-  templateOverlayDiagnosticsByEmission.set(emission, { result, reads: scope.readRegisteredInputs() });
+  const result = generation.withReadScope(scope, () => buildTemplateOverlayChecker(store, emission));
+  templateOverlayCheckers.set(emission, { result, reads: scope.readRegisteredInputs() });
   return result;
 }
 
-function buildTemplateOverlayDiagnostics(
+function buildTemplateOverlayChecker(
   store: KernelStore,
   emission: AureliaAppWorldProjectEmission,
-): TemplateOverlayDiagnosticCache {
+): TemplateOverlayChecker {
   const builder = new TemplateTypeSystemOverlayBuilder(store, emission.project, emission.typeSystem);
   const overlaySelections: TemplateOverlayDiagnosticSelection[] = templateResourceSelections(store, emission)
     .map((selection): TemplateOverlayDiagnosticSelection => ({
@@ -2069,8 +2066,6 @@ function buildTemplateOverlayDiagnostics(
     .filter((selection) => selection.emission.overlaySource != null);
   if (overlaySelections.length === 0) {
     return {
-      allDiagnostics: [],
-      diagnostics: [],
       selectionsByOriginKey: new Map(),
       typeSystem: null,
     };
@@ -2090,14 +2085,7 @@ function buildTemplateOverlayDiagnostics(
       selectionsByOriginKey.set(overlaySource.originKey, selection);
     }
   }
-  const allDiagnostics = readTypeSystemOverlayDiagnostics(overlayTypeSystem);
   return {
-    allDiagnostics,
-    diagnostics: allDiagnostics
-      .filter((diagnostic) =>
-        selectionsByOriginKey.has(diagnostic.overlayOriginKey)
-        && templateOverlayDiagnosticIsPublic(diagnostic)
-      ),
     selectionsByOriginKey,
     typeSystem: overlayTypeSystem,
   };

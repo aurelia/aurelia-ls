@@ -1,7 +1,8 @@
 import path from 'node:path';
 import ts from 'typescript';
 import type { TypeSystemProject } from './project.js';
-import type { TypeSystemOverlaySourceSegment } from './overlay.js';
+import type { TypeSystemOverlaySource, TypeSystemOverlaySourceSegment } from './overlay.js';
+import type { SemanticRuntimeProjectInputReadScope } from '../kernel/project-input.js';
 import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
 import { sameTypeSystemSourcePath } from './source-file-path.js';
 
@@ -65,7 +66,11 @@ export interface TypeSystemOverlayDiagnostic {
 
 const diagnosticsByProject = new WeakMap<TypeSystemProject, readonly TypeSystemDiagnostic[]>();
 const diagnosticsByProjectAndSource = new WeakMap<TypeSystemProject, Map<string, readonly TypeSystemDiagnostic[]>>();
-const overlayDiagnosticsByProject = new WeakMap<TypeSystemProject, readonly TypeSystemOverlayDiagnostic[]>();
+const overlayDiagnosticsByProject = new WeakMap<TypeSystemProject, {
+  readonly sources: readonly TypeSystemOverlaySource[];
+  readonly checked: Map<string, readonly TypeSystemOverlayDiagnostic[]>;
+  readonly scope: SemanticRuntimeProjectInputReadScope;
+}>();
 
 /** Read ordinary TypeScript project diagnostics from the Program epoch owned by semantic-runtime. */
 export function readTypeSystemProjectDiagnostics(
@@ -77,7 +82,7 @@ export function readTypeSystemProjectDiagnostics(
   }
   const diagnostics = projectWideDiagnostics(typeSystem);
   for (const sourceFile of typeSystem.readProjectDiagnosticProgramSourceFiles()) {
-    diagnostics.push(...programSourceDiagnostics(typeSystem, sourceFile));
+    diagnostics.push(...programSourceDiagnostics(typeSystem, sourceFile.fileName));
   }
   const result = [...deduplicateTypeSystemDiagnostics(diagnostics)].sort(compareTypeSystemDiagnostics);
   diagnosticsByProject.set(typeSystem, result);
@@ -96,9 +101,9 @@ function projectWideDiagnostics(typeSystem: TypeSystemProject): TypeSystemDiagno
   ];
 }
 
-function programSourceDiagnostics(typeSystem: TypeSystemProject, source: ts.SourceFile): TypeSystemDiagnostic[] {
-  typeSystem = typeSystem.forSourceFile(source.fileName);
-  const sourceFile = typeSystem.readProgramSourceFileByHostPath(source.fileName);
+function programSourceDiagnostics(typeSystem: TypeSystemProject, fileName: string): TypeSystemDiagnostic[] {
+  typeSystem = typeSystem.forSourceFile(fileName);
+  const sourceFile = typeSystem.readProgramSourceFileByHostPath(fileName);
   if (sourceFile == null) return [];
   return [
     ...typeSystem.program.getSyntacticDiagnostics(sourceFile).map((diagnostic) =>
@@ -145,7 +150,7 @@ export function readTypeSystemProjectSourceDiagnostics(
     .filter((diagnostic) => typeSystemDiagnosticMatchesSource(diagnostic, hostFileName));
 
   if (sourceFile != null && typeSystem.isProjectDiagnosticSourceFile(sourceFile)) {
-    diagnostics.push(...programSourceDiagnostics(typeSystem, sourceFile)
+    diagnostics.push(...programSourceDiagnostics(typeSystem, sourceFile.fileName)
       .filter((diagnostic) => typeSystemDiagnosticMatchesSource(diagnostic, hostFileName)));
   }
 
@@ -154,53 +159,59 @@ export function readTypeSystemProjectSourceDiagnostics(
   return result;
 }
 
-/** Read diagnostics from semantic-runtime overlays and map generated spans back to authored source segments when possible. */
+/** Keep a single Program with all overlay roots. Only type-check the requested
+ * origins; a later project read spends the remainder and retains global order. */
 export function readTypeSystemOverlayDiagnostics(
   typeSystem: TypeSystemProject,
+  origins?: ReadonlySet<string>,
 ): readonly TypeSystemOverlayDiagnostic[] {
-  const cached = overlayDiagnosticsByProject.get(typeSystem);
-  if (cached != null) {
-    return cached;
+  const generation = typeSystem.project.inputGeneration;
+  let cache = overlayDiagnosticsByProject.get(typeSystem);
+  if (!cache) {
+    cache = {
+      sources: typeSystem.readOverlaySources(),
+      checked: new Map(),
+      scope: generation.createReadScope('overlay-checker-diagnostics'),
+    };
+    overlayDiagnosticsByProject.set(typeSystem, cache);
+  } else {
+    // Prior checks can populate the shared checker's resolution caches. A
+    // later origin can depend on those host reads without repeating them.
+    for (const read of cache.scope.readRegisteredInputs()) generation.observeScopedRead(read);
   }
-  const rows = typeSystem.readOverlaySources().flatMap((overlaySource) => {
-    const scoped = typeSystem.forSourceFile(overlaySource.fileName);
-    const sourceFile = scoped.readProgramSourceFileByHostPath(overlaySource.fileName);
-    if (sourceFile == null) {
-      return [];
-    }
-    const diagnostics = [
-      ...scoped.program.getSyntacticDiagnostics(sourceFile).map((diagnostic) =>
-        typeSystemDiagnostic('syntactic', diagnostic)
-      ),
-      ...scoped.program.getSemanticDiagnostics(sourceFile).map((diagnostic) =>
-        typeSystemDiagnostic('semantic', diagnostic)
-      ),
-      ...scoped.program.getDeclarationDiagnostics(sourceFile).map((diagnostic) =>
-        typeSystemDiagnostic('declaration', diagnostic)
-      ),
-    ];
-    return diagnostics.map((diagnostic) => {
-      const segment = diagnostic.source?.start == null
-        ? null
-        : typeSystem.readOverlaySourceSegmentAt(overlaySource.fileName, diagnostic.source.start);
-      const authoredSource = authoredSourceForOverlayDiagnostic(segment, diagnostic);
-      return {
-        diagnostic,
-        overlaySourceKind: overlaySource.kind,
-        overlayOriginKey: overlaySource.originKey,
-        overlayFileName: overlaySource.fileName,
-        segment,
-        semanticProductHandle: segment?.semanticProductHandle ?? null,
-        authoredSource,
-      } satisfies TypeSystemOverlayDiagnostic;
-    });
-  });
-  const result = rows.sort((left, right) =>
+  const { scope, sources, checked } = cache;
+  const rows = generation.withReadScope(scope, () => sources.flatMap(source => {
+    if (origins && !origins.has(source.originKey)) return [];
+    const existing = checked.get(source.originKey);
+    if (existing) return existing;
+    const diagnostics = overlaySourceDiagnostics(typeSystem, source);
+    checked.set(source.originKey, diagnostics);
+    return diagnostics;
+  }));
+  return rows.sort((left, right) =>
     compareTypeSystemDiagnostics(left.diagnostic, right.diagnostic)
     || left.overlayOriginKey.localeCompare(right.overlayOriginKey)
   );
-  overlayDiagnosticsByProject.set(typeSystem, result);
-  return result;
+}
+
+function overlaySourceDiagnostics(
+  typeSystem: TypeSystemProject,
+  overlay: TypeSystemOverlaySource,
+): readonly TypeSystemOverlayDiagnostic[] {
+  return programSourceDiagnostics(typeSystem, overlay.fileName).map(diagnostic => {
+    const segment = diagnostic.source?.start == null
+      ? null
+      : typeSystem.readOverlaySourceSegmentAt(overlay.fileName, diagnostic.source.start);
+    return {
+      diagnostic,
+      overlaySourceKind: overlay.kind,
+      overlayOriginKey: overlay.originKey,
+      overlayFileName: overlay.fileName,
+      segment,
+      semanticProductHandle: segment?.semanticProductHandle ?? null,
+      authoredSource: authoredSourceForOverlayDiagnostic(segment, diagnostic),
+    };
+  });
 }
 
 function authoredSourceForOverlayDiagnostic(
