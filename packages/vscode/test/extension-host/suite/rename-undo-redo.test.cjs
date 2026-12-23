@@ -6,6 +6,7 @@ const { connectEditorUi, waitFor } = require("./editor-ui.cjs");
 const vscode = require("vscode");
 const { observeF2Attempt, observeFocusedRename } = require("./f2-attempt.cjs");
 const badge = require("./bindable-history.cjs");
+const { waitForExactDocumentLanguage } = require("../template-language-host-driver.cjs");
 
 const workspaceRoot = process.env.AURELIA_LS_EXTENSION_HOST_WORKSPACE;
 const extensionId = "AureliaEffect.aurelia-2";
@@ -1120,6 +1121,14 @@ async function runBindableHistory(page, dirty) {
     await insertTextBefore(view, '<span class="stock-badge', badge.draft);
     await showDocument(peer);
     await insertTextBefore(peer, '<article class="product-card', badge.otherDraft);
+    // This template has interpolated styles. VS Code closes and reopens
+    // it on switching modes, which correctly invalidates an in-flight edit.
+    // Start the conflict/retry history with the unrelated draft settled.
+    const stablePeer = await waitForExactDocumentLanguage(
+      vscode.workspace, uriFor(peer), "aurelia-html", "unrelated dirty input", waitFor,
+    );
+    assert(stablePeer.isDirty);
+    assert.strictEqual(stablePeer.getText(), before.get(peer));
   }
   const origin = await showDocument(caller);
   const mode = dirty ? "dirty" : "closed";
