@@ -3,6 +3,7 @@ import type { CancellationToken, CodeAction, TextDocument, Uri } from "vscode";
 import type { Middleware } from "vscode-languageclient/node";
 import type * as LanguageClientProtocol from "vscode-languageclient/node";
 import {
+  AureliaProtocolRequest,
   AURELIA_TEMPLATE_CODE_ACTION_RESOLVE_SCHEMA,
   templateCodeActionResolveRefusalFromData,
   type ActiveNavigationProjection,
@@ -19,6 +20,7 @@ import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import { isContentModifiedError } from "./core/lsp-facade.js";
+import { EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
 import { sameDocumentUri } from "./core/uri-identity.js";
 import { unsynchronizedInput } from "./features/project-inputs.js";
 import type { VscodeApi } from "./vscode-api.js";
@@ -60,7 +62,7 @@ export function createMiddleware(
   let inputRevision = 0;
   return {
     ...providerMiddleware(vscode, client, () => inputRevision, nativeOwnership, support),
-    sendRequest: contextualRequests(vscode, client, () => inputRevision, observeRequest),
+    sendRequest: prioritizeEditorReads(vscode, client, contextualRequests(vscode, client, () => inputRevision, observeRequest)),
     didOpen: (document, next) => {
       // A clean presentation can displace a linked dirty dependency. Directory links
       // preserve the leaf name; use that as a conservative invalidation filter only.
@@ -168,6 +170,47 @@ export function createMiddleware(
   };
 }
 
+/** A URI and a version can both repeat after a close and reopen. */
+function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient, params: unknown) {
+  const raw = client.client;
+  const key = (params as { textDocument?: { uri?: string } } | undefined)?.textDocument?.uri;
+  const incarnation = raw ? client.currentIncarnation(raw, key) : null;
+  const document = key == null ? null : vscode.workspace.textDocuments.find(open => open.uri.toString() === key);
+  const version = document?.version;
+  const language = document?.languageId;
+  return {
+    raw, incarnation, language,
+    current: () => raw != null && client.client === raw && incarnation != null
+      && client.currentIncarnation(raw, key) === incarnation
+      && (key == null || (document != null && !document.isClosed && document.version === version
+        && document.languageId === language && document.uri.toString() === key
+        && vscode.workspace.textDocuments.includes(document))),
+  };
+}
+
+function prioritizeEditorReads(
+  vscode: VscodeApi,
+  client: MiddlewareLanguageClient,
+  send: NonNullable<Middleware["sendRequest"]>,
+): NonNullable<Middleware["sendRequest"]> {
+  const reads = new EditorReadWindow();
+  return (type, params, token, next) => {
+    const method = typeof type === "string" ? type : type.method;
+    const dispatch = () => send(type, params, token, next);
+    if (method === "textDocument/hover" || method === "textDocument/completion"
+      || method === "textDocument/definition" || method === AureliaProtocolRequest.RelatedFiles) {
+      return reads.run(dispatch);
+    }
+    if (!isBackgroundRead(method, params)) return dispatch();
+
+    // The SDK already chose a connection and synchronized its open documents.
+    // Never apply a queued position to a different buffer or Worker. Before
+    // initial admission there is no session to pin: count, but don't delay it.
+    const target = captureEditorTarget(vscode, client, params);
+    return target.incarnation == null ? reads.run(dispatch) : reads.background(token, target.current, dispatch);
+  };
+}
+
 // The server can detect a changed dependency before the client's 250ms
 // watched-file batch arrives. Yield once to that batch, never per change.
 const HOVER_RETRY_DELAY_MS = 300;
@@ -202,17 +245,9 @@ function contextualRequests(
     if (method !== "textDocument/hover" && method !== "textDocument/definition") {
       return observe ? observe(type, params, token, next) : next(type, params, token);
     }
-    const key = (params as { textDocument?: { uri?: string } } | undefined)?.textDocument?.uri;
-    const raw = client.client;
-    const incarnation = raw && key ? client.currentIncarnation(raw, key) : null;
-    const document = vscode.workspace.textDocuments.find(open => !open.isClosed && open.uri.toString() === key);
-    const version = document?.version;
-    const language = document?.languageId;
-    const current = () => raw != null && client.client === raw && incarnation != null
-      && client.currentIncarnation(raw, key) === incarnation && !token?.isCancellationRequested
-      && document != null && !document.isClosed && document.version === version
-      && document.languageId === language && document.uri.toString() === key
-      && vscode.workspace.textDocuments.includes(document);
+    const target = captureEditorTarget(vscode, client, params);
+    const { raw, incarnation, language } = target;
+    const current = () => language != null && !token?.isCancellationRequested && target.current();
     let inputs = revision();
     let retried = false;
     return next(type, params, token).catch(async (error: unknown) => {

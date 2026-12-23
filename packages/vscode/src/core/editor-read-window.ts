@@ -1,0 +1,74 @@
+import type { CancellationToken, Disposable } from "vscode";
+import { CodeActionTriggerKind, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
+import { AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
+
+const MAX_QUEUE_WAIT_MS = 60_000;
+
+/**
+ * Do not put an entire window's decoration work on the server's single
+ * execution thread in front of the next hover. A user request can go straight
+ * through. Its configuration round trip and any fresh read share the same turn.
+ * Never queue notifications, replies, diagnostics or lifecycle traffic.
+ */
+export class EditorReadWindow {
+  #running = 0;
+  readonly #waiting = new Set<() => void>();
+
+  async run<T>(request: () => Promise<T>): Promise<T> {
+    this.#running++;
+    try {
+      return await request();
+    } finally {
+      if (--this.#running === 0) this.#waiting.values().next().value?.();
+    }
+  }
+
+  background<T>(
+    token: CancellationToken | undefined,
+    current: () => boolean,
+    request: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.#running) return this.run(request);
+
+    return new Promise<T>(resolve => {
+      let cancellation: Disposable | undefined;
+      const resume = () => {
+        if (!this.#waiting.delete(resume)) return;
+        clearTimeout(deadline);
+        cancellation?.dispose();
+        // Even a withdrawn read must hand its slot to the next waiter.
+        resolve(this.run(async () => {
+          if (token?.isCancellationRequested) {
+            throw new ResponseError(LSPErrorCodes.RequestCancelled, "Cancelled before dispatch.");
+          }
+          if (!current()) {
+            throw new ResponseError(LSPErrorCodes.ContentModified, "Editor changed before dispatch.");
+          }
+          return request();
+        }));
+      };
+      // Fail open to the normal transport for a *current* read if another
+      // request stops responding. This is a queue bound, not an RPC timeout.
+      const deadline = setTimeout(resume, MAX_QUEUE_WAIT_MS);
+      this.#waiting.add(resume);
+      cancellation = token?.onCancellationRequested(resume);
+      if (token?.isCancellationRequested) resume();
+    });
+  }
+}
+
+export function isBackgroundRead(method: string, params: unknown): boolean {
+  switch (method) {
+    case "textDocument/codeAction":
+      return (params as { context?: { triggerKind?: number } } | undefined)
+        ?.context?.triggerKind === CodeActionTriggerKind.Automatic;
+    case "textDocument/documentHighlight":
+    case "textDocument/foldingRange":
+    case "textDocument/semanticTokens/full":
+    case AureliaProtocolRequest.RelatedFileSources:
+    case AureliaProtocolRequest.SourceOwnership:
+      return true;
+    default:
+      return false;
+  }
+}
