@@ -5,9 +5,10 @@ export class DetailCatalog<
   THandle extends string,
   TEntry,
 > {
+  // Live insertion order also governs change reads and reverse disposal. A removed
+  // handle rejoins at the end on re-add, without shifting every surviving detail.
   private readonly entriesByHandle = new Map<THandle, TEntry>();
   private readonly handlesByDetailKind = new Map<string, Set<THandle>>();
-  private readonly handleOrder: THandle[] = [];
   private readonly lifetimeOrdinalByHandle = new Map<THandle, number>();
   private readonly mutationOrdinalByHandle = new Map<THandle, number>();
 
@@ -26,7 +27,6 @@ export class DetailCatalog<
     }
     const detailKind = this.detailKindForEntry(entry);
     this.entriesByHandle.set(handle, entry);
-    this.handleOrder.push(handle);
     this.lifetimeOrdinalByHandle.set(handle, lifetimeOrdinal);
     this.mutationOrdinalByHandle.set(handle, this.allocateMutationOrdinal());
     let handles = this.handlesByDetailKind.get(detailKind);
@@ -54,10 +54,13 @@ export class DetailCatalog<
   }
 
   readEntriesChangedSince(marker: number): readonly TEntry[] {
-    return this.handleOrder
-      .filter((handle) => (this.mutationOrdinalByHandle.get(handle) ?? -1) >= marker)
-      .map((handle) => this.entriesByHandle.get(handle))
-      .filter((entry): entry is TEntry => entry !== undefined);
+    const changed: TEntry[] = [];
+    for (const [handle, entry] of this.entriesByHandle) {
+      if (entry !== undefined && (this.mutationOrdinalByHandle.get(handle) ?? -1) >= marker) {
+        changed.push(entry);
+      }
+    }
+    return changed;
   }
 
   readLifetimeOrdinal(handle: THandle): number | null {
@@ -88,10 +91,6 @@ export class DetailCatalog<
       return null;
     }
     this.entriesByHandle.delete(handle);
-    const orderIndex = this.handleOrder.indexOf(handle);
-    if (orderIndex >= 0) {
-      this.handleOrder.splice(orderIndex, 1);
-    }
     this.lifetimeOrdinalByHandle.delete(handle);
     this.mutationOrdinalByHandle.delete(handle);
     this.allocateMutationOrdinal();
@@ -107,7 +106,7 @@ export class DetailCatalog<
 
   removeAtOrAfterLifetime(marker: number): number {
     let removed = 0;
-    for (const handle of [...this.handleOrder].reverse()) {
+    for (const handle of [...this.entriesByHandle.keys()].reverse()) {
       if ((this.lifetimeOrdinalByHandle.get(handle) ?? -1) >= marker && this.remove(handle) != null) {
         removed += 1;
       }
@@ -120,7 +119,7 @@ export class DetailCatalog<
     retainedHandles: ReadonlySet<THandle>,
   ): number {
     let removed = 0;
-    for (const handle of [...this.handleOrder].reverse()) {
+    for (const handle of [...this.entriesByHandle.keys()].reverse()) {
       if (
         !retainedHandles.has(handle)
         && (this.lifetimeOrdinalByHandle.get(handle) ?? -1) >= marker
