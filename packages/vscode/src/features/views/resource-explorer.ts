@@ -17,6 +17,7 @@ import type {
   TreeView,
 } from "vscode";
 import { createHash } from "node:crypto";
+import { settlesBeforeDeadline } from "../../core/context-readiness.js";
 import {
   isRequestCancelledError,
   type LspFacade,
@@ -118,6 +119,9 @@ async function settleResourceExplorerRequest<T>(
 }
 
 type ResourceExplorerPhase = { readonly kind: "empty" | "loading" | "current" | "failed" };
+// Presentation delays, never deadlines on a valid server answer.
+const SLOW_DISCOVERY_MS = 5_000;
+const INITIAL_DECORATION_GRACE_MS = 500;
 type ResourceExplorerObservedRowState =
   | ResourceTreeRowState
   | "metadata-incomplete"
@@ -1065,8 +1069,10 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
     this.#publicationWorkspaceKey = workspaceKey;
     this.#publicationFingerprint = null;
     if (hasPrevious) {
+      const awaitingFirstReview = this.#phase.kind === "loading";
       this.#phase = { kind: "current" };
       this.markUpdating(workspaceKey);
+      if (awaitingFirstReview) this.#publishViewState();
     } else {
       this.#phase = { kind: "loading" };
       this.#tree = [];
@@ -1086,13 +1092,12 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
           currentGeneration: this.#refreshGeneration,
           reason: "superseded",
           workspaceIdentity: observedIdentity("workspace", workspaceKey),
-          fingerprint: responseFingerprintForWorkspace(requested.inventory, workspaceKey),
+          fingerprint: requested.fingerprint,
         });
         return;
       }
-      let admission = admitResourceInventorySnapshot(this.#response, workspaceKey, requested.inventory);
       let limitationAdmission = reconcileAnalysisLimitations(
-        admission.snapshot,
+        requested.admission.snapshot,
         requested.limitations,
         this.#analysisLimitations,
         workspaceKey,
@@ -1102,14 +1107,18 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
       if (limitationAdmission.retrySuggested) {
         requested = await this.#requestSnapshots(workspaceKey, cancellation.token);
         if (generation !== this.#refreshGeneration) return;
-        admission = admitResourceInventorySnapshot(this.#response, workspaceKey, requested.inventory);
         limitationAdmission = reconcileAnalysisLimitations(
-          admission.snapshot,
+          requested.admission.snapshot,
           requested.limitations,
           this.#analysisLimitations,
           workspaceKey,
         );
       }
+      const { admission } = requested;
+      // Single-project limitations appear in the view message only. Don't
+      // replace selectable rows just because the review finished.
+      const retainRows = this.#response != null && admission.snapshot === this.#response
+        && projectUnits(this.#response).length === 1;
       this.#response = admission.snapshot;
       this.#analysisLimitations = limitationAdmission.publications;
       this.#clearUpdating(workspaceKey);
@@ -1124,10 +1133,10 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
         this.#staleWorkspaceKeys.delete(workspaceKey);
       }
       this.#phase = { kind: "current" };
-      this.#publicationFingerprint = responseFingerprintForWorkspace(requested.inventory, workspaceKey);
-      this.#rebuildTree();
+      this.#publicationFingerprint = requested.fingerprint;
+      if (!retainRows) this.#rebuildTree();
       this.#observeTreePublication("current");
-      this.#changeEmitter.fire();
+      if (!retainRows) this.#changeEmitter.fire();
       this.#publishViewState();
       this.#logger.debug("resourceExplorer.refresh.complete", resourceResponseCounts(this.#response));
     } catch (error) {
@@ -1146,7 +1155,7 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
         return;
       }
       if (cancelled) {
-        this.#phase = hasPrevious ? { kind: "current" } : { kind: "empty" };
+        this.#phase = this.#response != null ? { kind: "current" } : { kind: "empty" };
         this.#clearUpdating(workspaceKey);
         this.#observe("discarded", {
           generation,
@@ -1161,13 +1170,14 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
       this.#logger.warn("resourceExplorer.refresh.failed", {
         message: error instanceof Error ? error.message : String(error),
       });
-      this.#phase = hasPrevious ? { kind: "current" } : { kind: "failed" };
+      const retained = this.#response != null;
+      this.#phase = retained ? { kind: "current" } : { kind: "failed" };
       this.#analysisLimitations = markAnalysisLimitationsStale(
         this.#analysisLimitations,
         workspaceKey,
       );
       this.#clearUpdating(workspaceKey);
-      if (!hasPrevious) {
+      if (!retained) {
         this.#tree = [infoNode(
           "error",
           "No current Aurelia resource inventory was returned",
@@ -1184,7 +1194,7 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
         }
         this.#rebuildTree();
       }
-      this.#observeTreePublication(hasPrevious ? "out-of-date" : "failed");
+      this.#observeTreePublication(retained ? "out-of-date" : "failed");
       this.#changeEmitter.fire();
       this.#publishViewState();
     } finally {
@@ -1196,7 +1206,8 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
   }
 
   async #requestSnapshots(workspaceKey: string | null, token: CancellationToken): Promise<{
-    readonly inventory: ResourceInventorySnapshot | null;
+    readonly admission: ReturnType<typeof admitResourceInventorySnapshot>;
+    readonly fingerprint: string | null;
     readonly limitations: AnalysisLimitationsSnapshot | null;
   }> {
     return this.#runWithProgress(async () => {
@@ -1207,17 +1218,41 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
       if (token.isCancellationRequested) throw new ResourceExplorerRefreshCancelledError();
       // Inventory is the tree's primary workspace read. Let it settle before launching the optional limitations
       // decoration so cold boot, retries, and checker work cannot compete as two independent managed operations.
-      const inventory = await untilResourceExplorerCancellation(settleResourceExplorerRequest(
+      const inventoryRequest = untilResourceExplorerCancellation(settleResourceExplorerRequest(
         // The tree needs authored bindable metadata, not checker-projected value types. Type surfaces are a deliberate
         // deep query: projecting every bindable can briefly double a large app's live heap and must not run merely
         // because the Resource Explorer is visible.
         this.#lsp.getResourceInventory({ ...options, includeTypeSurfaces: false }, token),
       ), token);
+      if (this.#response == null && !await settlesBeforeDeadline(inventoryRequest, SLOW_DISCOVERY_MS)
+        && !token.isCancellationRequested && this.#view != null) {
+        this.#view.message = "Still discovering Aurelia resources. If this continues, run Aurelia: Create Support Report.";
+      }
+      const inventory = await inventoryRequest;
       if (inventory.status === "rejected") throw inventory.reason;
       if (token.isCancellationRequested) throw new ResourceExplorerRefreshCancelledError();
-      const limitations = await untilResourceExplorerCancellation(settleResourceExplorerRequest(
+      const admission = admitResourceInventorySnapshot(this.#response, workspaceKey, inventory.value);
+      const fingerprint = responseFingerprintForWorkspace(inventory.value, workspaceKey);
+      if (!inventory.value?.workspaces.some(workspace =>
+        workspace.status === "ready" && workspace.response.projects.length > 0
+      )) return { admission, fingerprint, limitations: null };
+      const reviewRequest = untilResourceExplorerCancellation(settleResourceExplorerRequest(
         this.#lsp.getAnalysisLimitations(options, token),
       ), token);
+      // The inventory is already a coherent answer. A slow optional review
+      // must not strand an empty view, but replacing a previous snapshot
+      // (including its Review action) always waits for the full join.
+      if (this.#response == null && admission.snapshot != null
+        && !await settlesBeforeDeadline(reviewRequest, INITIAL_DECORATION_GRACE_MS)
+        && !token.isCancellationRequested) {
+        this.#tree = buildTree(admission.snapshot, this.#staleWorkspaceKeys, []);
+        this.#response = admission.snapshot;
+        this.#publicationFingerprint = fingerprint;
+        this.#observeTreePublication("inventory");
+        this.#changeEmitter.fire();
+        this.#publishViewState();
+      }
+      const limitations = await reviewRequest;
       if (limitations.status === "rejected") {
         if (isRequestCancelledError(limitations.reason)) throw limitations.reason;
         this.#logger.warn("resourceExplorer.analysisLimitations.failed", {
@@ -1227,7 +1262,8 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
         });
       }
       return {
-        inventory: inventory.value,
+        admission,
+        fingerprint,
         limitations: limitations.status === "fulfilled" ? limitations.value : null,
       };
     });
@@ -1280,6 +1316,10 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
   }
 
   #viewMessage(counts: ReturnType<typeof resourceResponseCounts>): string | undefined {
+    if (this.#phase.kind === "loading") {
+      if (this.#response == null) return "Discovering Aurelia resources...";
+      return [this.#resourceViewMessage(counts), "Checking for analysis limitations..."].filter(Boolean).join(" ");
+    }
     return withSingleProjectAnalysisMessage(
       this.#resourceViewMessage(counts),
       this.#response,
@@ -1290,6 +1330,7 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
   #resourceViewMessage(counts: ReturnType<typeof resourceResponseCounts>): string | undefined {
     switch (this.#phase.kind) {
       case "empty":
+      case "loading":
       case "current":
         if (this.#staleWorkspaceKeys.size > 0 && counts.boundaries <= 1) {
           return "Out of date — refresh failed. Refresh to retry; see Aurelia Output for details.";
@@ -1317,8 +1358,6 @@ export class ResourceExplorerProvider implements TreeDataProvider<TreeNode>, Dis
             : `Showing ${formatKnownResourceCount(counts.resources)}; discovery is incomplete in ${project}.`;
         }
         return undefined;
-      case "loading":
-        return "Discovering Aurelia resources...";
       case "failed":
         return "Resource discovery failed. Refresh to retry; see Aurelia Output for details.";
     }

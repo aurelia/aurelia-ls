@@ -970,6 +970,165 @@ describe("ResourceExplorerProvider", () => {
     await pending;
   });
 
+  test("a slow first inventory explains how to report a stall without imposing an answer deadline", async () => {
+    vi.useFakeTimers();
+    const inventory = deferred<unknown>();
+    const harness = createHarness(() => inventory.promise);
+    try {
+      const pending = harness.provider.refresh();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(harness.view.message).toContain("Aurelia: Create Support Report");
+      expect(harness.provider.supportState()).toMatchObject({ phase: "loading", hasInventory: false });
+      expect(harness.getAnalysisLimitations).not.toHaveBeenCalled();
+      inventory.resolve(response([readyProject([resource({ identityKey: "card", name: "example-card" })])]));
+      await pending;
+      expect(findNode(await roots(harness.provider), "example-card")).toBeDefined();
+      expect(harness.view.message).toBeUndefined();
+    } finally {
+      harness.provider.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test("shows the initial inventory during a slow limitations check without claiming a review", async () => {
+    vi.useFakeTimers();
+    const card = resource({ identityKey: "card", name: "example-card", uri: "file:///repo/example.ts" });
+    const inventory = response([readyProject([card], "app", "open")], workspace(), "current");
+    const limitations = deferred<unknown>();
+    const harness = createHarness(async () => inventory, () => limitations.promise);
+    const changed = vi.fn();
+    const sub = harness.provider.onDidChangeTreeData(changed);
+    try {
+      const pending = harness.provider.refresh();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(changed).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1_000);
+      const row = findNode(await roots(harness.provider), "example-card")!;
+      expect(harness.provider.navigationFor(row, "declaration")).toMatchObject({
+        resourceIdentityKey: "card", fingerprint: "current",
+      });
+      expect(harness.provider.supportState()).toMatchObject({
+        hasInventory: true, hasAnalysisReview: false, hasIssues: true, counts: { resources: 1 },
+      });
+      expect(harness.provider.analysisLimitationsForReview()).toEqual([]);
+      expect(harness.view.message).toContain("discovery is incomplete");
+      expect(harness.view.message).toContain("Checking for analysis limitations");
+      expect(changed).toHaveBeenCalledOnce();
+      limitations.resolve(limitationsResponse([{ projectKey: "app", rows: [limitationRow()] }], workspace(), "current"));
+      await pending;
+      expect(harness.view.message).toContain("Analysis is limited");
+      expect(harness.view.message).not.toContain("Checking");
+      expect(harness.provider.analysisLimitationsForReview()).toHaveLength(1);
+      expect(findNode(await roots(harness.provider), "example-card")).toBe(row);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      sub.dispose();
+      harness.provider.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test("superseding a visible first inventory withdraws pending checks but keeps its rows until replacement", async () => {
+    vi.useFakeTimers();
+    const first = response([readyProject([resource({ identityKey: "first", name: "first-card" })])]);
+    const second = response([readyProject([resource({ identityKey: "next", name: "next-card" })])]);
+    const pendingInventory = deferred<unknown>();
+    const pendingReview = deferred<unknown>();
+    const harness = createHarness(
+      vi.fn().mockResolvedValueOnce(first).mockImplementationOnce(() => pendingInventory.promise),
+      vi.fn().mockImplementationOnce(() => pendingReview.promise).mockResolvedValueOnce(null),
+    );
+    try {
+      const initial = harness.provider.refresh();
+      await vi.advanceTimersByTimeAsync(1_000);
+      const visible = findNode(await roots(harness.provider), "first-card");
+      expect(visible).toBeDefined();
+      harness.provider.supersedeRefresh(null);
+      await initial;
+      const replacement = harness.provider.refresh();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(findNode(await roots(harness.provider), "first-card")).toBe(visible);
+      expect(harness.view.message).toBeUndefined();
+      pendingInventory.resolve(second);
+      await replacement;
+      pendingReview.resolve(limitationsResponse([{ projectKey: "app", rows: [limitationRow()] }]));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(harness.provider.analysisLimitationsForReview()).toEqual([]);
+      expect(findNode(await roots(harness.provider), "next-card")).toBeDefined();
+      expect(findNode(await roots(harness.provider), "first-card")).toBeUndefined();
+    } finally {
+      harness.provider.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test("does not launch a second workspace query without a project to decorate", async () => {
+    const harness = createHarness(vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce(response([])));
+    await harness.provider.refresh();
+    await harness.provider.refresh();
+    expect(harness.getAnalysisLimitations).not.toHaveBeenCalled();
+    expect(harness.getResourceInventory).toHaveBeenCalledTimes(2);
+    harness.provider.dispose();
+  });
+
+  test("a mismatched first review never decorates the provisional inventory, including during its retry", async () => {
+    vi.useFakeTimers();
+    const inventory = (label: string) => response([readyProject([resource({
+      identityKey: label, name: label, uri: "file:///repo/example.ts",
+    })])], workspace(), label);
+    const mismatched = deferred<unknown>();
+    const retry = deferred<unknown>();
+    const harness = createHarness(
+      vi.fn().mockResolvedValueOnce(inventory("first-card")).mockResolvedValueOnce(inventory("next-card")),
+      vi.fn().mockImplementationOnce(() => mismatched.promise).mockImplementationOnce(() => retry.promise),
+    );
+    try {
+      const pending = harness.provider.refresh();
+      await vi.advanceTimersByTimeAsync(1_000);
+      const first = findNode(await roots(harness.provider), "first-card")!;
+      expect(harness.provider.navigationFor(first, "declaration")).toMatchObject({ fingerprint: "first-card" });
+      mismatched.resolve(limitationsResponse([{ projectKey: "app", rows: [limitationRow()] }], workspace(), "other"));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(harness.provider.analysisLimitationsForReview()).toEqual([]);
+      expect(harness.recorded.contextValues.get("aurelia.resourceExplorerHasAnalysisReview")).toBe(false);
+      expect(findNode(await roots(harness.provider), "first-card")).toBe(first);
+      expect(findNode(await roots(harness.provider), "next-card")).toBeUndefined();
+      retry.resolve(limitationsResponse([{ projectKey: "app", rows: [limitationRow()] }], workspace(), "next-card"));
+      await pending;
+      expect(harness.provider.analysisLimitationsForReview()).toMatchObject([{ fingerprint: "next-card" }]);
+      expect(harness.provider.navigationFor(first, "declaration")).toBeNull();
+      expect(harness.getResourceInventory).toHaveBeenCalledTimes(2);
+      expect(harness.getAnalysisLimitations).toHaveBeenCalledTimes(2);
+    } finally {
+      harness.provider.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test("disposal interrupts cold inventory feedback and no late result activates a command", async () => {
+    vi.useFakeTimers();
+    const held = deferred<unknown>();
+    const harness = createHarness(() => held.promise);
+    const changed = vi.fn();
+    const sub = harness.provider.onDidChangeTreeData(changed);
+    try {
+      const pending = harness.provider.refresh();
+      const message = harness.view.message;
+      harness.provider.dispose();
+      await pending;
+      held.resolve(response([readyProject([], "app", "open")]));
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(harness.view.message).toBe(message);
+      expect(harness.recorded.contextValues.get("aurelia.resourceExplorerHasIssues")).toBe(false);
+      expect(harness.getAnalysisLimitations).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      sub.dispose();
+      vi.useRealTimers();
+    }
+  });
+
   test("skips analysis limitations when inventory is superseded before settling", async () => {
     const inventory = new Promise<unknown>(() => undefined);
     const getAnalysisLimitations = vi.fn(async () => null);
