@@ -141,7 +141,9 @@ export interface SemanticRuntimeLspOperation {
   appDiagnostics(document: TextDocument): Promise<SemanticRuntimeAnswer<SemanticAppDiagnosticsResult>>;
   navigationContext(uri: DocumentUri, position: Position, includeIncoming?: boolean): Promise<SemanticRuntimeAnswer<SemanticNavigationContext>>;
   templateCursorInfo(uri: DocumentUri, position: Position, routerComparison?: RouterComparison): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>>;
-  templateReferences(uri: DocumentUri, position: Position, includeDeclaration: boolean): Promise<SemanticRuntimeAnswer<SemanticTemplateReferencesResult>>;
+  templateReferences(
+    uri: DocumentUri, position: Position, includeDeclaration: boolean, scope?: "workspace" | "origin-document",
+  ): Promise<SemanticRuntimeAnswer<SemanticTemplateReferencesResult>>;
   templateRename(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
   templateRenameFromTypeScript(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
   templateCodeActions(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCodeActionsResult>>;
@@ -1050,8 +1052,8 @@ export class SemanticRuntimeLspSession {
       appDiagnostics: (document) => this.appDiagnostics(document, token),
       navigationContext: (uri, position, includeIncoming) => this.navigationContext(uri, position, token, includeIncoming),
       templateCursorInfo: (uri, position, routerComparison) => this.templateCursorInfo(uri, position, token, routerComparison),
-      templateReferences: (uri, position, includeDeclaration) =>
-        this.templateReferences(uri, position, includeDeclaration, token),
+      templateReferences: (uri, position, includeDeclaration, scope = "workspace") =>
+        this.templateReferences(uri, position, includeDeclaration, scope, token),
       templateRename: (uri, position, newName) => this.templateRename(uri, position, token, newName),
       templateRenameFromTypeScript: (uri, position, newName) =>
         this.templateRenameFromTypeScript(uri, position, token, newName),
@@ -1332,6 +1334,7 @@ export class SemanticRuntimeLspSession {
     uri: DocumentUri,
     position: Position,
     includeDeclaration: boolean,
+    scope: "workspace" | "origin-document",
     token: SemanticRuntimeLspRequestToken,
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateReferencesResult>> {
     const runtime = this.runtimeForOperation(token);
@@ -1342,6 +1345,9 @@ export class SemanticRuntimeLspSession {
       readPage: (cursor) => runtime.answerAppQuery({
         kind: SemanticAppQueryKind.TemplateReferences,
         sourceFilePath: cursorInput.filePath,
+        // A highlight needs every owner of this template but no unrelated
+        // authoring templates. Find References still needs the whole family.
+        ...(scope === "origin-document" ? { authoringTemplateSourceFiles: [cursorInput.filePath] } : {}),
         cursor: cursorInput,
         includeDeclaration,
         page: { size: 200, cursor },

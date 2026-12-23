@@ -1360,6 +1360,7 @@ describe("handleDocumentHighlight", () => {
       templateUri,
       params.position,
       true,
+      "origin-document",
     );
     expect(result).toEqual([
       {

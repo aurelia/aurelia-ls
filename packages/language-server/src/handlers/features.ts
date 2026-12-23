@@ -306,6 +306,7 @@ export async function handleDocumentHighlight(
     doc.uri,
     params.position,
     true,
+    "origin-document",
   );
   const mapping = mapSemanticRuntimeTemplateReferences(response, lookupDocument, {
     documentUris: ctx.documentUris,

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { TextDocument } from "vscode-languageserver-textdocument";
+import { routerReviewApp } from "../../../semantic-runtime/test/support/router-review-app.js";
 import { pageDrainMainSource } from "../../../vscode/test/fixtures/resource-discovery-page-drain.mjs";
 import {
   InquiryContinuationKind,
@@ -2639,6 +2640,61 @@ describe("SemanticRuntimeLspSession", () => {
     expect(inventoryQueries.every((query) =>
       query.templateAnalysisBreadth === "resource-local"
     )).toBe(true);
+  });
+
+  test("highlights the current draft without compiling unrelated authoring templates or narrowing Find References", async () => {
+    const app = routerReviewApp();
+    const documents = new TestDocumentStore();
+    const html = "<line-item></line-item>";
+    app.save("line.ts", `import {customElement} from '@aurelia/runtime-html';
+      @customElement({name:'line-item',template:'Item'}) export class Line {}`);
+    app.save("app.ts", `import {Aurelia, StandardConfiguration, customElement} from '@aurelia/runtime-html';
+      import {Line} from './line';
+      import template from './app.html';
+      import './draft';
+      import './other';
+      @customElement({name:'app-root',template,dependencies:[Line]}) export class App {}
+      new Aurelia().register(StandardConfiguration).app({component:App,host:document.body}).start();`);
+    app.save("app.html", html);
+    for (const name of ["Draft", "Other"]) {
+      const file = name.toLowerCase();
+      app.save(file + ".html", html);
+      app.save(file + ".ts", `import {customElement} from '@aurelia/runtime-html';
+        import {Line} from './line';
+        import template from './${file}.html';
+        @customElement({name:'${file}-card',template,dependencies:[Line]}) export class ${name} {}`);
+    }
+
+    const file = path.join(app.root, "draft.html");
+    const uri = pathToFileURL(file).href;
+    const session = createSession(app.root, documents);
+    const draft = (version: number, prefix: string) => {
+      documents.add(TextDocument.create(uri, "html", version, prefix + html));
+      session.recordSourceTextChanged([file]);
+      return { line: 0, character: prefix.length + 2 };
+    };
+    const scope = () => session.detachedAnalysisCacheOverview({ cachedAppLimit: 2 })
+      ?.cachedApps.map(app => app.authoringTemplateSourceFileCount);
+    try {
+      const cursor = draft(1, " ");
+      await session.runRequest(null, op => op.templateCursorInfo(uri, cursor));
+      expect(scope()).toEqual([1]);
+      const local = await session.runRequest(null, op => op.templateReferences(uri, cursor, true, "origin-document"));
+      expect(scope()).toEqual([1]);
+      const all = await session.runRequest(null, op => op.templateReferences(uri, cursor, true));
+      expect(all.value.rows.some(row => row.source?.path === "other.html")).toBe(true);
+      expect(local.value.rows.some(row => row.source?.path === "other.html")).toBe(false);
+      const spans = (result: typeof local) => result.value.rows
+        .filter(row => row.source?.path === "draft.html").map(row => [row.source?.start, row.source?.end]);
+      expect(spans(local)).toEqual([[2, 11], [14, 23]]);
+      expect(spans(all)).toEqual(spans(local));
+      const moved = draft(2, "    ");
+      expect(spans(await session.runRequest(null, op => op.templateReferences(uri, moved, true, "origin-document"))))
+        .toEqual([[5, 14], [17, 26]]);
+    } finally {
+      await session.dispose();
+      app.dispose();
+    }
   });
 
   test("keeps automatic ownership, semantic tokens, and folding at resource-local topology depth", async () => {
