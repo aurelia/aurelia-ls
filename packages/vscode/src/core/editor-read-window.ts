@@ -63,11 +63,15 @@ export function isBackgroundRead(method: string, params: unknown): boolean {
     case "textDocument/codeAction":
       return (params as { context?: { triggerKind?: number } } | undefined)
         ?.context?.triggerKind === CodeActionTriggerKind.Automatic;
+    case AureliaProtocolRequest.SourceOwnership:
+      // Embedded validation decides whether VS Code must reopen the document
+      // in Aurelia HTML. Do not postpone that identity change behind decorations:
+      // it can revoke a refactoring already being reviewed in another editor.
+      return (params as { embeddedValidation?: unknown } | undefined)?.embeddedValidation == null;
     case "textDocument/documentHighlight":
     case "textDocument/foldingRange":
     case "textDocument/semanticTokens/full":
     case AureliaProtocolRequest.RelatedFileSources:
-    case AureliaProtocolRequest.SourceOwnership:
       return true;
     default:
       return false;

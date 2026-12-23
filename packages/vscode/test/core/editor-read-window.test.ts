@@ -23,7 +23,7 @@ function fixture(initialConfirmation?: Promise<boolean>) {
       calls.push(method);
       return respond() as never;
     });
-  return { calls, ask, doc, documents, replace: (value: number | null) => { incarnation = value; } };
+  return { calls, ask, send, doc, documents, replace: (value: number | null) => { incarnation = value; } };
 }
 
 function held() {
@@ -72,6 +72,20 @@ describe("passive editor reads", () => {
     expect(calls).toEqual([]);
   });
 
+  test("cancels a superseded highlight without waiting for or canceling admission", async () => {
+    const admission = held(), cancel = new CancellationTokenSource();
+    const { ask, calls } = fixture(admission.read().then(() => true));
+    const early = ask(highlight, answer, cancel.token);
+    const live = ask(fold, answer);
+    cancel.cancel();
+    await expect(early).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+    expect(calls).toEqual([]);
+    admission.release();
+    expect(await live).toBe("answer");
+    expect(calls).toEqual([fold]);
+    cancel.dispose();
+  });
+
   test("lets a hover pass waiting work and keeps the slot through its single stale retry", async () => {
     vi.useFakeTimers();
     const { ask, calls } = fixture();
@@ -110,6 +124,22 @@ describe("passive editor reads", () => {
     first.release();
     await running;
     expect(await queued).toBe("answer");
+  });
+
+  test("does not hold a pending HTML language switch behind a slow decoration", async () => {
+    const { ask, send } = fixture();
+    const first = held();
+    const running = ask(fold, first.read);
+    const mode = vi.fn(answer);
+    const context = vi.fn(answer);
+    const uri = "file:///workspace/view.html";
+    const plain = send("aurelia/sourceOwnership", { uri }, undefined, context);
+    const changing = send("aurelia/sourceOwnership", { uri, embeddedValidation: { revision: "draft" } }, undefined, mode);
+    expect(mode).toHaveBeenCalledOnce();
+    expect(context).not.toHaveBeenCalled();
+    first.release();
+    await Promise.all([running, plain, changing]);
+    expect(context).toHaveBeenCalledOnce();
   });
 
   test.each(["edit", "reopen", "mode", "restart", "retirement"])("never sends an old position after %s", async change => {

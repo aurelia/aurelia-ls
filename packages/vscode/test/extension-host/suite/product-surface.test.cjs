@@ -2650,6 +2650,13 @@ suite("extension-host product surface", () => {
   });
 
   test("publishes the default Problems policy through native diagnostics and code actions", async () => {
+    // The policy journey can re-admit the entire workspace. Let the already
+    // open interpolated-style template finish its mode switch before resolve;
+    // closing a project input during a repair must still revoke the edit.
+    const peer = vscode.Uri.file(path.join(aureliaWorkspace, "src/components/product-card.html"));
+    if (vscode.workspace.textDocuments.some(doc => !doc.isClosed && doc.uri.toString() === peer.toString())) {
+      await waitForExactDocumentLanguage(vscode.workspace, peer, "aurelia-html", "re-admitted peer", waitFor);
+    }
     const typeScriptDocument = await showAureliaDocument("src/my-app.ts");
     const templateDocument = await showAureliaDocument("src/my-app.html");
     const typeScriptBaseline = typeScriptDocument.getText();

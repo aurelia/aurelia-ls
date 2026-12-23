@@ -22,6 +22,7 @@ import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import { isContentModifiedError } from "./core/lsp-facade.js";
 import { EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
+import { untilContextCancellation } from "./core/context-readiness.js";
 import { sameDocumentUri } from "./core/uri-identity.js";
 import { unsynchronizedInput } from "./features/project-inputs.js";
 import type { VscodeApi } from "./vscode-api.js";
@@ -221,7 +222,10 @@ function prioritizeEditorReads(
     const target = captureEditorTarget(vscode, client, params);
     const pending = client.initialConfirmation;
     if (pending) {
-      return pending.then(accepted => {
+      // Superseded cursor work must not wait for a slow workspace to start.
+      // The confirmation itself only resolves, and belongs to the whole client.
+      const approval = token ? untilContextCancellation(pending, token).catch(() => false) : pending;
+      return approval.then(accepted => {
         if (token?.isCancellationRequested || !accepted) {
           throw new ResponseError(LSPErrorCodes.RequestCancelled, "Workspace confirmation interrupted.");
         }
