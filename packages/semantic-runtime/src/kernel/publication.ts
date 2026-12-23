@@ -587,8 +587,10 @@ class ImmutableMapView<TKey, TValue> implements ReadonlyMap<TKey, TValue> {
   }
 }
 
+type RetainedOutputIndex = Pick<ReadonlyMap<string, KernelPublicationEntryDescriptor>, 'get'>;
+
 function publicationEntryFromIndexes(
-  indexes: readonly ReadonlyMap<string, KernelPublicationEntryDescriptor>[],
+  indexes: readonly RetainedOutputIndex[],
   key: string,
 ): KernelPublicationEntryDescriptor | null {
   for (let index = indexes.length - 1; index >= 0; index -= 1) {
@@ -714,7 +716,7 @@ function mintSealedKernelPublicationCandidate(
 
 /** Targeted carry-retention candidate that can be spent only by the non-mutating preview boundary. */
 export class KernelPublicationDecisionPreviewCandidate {
-  readonly #retainedOutputIndexes: readonly ReadonlyMap<string, KernelPublicationEntryDescriptor>[];
+  readonly #retainedOutputIndexes: readonly RetainedOutputIndex[];
   readonly targets: readonly KernelPublicationEntryDescriptor[];
 
   constructor(
@@ -722,7 +724,7 @@ export class KernelPublicationDecisionPreviewCandidate {
     readonly previousPublication: KernelPublicationManifest,
     readonly label: string,
     targetsByKey: ReadonlyMap<string, KernelPublicationEntryDescriptor>,
-    retainedOutputIndexes: readonly ReadonlyMap<string, KernelPublicationEntryDescriptor>[],
+    retainedOutputIndexes: readonly RetainedOutputIndex[],
     private readonly readRecordValue: (handle: KernelRecordHandle) => KernelStoreRecord | null,
     private readonly readProductDetailValue:
       (handle: ProductHandle) => KernelProductDetailPublication<unknown> | null,
@@ -790,7 +792,7 @@ function mintKernelPublicationDecisionPreviewCandidate(
   previousPublication: KernelPublicationManifest,
   label: string,
   targetsByKey: ReadonlyMap<string, KernelPublicationEntryDescriptor>,
-  retainedOutputIndexes: readonly ReadonlyMap<string, KernelPublicationEntryDescriptor>[],
+  retainedOutputIndexes: readonly RetainedOutputIndex[],
   readRecord: (handle: KernelRecordHandle) => KernelStoreRecord | null,
   readProductDetail: (handle: ProductHandle) => KernelProductDetailPublication<unknown> | null,
   readHotDetail: (handle: HotDetailHandle) => KernelHotDetailPublication<unknown> | null,
@@ -916,7 +918,8 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
   private readonly hotDetailAdmissionSnapshots = new Map<HotDetailHandle, KernelHotDetailAdmissionSnapshot>();
   private readonly productDetailAdmissionWriters = new Map<ProductHandle, Set<KernelPublicationWriterId>>();
   private readonly hotDetailAdmissionWriters = new Map<HotDetailHandle, Set<KernelPublicationWriterId>>();
-  private carriedOutputsByKey = new Map<string, KernelPublicationEntryDescriptor>();
+  private readonly activityByWriter = new Map<KernelPublicationWriterId, number>();
+  private readonly carriedOutputsByKey = new Map<string, KernelPublicationEntryDescriptor & { readonly index: number }>();
   private readonly stagedMaterializationsByOwner = new Map<
     MaterializationOwnerHandle,
     MaterializationRecord[]
@@ -1380,6 +1383,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
           throw new Error(`Staged publication emitted duplicate kernel record ${handle}.`);
         }
         this.records.set(handle, record);
+        this.noteWriterActivity(writerId);
         this.recordRevisions.set(handle, KernelStagedEntryRevision.present(
           writerId,
           KernelPublicationSurface.Record,
@@ -1398,6 +1402,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
             publication.slot.detailKind,
             this.nextMutationOrdinal++,
           );
+          this.noteWriterActivity(writerId, this.productDetailRevisions.get(publication.productHandle));
           this.productDetailRevisions.set(publication.productHandle, revision);
           if (
             publication.admission === KernelDetailAdmission.IfAbsent
@@ -1423,6 +1428,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
             publication.slot.detailKind,
             this.nextMutationOrdinal++,
           );
+          this.noteWriterActivity(writerId, this.hotDetailRevisions.get(publication.handle));
           this.hotDetailRevisions.set(publication.handle, revision);
           if (
             publication.admission === KernelDetailAdmission.IfAbsent
@@ -1462,18 +1468,16 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
   ): readonly KernelStagedEntryRevision[] {
     this.assertPreparing();
     this.assertProspectiveCarryReadView(prospectiveCarry);
-    const carriedOutputsByKey = new Map(this.carriedOutputsByKey);
+    const outputs = prospectiveCarry.outputEntriesByKey;
     const records: KernelStoreRecord[] = [];
     const productDetails: KernelProductDetailPublication<unknown>[] = [];
     const hotDetails: KernelHotDetailPublication<unknown>[] = [];
 
-    for (const output of prospectiveCarry.outputEntriesByKey.values()) {
-      const key = stagedRevisionKey(output.surface, output.handle);
-      const existing = carriedOutputsByKey.get(key) ?? null;
+    for (const [key, output] of outputs) {
+      const existing = this.carriedOutputsByKey.get(key) ?? null;
       if (existing != null && existing.detailKind !== output.detailKind) {
         throw new Error(`Cannot carry ${key}; it has conflicting kinds ${existing.detailKind} and ${output.detailKind}.`);
       }
-      carriedOutputsByKey.set(key, output);
       switch (output.surface) {
         case KernelPublicationSurface.Record: {
           records.push(this.previousRecordForCarry(output));
@@ -1514,7 +1518,11 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
         hotDetails,
       ),
     );
-    this.carriedOutputsByKey = carriedOutputsByKey;
+    // The prospective view owns a frozen, deduplicated batch. Only a successful publication
+    // extends the retained prefix; never clone the entire prior prefix for each sibling.
+    for (const [key, output] of outputs) {
+      this.carriedOutputsByKey.set(key, { ...output, index: this.carriedOutputsByKey.size });
+    }
     return reads;
   }
 
@@ -1594,10 +1602,16 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
     if (prospectiveCarry != null) {
       this.assertProspectiveCarryReadView(prospectiveCarry);
     }
-    const retainedOutputIndexes = prospectiveCarry == null
-      ? [this.carriedOutputsByKey]
-      : [this.carriedOutputsByKey, prospectiveCarry.outputEntriesByKey];
+    // Preserve the preview's exact retained snapshot even when a later carry extends the index.
+    const retainedCount = this.carriedOutputsByKey.size;
+    const retainedOutputIndexes: RetainedOutputIndex[] = [{
+      get: (key) => {
+        const output = this.carriedOutputsByKey.get(key);
+        return output != null && output.index < retainedCount ? output : undefined;
+      },
+    }];
     if (prospectiveCarry != null) {
+      retainedOutputIndexes.push(prospectiveCarry.outputEntriesByKey);
       for (const [key, output] of prospectiveCarry.outputEntriesByKey) {
         const existing = this.carriedOutputsByKey.get(key);
         if (existing != null && existing.detailKind !== output.detailKind) {
@@ -1791,11 +1805,19 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
   /** Whether one child has already staged output or an admission decision in this candidate. */
   hasStagedActivityFrom(writerId: KernelPublicationWriterId): boolean {
     this.requireCurrent();
-    return [...this.recordRevisions.values()].some((revision) => revision.writerId === writerId)
-      || [...this.productDetailRevisions.values()].some((revision) => revision.writerId === writerId)
-      || [...this.hotDetailRevisions.values()].some((revision) => revision.writerId === writerId)
-      || [...this.productDetailAdmissionWriters.values()].some((writers) => writers.has(writerId))
-      || [...this.hotDetailAdmissionWriters.values()].some((writers) => writers.has(writerId));
+    return this.activityByWriter.has(writerId);
+  }
+
+  /** Required details may displace a provisional IfAbsent writer. Committed admissions never move. */
+  private noteWriterActivity(writerId: KernelPublicationWriterId, displaced?: KernelStagedEntryRevision): void {
+    const previous = displaced?.writerId;
+    if (previous === writerId) return;
+    if (previous != null) {
+      const count = this.activityByWriter.get(previous)!;
+      if (count === 1) this.activityByWriter.delete(previous);
+      else this.activityByWriter.set(previous, count - 1);
+    }
+    this.activityByWriter.set(writerId, (this.activityByWriter.get(writerId) ?? 0) + 1);
   }
 
   /** Candidate-normalized absence across staged output, hidden prior ownership, and foreign committed occupancy. */
@@ -1873,6 +1895,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
       const admission = this.productDetailAdmissionSnapshots.get(publication.productHandle) ?? null;
       if (admission?.expectedEntry != null) {
         registerAdmissionWriter(this.productDetailAdmissionWriters, publication.productHandle, writerId);
+        this.noteWriterActivity(writerId);
         return StagedDetailOutcome.ReusedCommitted;
       }
       return StagedDetailOutcome.ReusedStaged;
@@ -1926,6 +1949,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
       const admission = this.hotDetailAdmissionSnapshots.get(publication.handle) ?? null;
       if (admission?.expectedEntry != null) {
         registerAdmissionWriter(this.hotDetailAdmissionWriters, publication.handle, writerId);
+        this.noteWriterActivity(writerId);
         return StagedDetailOutcome.ReusedCommitted;
       }
       return StagedDetailOutcome.ReusedStaged;

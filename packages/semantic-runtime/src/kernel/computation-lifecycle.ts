@@ -1642,10 +1642,11 @@ export class ComputationRun implements KernelPublicationContext {
 
     // Complete every fallible map merge before carry mutates the staged publication. A caught conflict must not leave
     // commit-capable carried outputs without the dependency evidence that justified them.
-    const carriedRunReads = new Map(this.readsByKey);
     const carriedChildReads = new Map(child.readsByKey);
     for (const sealed of rebasedReads) {
-      registerComputationRead(carriedRunReads, sealed, `Computation ${this.computationId}`);
+      // Check the existing run without copying all prior siblings' reads. The child map
+      // also catches conflicts between two reads in this batch before anything is staged.
+      requireCompatibleComputationRead(this.readsByKey, sealed, `Computation ${this.computationId}`);
       registerComputationRead(carriedChildReads, sealed, `Computation child ${child.childId}`);
     }
     const carriedStagedReads = new Map(child.stagedReadsByKey);
@@ -1660,7 +1661,7 @@ export class ComputationRun implements KernelPublicationContext {
         this.publications.observeMaterializationOwner(source.ownerHandle);
       }
     }
-    for (const [readKey, read] of carriedRunReads) this.readsByKey.set(readKey, read);
+    for (const read of rebasedReads) this.readsByKey.set(read.readKey, read);
     for (const [readKey, read] of carriedChildReads) child.readsByKey.set(readKey, read);
     for (const [readKey, read] of carriedStagedReads) child.stagedReadsByKey.set(readKey, read);
     for (const reference of rebasedStructuralReferences) {
@@ -1936,9 +1937,16 @@ export class ComputationRun implements KernelPublicationContext {
         throw new Error(`Admitted output ${output.readKey} has multiple child writers.`);
       }
       outputOwnerByReadKey.set(output.readKey, child.childId);
-      const childOutputs = outputsByChild.get(child.childId) ?? [];
+    }
+
+    // Partition the sorted global manifest. Each child then sees exactly its stable
+    // subsequence, without sorting the same potentially large handle sets a second time.
+    outputs.sort((left, right) => left.readKey.localeCompare(right.readKey));
+    for (const output of outputs) {
+      const owner = outputOwnerByReadKey.get(output.readKey)!;
+      const childOutputs = outputsByChild.get(owner) ?? [];
       childOutputs.push(output);
-      outputsByChild.set(child.childId, childOutputs);
+      outputsByChild.set(owner, childOutputs);
     }
 
     const invalidReads: ComputationInvalidRead[] = [];
@@ -2054,7 +2062,7 @@ export class ComputationRun implements KernelPublicationContext {
         resultDependencies: [...child.resultDependenciesByProducerId.values()]
           .sort((left, right) => left.producerChildId.localeCompare(right.producerChildId)),
         openReads: [...child.openReadsByKey.values()].sort((left, right) => left.key.localeCompare(right.key)),
-        outputs: (outputsByChild.get(child.childId) ?? []).sort((left, right) => left.readKey.localeCompare(right.readKey)),
+        outputs: outputsByChild.get(child.childId) ?? [],
       };
     }).filter((candidate) => {
       const hasContent = preparedComputationChildHasContent(candidate);
@@ -2118,7 +2126,7 @@ export class ComputationRun implements KernelPublicationContext {
       states,
       transitions,
       invalidReads,
-      outputs.sort((left, right) => left.readKey.localeCompare(right.readKey)),
+      outputs,
     );
   }
 
@@ -3164,6 +3172,15 @@ function registerComputationRead(
   read: SealedComputationRead,
   owner: string,
 ): void {
+  requireCompatibleComputationRead(readsByKey, read, owner);
+  readsByKey.set(read.readKey, read);
+}
+
+function requireCompatibleComputationRead(
+  readsByKey: ReadonlyMap<string, ComputationRead>,
+  read: SealedComputationRead,
+  owner: string,
+): void {
   const existing = readsByKey.get(read.readKey);
   if (existing != null && (
     existing.domain !== read.domain
@@ -3171,7 +3188,6 @@ function registerComputationRead(
   )) {
     throw new Error(`${owner} observed conflicting revisions for ${read.readKey}.`);
   }
-  readsByKey.set(read.readKey, read);
 }
 
 function computationReadValidationIdentity(read: ComputationRead): string {

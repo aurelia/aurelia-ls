@@ -1093,6 +1093,27 @@ describe("computation lifecycle", () => {
     expect(lifecycle.producerFor(hotDetailKey)).toBe(run.computationId);
   });
 
+  test("keeps each child manifest in global read-key order across interleaved writes", () => {
+    const store = new KernelStore("computation-child-order");
+    const lifecycle = new ComputationLifecycleRegistry(store);
+    const run = lifecycle.begin(locus("child-order"));
+    const handles = ["z", "m", "a", "b"].map((name) => store.handles.address(`child-order:${name}`));
+    for (const [i, handle] of handles.entries()) {
+      run.withChild(childLocus(String(i % 2)), () => run.publish(publication("child-order", [
+        new SourceFileAddress(handle, "test", `src/${i}.html`, SourceLanguage.Html),
+      ])));
+    }
+    expect(run.commit().state).toBe(ComputationCommitState.Committed);
+    const state = lifecycle.readState(run.computationId)!;
+    const ordered = handles.map(computationRecordReadKey).sort((a, b) => a.localeCompare(b));
+    expect(state.outputs.map((entry) => entry.readKey)).toEqual(ordered);
+    for (const id of [0, 1]) {
+      const child = state.children.find((entry) => entry.locus.reconciliationKey === `family:${id}`)!;
+      const own = new Set(handles.filter((_, i) => i % 2 === id).map(computationRecordReadKey));
+      expect(child.outputs.map((entry) => entry.readKey)).toEqual(ordered.filter((key) => own.has(key)));
+    }
+  });
+
   test("partitions one atomic publication into exact child manifests", () => {
     const store = new KernelStore("computation-child-manifests");
     const lifecycle = new ComputationLifecycleRegistry(store);
@@ -1822,6 +1843,34 @@ describe("computation lifecycle", () => {
       firstHandle,
       secondHandle,
     ]);
+  });
+
+  test("retains a preview's own prefix when later sibling carries extend the candidate", () => {
+    const store = new KernelStore("publication-carry-prefix");
+    const writer = "test:carry-prefix" as KernelPublicationWriterId;
+    const files = ["a", "b", "c"].map((name) => new SourceFileAddress(
+      store.handles.address(`carry-prefix:${name}`), "test", `src/${name}.html`, SourceLanguage.Html,
+    ));
+    const previous = store.replaceOwnedPublication(
+      KernelPublicationManifest.empty,
+      publication("carry-prefix", files),
+      {},
+      { validate(): void {}, validateCurrent(): void {}, finalAuthority: emptyGenerationCurrentnessWitness },
+    );
+    const staged = new StagedKernelPublicationContext(store, previous.manifest, writer);
+    const outputs = files.map(({ handle, kind }) => ({ surface: KernelPublicationSurface.Record, handle, detailKind: kind }));
+    const [first, second, third] = outputs.map((entry) => staged.createProspectiveCarryReadView([entry]));
+    staged.carryFrom(writer, first!);
+    const preview = staged.toDecisionPreviewCandidate("first plus second", outputs.slice(0, 2), second);
+    staged.carryFrom(writer, second!);
+    staged.carryFrom(writer, third!);
+    expect(() => preview.assertCurrent()).toThrow(/stale/);
+    const final = staged.seal("all siblings");
+    const retained = (index: Pick<SealedKernelPublicationCandidate, "explicitlyRetains">) =>
+      outputs.map(({ surface, handle, detailKind }) => index.explicitlyRetains(surface, handle, detailKind));
+    expect(retained(preview)).toEqual([true, true, false]);
+    expect(retained(final)).toEqual([true, true, true]);
+    staged.finishCandidateBindings(false);
   });
 
   test("previews only requested retention decisions and rejects a stale targeted candidate", () => {
@@ -4674,6 +4723,50 @@ describe("computation lifecycle", () => {
     mutable.target = targetB;
     expect(Object.isFrozen(projected.references)).toBe(true);
     expect(projected.references.map((reference) => reference.handle)).toEqual([targetA]);
+  });
+
+  test("indexes provisional writers separately from sibling reads and borrowed admissions", () => {
+    const store = new KernelStore("writer-activity");
+    const first = "test:first" as KernelPublicationWriterId;
+    const second = "test:second" as KernelPublicationWriterId;
+    const product = store.handles.product("writer-activity:product");
+    const hot = store.handles.hotDetail("writer-activity:hot");
+    const kind = KernelVocabulary.Template.Source.key;
+    const productSlot = defineTestProductDetailSlot<object>(kind, "test.writer-product", "Writer activity");
+    const hotSlot = defineTestHotDetailSlot<object>(kind, "test.writer-hot", "Writer activity");
+    const batch = new KernelStoreBatch([], "writer-activity");
+    const optional = new KernelPublicationPlan(batch,
+      [publishProductDetail(productSlot, product, {}, KernelDetailAdmission.IfAbsent)],
+      [publishHotDetail(hotSlot, product, hot, {}, KernelDetailAdmission.IfAbsent)],
+    );
+    const staged = new StagedKernelPublicationContext(store, KernelPublicationManifest.empty, first);
+    staged.publishFrom(first, optional);
+    staged.publishFrom(second, optional);
+    expect(staged.hasStagedActivityFrom(first)).toBe(true);
+    expect(staged.hasStagedActivityFrom(second)).toBe(false); // only observed the provisional writes
+    staged.publishFrom(second, new KernelPublicationPlan(batch, [publishProductDetail(productSlot, product, {})]));
+    expect(staged.hasStagedActivityFrom(first)).toBe(true); // still owns the hot detail
+    expect(staged.hasStagedActivityFrom(second)).toBe(true);
+    staged.publishFrom(second, new KernelPublicationPlan(batch, [], [publishHotDetail(hotSlot, product, hot, {})]));
+    expect(staged.hasStagedActivityFrom(first)).toBe(false);
+    expect(staged.hasStagedActivityFrom(second)).toBe(true);
+    staged.finishCandidateBindings(false);
+
+    const provenance = store.handles.provenance("writer-activity:provenance");
+    store.commit(new KernelStoreBatch([
+      new ProvenanceRecord(provenance), templateSourceProduct(product, provenance),
+    ], "writer-activity"));
+    store.productDetails.add(productSlot, product, {});
+    store.hotDetails.add(hotSlot, product, hot, {});
+    const borrowing = new StagedKernelPublicationContext(store, KernelPublicationManifest.empty, first);
+    borrowing.publishFrom(first, optional);
+    borrowing.publishFrom(second, new KernelPublicationPlan(batch, optional.productDetails));
+    const third = "test:third" as KernelPublicationWriterId;
+    borrowing.publishFrom(third, new KernelPublicationPlan(batch, [], optional.hotDetails));
+    expect(borrowing.hasStagedActivityFrom(first)).toBe(true);
+    expect(borrowing.hasStagedActivityFrom(second)).toBe(true);
+    expect(borrowing.hasStagedActivityFrom(third)).toBe(true);
+    borrowing.finishCandidateBindings(false);
   });
 
   test("retains coalesced if-absent attempts as candidate dependencies", () => {
