@@ -88,7 +88,14 @@ const createLanguageClient = (
             support.recordWorkerTransportEvent({ id, name, workerInstance, retiring }, event);
             switch (event.type) {
               case "progress":
-                // Bounded, source-free samples are retained by the support report without output-channel traffic.
+                // Compiler activity can precede the status reply. Generic
+                // startup, unrelated output and a retired Worker don't count.
+                if (!retiring && activeTransport === transport
+                  && event.progress.snapshot.phase !== "worker-startup"
+                  && event.progress.snapshot.phase !== "other"
+                  && event.progress.snapshot.status !== "failed") {
+                  lifecycle?.recordSemanticWork();
+                }
                 break;
               case "online":
                 transportLogger.debug("Worker transport is online", { workerInstance });

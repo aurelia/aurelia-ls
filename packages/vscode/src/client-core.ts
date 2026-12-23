@@ -142,7 +142,7 @@ export type LanguageClientFactory = (
   name: string,
   serverModule: string,
   clientOptions: LanguageClientOptions,
-  lifecycle?: { isRetiring(): boolean; recordRetiringWorkerExit(): void },
+  lifecycle?: { isRetiring(): boolean; recordRetiringWorkerExit(): void; recordSemanticWork(): void },
 ) => LanguageClient;
 
 /** Default Worker transport backstop used when initialization cannot settle enough for LanguageClient.stop(). */
@@ -155,6 +155,8 @@ type ForceTerminableLanguageClient = LanguageClient & {
 interface ClientRestartControl {
   retiring: boolean;
   retiringWorkerExited: boolean;
+  semanticWork: number;
+  settleInitialPulls?: (published: boolean) => void;
   automaticRestartUsed: boolean;
   allowAutomaticRestart: () => boolean;
   delegate: ErrorHandler | null;
@@ -253,9 +255,10 @@ const LANGUAGE_CLIENT_REPLACEMENT_BACKOFF_MS = 2_000;
 const LANGUAGE_CLIENT_CIRCUIT_FAILURE_COUNT = 3;
 const LANGUAGE_CLIENT_CIRCUIT_RETRY_THROTTLE_MS = 10_000;
 const WORKSPACE_STATUS_STALE_RETRY_LIMIT = 2;
-// This bounds the entire automatic confirmation, including SDK open-document
-// synchronization and currentness retries. It does not admit a workspace.
+// One confirmation budget across SDK synchronization and all retries. A
+// busy Worker gets one longer window, not a new wait for every phase sample.
 const WORKSPACE_STATUS_TIMEOUT_MS = 30_000;
+const BUSY_WORKSPACE_STATUS_TIMEOUT_MS = 120_000;
 const WORKSPACE_DISCOVERY_RETRY_DELAY_MS = 250;
 // Keep the runtime module free of a vscode-languageclient value import so the
 // client core remains testable outside the Extension Host. These are the
@@ -1348,7 +1351,7 @@ export class AureliaLanguageClient {
     operation: () => Promise<T>,
     options: {
       attempt?: number;
-      timeoutMs?: number;
+      deadline?: (timerFired?: boolean) => { remaining: number; budget: number };
       superseded?: Promise<void>;
       evaluate?: (value: T) => "confirmed" | "rejected";
       retry?: (error: unknown) => boolean;
@@ -1360,13 +1363,22 @@ export class AureliaLanguageClient {
       finish(this.#acceptingLifecycleRequests ? "superseded" : "stopped");
       return { status: "invalidated" };
     };
-    const timeoutMs = options.timeoutMs ?? LANGUAGE_SERVER_START_TIMEOUT_MS;
-    const budget = phase === "workspace-status" ? WORKSPACE_STATUS_TIMEOUT_MS : timeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (timeoutMs <= 0) throw new AdmissionTimeout(phase, budget);
+      const { remaining, budget } = options.deadline?.() ?? {
+        remaining: LANGUAGE_SERVER_START_TIMEOUT_MS, budget: LANGUAGE_SERVER_START_TIMEOUT_MS,
+      };
+      if (remaining <= 0) throw new AdmissionTimeout(phase, budget);
       const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new AdmissionTimeout(phase, budget)), timeoutMs);
+        timer = setTimeout(() => {
+          const extended = options.deadline?.(true);
+          if (extended && extended.budget > budget && extended.remaining > 0) {
+            timer = setTimeout(() => reject(new AdmissionTimeout(phase, extended.budget)), extended.remaining);
+            timer.unref?.();
+          } else {
+            reject(new AdmissionTimeout(phase, extended?.budget ?? budget));
+          }
+        }, remaining);
         timer.unref?.();
       });
       const supersession = options.superseded == null
@@ -1392,12 +1404,27 @@ export class AureliaLanguageClient {
     intent: LifecycleIntent,
     key: string,
     reason: AdmissionReason,
-    client: AureliaRequestClient,
+    client: LanguageClient,
     nativeProjectConfigurationUris: readonly Uri[],
     startupEvidence?: WorkspaceActivationEvidenceKind,
     superseded?: Promise<void>,
   ): Promise<LifecycleAwaitResult<WorkspaceStatusResponse | null> | { status: "timed-out"; error: AdmissionTimeout }> {
-    const deadline = Date.now() + WORKSPACE_STATUS_TIMEOUT_MS;
+    const requests: AureliaRequestClient = client;
+    const started = Date.now();
+    const control = this.#clientRestartControls.get(client);
+    const workAtStart = control?.semanticWork;
+    let budget = WORKSPACE_STATUS_TIMEOUT_MS;
+    const deadline = (timerFired = false) => {
+      const elapsed = Date.now() - started;
+      if ((timerFired || elapsed >= budget) && budget === WORKSPACE_STATUS_TIMEOUT_MS
+        && control != null && !control.retiring && control.semanticWork !== workAtStart) {
+        // A compiler phase can run synchronously for longer than the silence
+        // threshold. The same request still has to prove this workspace.
+        budget = BUSY_WORKSPACE_STATUS_TIMEOUT_MS;
+        this.#logger.info(`[client] workspace status still pending for ${key}; observed semantic work, waiting up to ${budget}ms total`);
+      }
+      return { remaining: budget - Math.max(0, elapsed), budget };
+    };
     const params = { nativeProjectConfigurationUris: nativeProjectConfigurationUris.map(uri => uri.toString()) };
     let discoveryRetried = false;
     let delay = false;
@@ -1413,10 +1440,10 @@ export class AureliaLanguageClient {
             await new Promise<void>(resolve => { pause = setTimeout(resolve, WORKSPACE_DISCOVERY_RETRY_DELAY_MS); });
             if (cancellation.token.isCancellationRequested) return null;
           }
-          return client.sendRequest(AureliaProtocolRequest.WorkspaceStatus, params, cancellation.token);
+          return requests.sendRequest(AureliaProtocolRequest.WorkspaceStatus, params, cancellation.token);
         }, {
           attempt,
-          timeoutMs: deadline - Date.now(),
+          deadline,
           superseded,
           evaluate: value => workspaceStatusConfirmsSessionRetention(this.#vscode, value, nativeProjectConfigurationUris)
             ? "confirmed" : "rejected",
@@ -1431,7 +1458,7 @@ export class AureliaLanguageClient {
         }
         if (error instanceof AdmissionTimeout) {
           cancellation.cancel();
-          this.#logger.warn(`[client] workspace status timed out for ${key}; retiring unresponsive server`);
+          this.#logger.warn(`[client] workspace status timed out for ${key}; retiring server after ${budget}ms`);
           return { status: "timed-out", error };
         }
         if (retry(error)) {
@@ -1544,6 +1571,9 @@ export class AureliaLanguageClient {
         ),
       ),
     };
+    if (admission.mode === AureliaActivationMode.Auto && clientOptions.middleware) {
+      deferInitialDiagnostics(clientOptions.middleware, restartControl);
+    }
     const workspace: AureliaWorkspaceIdentity = {
       key,
       name: admission.folder.name,
@@ -1562,6 +1592,7 @@ export class AureliaLanguageClient {
             recordRetiringWorkerExit() {
               if (restartControl.retiring) restartControl.retiringWorkerExited = true;
             },
+            recordSemanticWork() { restartControl.semanticWork++; },
           },
         )),
       );
@@ -2144,7 +2175,10 @@ export class AureliaLanguageClient {
 
   #markClientRetiring(client: LanguageClient): void {
     const control = this.#clientRestartControls.get(client);
-    if (control != null) control.retiring = true;
+    if (control != null) {
+      control.retiring = true;
+      control.settleInitialPulls?.(false);
+    }
   }
 
   async #drainRetirements(): Promise<void> {
@@ -2175,7 +2209,11 @@ export class AureliaLanguageClient {
   #publishSessions(nextSessions: Map<string, AureliaLanguageClientSession>): void {
     if (sameSessions(this.#sessions, nextSessions)) return;
     this.#sessions = nextSessions;
-    this.#sessionsChanged.fire(this.sessions);
+    const active = this.sessions;
+    for (const session of active) {
+      this.#clientRestartControls.get(session.client)?.settleInitialPulls?.(true);
+    }
+    this.#sessionsChanged.fire(active);
   }
 
   #replaceSessionMetadata(
@@ -2372,12 +2410,37 @@ function createLifecycleIntent(generation: number): LifecycleIntent {
   };
 }
 
+/** The SDK starts visible-document pulls during provider registration. Running
+ * them immediately can put full template compilation ahead of the much smaller
+ * workspace proof, consuming its whole budget. Defer the pulls, not didOpen:
+ * the proof must still see restored drafts. Do not invent a clean result for a
+ * live editor; let the normal provider take its current snapshot at release. */
+function deferInitialDiagnostics(
+  middleware: NonNullable<LanguageClientOptions["middleware"]>,
+  control: ClientRestartControl,
+): void {
+  const provide = middleware.provideDiagnostics;
+  if (!provide) return;
+  const published = new Promise<boolean>(resolve => {
+    control.settleInitialPulls = accepted => {
+      if (accepted) middleware.provideDiagnostics = provide;
+      delete control.settleInitialPulls;
+      resolve(accepted);
+    };
+  });
+  middleware.provideDiagnostics = async (document, previous, token, next) => {
+    if (!await published || control.retiring || token.isCancellationRequested) return undefined;
+    return provide(document, previous, token, next);
+  };
+}
+
 function createClientRestartControl(
   allowAutomaticRestart: () => boolean,
 ): ClientRestartControl {
   const control: ClientRestartControl = {
     retiring: false,
     retiringWorkerExited: false,
+    semanticWork: 0,
     automaticRestartUsed: false,
     allowAutomaticRestart,
     delegate: null,

@@ -3,12 +3,14 @@ import type {
   LanguageClient,
   LanguageClientOptions,
   StateChangeEvent,
+  vsdiag,
 } from "vscode-languageclient/node";
 import { LSPErrorCodes } from "vscode-languageserver-protocol";
 import {
   AURELIA_LANGUAGE_CLIENT_FORCE_TERMINATE,
   AureliaLanguageClient,
   AureliaSemanticSessionState,
+  type LanguageClientFactory,
 } from "../../out/client-core.js";
 import { LspFacade } from "../../out/core/lsp-facade.js";
 import { SupportReportService } from "../../out/support-report.js";
@@ -33,6 +35,7 @@ import { createVscodeApi, stubExtensionContext } from "../helpers/vscode-stub.js
 type ProjectAnalysisKind = "app-world" | "resource-library-authoring" | "aurelia-package-inspection" | "outside-aurelia";
 
 interface FakeRawClient {
+  readonly lifecycle: NonNullable<Parameters<LanguageClientFactory>[4]>;
   readonly raw: LanguageClient;
   readonly workspaceUri: string;
   readonly options: LanguageClientOptions;
@@ -296,6 +299,153 @@ describe("AureliaLanguageClient workspace ownership", () => {
     }
   });
 
+  test.each(["confirm", "reject", "stop", "cancel"])(
+    "keeps a visible document's automatic diagnostic pull behind workspace proof: %s", async outcome => {
+      vi.useFakeTimers();
+      const uri = "file:///work/project";
+      const { vscode } = createVscodeApi({
+        workspaceFolders: [{ name: "project", uri }],
+        files: { [uri + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+        openDocuments: [{ uri: uri + "/view.html", languageId: "html", text: "<input>" }],
+      });
+      const gate = deferred<WorkspaceStatusResponse>();
+      const cancel = testCancellationToken();
+      const document = vscode.workspace.textDocuments[0]!;
+      const next = vi.fn(async () => ({ kind: "full" as vsdiag.DocumentDiagnosticReportKind.full, items: [] }));
+      let diagnostics: unknown;
+      const harness = createClientHarness(new Map(), {
+        clientStart: () => {
+          // Like the SDK, start the pull during provider registration without blocking initialize.
+          diagnostics = harness.clients[0]!.options.middleware!.provideDiagnostics!(
+            document as never, undefined, cancel.token as never, next,
+          );
+        },
+        workspaceStatus: () => gate.promise,
+      });
+      const manager = createManager(vscode, harness);
+      try {
+        const start = manager.start(stubExtensionContext(vscode));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(diagnostics).toBeDefined();
+        expect(harness.clients[0]!.sendRequest.mock.calls[0]?.[0]).toBe("aurelia/workspaceStatus");
+        expect(next).not.toHaveBeenCalled();
+        if (outcome === "cancel") cancel.cancel();
+        if (outcome === "stop") await manager.stop();
+        else gate.resolve(workspaceStatus(outcome === "reject" ? "outside-aurelia" : "app-world"));
+        await start;
+        const report = await diagnostics;
+        if (outcome === "confirm") {
+          expect(next).toHaveBeenCalledExactlyOnceWith(document, undefined, cancel.token);
+          expect(report).toMatchObject({ kind: "full", items: [] });
+        } else {
+          expect(next).not.toHaveBeenCalled();
+        }
+      } finally {
+        await manager.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test("keeps a busy discovery alive beyond the silent deadline without treating progress as admission", async () => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const first = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (_uri, index) => index === 0 ? first.promise : workspaceStatus("app-world"),
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(10);
+      const owner = harness.clients[0]!;
+      owner.lifecycle.recordSemanticWork();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(manager.supportState(kind => kind).admission.current).toMatchObject({
+        phase: "workspace-status", outcome: "pending", attempt: 1, elapsedMs: 60_010,
+      });
+      expect(manager.sessions).toEqual([]);
+      expect(owner.stop).not.toHaveBeenCalled();
+      expect(owner.sendRequest.mock.calls[0]![2]).toMatchObject({ isCancellationRequested: false });
+      first.resolve(workspaceStatus("app-world"));
+      await start;
+      expect(owner.sendRequest).toHaveBeenCalledOnce();
+      expect(manager.clientForUri("file:///work/a/app.html")).toBe(owner.raw);
+      expect(manager.clientForUri("file:///work/b/app.html")).toBe(harness.clients[1]!.raw);
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test("semantic work cannot renew the hard status deadline, across retries or for another folder", async () => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const first = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: (_uri, index) => index === 0 ? first.promise.then(() => {
+        throw Object.assign(new Error("stale"), { code: LSPErrorCodes.ContentModified });
+      }) : new Promise<never>(() => {}),
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(1_000);
+      const old = harness.clients[0]!;
+      old.lifecycle.recordSemanticWork();
+      await vi.advanceTimersByTimeAsync(59_000);
+      first.resolve(workspaceStatus("app-world"));
+      await vi.advanceTimersByTimeAsync(59_999);
+      old.lifecycle.recordSemanticWork();
+      expect(old.sendRequest.mock.calls[1]![2]).toMatchObject({ isCancellationRequested: false });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(old.sendRequest.mock.calls[1]![2]).toMatchObject({ isCancellationRequested: true });
+      expect(old.stop).toHaveBeenCalledOnce();
+      const sibling = harness.clients[1]!;
+      old.lifecycle.recordSemanticWork();
+      await vi.advanceTimersByTimeAsync(30_000);
+      await start;
+      expect(sibling.stop).toHaveBeenCalledOnce();
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
+  test("stopping during a busy status read cancels the extended timer, proof and deferred diagnostic", async () => {
+    vi.useFakeTimers();
+    const { vscode } = twoWorkspaceApi();
+    const gate = deferred<WorkspaceStatusResponse>();
+    const harness = createClientHarness(new Map(), { workspaceStatus: () => gate.promise });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(0);
+      const owner = harness.clients[0]!;
+      owner.lifecycle.recordSemanticWork();
+      const next = vi.fn();
+      const pull = owner.options.middleware!.provideDiagnostics!(
+        vscode.Uri.parse("file:///work/a/app.html") as never, undefined, testCancellationToken().token as never, next,
+      );
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(owner.stop).not.toHaveBeenCalled();
+      await manager.stop();
+      await start;
+      await pull;
+      expect(owner.sendRequest.mock.calls[0]![2]).toMatchObject({ isCancellationRequested: true });
+      expect(owner.stop).toHaveBeenCalledOnce();
+      expect(next).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+      gate.resolve(workspaceStatus("app-world"));
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(harness.clients).toHaveLength(1);
+      expect(manager.sessions).toEqual([]);
+    } finally {
+      await manager.stop();
+      vi.useRealTimers();
+    }
+  });
+
   test("bounds automatic proof, admits a healthy sibling and ignores late status after scoped recovery", async () => {
     vi.useFakeTimers();
     const { vscode } = twoWorkspaceApi();
@@ -360,6 +510,8 @@ describe("AureliaLanguageClient workspace ownership", () => {
     try {
       await manager.start(stubExtensionContext(vscode));
       const [old, sibling] = manager.sessions;
+      // Work that preceded this read cannot buy time for a silent recheck.
+      harness.clients[0]!.lifecycle.recordSemanticWork();
       const check = reason === "topology"
         ? manager.reconfirmSessionTopology(old!, { changeKind: "topology", fingerprint: "changed" })
         : manager.reconcile({ reconfirmExisting: true });
@@ -4309,6 +4461,7 @@ function createClientHarness(
     _name: string,
     _serverOptions: unknown,
     options: LanguageClientOptions,
+    lifecycle: FakeRawClient["lifecycle"],
   ) => {
     const clientIndex = clients.length;
     const workspaceUri = options.workspaceFolder?.uri.toString() ?? "";
@@ -4448,6 +4601,7 @@ function createClientHarness(
       [AURELIA_LANGUAGE_CLIENT_FORCE_TERMINATE]: forceTerminate,
     } as unknown as LanguageClient;
     const client: FakeRawClient = {
+      lifecycle,
       raw,
       workspaceUri,
       options,

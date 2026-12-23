@@ -1,7 +1,7 @@
 /** Transport-local operational evidence; never an LSP request or semantic answer. */
 export const AURELIA_WORKER_PROGRESS_SCHEMA = "aurelia-worker-progress/1" as const;
 export const AURELIA_WORKER_PROGRESS_PHASES = [
-  "worker-startup", "static-evaluation", "evaluation-session-fork", "type-system", "resource-recognition", "resource-index",
+  "worker-startup", "workspace-discovery", "static-evaluation", "evaluation-session-fork", "type-system", "resource-recognition", "resource-index",
   "configuration-recognition", "app-world-composition", "template-compilation", "runtime-rendering",
   "scope-construction", "binding-data-flow", "runtime-expression-access-use", "other",
 ] as const;

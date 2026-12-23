@@ -41,6 +41,12 @@ describe("Worker transport", () => {
           capabilities: {},
         });
         expect(events.some((event) => event.type === "progress")).toBe(enabled);
+        await connection.sendNotification("initialized", {});
+        await connection.sendRequest("aurelia/workspaceStatus", {});
+        // Cold proof can occupy a Worker before any template/compiler phase.
+        // Both discovery boundaries must cross the transport before the reply.
+        expect(events.flatMap(event => event.type === "progress" && event.progress.snapshot.phase === "workspace-discovery"
+          ? [event.progress.snapshot.status] : [])).toEqual(enabled ? ["started", "completed"] : []);
         await connection.sendRequest("shutdown");
         await connection.sendNotification("exit");
         expect(await transports.exited).toBe(0);
@@ -63,6 +69,7 @@ describe("Worker transport", () => {
       onEvent: event => {
         events.push(event);
         if (event.type === "progress" && event.progress.snapshot.phase !== "worker-startup"
+          && event.progress.snapshot.phase !== "workspace-discovery"
           && event.progress.snapshot.status === "started") started();
       },
     });

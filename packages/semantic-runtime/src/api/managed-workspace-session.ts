@@ -18,6 +18,7 @@ import {
   semanticRuntimeAnalysisReceiptFor,
 } from './analysis-receipt.js';
 import { SemanticRuntime } from './runtime.js';
+import { observeSemanticRuntimePhase } from '../telemetry/phase.js';
 import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
 import {
   semanticRuntimeOptionsForWorkspaceDescriptor,
@@ -600,11 +601,13 @@ export class ManagedSemanticWorkspaceSession {
   }
 
   private resolveSourceWorld(): ResolvedSemanticSourceWorld {
-    return resolveSemanticSourceWorld(
+    // Initial workspace discovery precedes the first compiler phase and
+    // can itself occupy the Worker synchronously on a large workspace.
+    return observeSemanticRuntimePhase('workspace-discovery', () => resolveSemanticSourceWorld(
       semanticRuntimeOptionsForWorkspaceDescriptor(this.descriptor, {
         projectInputAuthority: this.inputs.authority,
       }),
-    );
+    ));
   }
 
   private allocateStoreKey(): string {
