@@ -82,6 +82,7 @@ import {
   KernelRecordReference,
   kernelHotDetailReference,
   kernelProductDetailReference,
+  kernelProductDetailReferences,
   kernelRecordReferences,
   mergeKernelDetailReferences,
   noKernelDetailReferences,
@@ -165,6 +166,36 @@ describe("computation currentness failures", () => {
 });
 
 describe("kernel detail reference normalization", () => {
+  test("projects a single product just like its repeated envelope and detail, including absent slots", () => {
+    const descriptor = defineProductDetailDescriptor(KernelVocabulary.Template.Source.key, "test.product", "Test");
+    const handle = "only" as ProductHandle;
+    const projection = kernelProductDetailReferences(descriptor, handle);
+    expect(Object.isFrozen(projection)).toBe(true);
+    expect(projection).toEqual([
+      new KernelProductDetailReference(handle, "test.product"),
+      new KernelRecordReference(handle),
+    ]);
+    expect(kernelProductDetailReferences(descriptor, null, handle, undefined, handle)).toEqual(projection);
+    expect(kernelProductDetailReferences(descriptor, null)).toEqual([]);
+    expect(kernelProductDetailReferences(descriptor, undefined)).toEqual([]);
+  });
+
+  test("keeps the last exact witness and rejects conflicts across a large closure", () => {
+    const handle = "shared" as ProductHandle;
+    const first = new KernelProductDetailReference(handle, "test.product");
+    const last = new KernelProductDetailReference(handle, "test.product");
+    const records = Array.from({ length: 20 }, (_, i) => new KernelRecordReference(`entry-${i}` as KernelRecordHandle));
+    const sameHandle = new KernelRecordReference(handle);
+    const closure = mergeKernelDetailReferences([first], records, [sameHandle, last], records);
+    expect(closure).toHaveLength(22);
+    expect(closure[0]).toBe(last);
+    expect(closure).toContain(sameHandle);
+    expect(Object.isFrozen(closure)).toBe(true);
+    expect(() => mergeKernelDetailReferences([first], records, [
+      new KernelProductDetailReference(handle, "test.conflicting"),
+    ])).toThrow("Kernel detail reference product-detail:shared expects both test.product and test.conflicting.");
+  });
+
   test("preserves surface identity while deduplicating into canonical order", () => {
     const duplicateProductReference = new KernelProductDetailReference(
       "shared" as ProductHandle,

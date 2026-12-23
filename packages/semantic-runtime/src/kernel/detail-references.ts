@@ -121,6 +121,16 @@ export function kernelProductDetailReferences(
   descriptor: ProductDetailDescriptor<unknown>,
   ...handles: readonly (ProductHandle | null | undefined)[]
 ): KernelDetailReferenceClosure {
+  // The common projection is a single envelope and its detail. The surfaces are distinct by
+  // construction, so there is nothing to deduplicate or validate against a second occupancy.
+  if (handles.length === 1) {
+    const handle = handles[0];
+    if (handle == null) return noDetailReferences;
+    return freezeDetailReferences([
+      new KernelRecordReference(handle),
+      new KernelProductDetailReference(handle, descriptor.detailKind),
+    ]);
+  }
   return mergeKernelDetailReferences(
     kernelRecordReferences(...handles),
     handles.map((handle) => kernelProductDetailReference(descriptor, handle)),
@@ -144,30 +154,49 @@ export function mergeKernelDetailReferences(
   if (groups.length === 0) {
     return noDetailReferences;
   }
-  const bySurface = new Map<KernelPublicationSurface, Map<string, KernelDetailReference>>();
+  // Most structural closures contain just a handful of edges. Keep those in the result array
+  // itself, but index larger fan-ins so projecting a whole resource scope stays subquadratic.
+  const references: KernelDetailReference[] = [];
+  const linearLimit = 8;
+  const positions = groups.length > linearLimit || groups.reduce((count, group) => count + group.length, 0) > linearLimit
+    ? new Map<KernelPublicationSurface, Map<string, number>>()
+    : null;
   for (const group of groups) {
     for (const reference of group) {
       if (reference == null) {
         continue;
       }
-      let byHandle = bySurface.get(reference.surface);
-      if (byHandle == null) {
-        byHandle = new Map();
-        bySurface.set(reference.surface, byHandle);
+      let position: number;
+      if (positions == null) {
+        position = references.findIndex((entry) => entry.surface === reference.surface && entry.handle === reference.handle);
+      } else {
+        let byHandle = positions.get(reference.surface);
+        if (byHandle == null) {
+          byHandle = new Map();
+          positions.set(reference.surface, byHandle);
+        }
+        position = byHandle.get(reference.handle) ?? -1;
+        if (position === -1) byHandle.set(reference.handle, references.length);
       }
-      const existing = byHandle.get(reference.handle);
-      if (existing != null && existing.detailKind !== reference.detailKind) {
+      if (position === -1) {
+        references.push(reference);
+        continue;
+      }
+      const existing = references[position]!;
+      if (existing.detailKind !== reference.detailKind) {
         throw new Error(
           `Kernel detail reference ${reference.key} expects both ${String(existing.detailKind)} and `
           + `${String(reference.detailKind)}.`,
         );
       }
-      byHandle.set(reference.handle, reference);
+      references[position] = reference;
     }
   }
-  return Object.freeze(
-    [...bySurface.values()].flatMap((byHandle) => [...byHandle.values()]).sort(compareKernelDetailReferences),
-  ) as unknown as KernelDetailReferenceClosure;
+  return freezeDetailReferences(references);
+}
+
+function freezeDetailReferences(references: KernelDetailReference[]): KernelDetailReferenceClosure {
+  return Object.freeze(references.sort(compareKernelDetailReferences)) as unknown as KernelDetailReferenceClosure;
 }
 
 function compareKernelDetailReferences(
