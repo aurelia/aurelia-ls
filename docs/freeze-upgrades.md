@@ -17,7 +17,7 @@ gives you the published RC.2, not either build.
 
 You can try the example on a published RC with the
 [Aurelia 2 extension for VS Code](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-(0.7.0) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
+(0.7.1) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
 Check the target list in each tool you use. Extension 0.6.0 and MCP
 0.4.0 can [compare published RCs](rc-upgrades.md) but don't recognize
 either preview.

@@ -4,7 +4,7 @@ Follow a binding from HTML into JavaScript or TypeScript, or start with a
 component and find the templates that use it. The VS Code extension and
 the local MCP server for coding agents share the same analyzer.
 
-[Install the VS Code extension (0.7.0)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.5.0)](packages/mcp/README.md#install-the-published-release) · [Try the CLI](packages/mcp/README.md#try-the-cli) · [What’s new](CHANGELOG.md)
+[Install the VS Code extension (0.7.1)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.5.0)](packages/mcp/README.md#install-the-published-release) · [Try the CLI](packages/mcp/README.md#try-the-cli) · [What’s new](CHANGELOG.md)
 
 ## In your own app
 

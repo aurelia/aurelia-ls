@@ -27,7 +27,7 @@ first.
 You can [review the project in VS Code](#start-with-the-project-not-a-search-for-strings)
 or [ask an agent](#compare-on-hover-or-from-an-agent) about saved files.
 Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-for VS Code (0.7.0) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
+for VS Code (0.7.1) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
 
 ## One name, two destinations
 

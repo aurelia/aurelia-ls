@@ -13,7 +13,7 @@ without running the app. Then try a link where the two disagree.
 ## Set up the sample
 
 Use [Aurelia 2 for VS Code](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-0.7.0 or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
+0.7.1 or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
 For the sample generator, use Node.js 22.19 or 24 and a copy of
 [the language tools repository](https://github.com/aurelia/aurelia-ls/archive/refs/heads/main.zip).
 Extract the ZIP if needed. You don't need to install or build the tools

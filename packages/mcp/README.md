@@ -36,7 +36,7 @@ node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
 ```
 
 **Upgrading?** Restart the server and refresh your client's tools.
-If you also use VS Code, update the Aurelia 2 extension to **0.7.0**.
+If you also use VS Code, update the Aurelia 2 extension to **0.7.1**.
 Each tool checks renames independently. An older version of either
 can still [propose an unsafe edit](#check-a-rename).
 
