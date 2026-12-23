@@ -973,7 +973,7 @@ function renameFailureKind(error: unknown): string {
   }
 }
 
-function isContentModifiedError(error: unknown): boolean {
+export function isContentModifiedError(error: unknown): boolean {
   return requestErrorCode(error) === LSPErrorCodes.ContentModified;
 }
 
