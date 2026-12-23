@@ -3,6 +3,7 @@ import type { TextDocument } from "vscode-languageserver-textdocument";
 import { NodeSemanticRuntimeProjectInputHost } from "@aurelia-ls/semantic-runtime";
 import type { Logger } from "./services/types.js";
 import { OpenDocumentSourceTextOverlay, type EditorPresentations } from "./runtime/open-document-source-text-overlay.js";
+import { WatchedFileValues } from "./runtime/watched-file-values.js";
 import {
   checkpointSemanticRuntimeLspOperation,
   SemanticRuntimeLspRequestAbortedError,
@@ -52,6 +53,8 @@ export interface ServerContext {
   ownsDocument(uri: DocumentUri): boolean;
   /** Editor identity only. Semantic text comes from the operation's document facade. */
   readonly presentations: EditorPresentations;
+  /** Without a host that can see intervening pulls, always honor the notification. */
+  readonly watchedValues?: Pick<WatchedFileValues, "isRepeatedWrite" | "forget" | "clear">;
   /** Read the current filesystem value without applying synchronized editor overlays. */
   readWorkspaceHostFile(filePath: string): string | undefined;
 }
@@ -80,18 +83,20 @@ export function createServerContext(init: ServerContextInit): ServerContext {
   const documentUris = new WorkspaceDocumentUris();
   const sourceTextOverlay = new OpenDocumentSourceTextOverlay(documents, documentUris);
   const workspaceHost = new NodeSemanticRuntimeProjectInputHost();
+  const watchedValues = new WatchedFileValues(
+    documentUris,
+    sourceTextOverlay,
+    init.enableProjectInputCancellationCheckpoints ? () => {
+      // A requester may only cancel its own work. Once the whole Worker retires,
+      // no waiter needs the shared admission/reconciliation currently blocking shutdown.
+      if (init.isWorkerRetiring?.()) throw new SemanticRuntimeLspRequestAbortedError("cancelled");
+      checkpointSemanticRuntimeLspOperation();
+    } : undefined,
+  );
   const semanticRuntime = new SemanticRuntimeLspSession({
     documentUris,
     isWorkerRetiring: init.isWorkerRetiring,
-    projectInputHost: new NodeSemanticRuntimeProjectInputHost(
-      sourceTextOverlay,
-      init.enableProjectInputCancellationCheckpoints ? () => {
-        // A requester may only cancel its own work. Once the whole Worker retires,
-        // no waiter needs the shared admission/reconciliation currently blocking shutdown.
-        if (init.isWorkerRetiring?.()) throw new SemanticRuntimeLspRequestAbortedError("cancelled");
-        checkpointSemanticRuntimeLspOperation();
-      } : null,
-    ),
+    projectInputHost: watchedValues,
     projectInputCurrentnessPolicy: sourceTextOverlay,
     openDocumentMetadata: (uri) => sourceTextOverlay.metadata(uri),
     linkedPresentationUri: (fileName) => sourceTextOverlay.linkedPresentationUri(fileName),
@@ -130,6 +135,7 @@ export function createServerContext(init: ServerContextInit): ServerContext {
     get workspaceRoot() { return documentUris.workspaceRoot; },
     configureWorkspace(rootUri, excludedRootUris = [], projectRootHintUris = []) {
       documentUris.configure(rootUri, excludedRootUris);
+      watchedValues.clear();
       sourceTextOverlay.reindexOpenDocuments();
       const projectRootHints = projectRootHintUris.map((uri) => {
         const hostPath = documentUris.workspaceHostPath(uri);
@@ -146,6 +152,7 @@ export function createServerContext(init: ServerContextInit): ServerContext {
 
     ownsDocument: (uri) => documentUris.ownsDocument(uri),
     presentations: sourceTextOverlay,
+    watchedValues,
     readWorkspaceHostFile: (filePath) => workspaceHost.readFile(filePath),
   };
 }

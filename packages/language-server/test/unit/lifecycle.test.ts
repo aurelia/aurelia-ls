@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   ManagedSemanticWorkspaceOperationStaleError,
+  NodeSemanticRuntimeProjectInputHost,
   SemanticSourceWorldCurrentnessKind,
 } from "@aurelia-ls/semantic-runtime";
 import {
@@ -12,7 +15,7 @@ import {
   FileChangeType,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import {
   handleInitialize,
   readLifecycleSupportSnapshot,
@@ -21,6 +24,8 @@ import {
   scheduleAnalysisRefreshForRequestCurrentness,
 } from "../../src/handlers/lifecycle.js";
 import { SemanticRuntimeLspRequestAbortedError } from "../../src/runtime/semantic-runtime-session.js";
+import { OpenDocumentSourceTextOverlay } from "../../src/runtime/open-document-source-text-overlay.js";
+import { WatchedFileValues } from "../../src/runtime/watched-file-values.js";
 import { runSemanticRuntimeRequest } from "../../src/handlers/request-guard.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 import { LanguageServerSupportLedger } from "../../src/support-snapshot.js";
@@ -945,6 +950,175 @@ describe("document source authority", () => {
       vi.clearAllTimers();
       vi.useRealTimers();
     }
+  });
+});
+
+describe("repeated closed input writes", () => {
+  let root: string;
+  afterEach(() => {
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  function fixture() {
+    vi.useFakeTimers();
+    root = realpathSync.native(mkdtempSync(path.join(tmpdir(), "aurelia-watch-")));
+    const harness = createLifecycleHarness();
+    harness.ctx.configureWorkspace(pathToFileURL(root).href);
+    const disk = new NodeSemanticRuntimeProjectInputHost();
+    harness.ctx.readWorkspaceHostFile.mockImplementation(file => disk.readFile(file));
+    const overlay = new OpenDocumentSourceTextOverlay({
+      get: () => undefined, all: () => [],
+      onDidChangeContent: vi.fn(), onDidOpen: vi.fn(), onDidClose: vi.fn(),
+    }, harness.ctx.documentUris);
+    const host = new WatchedFileValues(harness.ctx.documentUris, overlay);
+    Object.assign(harness.ctx, { watchedValues: host });
+    harness.clientSupport.diagnosticRefresh = true;
+    const create = (name: string, text = "export const n = 0;") => {
+      const file = path.join(root, name);
+      writeFileSync(file, text);
+      return file;
+    };
+    const signal = (...files: string[]) => harness.watch(files.map(file => ({
+      uri: pathToFileURL(file).href, type: FileChangeType.Changed,
+    })));
+    return { ...harness, host, create, signal, invalidations: harness.semanticRuntime.recordSourceTextChanged };
+  }
+
+  test("identical writes do not even postpone the first refresh, while a same-length edit gets another", async () => {
+    const h = fixture();
+    const file = h.create("counter.ts");
+    h.signal(file, file);
+    for (let i = 0; i < 17; i++) {
+      await vi.advanceTimersByTimeAsync(100);
+      writeFileSync(file, "export const n = 0;");
+      h.signal(file);
+      if (i === 2) expect(h.connection.languages.diagnostics.refresh).toHaveBeenCalledOnce();
+    }
+    expect(h.invalidations).toHaveBeenCalledOnce();
+    expect(h.connection.sendNotification).toHaveBeenCalledOnce();
+    expect(h.ctx.readWorkspaceHostFile).toHaveBeenCalledTimes(18);
+    writeFileSync(file, "export const n = 1;");
+    h.signal(file);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(h.invalidations).toHaveBeenCalledTimes(2);
+    expect(h.connection.languages.diagnostics.refresh).toHaveBeenCalledTimes(2);
+    writeFileSync(file, "\uFEFFexport const n = 1;");
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(3);
+  });
+
+  test("a clean close cannot promote an intervening disk read into proof of a delivered update", () => {
+    const h = fixture();
+    const file = h.create("helper.ts");
+    const doc = document(pathToFileURL(file).href, 1, "export const n = 0;");
+    h.signal(file);
+    h.emitOpen(doc);
+    h.synchronize(doc);
+    h.signal(file);
+    h.close(doc);
+    expect(h.invalidations).toHaveBeenCalledOnce();
+    writeFileSync(file, "export const n = 1;");
+    expect(h.host.readFile(file)).toContain("n = 1");
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(2);
+  });
+
+  test("unreadable values, structural notices and hard links cannot borrow an old witness", () => {
+    const h = fixture();
+    const file = h.create("first.ts");
+    h.signal(file);
+    h.watch([{ uri: pathToFileURL(file).href, type: FileChangeType.Created }]);
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(2);
+    h.ctx.readWorkspaceHostFile.mockReturnValueOnce(undefined);
+    h.signal(file);
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(4);
+    linkSync(file, path.join(root, "hard.ts"));
+    h.signal(file);
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(6);
+    unlinkSync(file);
+    h.signal(file);
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(8);
+  });
+
+  test("two ordinary inputs with the same leaf are not interchangeable, even with identical text", () => {
+    const h = fixture();
+    mkdirSync(path.join(root, "nested"));
+    const first = h.create("owner.ts");
+    const second = h.create("nested/owner.ts");
+    h.signal(first);
+    h.signal(second);
+    expect(h.invalidations).toHaveBeenLastCalledWith([second]);
+    h.signal(first);
+    expect(h.invalidations).toHaveBeenCalledTimes(3);
+    expect(h.invalidations).toHaveBeenLastCalledWith([first]);
+  });
+
+  test("a negative host observation survives a same-inode restoration until another invalidation", () => {
+    const h = fixture();
+    const file = h.create("counter.ts");
+    const away = path.join(root, "away");
+    h.signal(file);
+    renameSync(file, away);
+    expect(h.host.fileExists(file)).toBe(false);
+    renameSync(away, file);
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(2);
+  });
+
+  test("an intervening contradictory read through a junction disarms the direct path, even after restoration", () => {
+    const h = fixture();
+    mkdirSync(path.join(root, "src"));
+    const file = h.create("src/owner.ts");
+    const link = path.join(root, "link");
+    symlinkSync(path.dirname(file), link, process.platform === "win32" ? "junction" : "dir");
+    const linked = path.join(link, "owner.ts");
+    h.signal(file);
+    writeFileSync(file, "export const n = 1;");
+    expect(h.host.readFile(linked)).toContain("n = 1");
+    writeFileSync(file, "export const n = 0;");
+    expect(h.host.readFile(file)).toContain("n = 0");
+    h.signal(file);
+    expect(h.invalidations).toHaveBeenCalledTimes(2);
+    h.signal(linked);
+    h.signal(linked);
+    expect(h.invalidations).toHaveBeenCalledTimes(4);
+    expect(h.invalidations).toHaveBeenLastCalledWith([linked, file]);
+  });
+
+  test("mass writes and large files bound extra reads without excluding any input", () => {
+    const h = fixture();
+    const files = Array.from({ length: 65 }, (_, i) => h.create(`part${i}.ts`));
+    h.signal(...files);
+    expect(h.invalidations).toHaveBeenLastCalledWith(files);
+    expect(h.ctx.readWorkspaceHostFile).toHaveBeenCalledTimes(16);
+    for (const f of files.slice(16)) h.signal(f);
+    h.signal(files[0]!);
+    expect(h.invalidations).toHaveBeenLastCalledWith([files[0]]);
+    const large = h.create("large.ts", " ".repeat(65_537));
+    h.ctx.readWorkspaceHostFile.mockClear();
+    h.signal(large);
+    h.signal(large);
+    expect(h.ctx.readWorkspaceHostFile).not.toHaveBeenCalled();
+    expect(h.invalidations).toHaveBeenLastCalledWith([large]);
+  });
+
+  test.each(["wave", "delivery"] as const)("an identical write can recover a failed %s", async failure => {
+    const h = fixture();
+    const file = h.create("helper.ts");
+    if (failure === "wave") h.semanticRuntime.runRequest.mockRejectedValueOnce(new Error("broken"));
+    else h.connection.languages.diagnostics.refresh.mockRejectedValueOnce(new Error("broken"));
+    h.signal(file);
+    await vi.advanceTimersByTimeAsync(300);
+    h.signal(file);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(h.invalidations).toHaveBeenCalledTimes(2);
+    expect(h.connection.languages.diagnostics.refresh).toHaveBeenCalledTimes(failure === "wave" ? 1 : 2);
   });
 });
 

@@ -4,6 +4,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   DocumentDiagnosticReportKind,
+  FileChangeType,
+  type DidChangeWatchedFilesParams,
   type CancellationToken,
   type DocumentDiagnosticParams,
   type DocumentDiagnosticReport,
@@ -13,6 +15,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createServerContext } from "../../src/context.js";
 import { registerDiagnosticHandlers } from "../../src/handlers/diagnostics.js";
+import { readLifecycleSupportSnapshot, registerLifecycleHandlers, shutdownLifecycle } from "../../src/handlers/lifecycle.js";
 
 const temporaryRoots: string[] = [];
 
@@ -23,6 +26,79 @@ afterEach(() => {
 });
 
 describe("language-server dependency currentness", () => {
+  test("repeated closed inputs leave requests and diagnostics alone until a contradictory pull", async () => {
+    const root = fs.realpathSync.native(createWorkspace());
+    const config = path.join(root, "tsconfig.json");
+    const state = path.join(root, "shared/app-state.ts");
+    const uri = pathToFileURL(path.join(root, "src/app.html")).href;
+    const html = TextDocument.create(uri, "html", 1, fs.readFileSync(path.join(root, "src/app.html"), "utf8"));
+    let watched!: (params: DidChangeWatchedFilesParams) => void;
+    let diagnostics!: DiagnosticHandler;
+    const ctx = createServerContext({
+      connection: {
+        onInitialize: vi.fn(), onInitialized: vi.fn(), onShutdown: vi.fn(), onDidChangeConfiguration: vi.fn(),
+        onDidChangeWatchedFiles(handler: typeof watched) { watched = handler; },
+        languages: { diagnostics: { on(handler: DiagnosticHandler) { diagnostics = handler; } } },
+        sendNotification: vi.fn(),
+      } as never,
+      documents: {
+        get: (key: string) => key === uri ? html : undefined,
+        all: () => [html],
+        onDidOpen: vi.fn(), onDidChangeContent: vi.fn(), onDidClose: vi.fn(),
+      } as never,
+      logger: { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    ctx.configureWorkspace(pathToFileURL(root).href);
+    registerLifecycleHandlers(ctx);
+    registerDiagnosticHandlers(ctx);
+    const pull = (previousResultId?: string) => diagnostics({ textDocument: { uri }, previousResultId }, token);
+    const signal = (...files: string[]) => watched({
+      changes: files.map(file => ({ uri: pathToFileURL(file).href, type: FileChangeType.Changed })),
+    });
+    try {
+      const original = fs.readFileSync(state, "utf8");
+      const repair = "export interface AppState { present: string; required: string; }\n";
+      signal(state, config, config);
+      const first = await pull();
+      expect(first).toMatchObject({ kind: "full", items: [expect.objectContaining({ code: "missing-expression-member" })] });
+      const before = ctx.semanticRuntime.supportState();
+      expect(before.diagnosticCacheEntries).toBeGreaterThan(0);
+      fs.writeFileSync(state, original);
+      fs.writeFileSync(config, fs.readFileSync(config));
+      signal(state, config, config);
+      signal(state);
+      expect(ctx.semanticRuntime.supportState()).toEqual(before);
+      expect(readLifecycleSupportSnapshot(ctx)).toMatchObject({
+        counters: {
+          watchedFileBatches: 3, analysisRefreshSchedules: 2,
+          configurationInvalidatedFileCount: 1, sourceTextInvalidatedFileCount: 1,
+        },
+      });
+      expect(await pull(first.resultId)).toEqual({ kind: "unchanged", resultId: first.resultId });
+
+      // The watcher isn't a complete authority. A pull can observe another
+      // value before the next notification restores the original bytes.
+      fs.writeFileSync(state, repair);
+      const repaired = await pull(first.resultId);
+      expect(repaired).toMatchObject({ kind: "full", items: [] });
+      fs.writeFileSync(state, original);
+      signal(state);
+      expect(readLifecycleSupportSnapshot(ctx).counters.sourceTextInvalidations).toBe(2);
+      expect(await pull(repaired.resultId)).toMatchObject({ kind: "full", items: [
+        expect.objectContaining({ code: "missing-expression-member" }),
+      ] });
+
+      fs.writeFileSync(config, fs.readFileSync(config, "utf8") + "\n");
+      signal(config, config);
+      expect(readLifecycleSupportSnapshot(ctx).counters).toMatchObject({
+        configurationInvalidations: 2, configurationInvalidatedFileCount: 2,
+      });
+    } finally {
+      await shutdownLifecycle(ctx);
+      await ctx.semanticRuntime.dispose();
+    }
+  });
+
   test("revalidates an unowned dependency before accepting an unchanged diagnostic result", async () => {
     const workspaceRoot = createWorkspace();
     const templatePath = path.join(workspaceRoot, "src/app.html");

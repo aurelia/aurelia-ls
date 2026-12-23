@@ -73,26 +73,50 @@ function sourceFileStructuralChangePaths(
   return filePaths;
 }
 
-function watchedAnalyzedSourceContentPaths(
+/** A mass rebuild must not turn a single notification into an unbounded
+ * synchronous scan. Beyond this limit skip the optimization, not the events. */
+const MAX_WATCH_VALUE_PROBES = 16;
+
+function watchedValueChanges(
   ctx: ServerContext,
   changes: readonly FileEvent[],
-): readonly string[] {
-  const filePaths = new Set<string>();
+) {
+  const seen = new Set<string>();
+  const sources = new Set<string>();
+  const configuration = new Set<string>();
+  let probes = 0;
+  const repeated = (file: string): boolean => {
+    if (++probes <= MAX_WATCH_VALUE_PROBES) {
+      return ctx.watchedValues?.isRepeatedWrite(file, name => ctx.readWorkspaceHostFile(name)) === true;
+    }
+    ctx.watchedValues?.forget([file]);
+    return false;
+  };
   for (const change of changes) {
     if (change.type !== FileChangeType.Changed) continue;
-    if (!isAnalyzedSourceDocumentUri(change.uri)) continue;
     const filePath = ctx.documentUris.workspaceHostPath(change.uri);
-    if (filePath == null || isProjectTopologyConfigurationPath(filePath)) continue;
+    if (filePath == null || seen.has(filePath)) continue;
+    seen.add(filePath);
+    const config = isProjectTopologyConfigurationPath(filePath);
+    if (!config && !isAnalyzedSourceDocumentUri(change.uri)) continue;
     const inputs = ctx.presentations.watchedInputs(change.uri, filePath);
+    const paths = config ? configuration : sources;
     if (inputs) {
       if (!inputs.length) continue;
-      for (const input of inputs) filePaths.add(input);
-    } else if (ctx.semanticRuntime.mayDependOnFileContent(filePath)) filePaths.add(filePath);
+      ctx.watchedValues?.forget(inputs);
+      for (const input of inputs) paths.add(input);
+    } else if ((config || ctx.semanticRuntime.mayDependOnFileContent(filePath)) && !repeated(filePath)) {
+      paths.add(filePath);
+    }
+    if (config) continue;
     const dependency = linkedWorkspaceTarget(ctx.documentUris, filePath);
     if (dependency != null && ctx.presentations.metadata(ctx.documentUris.uriForHostPath(dependency)) == null
-      && ctx.semanticRuntime.mayDependOnFileContent(dependency)) filePaths.add(dependency);
+      && ctx.semanticRuntime.mayDependOnFileContent(dependency)) {
+      ctx.watchedValues?.forget([dependency]);
+      sources.add(dependency);
+    }
   }
-  return [...filePaths];
+  return { sources: [...sources], configuration: [...configuration] };
 }
 
 function projectTopologyConfigurationChangePaths(
@@ -106,20 +130,6 @@ function projectTopologyConfigurationChangePaths(
     if (hostPath == null) continue;
     if (!isProjectTopologyConfigurationPath(hostPath)) continue;
     filePaths.push(hostPath);
-  }
-  return filePaths;
-}
-
-function projectConfigurationValueChangePaths(
-  ctx: ServerContext,
-  changes: readonly FileEvent[],
-): readonly string[] {
-  const filePaths: string[] = [];
-  for (const change of changes) {
-    if (change.type !== FileChangeType.Changed) continue;
-    const hostPath = ctx.documentUris.workspaceHostPath(change.uri);
-    if (hostPath == null || !isProjectTopologyConfigurationPath(hostPath)) continue;
-    filePaths.push(...(ctx.presentations.watchedInputs(change.uri, hostPath) ?? [hostPath]));
   }
   return filePaths;
 }
@@ -144,6 +154,7 @@ function recordProjectTopologyChanged(
   const support = lifecycleRefreshState(ctx).supportCounters;
   support.topologyInvalidations += 1;
   support.topologyInvalidatedFileCount += filePaths.length;
+  ctx.watchedValues?.clear();
   ctx.semanticRuntime.recordProjectTopologyChanged(filePaths);
   ctx.logger.info(`[workspace] semantic-runtime invalidated (${reason})`);
   scheduleAnalysisRefresh(ctx, reason, "topology");
@@ -485,6 +496,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
     if (filePath == null || !tracksSynchronizedDocumentValue(e.document.uri, filePath)) return;
     const state = lifecycleRefreshState(ctx);
     if (state.shutdown != null) return;
+    ctx.watchedValues?.forget([filePath]);
     rememberOpenDocumentHostValue(ctx, e.document.uri, filePath, ctx.presentations.synchronizedInputs(e.document, filePath).competingAlias);
     ctx.logger.log(`didOpen ${e.document.uri}`);
   });
@@ -513,16 +525,15 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
       return;
     }
 
-    const configurationFilePaths = projectConfigurationValueChangePaths(ctx, changes);
-    if (configurationFilePaths.length > 0) {
+    const { configuration, sources } = watchedValueChanges(ctx, changes);
+    if (configuration.length > 0) {
       ctx.logger.log("didChangeWatchedFiles: project configuration value changed");
-      recordProjectConfigurationChanged(ctx, "watched files", configurationFilePaths);
+      recordProjectConfigurationChanged(ctx, "watched files", configuration);
     }
 
-    const changedFilePaths = watchedAnalyzedSourceContentPaths(ctx, changes);
-    if (changedFilePaths.length > 0) {
+    if (sources.length > 0) {
       ctx.logger.log("didChangeWatchedFiles: analyzed source content changed");
-      recordSourceTextChanged(ctx, "watched files", changedFilePaths);
+      recordSourceTextChanged(ctx, "watched files", sources);
     }
   });
 
@@ -542,6 +553,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
       return;
     }
     const { paths } = ctx.presentations.synchronizedInputs(e.document, filePath);
+    ctx.watchedValues?.forget(paths);
     if (isProjectTopologyConfigurationPath(filePath)) {
       recordProjectConfigurationChanged(ctx, "project configuration text synchronization", paths);
       return;
@@ -563,6 +575,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
     // This is not a user edit and must not schedule an analysis/diagnostics wave.
     if (!tracksSynchronizedDocumentValue(uri, filePath)) return;
     const { paths, competingAlias } = ctx.presentations.synchronizedInputs(e.document, filePath);
+    ctx.watchedValues?.forget(paths);
     if (!closedDocumentValueChanged(ctx, uri, filePath, e.document.getText()) && !competingAlias) {
       if (ctx.presentations.metadata(uri) == null) ctx.semanticRuntime.releaseSynchronizedFile(filePath);
       ctx.logger.log(`document close retained host value ${uri}`);
@@ -688,6 +701,7 @@ function requestClientRefresh(
 ): void {
   void Promise.resolve().then(request).catch((error: unknown) => {
     if (lifecycleRefreshState(ctx).shutdown != null) return;
+    ctx.watchedValues?.clear();
     const message = error instanceof Error ? error.stack ?? error.message : String(error);
     ctx.logger.warn(`[workspace] ${label} refresh request failed: ${message}`);
   });
@@ -707,6 +721,7 @@ export function shutdownLifecycle(ctx: ServerContext): Promise<void> {
     state.pendingAnalysisChangeKind = null;
     state.pendingAnalysisChangedSourceUris = null;
     state.openDocumentEffectiveValues.clear();
+    ctx.watchedValues?.clear();
     ctx.semanticRuntime.invalidateRequests();
 
     // LSP shutdown retires this dedicated server process. Waiting for obsolete
@@ -736,6 +751,7 @@ function runLifecycleTask(
     () => undefined,
     (error: unknown) => {
       lifecycleRefreshState(ctx).supportCounters.backgroundTaskFailures += 1;
+      ctx.watchedValues?.clear();
       const message = error instanceof Error ? error.stack ?? error.message : String(error);
       ctx.logger.error(`${label} failed: ${message}`);
     },
