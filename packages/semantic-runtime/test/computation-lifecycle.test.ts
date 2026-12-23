@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 
 import {
   GeneratedAddress,
@@ -4329,6 +4329,77 @@ describe("computation lifecycle", () => {
 
     expect(() => run.commit()).toThrow(/referencing unavailable product-detail/);
     expect(store.read(sourceProductHandle)).toBeNull();
+  });
+
+  test("publishing new member details does not enumerate every surviving detail", () => {
+    const store = new KernelStore("member-append");
+    const provenance = store.handles.provenance("origin");
+    const owner = store.handles.product("source");
+    store.commit(new KernelStoreBatch([
+      new ProvenanceRecord(provenance), templateSourceProduct(owner, provenance),
+    ]));
+    const product = defineTestProductDetailSlot<{ value: string }>(
+      KernelVocabulary.Template.Source.key, "test.append.product", "Append-only product.",
+    );
+    const member = defineTestHotDetailSlot<{ value: string }>(
+      KernelVocabulary.Template.Source.key, "test.append.member", "One lazily demanded member.",
+    );
+    const productScans = vi.spyOn(store.productDetails, "readEntries");
+    const memberScans = vi.spyOn(store.hotDetails, "readEntries");
+    store.publish(new KernelPublicationPlan(
+      new KernelStoreBatch([]), [publishProductDetail(product, owner, { value: "owner" })],
+    ));
+    for (let i = 0; i < 32; ++i) {
+      const handle = store.handles.hotDetail("member-" + i);
+      store.publish(new KernelPublicationPlan(
+        new KernelStoreBatch([]), [], [publishHotDetail(member, owner, handle, { value: String(i) })],
+      ));
+      expect(store.hotDetails.read(member, handle)?.value).toBe(String(i));
+    }
+    expect(productScans).not.toHaveBeenCalled();
+    expect(memberScans).not.toHaveBeenCalled();
+  });
+
+  test("keeps direct and published reference counts exact across failed attachment and disposal", () => {
+    const store = new KernelStore("incoming-edges");
+    const provenance = store.handles.provenance("origin");
+    const owner = store.handles.product("source");
+    const target = store.handles.hotDetail("target");
+    const child = store.handles.hotDetail("child");
+    store.commit(new KernelStoreBatch([
+      new ProvenanceRecord(provenance), templateSourceProduct(owner, provenance),
+    ]));
+    const targetSlot = defineTestHotDetailSlot<{ value: string }>(
+      KernelVocabulary.Template.Source.key, "test.incoming.target", "Target member.",
+    );
+    const refs = () => mergeKernelDetailReferences([kernelHotDetailReference(targetSlot.descriptor, target)]);
+    const fromProduct = defineTestProductDetailSlot<object>(
+      KernelVocabulary.Template.Source.key, "test.incoming.product", "Direct parent.", refs,
+    );
+    const fromHot = defineTestHotDetailSlot<object>(
+      KernelVocabulary.Template.Source.key, "test.incoming.hot", "Published child.", refs,
+    );
+    const publish = () => store.publish(new KernelPublicationPlan(
+      new KernelStoreBatch([]), [], [publishHotDetail(targetSlot, owner, target, { value: "current" })],
+    ));
+    publish();
+    const mark = store.markLifetime();
+    store.productDetails.add(fromProduct, owner, {});
+    store.publish(new KernelPublicationPlan(
+      new KernelStoreBatch([]), [], [publishHotDetail(fromHot, owner, child, {})],
+    ));
+    // Direct catalog operations can leave an absent target with a live
+    // incoming edge. A Publish decision alone cannot prove absence of edges.
+    store.hotDetails.remove(target);
+    expect(publish).toThrow(/surviving product-detail .* still references it/);
+    store.productDetails.remove(owner);
+    expect(publish).toThrow(/surviving hot-detail .* still references it/);
+    expect(store.hotDetails.read(targetSlot, target)).toBeNull();
+    store.disposeSince(mark);
+    const scans = vi.spyOn(store.hotDetails, "readEntries");
+    publish();
+    expect(scans).not.toHaveBeenCalled();
+    expect(store.hotDetails.read(targetSlot, target)?.value).toBe("current");
   });
 
   test("blocks withdrawal while a foreign rich detail still references the target occupancy", () => {

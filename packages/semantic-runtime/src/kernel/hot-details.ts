@@ -281,9 +281,9 @@ export class HotDetailCatalog {
     private readonly allocateLifetimeOrdinal: AllocateOrdinal,
     allocateMutationOrdinal: AllocateOrdinal,
     private readonly assertMutationAllowed: AssertMutationAllowed,
-    observeBornEntry: ObserveHotDetailHandle = () => {},
+    observeBornEntry: (handle: HotDetailHandle, references: KernelDetailReferenceClosure) => void = () => {},
     observeBorrowedEntry: ObserveHotDetailHandle = () => {},
-    forgetEntry: ObserveHotDetailHandle = () => {},
+    forgetEntry: (handle: HotDetailHandle, references: KernelDetailReferenceClosure) => void = () => {},
   ) {
     this.catalog = new DetailCatalog(
       (entry) => entry.handle,
@@ -291,11 +291,11 @@ export class HotDetailCatalog {
       allocateMutationOrdinal,
       (entry) => {
         this.addHandleForOwner(entry.ownerProductHandle, entry.handle);
-        observeBornEntry(entry.handle);
+        observeBornEntry(entry.handle, entry.references);
       },
       (entry) => {
         this.removeHandleForOwner(entry.ownerProductHandle, entry.handle);
-        forgetEntry(entry.handle);
+        forgetEntry(entry.handle, entry.references);
       },
     );
     this.observeBorrowedEntry = observeBorrowedEntry;

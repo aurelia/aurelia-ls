@@ -329,6 +329,20 @@ export interface KernelMaterializationReadView extends KernelStoreReadView {
   readMaterializationsByOwner(ownerHandle: MaterializationOwnerHandle): readonly MaterializationRecord[];
 }
 
+function adjustReferenceCount<T>(counts: Map<T, number>, handle: T, delta: 1 | -1): void {
+  const count = (counts.get(handle) ?? 0) + delta;
+  if (count === 0) counts.delete(handle);
+  else counts.set(handle, count);
+}
+
+function hasIncomingReference<T>(counts: ReadonlyMap<T, number>, handles: ReadonlySet<T>): boolean {
+  if (counts.size === 0) return false;
+  for (const handle of handles) {
+    if (counts.has(handle)) return true;
+  }
+  return false;
+}
+
 function addRecordToMap<T extends KernelStoreRecord>(map: Map<T['handle'], T>, record: T): void {
   map.set(record.handle, record);
 }
@@ -454,6 +468,11 @@ export class KernelStore {
   private readonly claimsByObject = new Map<AddressHandle | IdentityHandle | ProductHandle, Set<ClaimHandle>>();
   private readonly claimsByPredicate = new Map<ClaimPredicateKey, Set<ClaimHandle>>();
   private readonly sidecarIndexes = new Map<string, KernelStoreSidecarIndex>();
+  // Only details can refer to another detail occupancy. Count incoming
+  // references from both catalogs, including direct writes and lifetime
+  // removal, without retaining any payload or re-running a projector.
+  private readonly incomingProductDetails = new Map<ProductHandle, number>();
+  private readonly incomingHotDetails = new Map<HotDetailHandle, number>();
   private readonly immediatePublicationOwner = {};
   private readonly replaceableStorePublicationOwner = {};
   private readonly activePublicationOwners = new Map<KernelPublicationManifest, object>();
@@ -481,18 +500,30 @@ export class KernelStore {
       allocateLifetimeOrdinal,
       allocateMutationOrdinal,
       () => this.assertDetailMutationAllowed(),
-      (handle) => this.observeActiveBornAnswerLocalHandle(this.answerLocalProductDetailOwnership, handle),
+      (handle, references) => {
+        this.countDetailReferences(references, 1);
+        this.observeActiveBornAnswerLocalHandle(this.answerLocalProductDetailOwnership, handle);
+      },
       (handle) => this.observeActiveBorrowedAnswerLocalHandle(this.answerLocalProductDetailOwnership, handle),
-      (handle) => forgetAnswerLocalHandle(this.answerLocalProductDetailOwnership, handle),
+      (handle, references) => {
+        this.countDetailReferences(references, -1);
+        forgetAnswerLocalHandle(this.answerLocalProductDetailOwnership, handle);
+      },
     );
     this.hotDetails = new HotDetailCatalog(
       (handle) => this.readProduct(handle),
       allocateLifetimeOrdinal,
       allocateMutationOrdinal,
       () => this.assertDetailMutationAllowed(),
-      (handle) => this.observeActiveBornAnswerLocalHandle(this.answerLocalHotDetailOwnership, handle),
+      (handle, references) => {
+        this.countDetailReferences(references, 1);
+        this.observeActiveBornAnswerLocalHandle(this.answerLocalHotDetailOwnership, handle);
+      },
       (handle) => this.observeActiveBorrowedAnswerLocalHandle(this.answerLocalHotDetailOwnership, handle),
-      (handle) => forgetAnswerLocalHandle(this.answerLocalHotDetailOwnership, handle),
+      (handle, references) => {
+        this.countDetailReferences(references, -1);
+        forgetAnswerLocalHandle(this.answerLocalHotDetailOwnership, handle);
+      },
     );
   }
 
@@ -1940,6 +1971,16 @@ export class KernelStore {
       : this.products.get(productHandle) ?? null;
   }
 
+  private countDetailReferences(references: readonly KernelDetailReference[], delta: 1 | -1): void {
+    for (const reference of references) {
+      if (reference.surface === KernelPublicationSurface.ProductDetail) {
+        adjustReferenceCount(this.incomingProductDetails, reference.handle, delta);
+      } else if (reference.surface === KernelPublicationSurface.HotDetail) {
+        adjustReferenceCount(this.incomingHotDetails, reference.handle, delta);
+      }
+    }
+  }
+
   private validateSurvivingReferences(
     withdrawnRecordHandles: ReadonlySet<KernelRecordHandle>,
     unavailableProductDetailHandles: ReadonlySet<ProductHandle>,
@@ -1949,23 +1990,24 @@ export class KernelStore {
     previousHotDetailHandles: ReadonlySet<HotDetailHandle>,
     label: string,
   ): void {
-    if (
-      withdrawnRecordHandles.size === 0
-      && unavailableProductDetailHandles.size === 0
-      && unavailableHotDetailHandles.size === 0
-    ) {
+    // A first publication also changes the occupancy kind (absent → present).
+    // No edge can dangle on that change unless a live detail names the handle.
+    // A hit is not a refusal: the referring owner may itself be replaced.
+    if (withdrawnRecordHandles.size === 0
+      && !hasIncomingReference(this.incomingProductDetails, unavailableProductDetailHandles)
+      && !hasIncomingReference(this.incomingHotDetails, unavailableHotDetailHandles)) {
       return;
     }
-    for (const record of this.records.values()) {
-      if (previousRecordHandles.has(record.handle)) {
-        continue;
-      }
-      const dangling = referencedKernelRecordHandles(record)
-        .find((handle) => withdrawnRecordHandles.has(handle));
-      if (dangling != null) {
-        throw new Error(
-          `Publication ${label} cannot withdraw ${dangling}; surviving record ${record.handle} still references it.`,
-        );
+    if (withdrawnRecordHandles.size > 0) {
+      for (const record of this.records.values()) {
+        if (previousRecordHandles.has(record.handle)) continue;
+        const dangling = referencedKernelRecordHandles(record)
+          .find((handle) => withdrawnRecordHandles.has(handle));
+        if (dangling != null) {
+          throw new Error(
+            `Publication ${label} cannot withdraw ${dangling}; surviving record ${record.handle} still references it.`,
+          );
+        }
       }
     }
     for (const entry of this.productDetails.readEntries()) {

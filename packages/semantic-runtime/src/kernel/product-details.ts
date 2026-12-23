@@ -372,16 +372,16 @@ export class ProductDetailCatalog {
     private readonly allocateLifetimeOrdinal: AllocateOrdinal,
     allocateMutationOrdinal: AllocateOrdinal,
     private readonly assertMutationAllowed: AssertMutationAllowed,
-    observeBornEntry: ObserveProductDetailHandle = () => {},
+    observeBornEntry: (handle: ProductHandle, references: KernelDetailReferenceClosure) => void = () => {},
     observeBorrowedEntry: ObserveProductDetailHandle = () => {},
-    forgetEntry: ObserveProductDetailHandle = () => {},
+    forgetEntry: (handle: ProductHandle, references: KernelDetailReferenceClosure) => void = () => {},
   ) {
     this.catalog = new DetailCatalog(
       (entry) => entry.productHandle,
       (entry) => entry.slot.detailKind,
       allocateMutationOrdinal,
-      (entry) => observeBornEntry(entry.productHandle),
-      (entry) => forgetEntry(entry.productHandle),
+      (entry) => observeBornEntry(entry.productHandle, entry.references),
+      (entry) => forgetEntry(entry.productHandle, entry.references),
     );
     this.observeBorrowedEntry = observeBorrowedEntry;
   }
