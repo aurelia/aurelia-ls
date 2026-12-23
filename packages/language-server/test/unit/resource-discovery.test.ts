@@ -77,18 +77,12 @@ describe("resource discovery protocol boundary", () => {
     });
   });
 
-  test("opens only the summary-selected default app when requested", async () => {
-    const first = project("first", workspaceRoot);
+  test("opens only the runtime-selected default without enumerating sibling apps", async () => {
     const second = project("second", path.join(workspaceRoot, "nested"));
     const resourceInventory = vi.fn(async (projectKey: string) =>
       answer({ ...inventoryValue(resourceRow()), projectKey }));
-    const ctx = context({
-      workspaceSummary: vi.fn(async () => answer({
-        appCandidates: [first, second],
-        defaultAppProjectKey: second.projectKey,
-      })),
-      resourceInventory,
-    });
+    const projectCandidates = vi.fn(() => answer([second]));
+    const ctx = context({ projectCandidates, resourceInventory });
 
     const result = await handleResourceInventory(
       ctx as never,
@@ -96,22 +90,19 @@ describe("resource discovery protocol boundary", () => {
       createContextTestOperation(ctx),
     );
 
+    expect(projectCandidates.mock.calls).toEqual([["default-app"]]);
     expect(resourceInventory.mock.calls.map(([projectKey]) => projectKey)).toEqual(["second"]);
     expect(result.projects.map((entry) => entry.project.projectKey)).toEqual(["second"]);
   });
 
   test("opens one exact app project without falling back or combining selection modes", async () => {
-    const first = project("first", workspaceRoot);
+    const first = { ...project("first", workspaceRoot), shapeKind: "aurelia-resource-library" };
     const second = project("second", path.join(workspaceRoot, "nested"));
     const resourceInventory = vi.fn(async (projectKey: string) =>
       answer({ ...inventoryValue(resourceRow()), projectKey }));
-    const ctx = context({
-      workspaceSummary: vi.fn(async () => answer({
-        appCandidates: [first, second],
-        defaultAppProjectKey: first.projectKey,
-      })),
-      resourceInventory,
-    });
+    const projectCandidates = vi.fn(({ projectKeys }: { projectKeys: string[] }) =>
+      answer([first, second].filter(row => projectKeys.includes(row.projectKey))));
+    const ctx = context({ projectCandidates, resourceInventory });
 
     const exact = await handleResourceInventory(
       ctx as never,
@@ -119,6 +110,7 @@ describe("resource discovery protocol boundary", () => {
       createContextTestOperation(ctx),
     );
     expect(exact.projects.map((entry) => entry.project.projectKey)).toEqual(["second"]);
+    expect(projectCandidates.mock.calls).toEqual([[{ projectKeys: ["second"] }]]);
 
     resourceInventory.mockClear();
     const missing = await handleResourceInventory(
@@ -127,6 +119,10 @@ describe("resource discovery protocol boundary", () => {
       createContextTestOperation(ctx),
     );
     expect(missing.projects).toEqual([]);
+    const library = await handleResourceInventory(
+      ctx as never, { projectKey: first.projectKey }, createContextTestOperation(ctx),
+    );
+    expect(library.projects).toEqual([]);
     expect(resourceInventory).not.toHaveBeenCalled();
 
     await expect(handleResourceInventory(
@@ -136,36 +132,22 @@ describe("resource discovery protocol boundary", () => {
     )).rejects.toThrow(/mutually exclusive/u);
   });
 
-  test("does not broaden default-app selection when the summary has no matching default identity", async () => {
-    const owner = project("first", workspaceRoot);
-    for (const defaultAppProjectKey of [null, "missing"]) {
-      const resourceInventory = vi.fn();
-      const ctx = context({
-        workspaceSummary: vi.fn(async () => answer({
-          appCandidates: [owner],
-          defaultAppProjectKey,
-        })),
-        resourceInventory,
-      });
-
-      const result = await handleResourceInventory(
-        ctx as never,
-        { projectSelection: AppProjectSelection.DefaultApp },
-        createContextTestOperation(ctx),
-      );
-
-      expect(resourceInventory).not.toHaveBeenCalled();
-      expect(result.projects).toEqual([]);
-    }
+  test("does not broaden an empty default-app selection", async () => {
+    const resourceInventory = vi.fn();
+    const ctx = context({ projectCandidates: () => answer([]), resourceInventory });
+    const result = await handleResourceInventory(
+      ctx as never,
+      { projectSelection: AppProjectSelection.DefaultApp },
+      createContextTestOperation(ctx),
+    );
+    expect(resourceInventory).not.toHaveBeenCalled();
+    expect(result.projects).toEqual([]);
   });
 
   test("rejects a cross-project inventory answer instead of relabeling it", async () => {
     const requested = project("requested", workspaceRoot);
     const ctx = context({
-      workspaceSummary: vi.fn(async () => answer({
-        appCandidates: [requested],
-        defaultAppProjectKey: requested.projectKey,
-      })),
+      projectCandidates: () => answer([requested]),
       resourceInventory: vi.fn(async () => answer(inventoryValue(resourceRow()))),
     });
 
@@ -239,7 +221,6 @@ describe("resource discovery protocol boundary", () => {
     const owners = [project("first", workspaceRoot), project("second", path.join(workspaceRoot, "nested"))];
     const templateResourceAvailability = vi.fn();
     const ctx = context({
-      workspaceSummary: vi.fn(async () => answer({ appCandidates: owners })),
       projectsOwningDocument: vi.fn(async () => owners),
       templateResourceAvailability,
     });
@@ -281,7 +262,6 @@ describe("resource discovery protocol boundary", () => {
       completeness: completeness(),
     }, "exact"));
     const ctx = context({
-      workspaceSummary: vi.fn(async () => answer({ appCandidates: [owner] })),
       projectsOwningDocument: vi.fn(async () => [owner]),
       templateResourceAvailability,
     });

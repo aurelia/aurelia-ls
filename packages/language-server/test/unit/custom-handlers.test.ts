@@ -321,12 +321,14 @@ describe("related file admission", () => {
     const owners = new Map([
       [view, ["ui"]], [script, ["ui"]], [other, ["example"]], [shared, ["example", "ui"]],
     ]);
-    const workspaceSummary = vi.fn(async () => ({
-      value: { projects: [
-        { projectKey: "example", analysisKind: "app-world" },
-        { projectKey: "ui", analysisKind: "resource-library-authoring" },
-        { projectKey: "unrelated", analysisKind: "app-world" },
-      ] },
+    const projects = [
+      { projectKey: "example", analysisKind: "app-world" },
+      { projectKey: "ui", analysisKind: "resource-library-authoring" },
+      { projectKey: "unrelated", analysisKind: "app-world" },
+    ];
+    const workspaceSummary = vi.fn(async () => ({ value: { projects } }));
+    const projectCandidates = vi.fn(({ projectKeys }: { projectKeys: string[] }) => ({
+      value: projects.filter(project => projectKeys.includes(project.projectKey)),
     }));
     const authoredSourceOwnership = vi.fn(async (source: string) => ({
       value: { owners: (owners.get(source) ?? []).map(projectKey => ({
@@ -345,15 +347,17 @@ describe("related file admission", () => {
         ],
       } };
     });
-    const operation = createTestOperation({ workspaceSummary, authoredSourceOwnership, templateDocumentOwnership });
+    const operation = createTestOperation({ workspaceSummary, projectCandidates, authoredSourceOwnership, templateDocumentOwnership });
     const read = (scope?: readonly string[], previous?: string) =>
       handleRelatedFileSources(ctx as never, operation, previous, scope);
-    return { read, ctx, operation, templateDocumentOwnership, authoredSourceOwnership, workspaceSummary };
+    return { read, ctx, operation, templateDocumentOwnership, authoredSourceOwnership, workspaceSummary, projectCandidates };
   }
 
   test("opens only the exact visible owner once, retaining its paired shortcut but not an ambiguous one", async () => {
     const h = setup();
     const result = await h.read([view, script, view, shared]);
+    expect(h.workspaceSummary).not.toHaveBeenCalled();
+    expect(h.projectCandidates.mock.calls).toEqual([[{ projectKeys: ["ui"] }]]);
     expect(h.templateDocumentOwnership.mock.calls).toEqual([["ui"]]);
     expect(result.uris).toEqual([view, script]);
     expect(await h.read([script], result.resultId)).toEqual({ resultId: result.resultId, uris: null });
@@ -367,6 +371,7 @@ describe("related file admission", () => {
     }
     expect(h.templateDocumentOwnership).not.toHaveBeenCalled();
     expect(h.workspaceSummary).not.toHaveBeenCalled();
+    expect(h.projectCandidates).not.toHaveBeenCalled();
     expect(h.authoredSourceOwnership.mock.calls).toEqual([[uri("readme.html")], [shared]]);
   });
 
@@ -397,6 +402,28 @@ describe("related file admission", () => {
 });
 
 describe("handleWorkspaceStatus", () => {
+  test("retention projects only the first matching kind while preserving exact native configuration", async () => {
+    const ctx = createMockContext();
+    const configUri = defaultDocumentUris.uriForHostPath("/test/workspace/aurelia.project.json");
+    const witness = {
+      result: "answered", coverage: "complete", selection: "not-applicable", summary: "First Aurelia project",
+      value: [{ analysisKind: "aurelia-package-inspection", projectKey: "not-a-workspace-census" }],
+    };
+    const projectCandidates = vi.fn(() => witness);
+    const operation = createTestOperation({ ...ctx.semanticRuntime, projectCandidates });
+    const params = { projectAnalysisScope: "first-aurelia" as const, nativeProjectConfigurationUris: [configUri] };
+    const status = await handleWorkspaceStatus(ctx as never, params, operation);
+    expect(projectCandidates.mock.calls).toEqual([["first-aurelia"]]);
+    expect(ctx.semanticRuntime.workspaceSummary).not.toHaveBeenCalled();
+    expect(status?.projectAnalysisScope).toBe("first-aurelia");
+    expect(status?.projectAnalysisCounts).toEqual([{ analysisKind: "aurelia-package-inspection", count: 1 }]);
+    expect(JSON.stringify(status)).not.toContain("not-a-workspace-census");
+    projectCandidates.mockReturnValueOnce({ ...witness, value: [] });
+    const nativeOnly = await handleWorkspaceStatus(ctx as never, params, operation);
+    expect(nativeOnly?.projectAnalysisCounts).toEqual([]);
+    expect(nativeOnly?.nativeProjectConfigurations.rows[0]?.sourceUri).toBe(configUri);
+  });
+
   test("returns the semantic-runtime summary envelope without reclassifying project shape", async () => {
     const ctx = createMockContext();
     const operation = createContextTestOperation(ctx);
@@ -409,6 +436,7 @@ describe("handleWorkspaceStatus", () => {
     expect(ctx.semanticRuntime.workspaceSummary).toHaveBeenCalledWith();
     expect(ctx.semanticRuntime.nativeProjectConfigurations).toHaveBeenCalledWith([configUri]);
     expect(response?.fingerprint).toBe(testAnalysisGeneration.fingerprint);
+    expect(response).not.toHaveProperty("projectAnalysisScope");
     expect(response?.projectAnalysisCounts).toEqual([{ analysisKind: "app-world", count: 1 }]);
     expect(response?.nativeProjectConfigurations.rows).toEqual([{
       projectKey: "app",

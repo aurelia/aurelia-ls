@@ -763,6 +763,10 @@ export interface SemanticNativeProjectConfigurationsResult {
   readonly rows: readonly SemanticNativeProjectConfigurationRow[];
 }
 
+/** Return the first matching project, or exactly the named projects, in workspace order.
+ * The first Aurelia project can be a package or a resource library, not necessarily an app. */
+export type SemanticProjectSelection = 'default-app' | 'first-aurelia' | { readonly projectKeys: readonly string[] };
+
 export interface SemanticRuntimeSummaryRequest {
   /** Page over project rows; defaults to 0 so counts and app candidates can serve as a low-token first read. */
   readonly projectPage?: SemanticRuntimePageInput | null;

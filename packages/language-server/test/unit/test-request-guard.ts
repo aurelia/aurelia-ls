@@ -32,6 +32,7 @@ export function createTestOperation(
     },
     deferEffect: () => {},
     workspaceSummary: unsupportedTestOperationMethod,
+    projectCandidates: unsupportedTestOperationMethod,
     sourceFiles: unsupportedTestOperationMethod,
     authoredSourceOwnership: unsupportedTestOperationMethod,
     buildProfile: unsupportedTestOperationMethod,

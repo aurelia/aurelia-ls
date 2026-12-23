@@ -53,6 +53,7 @@ import {
   type SemanticNavigationContext,
   type SemanticAuthoredSourceOwnershipResult,
   type SemanticProjectCandidateSummary,
+  type SemanticProjectSelection,
   type SemanticProjectConfigurationDiagnosticsResult,
   type SemanticTemplateResourceAvailabilityResult,
   type SemanticTemplateInlayHintsResult,
@@ -111,6 +112,7 @@ export interface SemanticRuntimeLspOperation {
 
   deferEffect(effect: SemanticRuntimeLspDeferredEffect): void;
   workspaceSummary(includeProjects?: boolean): Promise<SemanticRuntimeAnswer<SemanticRuntimeSummary>>;
+  projectCandidates(selection: SemanticProjectSelection): SemanticRuntimeAnswer<readonly SemanticProjectCandidateSummary[]>;
   sourceFiles(projectKey: string): Promise<SemanticRuntimeAnswer<SemanticSourceFilesResult>>;
   authoredSourceOwnership(uri: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticAuthoredSourceOwnershipResult>>;
   buildProfile(projectKey: string, command: "build" | "serve"): SemanticRuntimeAnswer<SemanticBuildProfile>;
@@ -153,7 +155,7 @@ export interface SemanticRuntimeLspOperation {
     includeTypeSurfaces: boolean,
     applicationEntrypointPolicy?: SemanticApplicationEntrypointPolicy,
   ): Promise<SemanticRuntimeAnswer<SemanticResourceInventoryResult>>;
-  projectsOwningDocument(document: TextDocument, projects: readonly SemanticProjectCandidateSummary[]): Promise<readonly SemanticProjectCandidateSummary[]>;
+  projectsOwningDocument(document: TextDocument): Promise<readonly SemanticProjectCandidateSummary[]>;
   templateResourceAvailability(
     projectKey: string,
     uri: DocumentUri,
@@ -1020,6 +1022,7 @@ export class SemanticRuntimeLspSession {
         token.effects.push(normalizeSemanticRuntimeLspDeferredEffect(effect));
       },
       workspaceSummary: (includeProjects) => this.workspaceSummary(token, includeProjects),
+      projectCandidates: (selection) => this.runtimeForOperation(token).projectCandidates(selection, "lsp-cursor"),
       sourceFiles: projectKey => this.collectRows<SemanticSourceFilesResult>(
         this.runtimeForOperation(token), SemanticAppQueryKind.SourceFiles, 200, { projectKey }, token,
       ),
@@ -1061,7 +1064,7 @@ export class SemanticRuntimeLspSession {
       resourceDefinitions: () => this.resourceDefinitions(token),
       resourceInventory: (projectKey, includeTypeSurfaces, applicationEntrypointPolicy) =>
         this.resourceInventory(projectKey, includeTypeSurfaces, token, applicationEntrypointPolicy),
-      projectsOwningDocument: (document, projects) => this.projectsOwningDocument(document, projects, token),
+      projectsOwningDocument: (document) => this.projectsOwningDocument(document, token),
       templateResourceAvailability: (
         projectKey,
         uri,
@@ -1563,12 +1566,13 @@ export class SemanticRuntimeLspSession {
 
   private async projectsOwningDocument(
     document: TextDocument,
-    projects: readonly SemanticProjectCandidateSummary[],
     token: SemanticRuntimeLspRequestToken,
   ): Promise<readonly SemanticProjectCandidateSummary[]> {
     const ownership = await this.authoredSourceOwnership(document.uri, token);
-    const ownerKeys = new Set(ownership.value.owners.map((owner) => owner.projectKey));
-    return projects.filter((project) => ownerKeys.has(project.projectKey));
+    const projectKeys = ownership.value.owners.map(owner => owner.projectKey);
+    if (!projectKeys.length) return [];
+    return this.runtimeForOperation(token).projectCandidates({ projectKeys }, "lsp-cursor").value
+      .filter(project => project.shapeKind === "aurelia-app");
   }
 
   private async templateResourceAvailability(

@@ -9,6 +9,7 @@ import type {
   SemanticRuntimeAppQueryBatchRequest,
   SemanticAppQueryCatalogRequest,
   SemanticRuntimePageInput,
+  SemanticProjectSelection,
 } from './contracts.js';
 import { SemanticObservedDependencyLocusKind } from './contracts.js';
 import {
@@ -51,6 +52,11 @@ export function semanticAuthoredSourceOwnershipKey(sourceFilePath: string): stri
     'authored-source-ownership',
     sourceFilePath,
   ].map(queryKeyPart).join('|');
+}
+
+export function semanticProjectCandidatesKey(selection: SemanticProjectSelection): string {
+  const key = typeof selection === 'string' ? selection : [...new Set(selection.projectKeys)].sort();
+  return `project-candidates|${queryKeyPart(JSON.stringify(key))}`;
 }
 
 export function semanticNativeProjectConfigurationsKey(

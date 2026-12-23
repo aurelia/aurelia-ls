@@ -506,12 +506,16 @@ export interface WorkspaceNativeProjectConfiguration {
 /** Candidate native configurations whose exact semantic recognition should be projected into workspace status. */
 export interface WorkspaceStatusParams {
   readonly nativeProjectConfigurationUris?: readonly string[];
+  /** Auto admission needs one positive project or an exhaustive miss. Omit for a workspace census. */
+  readonly projectAnalysisScope?: "first-aurelia";
 }
 
 /** URI-safe projection of the shared semantic workspace/configuration authority. */
 export interface WorkspaceStatusResponse {
   readonly fingerprint: string;
   readonly answer: RuntimeAnswerTransport;
+  /** When set, counts describe only the first matching witness, not all projects. */
+  readonly projectAnalysisScope?: "first-aurelia";
   readonly projectAnalysisCounts: readonly SemanticProjectAnalysisCount[];
   readonly nativeProjectConfigurations: {
     readonly answer: RuntimeAnswerTransport;

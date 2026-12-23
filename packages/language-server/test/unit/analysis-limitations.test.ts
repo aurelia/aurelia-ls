@@ -92,9 +92,8 @@ describe("analysis limitation request boundary", () => {
     expect(deepKeys(response)).not.toContain("filePath");
   });
 
-  test("opens only the exact summary default and stays empty when that identity is absent", async () => {
+  test("opens only the exact runtime default and stays empty when that identity is absent", async () => {
     const root = path.resolve("analysis-limitations-default-project");
-    const first = project("first", root);
     const second = project("second", path.join(root, "nested"));
     const analysisLimitations = vi.fn(async (projectKey: string) => runtimeAnswer({
       projectKey,
@@ -106,10 +105,7 @@ describe("analysis limitation request boundary", () => {
       rows: [],
     }));
     const semanticRuntime = {
-      workspaceSummary: vi.fn(async () => runtimeAnswer({
-        appCandidates: [first, second],
-        defaultAppProjectKey: second.projectKey,
-      })),
+      projectCandidates: vi.fn(() => runtimeAnswer([second])),
       analysisLimitations,
     };
     const ctx = {
@@ -127,20 +123,16 @@ describe("analysis limitation request boundary", () => {
     expect(analysisLimitations.mock.calls.map(([projectKey]) => projectKey)).toEqual(["second"]);
     expect(selected.projects.map((entry) => entry.projectKey)).toEqual(["second"]);
 
-    for (const defaultAppProjectKey of [null, "missing"]) {
-      analysisLimitations.mockClear();
-      semanticRuntime.workspaceSummary.mockResolvedValueOnce(runtimeAnswer({
-        appCandidates: [first, second],
-        defaultAppProjectKey,
-      }));
-      const missing = await handleAnalysisLimitations(
-        ctx as never,
-        { projectSelection: AppProjectSelection.DefaultApp },
-        createContextTestOperation(ctx),
-      );
-      expect(analysisLimitations).not.toHaveBeenCalled();
-      expect(missing.projects).toEqual([]);
-    }
+    expect(semanticRuntime.projectCandidates.mock.calls).toEqual([["default-app"]]);
+    analysisLimitations.mockClear();
+    semanticRuntime.projectCandidates.mockReturnValueOnce(runtimeAnswer([]));
+    const missing = await handleAnalysisLimitations(
+      ctx as never,
+      { projectSelection: AppProjectSelection.DefaultApp },
+      createContextTestOperation(ctx),
+    );
+    expect(analysisLimitations).not.toHaveBeenCalled();
+    expect(missing.projects).toEqual([]);
   });
 
   test("rejects a cross-project semantic answer instead of silently relabeling it", async () => {

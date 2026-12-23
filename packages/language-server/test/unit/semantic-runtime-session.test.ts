@@ -1000,12 +1000,10 @@ describe("SemanticRuntimeLspSession", () => {
     const entrypointPolicy = SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs;
 
     const preflight = await session.runRequest(null, async (operation) => {
+      const selected = operation.projectCandidates("default-app");
       const summary = await operation.workspaceSummary();
       const inventory = await operation.resourceInventory("host-alpha", true, entrypointPolicy);
-      const owners = await operation.projectsOwningDocument(
-        templateDocument,
-        summary.value.appCandidates,
-      );
+      const owners = await operation.projectsOwningDocument(templateDocument);
       const position = positionAfter(templateText, "<template>");
       const availability = await Promise.all(owners.map(async (owner) => {
         const ambiguous = await operation.templateResourceAvailability(
@@ -1025,9 +1023,10 @@ describe("SemanticRuntimeLspSession", () => {
           )));
         return { owner, ambiguous, selected };
       }));
-      return { summary, inventory, owners, availability };
+      return { selected, summary, inventory, owners, availability };
     });
 
+    expect(preflight.selected.value).toEqual([preflight.summary.value.appCandidates[0]]);
     expect(preflight.summary.value.appCandidates.map((candidate) => candidate.projectKey))
       .toEqual(["host-alpha", "host-beta", "host-guardrail", "host-open"]);
     expect(preflight.owners.map((owner) => owner.projectKey))
@@ -3722,8 +3721,7 @@ async function captureOverlapPreflightFacts(
   const session = createSession(topology.workspaceRoot, new TestDocumentStore());
   try {
     return await session.runRequest(null, async (operation) => {
-      const summary = await operation.workspaceSummary();
-      const owners = await operation.projectsOwningDocument(templateDocument, summary.value.appCandidates);
+      const owners = await operation.projectsOwningDocument(templateDocument);
       const position = positionAfter(templateText, "<template>");
       return await Promise.all(owners.map(async (owner) => {
         const ambiguous = await operation.templateResourceAvailability(

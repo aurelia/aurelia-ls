@@ -190,6 +190,7 @@ import {
   semanticRuntimeRoutedAppQueryEpochKeys,
   semanticRuntimeRoutedAppQueryKey,
   semanticRuntimeSummaryKey,
+  semanticProjectCandidatesKey,
   semanticRuntimePreAppWorldQueryBatchKey,
   semanticRuntimeStaticAppQueryKey,
   semanticRuntimeWorkspaceEpochKey,
@@ -488,6 +489,8 @@ import {
   type SemanticRuntimeSourceFileInput,
   type SemanticRuntimeSummary,
   type SemanticRuntimeSummaryRequest,
+  type SemanticProjectCandidateSummary,
+  type SemanticProjectSelection,
   type SemanticAuthoredSourceOwnershipRequest,
   type SemanticAuthoredSourceOwnershipResult,
   type SemanticNativeProjectConfigurationsRequest,
@@ -821,6 +824,47 @@ export class SemanticRuntime {
         planningReads: projects.flatMap(project => project.projectConfiguration.readRegisteredInputs()),
       },
       () => this.readSummary(request, projects),
+    );
+  }
+
+  /** Select project shapes without constructing an all-project summary or opening any app.
+   * Capture lazily inside the answer transaction: readProjectShape records every visited
+   * project's evidence, including preceding non-matches, even on a shape-cache hit. */
+  projectCandidates(
+    selection: SemanticProjectSelection,
+    inquiryProfile?: SemanticRuntimeSummaryRequest['inquiryProfile'],
+  ): SemanticRuntimeAnswer<readonly SemanticProjectCandidateSummary[]> {
+    const keys = typeof selection === 'string' ? null : new Set(selection.projectKeys);
+    return this.answerRuntimeQuery(
+      {
+        inquiryProfile: normalizeSemanticRuntimeInquiryProfile(inquiryProfile),
+        queryKind: 'project-candidates',
+        queryKey: semanticProjectCandidatesKey(selection),
+        locusKey: semanticRuntimeWorkspaceLocusKey(this.workspace.workspaceKey),
+        responsePolicyKey: semanticRuntimePagePolicyReuseKey(null),
+        epochKeys: [semanticRuntimeWorkspaceEpochKey(this.workspace.workspaceKey)],
+        materializationPolicy: 'projection-only',
+      },
+      () => {
+        const projects: SemanticProjectCandidateSummary[] = [];
+        const validationScope = new ComputationReadValidationScope();
+        for (const boot of this.workspace.projects) {
+          if (keys && !keys.has(boot.projectKey)) continue;
+          const project = this.captureProject(boot, validationScope);
+          this.observePlanningReads(project.projectConfiguration.readRegisteredInputs());
+          const { shapeKind, analysisKind } = this.readProjectShape(project);
+          if (selection === 'default-app' && shapeKind !== SemanticProjectShapeKind.AureliaApp) continue;
+          if (selection === 'first-aurelia' && shapeKind === SemanticProjectShapeKind.NonAurelia) continue;
+          projects.push({
+            projectKey: project.projectKey, rootDir: project.rootDir, sourceFiles: project.sourceFiles.length,
+            shapeKind, analysisKind,
+          });
+          if (!keys) break;
+        }
+        return answer(SemanticRuntimeAnswerResult.Answered,
+          `Selected ${projects.length} project(s) for ${typeof selection === 'string' ? selection : 'the requested keys'}.`,
+          projects, COMPLETE_COLLECTION_ANSWER_OPTIONS);
+      },
     );
   }
 

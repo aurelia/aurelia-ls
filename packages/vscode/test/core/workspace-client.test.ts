@@ -208,6 +208,35 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await manager.stop();
   });
 
+  test("labels Auto's first positive project in support and still accepts a legacy census", async () => {
+    const root = "file:///work/packages";
+    const { vscode } = createVscodeApi({
+      workspaceFolders: [{ name: "packages", uri: root }],
+      files: { [root + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+    });
+    const status = new Map<string, WorkspaceStatusResponse>([[root, {
+      ...workspaceStatus("aurelia-package-inspection"),
+      projectAnalysisScope: "first-aurelia",
+    }]]);
+    const harness = createClientHarness(status);
+    const manager = createManager(vscode, harness);
+    const support = () => manager.supportState(kind => kind).sessions[0]?.status;
+    try {
+      await manager.start(stubExtensionContext(vscode));
+      expect(support()).toMatchObject({
+        projectAnalysisScope: "first-aurelia",
+        projectAnalysisCounts: [{ analysisKind: "aurelia-package-inspection", count: 1 }],
+      });
+      status.set(root, { ...workspaceStatus("app-world"), projectAnalysisCounts: [{ analysisKind: "app-world", count: 3 }] });
+      await manager.reconcile({ reconfirmExisting: true });
+      expect(support()).not.toHaveProperty("projectAnalysisScope");
+      expect(support()?.projectAnalysisCounts).toEqual([{ analysisKind: "app-world", count: 3 }]);
+      status.set(root, { ...workspaceStatus("outside-aurelia"), projectAnalysisScope: "first-aurelia", projectAnalysisCounts: [] });
+      await manager.reconcile({ reconfirmExisting: true });
+      expect(manager.sessions).toEqual([]);
+    } finally { await manager.stop(); }
+  });
+
   test.each(["initialize", "status"])("coalesces restored scripts while %s is pending and preserves F2 ownership", async phase => {
     vi.useFakeTimers();
     const app = "file:///work/app";
@@ -1921,6 +1950,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await vi.waitFor(() => expect(client.sendRequest).toHaveBeenCalledTimes(2));
     expect(manager.sessions).toHaveLength(1);
     expect(client.sendRequest).toHaveBeenLastCalledWith("aurelia/workspaceStatus", {
+      projectAnalysisScope: "first-aurelia",
       nativeProjectConfigurationUris: [configUri],
     }, expect.anything());
 
@@ -1931,6 +1961,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     client.emit("aurelia/analysisChanged", { fingerprint: "config:g3", changeKind: "topology" });
     await vi.waitFor(() => expect(manager.sessions).toHaveLength(0));
     expect(client.sendRequest).toHaveBeenLastCalledWith("aurelia/workspaceStatus", {
+      projectAnalysisScope: "first-aurelia",
       nativeProjectConfigurationUris: [],
     }, expect.anything());
 
@@ -2073,7 +2104,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     ));
     await vi.waitFor(() => expect(workspaceA!.sendRequest).toHaveBeenCalledWith(
       "aurelia/workspaceStatus",
-      { nativeProjectConfigurationUris: [] },
+      { projectAnalysisScope: "first-aurelia", nativeProjectConfigurationUris: [] },
       expect.anything(),
     ));
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -2474,7 +2505,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     const starting = manager.start(stubExtensionContext(vscode));
     await vi.waitFor(() => expect(harness.clients[0]?.sendRequest).toHaveBeenCalledWith(
       "aurelia/workspaceStatus",
-      { nativeProjectConfigurationUris: [] },
+      { projectAnalysisScope: "first-aurelia", nativeProjectConfigurationUris: [] },
       expect.anything(),
     ));
     const stopping = manager.stop();
@@ -2503,7 +2534,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
     const starting = manager.start(stubExtensionContext(vscode));
     await vi.waitFor(() => expect(harness.clients[0]?.sendRequest).toHaveBeenCalledWith(
       "aurelia/workspaceStatus",
-      { nativeProjectConfigurationUris: [] },
+      { projectAnalysisScope: "first-aurelia", nativeProjectConfigurationUris: [] },
       expect.anything(),
     ));
     const stopping = manager.stop();

@@ -48,6 +48,7 @@ export type ManagedSemanticWorkspaceSessionOptions = Omit<SemanticRuntimeOptions
 export type ManagedSemanticWorkspaceRuntimeReadFacade = Pick<
   SemanticRuntime,
   | 'summary'
+  | 'projectCandidates'
   | 'authoredSourceOwnership'
   | 'buildProfile'
   | 'frameworkReport'
@@ -1043,6 +1044,7 @@ function analysisCacheClearOutcome(
 
 const MANAGED_RUNTIME_READ_PROPERTIES = [
   'summary',
+  'projectCandidates',
   'authoredSourceOwnership',
   'buildProfile',
   'frameworkReport',

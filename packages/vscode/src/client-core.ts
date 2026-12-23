@@ -94,6 +94,7 @@ export interface AureliaLanguageClientSupportSessionState {
   readonly projectRootHintCount: number;
   readonly status: null | {
     readonly fingerprintId: string;
+    readonly projectAnalysisScope?: "first-aurelia";
     readonly projectAnalysisCounts: WorkspaceStatusResponse["projectAnalysisCounts"];
     readonly nativeProjectConfigurationCount: number;
     readonly nativeProjectConfigurationDiagnosticCount: number;
@@ -419,6 +420,7 @@ export class AureliaLanguageClient {
           ? null
           : {
               fingerprintId: identify("semantic-fingerprint", session.status.fingerprint),
+              ...(session.status.projectAnalysisScope === "first-aurelia" && { projectAnalysisScope: "first-aurelia" as const }),
               // Only local, bounded facts: an override can supply extra properties
               // or arbitrary strings even in a structurally valid workspace status.
               projectAnalysisCounts: session.status.projectAnalysisCounts.flatMap(({ analysisKind, count }) =>
@@ -1425,7 +1427,10 @@ export class AureliaLanguageClient {
       }
       return { remaining: budget - Math.max(0, elapsed), budget };
     };
-    const params = { nativeProjectConfigurationUris: nativeProjectConfigurationUris.map(uri => uri.toString()) };
+    const params = {
+      projectAnalysisScope: "first-aurelia" as const,
+      nativeProjectConfigurationUris: nativeProjectConfigurationUris.map(uri => uri.toString()),
+    };
     let discoveryRetried = false;
     let delay = false;
     for (let attempt = 1; ; attempt++) {

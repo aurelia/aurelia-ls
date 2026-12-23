@@ -25,7 +25,6 @@ import {
   type SemanticRuntimeAnswer,
   semanticTemplateDocumentOwnershipOwnsSource,
   type SemanticProjectCandidateSummary,
-  type SemanticRuntimeSummary,
 } from "@aurelia-ls/semantic-runtime";
 import type { ServerContext } from "../context.js";
 import type {
@@ -446,13 +445,12 @@ export async function handleAnalysisLimitations(
   operation: SemanticRuntimeLspOperation,
 ): Promise<AnalysisLimitationsResponse> {
   const generation = operation.generation;
-  const summary = await operation.workspaceSummary();
   const mappingContext = {
     documentUris: ctx.documentUris,
     lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
   };
   const projects: AnalysisLimitationsResponse["projects"][number][] = [];
-  for (const candidate of selectedAppProjects(summary.value, params?.projectSelection)) {
+  for (const candidate of await selectedAppProjects(operation, params?.projectSelection)) {
     try {
       const answer = await operation.analysisLimitations(candidate.projectKey);
       if (answer.value.projectKey !== candidate.projectKey) {
@@ -606,14 +604,13 @@ export async function handleResourceInventory(
   operation: SemanticRuntimeLspOperation,
 ): Promise<ResourceInventoryResponse> {
   const generation = operation.generation;
-  const summary = await operation.workspaceSummary();
   const mappingContext = {
     documentUris: ctx.documentUris,
     lookupDocument: (uri: string) => operation.documents.lookupReadableDocument(uri),
   };
   const projects: ResourceInventoryResponse["projects"][number][] = [];
-  for (const candidate of selectedAppProjects(
-    summary.value,
+  for (const candidate of await selectedAppProjects(
+    operation,
     params?.projectSelection,
     params?.projectKey,
   )) {
@@ -644,29 +641,24 @@ export async function handleResourceInventory(
   return { fingerprint: generation.fingerprint, projects };
 }
 
-function selectedAppProjects(
-  summary: Pick<SemanticRuntimeSummary, "appCandidates" | "defaultAppProjectKey">,
+async function selectedAppProjects(
+  operation: SemanticRuntimeLspOperation,
   selection: AppProjectSelectionKind | null | undefined,
   projectKey: string | null | undefined = null,
-): readonly SemanticProjectCandidateSummary[] {
+): Promise<readonly SemanticProjectCandidateSummary[]> {
   if (projectKey != null) {
     if (selection != null) {
       throw new TypeError("App project selection and an exact project key are mutually exclusive.");
     }
-    const selected = summary.appCandidates.find((candidate) => candidate.projectKey === projectKey);
-    return selected == null ? [] : [selected];
+    return operation.projectCandidates({ projectKeys: [projectKey] }).value
+      .filter(candidate => candidate.shapeKind === "aurelia-app" && candidate.projectKey === projectKey);
   }
   switch (selection) {
     case null:
     case undefined:
-      return summary.appCandidates;
-    case AppProjectSelection.DefaultApp: {
-      const defaultProjectKey = summary.defaultAppProjectKey;
-      if (defaultProjectKey == null) return [];
-      const selected = summary.appCandidates.find((candidate) =>
-        candidate.projectKey === defaultProjectKey);
-      return selected == null ? [] : [selected];
-    }
+      return (await operation.workspaceSummary()).value.appCandidates;
+    case AppProjectSelection.DefaultApp:
+      return operation.projectCandidates("default-app").value;
     default:
       throw new TypeError(`Unsupported app project selection '${String(selection)}'.`);
   }
@@ -686,8 +678,7 @@ export async function handleTemplateResourceAvailability(
   if (document == null) {
     return { fingerprint, projectSelection: { status: "absent", candidates: [] } };
   }
-  const summary = await operation.workspaceSummary();
-  const owners = await operation.projectsOwningDocument(document, summary.value.appCandidates);
+  const owners = await operation.projectsOwningDocument(document);
   const candidates = owners.map((owner) => mapResourceProject(owner, ctx.documentUris));
   const selectedOwner = params.projectKey == null
     ? owners.length === 1 ? owners[0]! : null
@@ -736,14 +727,21 @@ export async function handleWorkspaceStatus(
   operation: SemanticRuntimeLspOperation,
 ): Promise<WorkspaceStatusResponse | null> {
   const generation = operation.generation;
-  const answer = await operation.workspaceSummary();
+  const projectStatus = params?.projectAnalysisScope === "first-aurelia"
+    ? operation.projectCandidates("first-aurelia")
+    : await operation.workspaceSummary();
   const nativeProjectConfigurations = await operation.nativeProjectConfigurations(
     params?.nativeProjectConfigurationUris ?? [],
   );
   return {
     fingerprint: generation.fingerprint,
-    answer: mapRuntimeAnswer(answer),
-    projectAnalysisCounts: answer.value.projectAnalysisCounts,
+    answer: mapRuntimeAnswer(projectStatus),
+    ...("projectAnalysisCounts" in projectStatus.value
+      ? { projectAnalysisCounts: projectStatus.value.projectAnalysisCounts }
+      : {
+          projectAnalysisScope: "first-aurelia" as const,
+          projectAnalysisCounts: projectStatus.value.map(({ analysisKind }) => ({ analysisKind, count: 1 })),
+        }),
     nativeProjectConfigurations: {
       answer: mapRuntimeAnswer(nativeProjectConfigurations),
       rows: nativeProjectConfigurations.value.rows.map((configuration) => ({
@@ -992,7 +990,9 @@ export async function handleRelatedFileSources(
   }
   const entrypointSelectionRequired: string[] = [];
   const sources = new Set<string>();
-  const projects = sourceUris && !visible.size ? [] : (await operation.workspaceSummary(true)).value.projects;
+  const projects = sourceUris == null
+    ? (await operation.workspaceSummary(true)).value.projects
+    : visible.size > 0 ? operation.projectCandidates({ projectKeys: [...visible.keys()] }).value : [];
   for (const project of projects) {
     if (project.analysisKind !== "app-world" && project.analysisKind !== "resource-library-authoring") continue;
     const paths = visible.get(project.projectKey);
