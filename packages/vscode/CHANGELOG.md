@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.2
+
+In `auto` mode, a large workspace could get stuck repeating the same
+startup check. The extension now gives the language server more time
+to finish when it reports progress.
+
+- In multi-project workspaces, hovering over a binding no longer
+  rechecks every file in unrelated packages. If another file changes
+  while you wait, you can still get the answer without moving the pointer.
+- **Open Related File** can take you from a template to its view model
+  even if Aurelia can’t tell how another app in the workspace starts.
+- **Aurelia Resources** can list known components while the extension
+  is still checking for gaps in its analysis.
+
 ## 0.7.1
 
 Opening a TypeScript or JavaScript file no longer starts a second

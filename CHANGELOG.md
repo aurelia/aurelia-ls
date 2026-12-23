@@ -1,5 +1,10 @@
 # Changelog
 
+## VS Code 0.7.2
+
+Fixed a case where the language server kept restarting during workspace
+detection even though it was making progress.
+
 ## VS Code 0.7.1
 
 Fixed an unnecessary language server restart that could interrupt
