@@ -13,7 +13,7 @@ Start by finding the template that owns each link.
 ## Inspect a link in your app
 
 Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-for VS Code (0.7.1) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
+for VS Code (0.7.2) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release).
 The 0.6.0 extension and MCP 0.4.0 can compare router snapshots but
 don't offer this inspection of the active app.
 

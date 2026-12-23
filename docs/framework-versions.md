@@ -4,7 +4,7 @@ Your app is on RC.2. The staging build still fails on an HTML import
 that RC.2 was supposed to fix. Did the upgrade miss something?
 
 Use the [Aurelia 2 extension](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
-for VS Code (0.7.1) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release)
+for VS Code (0.7.2) or [Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release)
 to check which packages your app uses and [compare with another release](#compare-before-you-upgrade).
 You don't need a second installation or an `aurelia.project.json` file.
 
@@ -108,7 +108,7 @@ settings for links, deduplication and `resolve.alias`.
 
 **Coming from extension 0.6.0 or MCP 0.4.0?** Both found the spelling
 change. Neither reported [the watch in the same component](rc-upgrades.md#what-can-the-tools-tell-you-before-you-install-rc2).
-Compare RC.0 with RC.2 using the 0.7.1 extension or MCP 0.5.0.
+Compare RC.0 with RC.2 using the 0.7.2 extension or MCP 0.5.0.
 Look for both `let-underscores` and `observation-watch-immediate`.
 The [implementation table](../packages/semantic-runtime/FRAMEWORK-VERSIONS.md#verified-changes)
 lists the rules and their limits.
