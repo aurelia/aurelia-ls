@@ -886,11 +886,15 @@ suite("extension-host product surface", () => {
   test("navigates through both native resource discovery journeys", async () => {
     const origin = await showAureliaDocument("src/my-app.html");
     await executeAndAcceptQuickPick("aurelia.goToResource");
+    const firstDestination = vscode.window.activeTextEditor?.document;
     assertAuthoredResourceDocument(
-      vscode.window.activeTextEditor?.document,
+      firstDestination,
       origin.uri,
       [aureliaWorkspace, routedAureliaWorkspace],
     );
+    // Keep the observed destination open before the next navigation replaces
+    // its preview. A delayed close can invalidate an unrelated route hover.
+    await vscode.window.showTextDocument(firstDestination, { preview: false });
 
     const availableOrigin = await showAureliaDocument("src/my-app.html");
     await waitFor(
@@ -908,6 +912,13 @@ suite("extension-host product surface", () => {
       vscode.window.activeTextEditor?.document,
       origin.uri,
       [aureliaWorkspace],
+    );
+    assert(
+      vscode.window.tabGroups.all.some(group => group.tabs.some(tab =>
+        !tab.isPreview && tab.input instanceof vscode.TabInputText
+        && tab.input.uri.toString() === firstDestination.uri.toString()
+      )),
+      "The first resource destination should remain open outside the preview tab.",
     );
   });
 
