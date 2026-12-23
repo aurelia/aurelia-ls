@@ -1,6 +1,7 @@
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
-import { canonicalTypeSystemPath, NodeSemanticRuntimeProjectInputHost } from "@aurelia-ls/semantic-runtime";
+import { canonicalTypeSystemPath, NodeSemanticRuntimeProjectInputHost, type SemanticRuntimeProjectInputHost } from "@aurelia-ls/semantic-runtime";
+import { DirectoryEvidence } from "./directory-evidence.js";
 import type { WorkspaceDocumentUris } from "../utils/document-uri.js";
 import type { OpenDocumentSourceTextOverlay } from "./open-document-source-text-overlay.js";
 
@@ -32,9 +33,36 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
   constructor(
     private readonly uris: WorkspaceDocumentUris,
     private readonly overlay: OpenDocumentSourceTextOverlay,
-    beforeHostOperation?: () => void,
+    private readonly checkpoint?: () => void,
   ) {
-    super(overlay, beforeHostOperation);
+    super(overlay, checkpoint);
+  }
+
+  /** A source-world check already lists directories before testing their
+   * children. Use those fresh facts only inside that check, never in the
+   * next check (even the egress of the same request). */
+  createValidationView(): SemanticRuntimeProjectInputHost {
+    const directories = new DirectoryEvidence();
+    return {
+      readDirectory: directory => {
+        this.checkpoint?.();
+        return directories.read(directory) ?? this.readDirectory(directory);
+      },
+      directoryExists: directory => {
+        if (!directories.isOrdinaryFile(directory)) return this.directoryExists(directory);
+        this.checkpoint?.();
+        return false;
+      },
+      fileExists: file => {
+        const found = directories.fileExists(file);
+        if (found === undefined) return this.fileExists(file);
+        this.checkpoint?.();
+        return this.observeExistence(file, this.overlay.fileExists(file) ?? found);
+      },
+      readFile: file => this.readFile(file),
+      realpath: file => this.realpath(file),
+      matchFiles: (...args) => this.matchFiles(...args),
+    };
   }
 
   override readFile(fileName: string): string | undefined {
@@ -48,7 +76,10 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
   }
 
   override fileExists(fileName: string): boolean {
-    const found = super.fileExists(fileName);
+    return this.observeExistence(fileName, super.fileExists(fileName));
+  }
+
+  private observeExistence(fileName: string, found: boolean): boolean {
     if (!found && this.files.size) {
       const leaf = fileLeaf(fileName);
       const previous = this.files.get(leaf);

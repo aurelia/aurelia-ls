@@ -2,6 +2,7 @@ import path from 'node:path';
 
 import type { ResolvedSemanticSourceWorld } from '../boot/source-world.js';
 import {
+  ComputationReadValidationScope,
   type ComputationGenerationReference,
   type ComputationLifecycleRegistry,
   type ComputationRead,
@@ -160,8 +161,9 @@ export class SemanticRuntimeAnalysisReceipt implements QueryClaimAnswerLease {
     const changedReadKeys = new Set<string>();
     const changedFacets = new Set<string>();
     const changedSemanticFactKeys: string[] = [];
+    const scope = new ComputationReadValidationScope();
     for (const read of this.projectInputReads) {
-      const validation = read.validateObservedValue();
+      const validation = read.validateObservedValue(scope);
       if (!validation.isCurrent) {
         changedReadKeys.add(read.readKey);
         for (const facet of validation.changedFacets) changedFacets.add(facet);

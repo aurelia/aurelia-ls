@@ -32,6 +32,13 @@ export interface SemanticRuntimeSourceTextOverlay {
 
 /** Complete host view consumed by one captured project-input generation. */
 export interface SemanticRuntimeProjectInputHost {
+  /**
+   * Optional live reader for a single synchronous proof. A host that can
+   * answer multiple descriptors from one observation (e.g. a directory
+   * listing) must still honor overlays, cancellation and all exact fallbacks.
+   * Capture, rebasing and independent proofs never borrow this reader.
+   */
+  createValidationView?(): SemanticRuntimeProjectInputHost;
   readFile(fileName: string): string | undefined;
   fileExists(fileName: string): boolean;
   readDirectory(directoryName: string): readonly string[];
@@ -280,7 +287,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     private readonly authority: SemanticRuntimeProjectInputAuthority,
     readonly descriptor: SemanticRuntimeProjectInputReadDescriptor,
     readonly readKey: string,
-    private readonly readCurrent: () => ProjectInputReadValue,
+    private readonly readCurrent: (scope?: ComputationReadValidationScope) => ProjectInputReadValue,
     readonly value: ProjectInputReadValue,
     readonly currentnessAuthority: SemanticRuntimeProjectInputReadCurrentness,
     private readonly currentnessWitness: GenerationCurrentnessWitness,
@@ -290,9 +297,9 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     this.observedRevision = projectInputValueRevision(value);
   }
 
-  validate(): ComputationReadValidation {
+  validate(scope?: ComputationReadValidationScope): ComputationReadValidation {
     if (!this.currentnessWitness.isCurrent()) return this.revoked();
-    const result = this.compareValue(this.currentnessAuthority);
+    const result = this.compareValue(this.currentnessAuthority, scope);
     // A pull can synchronously publish an event while returning identical bytes.
     return this.currentnessWitness.isCurrent() ? result : this.revoked();
   }
@@ -301,13 +308,13 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
    * Source-world receipts may survive retirement of the originating generation. Reclassify the exact descriptor
    * and compare only its observation. Unlike rebasing, this does not carry forward a mutable push capability.
    */
-  validateObservedValue(): ComputationReadValidation {
+  validateObservedValue(scope?: ComputationReadValidationScope): ComputationReadValidation {
     const sequence = this.authority.currentEventSequence;
     const currentness = this.authority.currentnessForRead(this.descriptor);
     if (currentness.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
       && this.currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
       && this.authority.mayHaveChanged(this.descriptor, this.observedEventSequence)) return this.revoked();
-    const result = this.compareValue(currentness);
+    const result = this.compareValue(currentness, scope);
     return this.authority.currentEventSequence !== sequence && this.authority.mayHaveChanged(this.descriptor, sequence)
       ? this.revoked()
       : result;
@@ -320,15 +327,21 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
   }
 
   /** Once the caller has checked its required witness, pull only mutable defaults or changes of evidence. */
-  private currentValue(currentness: SemanticRuntimeProjectInputReadCurrentness): ProjectInputReadValue {
+  private currentValue(
+    currentness: SemanticRuntimeProjectInputReadCurrentness,
+    scope?: ComputationReadValidationScope,
+  ): ProjectInputReadValue {
     return currentness.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated
       && sameProjectInputReadCurrentness(this.currentnessAuthority, currentness)
       ? this.value
-      : freezeProjectInputReadValue(this.readCurrent());
+      : freezeProjectInputReadValue(this.readCurrent(scope));
   }
 
-  private compareValue(currentness: SemanticRuntimeProjectInputReadCurrentness): ComputationReadValidation {
-    const current = this.currentValue(currentness);
+  private compareValue(
+    currentness: SemanticRuntimeProjectInputReadCurrentness,
+    scope?: ComputationReadValidationScope,
+  ): ComputationReadValidation {
+    const current = this.currentValue(currentness, scope);
     const isCurrent = sameProjectInputReadValue(this.value, current);
     return {
       isCurrent,
@@ -826,8 +839,9 @@ abstract class SemanticRuntimeInputGeneration implements GenerationAuthority {
   validateRegisteredInputValues(): ComputationReadValidation {
     const reads = this.readRegisteredInputs();
     const eventSequence = this.authority.currentEventSequence;
+    const scope = new ComputationReadValidationScope();
     const invalidReads = reads
-      .map((read) => read.validateObservedValue())
+      .map((read) => read.validateObservedValue(scope))
       .filter((validation) => !validation.isCurrent);
     const reentrantChangedFacets = this.authority.currentEventSequence === eventSequence
       ? []
@@ -1005,6 +1019,10 @@ class ProjectInputEvents {
 
 /** Runtime-owned authority for capturing coherent project source/config generations. */
 export class SemanticRuntimeProjectInputAuthority {
+  private readonly validationViews = new WeakMap<ComputationReadValidationScope, {
+    readonly sequence: number;
+    readonly view: SemanticRuntimeProjectInputHost;
+  }>();
   private readonly projects = new Map<string, InputGenerationSlot<SemanticRuntimeProjectInputGeneration>>();
   private readonly workspaces = new Map<string, InputGenerationSlot<SemanticRuntimeWorkspaceInputGeneration>>();
   private events = new ProjectInputEvents();
@@ -1065,6 +1083,17 @@ export class SemanticRuntimeProjectInputAuthority {
 
   get currentEventSequence(): number {
     return this.events.currentness.currentOrdinal;
+  }
+
+  /** @internal Scoped to this authority, the exact proof and its event generation. */
+  hostForValidation(scope: ComputationReadValidationScope): SemanticRuntimeProjectInputHost {
+    if (!this.host.createValidationView) return this.host;
+    const previous = this.validationViews.get(scope);
+    const sequence = this.currentEventSequence;
+    if (previous?.sequence === sequence) return previous.view;
+    const view = this.host.createValidationView();
+    this.validationViews.set(scope, { sequence, view });
+    return view;
   }
 
   /** Number of exact file-value event watermarks not yet subsumed by a broad structural watermark. */
@@ -1356,8 +1385,8 @@ function readProjectInputValue(
 function projectInputValueReader(
   authority: SemanticRuntimeProjectInputAuthority,
   descriptor: SemanticRuntimeProjectInputReadDescriptor,
-): () => ProjectInputReadValue {
-  return () => readProjectInputValue(authority.host, descriptor);
+): (scope?: ComputationReadValidationScope) => ProjectInputReadValue {
+  return scope => readProjectInputValue(scope ? authority.hostForValidation(scope) : authority.host, descriptor);
 }
 
 function sameProjectInputReadDescriptor(

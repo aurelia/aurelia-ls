@@ -82,6 +82,34 @@ class MutableProjectInputHost implements SemanticRuntimeProjectInputHost {
 }
 
 describe('SemanticRuntimeProjectInputAuthority', () => {
+  test('a validation view belongs to one proof and cannot outlive an input event', () => {
+    const rootDir = path.resolve('project-input', 'batched');
+    const file = path.join(rootDir, 'leaf.ts');
+    const other = path.join(rootDir, 'new.ts');
+    const host = new MutableProjectInputHost();
+    const freshView = vi.fn(() => host);
+    const authority = new SemanticRuntimeProjectInputAuthority(Object.assign(host, { createValidationView: freshView }));
+    const generation = authority.capture({ projectKey: 'batched', rootDir });
+    host.write(file, 'export {};');
+    generation.host.readDirectory(rootDir);
+    generation.host.fileExists(file);
+    generation.host.fileExists(other);
+    expect(freshView).not.toHaveBeenCalled();
+    expect(generation.validate().isCurrent).toBe(true);
+    expect(freshView).toHaveBeenCalledTimes(1);
+    expect(generation.validateRegisteredInputValues().isCurrent).toBe(true);
+    expect(freshView).toHaveBeenCalledTimes(2);
+    const scope = new ComputationReadValidationScope();
+    const [first, second] = generation.readRegisteredInputs();
+    expect(first!.validateObservedValue(scope).isCurrent).toBe(true);
+    authority.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, file)]);
+    expect(second!.validateObservedValue(scope).isCurrent).toBe(true);
+    expect(freshView).toHaveBeenCalledTimes(4);
+    host.write(other, 'export {};');
+    expect(generation.validateRegisteredInputValues().isCurrent).toBe(false);
+    expect(freshView).toHaveBeenCalledTimes(5);
+  });
+
   test('an unchanged pull cannot validate or rebase a witness revoked during that pull', () => {
     const host = new MutableProjectInputHost();
     const file = path.resolve('project-input', 'review.ts');

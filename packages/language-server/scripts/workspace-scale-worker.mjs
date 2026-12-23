@@ -29,7 +29,7 @@ function counted(method, original) {
   };
 }
 
-for (const name of ["readFileSync", "existsSync", "statSync", "lstatSync", "readdirSync"]) {
+for (const name of ["readFileSync", "existsSync", "statSync", "lstatSync", "readdirSync", "accessSync"]) {
   fs[name] = counted(name, fs[name]);
 }
 fs.realpathSync.native = counted("realpathSync.native", fs.realpathSync.native);

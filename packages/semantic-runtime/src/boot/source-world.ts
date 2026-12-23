@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { ComputationReadValidationScope } from '../kernel/computation-lifecycle.js';
 
 import type {
   SourceFileRole,
@@ -120,8 +121,9 @@ export class SemanticSourceWorldInputReceipt {
     const eventSequence = this.projectInputAuthority.currentEventSequence;
     const changedReadKeys = new Set<string>();
     const changedFacets = new Set<string>();
+    const scope = new ComputationReadValidationScope();
     for (const read of this.reads) {
-      const validation = read.validateObservedValue();
+      const validation = read.validateObservedValue(scope);
       if (!validation.isCurrent) {
         changedReadKeys.add(read.readKey);
         for (const facet of validation.changedFacets) {
