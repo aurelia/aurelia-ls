@@ -1878,7 +1878,12 @@ export class SemanticRuntime {
         inquiryProfile,
       },
     }, cachePreflightValidationScope, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request));
-    const cachePreflight = this.readAppCachePreflight(plan, cachePreflightValidationScope);
+    const cachePreflight = this.readAppCachePreflight(
+      plan, cachePreflightValidationScope,
+      request.kind === SemanticAppQueryKind.TemplateDocumentOwnership
+        && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact)
+        ? 'compact-ownership' : undefined,
+    );
     const cachedBefore = cachePreflight.cachedApp;
     const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
       && (cachedBefore == null || request.appRetention === 'dispose-app');
@@ -2633,8 +2638,9 @@ export class SemanticRuntime {
   private readAppCachePreflight(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
+    projection?: 'compact-ownership',
   ): SemanticAppCachePreflight {
-    const cachedApp = this.readCachedApp(plan, validationScope);
+    const cachedApp = this.readCachedApp(plan, validationScope, projection);
     return Object.freeze({
       plan, cachedApp,
       usingWiderGraph: cachedApp != null && this.appsByCacheKey.get(appCacheKey(plan)) !== cachedApp,
@@ -2644,6 +2650,7 @@ export class SemanticRuntime {
   private readCachedApp(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
+    projection?: 'compact-ownership',
   ): SemanticApp | null {
     const exactCacheKey = appCacheKey(plan);
     const exact = this.appsByCacheKey.get(exactCacheKey);
@@ -2653,7 +2660,7 @@ export class SemanticRuntime {
     for (const [key, app] of this.appsByCacheKey) {
       if (
         app !== exact
-        && app.isCurrentForCacheRequest(plan, validationScope)
+        && app.isCurrentForCacheRequest(plan, validationScope, projection)
       ) {
         return this.cachedAppHit(key, app);
       }
@@ -4024,6 +4031,7 @@ export class SemanticApp {
   isCurrentForCacheRequest(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
+    projection?: 'compact-ownership',
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     if (plan.exactAuthoringScope && (this.cacheRequest.includeAuthoringTemplates !== includeAuthoringTemplates
@@ -4047,8 +4055,11 @@ export class SemanticApp {
     const { templates } = emission;
     const budgetOmitted = templates.cohortPlan.budgetOmittedTemplateSources.length > 0;
     if (!includeAuthoringTemplates) {
-      // An opt-out must neither expose standalone owners nor inherit a truncation from their budget.
-      return !budgetOmitted && templates.frontDoor.authoringCompilations.length === 0;
+      // Compact ownership reads only converged definitions and app compilations.
+      // A standalone owner can stay warm across that read, but not across an
+      // arbitrary opt-out: even inventory observes authoring compiler worlds.
+      return !budgetOmitted
+        && (templates.frontDoor.authoringCompilations.length === 0 || projection === 'compact-ownership');
     }
     if (plan.exactAuthoringScope || budgetOmitted) {
       // The cap is spent on ordered owners, not files. A narrower selection can free a slot for a
