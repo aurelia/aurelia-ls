@@ -8,7 +8,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import {
   isAdmissionProgress, isWorkerTimingEnvelope, readWorkerRequestTiming, WORKER_REQUEST_SCHEMA,
 } from "@aurelia-ls/language-server/protocol";
-import { beginReadWait, EditorRequestTimings, markReadWithdrawal } from "../out/core/editor-request-timing.js";
+import {
+  beginReadWait, EditorRequestTimings, markReadWithdrawal, observeRelatedSourceHandoff,
+} from "../out/core/editor-request-timing.js";
 import { EditorReadWindow } from "../out/core/editor-read-window.js";
 import { createWorkerMessageTransports } from "../out/worker-transport.js";
 import { SupportReportService } from "../out/support-report.js";
@@ -24,6 +26,42 @@ const passthrough: Middleware = {
 const token = CancellationToken.None;
 const hover = "textDocument/hover";
 const rows = (h: EditorRequestTimings) => h.snapshot(() => "redacted").recent;
+
+test("a parked key read names only the active owner that served it, without inventing a second RPC", async () => {
+  const h = new EditorRequestTimings();
+  const keys = "aurelia/getRelatedFileSources", owner = "aurelia/sourceOwnership";
+  const api = h.wrap(secret, passthrough);
+  let accept!: () => void, release!: () => void;
+  const waiting = h.facade(secret, keys, token, () => {
+    accept = observeRelatedSourceHandoff();
+    return new Promise<number>(resolve => { release = () => resolve(1); });
+  });
+  const send = async (workspace: string, method: string, rejected = false) => {
+    const wire = h.wrap(workspace, passthrough);
+    await h.facade(workspace, method, token, async () => {
+      await wire.sendRequest!(method, {}, token, async () => {
+        if (rejected) throw new Error("unavailable");
+        return 1 as never;
+      })!.catch(() => undefined);
+      accept();
+    });
+  };
+  await send("another", owner);
+  await send(secret, hover);
+  await send(secret, owner, true);
+  await h.facade(secret, owner, token, async () => {
+    await api.sendRequest!(owner, {}, token, async () => 1 as never);
+    accept();
+    release();
+    return 1;
+  });
+  expect(await waiting).toBe(1);
+  expect(rows(h)[0]).toMatchObject({ outcome: "returned", attempts: [], servedBy: 5 });
+  expect(rows(h)[4]).toMatchObject({ logicalRequest: 5, method: owner, attempts: [{ rpcOutcome: "resolved" }] });
+  await send(secret, owner);
+  expect(rows(h)[0]!.servedBy).toBe(5);
+  h.clear();
+});
 
 test("folding and full-token timings follow the provider through conversion", async () => {
   const h = new EditorRequestTimings();

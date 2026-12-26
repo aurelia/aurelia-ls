@@ -45,6 +45,7 @@ interface Read {
   waiting?: { reason: Wait; since: number };
   omitted: number;
   outcome: Outcome;
+  servedBy?: number;
   withdrawal?: ReadWithdrawal;
   end?: number;
 }
@@ -72,6 +73,20 @@ export function beginReadWait(reason: Wait): (() => void) | undefined {
 export function markReadWithdrawal(reason: ReadWithdrawal = "other"): void {
   const read = active.getStore();
   if (read && read.end == null) read.withdrawal = withdrawalReasons.includes(reason) ? reason : "other";
+}
+
+/** Capture the parked request. Signal only from the active ownership
+ * read when its projected keys actually satisfy this request. A handoff
+ * has no wire time of its own; don't charge the same Worker twice. */
+export function observeRelatedSourceHandoff(): () => void {
+  const keys = active.getStore();
+  return () => {
+    const owner = active.getStore();
+    if (keys?.method !== "aurelia/getRelatedFileSources" || owner?.method !== "aurelia/sourceOwnership"
+      || keys.workspace !== owner.workspace || keys.end != null || owner.end != null || keys.attempts.length) return;
+    const reply = owner.attempts.at(-1);
+    if (reply?.settled != null && !reply.failed) keys.servedBy ??= owner.ordinal;
+  };
 }
 
 /** Tap the existing promise. An extra async return between the final
@@ -238,6 +253,7 @@ export class EditorRequestTimings {
       return {
         logicalRequest: read.ordinal, workspaceId: identifyWorkspace(read.workspace), method: read.method, origin: read.origin,
         outcome: read.end == null ? "pending" : read.outcome,
+        ...(read.servedBy != null && read.outcome === "returned" && !read.attempts.length && { servedBy: read.servedBy }),
         ...(read.outcome === "withdrawn" && { withdrawal: read.withdrawal }),
         issuedAgoMs: ms(at - read.start), elapsedMs: ms(end - read.start),
         waiting: read.waiting ? { reason: read.waiting.reason, elapsedMs: ms(end - read.waiting.since) } : null,
