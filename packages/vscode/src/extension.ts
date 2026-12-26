@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { isAdmissionProgress } from "@aurelia-ls/language-server/protocol";
 import {
   LanguageClient,
   TransportKind,
@@ -83,6 +84,7 @@ const createLanguageClient = (
         // this transport says nothing about the health of its replacement.
         let forced = false;
         const transport = createWorkerMessageTransports(serverModule, {
+          ...(support.requestTimings && process.env.AURELIA_LS_SERVER_PATH == null && { timing: support.requestTimings }),
           onEvent: (event, workerInstance) => {
             const retiring = lifecycle?.isRetiring() ?? false;
             support.recordWorkerTransportEvent({ id, name, workerInstance, retiring }, event);
@@ -91,8 +93,7 @@ const createLanguageClient = (
                 // Compiler activity can precede the status reply. Generic
                 // startup, unrelated output and a retired Worker don't count.
                 if (!retiring && activeTransport === transport
-                  && event.progress.snapshot.phase !== "worker-startup"
-                  && event.progress.snapshot.phase !== "other"
+                  && isAdmissionProgress(event.progress.snapshot.phase)
                   && event.progress.snapshot.status !== "failed") {
                   lifecycle?.recordSemanticWork();
                 }

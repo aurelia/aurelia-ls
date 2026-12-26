@@ -1,10 +1,18 @@
 /** Transport-local operational evidence; never an LSP request or semantic answer. */
 export const AURELIA_WORKER_PROGRESS_SCHEMA = "aurelia-worker-progress/1" as const;
-export const AURELIA_WORKER_PROGRESS_PHASES = [
-  "worker-startup", "workspace-discovery", "static-evaluation", "evaluation-session-fork", "type-system", "resource-recognition", "resource-index",
+const ADMISSION_PROGRESS = [
+  "workspace-discovery", "static-evaluation", "evaluation-session-fork", "type-system", "resource-recognition", "resource-index",
   "configuration-recognition", "app-world-composition", "template-compilation", "runtime-rendering",
-  "scope-construction", "binding-data-flow", "runtime-expression-access-use", "other",
+  "scope-construction", "binding-data-flow", "runtime-expression-access-use",
 ] as const;
+export const AURELIA_WORKER_PROGRESS_PHASES = [
+  ...ADMISSION_PROGRESS, "worker-startup", "other",
+  "app-construction", "app-commit", "overlay-build", "overlay-diagnostics", "operation-validation",
+] as const;
+/** Adding a timing label must not extend a startup deadline. */
+export function isAdmissionProgress(phase: AureliaWorkerProgressPhase): boolean {
+  return ADMISSION_PROGRESS.some(known => known === phase);
+}
 export type AureliaWorkerProgressPhase = typeof AURELIA_WORKER_PROGRESS_PHASES[number];
 
 export interface AureliaWorkerProgressSnapshot {

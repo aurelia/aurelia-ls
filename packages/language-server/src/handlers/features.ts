@@ -40,6 +40,7 @@ import {
   MessageType,
 } from "vscode-languageserver/node";
 import type { ServerContext } from "../context.js";
+import { observeWorkerConfiguration } from "../worker-request-timing.js";
 import { handleDocumentSymbols } from "./document-symbols.js";
 import { handleWorkspaceSymbols } from "./workspace-symbols.js";
 import { handleSelectionRanges } from "./selection-ranges.js";
@@ -187,6 +188,7 @@ async function hoverRouterComparison(
 ): Promise<RouterComparison | undefined> {
   if (!ctx.clientSupport.configurationPull) return ctx.routerComparison;
   if (!ctx.ownsDocument(uri) || !isTemplateDocument({ uri }) || token.isCancellationRequested) return;
+  const stop = observeWorkerConfiguration();
   try {
     // A Worker receives a poll-only SharedArrayBuffer token. Passing it to an
     // outgoing request subscribes to unsupported cancellation events. Check it
@@ -197,6 +199,8 @@ async function hoverRouterComparison(
     if (!token.isCancellationRequested && isRouterMigrationTarget(value)) return value;
   } catch {
     if (!token.isCancellationRequested) ctx.logger.warn("[hover] Router comparison setting unavailable; using the active project rules.");
+  } finally {
+    stop?.();
   }
 }
 

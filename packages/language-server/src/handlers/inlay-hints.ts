@@ -29,6 +29,7 @@ import {
   type SemanticTemplateInlayHintRow,
 } from "@aurelia-ls/semantic-runtime";
 import type { ServerContext } from "../context.js";
+import { observeWorkerConfiguration } from "../worker-request-timing.js";
 import {
   semanticSourceOffsetRangeForDocument,
   semanticSourceReferenceMatchesDocument,
@@ -61,6 +62,7 @@ export async function bindingModeInlayHintsEnabled(
   uri: string,
 ): Promise<boolean> {
   if (!ctx.clientSupport.configurationPull) return false;
+  const stop = observeWorkerConfiguration();
   try {
     const value = await ctx.connection.workspace.getConfiguration({
       scopeUri: uri,
@@ -71,6 +73,8 @@ export async function bindingModeInlayHintsEnabled(
     const message = error instanceof Error ? error.message : String(error);
     ctx.logger.warn(`[inlayHints] resource configuration unavailable for ${uri}: ${message}`);
     return false;
+  } finally {
+    stop?.();
   }
 }
 

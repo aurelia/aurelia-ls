@@ -115,7 +115,7 @@ export class ClientApp {
       await setClientContextKeys(vscode, false, false, false, null);
       if (this.#deactivation != null) return;
 
-      const lsp = new LspFacade(languageClient, logger);
+      const lsp = new LspFacade(languageClient, logger, supportReport?.requestTimings);
       this.#lsp = lsp;
       const ctx = createClientContext({
         extension: this.#extension,

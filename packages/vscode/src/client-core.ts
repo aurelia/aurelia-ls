@@ -42,6 +42,7 @@ import { SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS, workspaceDocumentSelector }
 import { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
 import { type ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
+import { beginReadWait } from "./core/editor-request-timing.js";
 import type { VscodeApi } from "./vscode-api.js";
 import {
   AureliaActivationMode,
@@ -1585,6 +1586,9 @@ export class AureliaLanguageClient {
     if (admissionReady && clientOptions.middleware) {
       deferInitialDiagnostics(clientOptions.middleware, restartControl, admissionReady);
     }
+    if (clientOptions.middleware && this.#supportReport?.requestTimings) {
+      clientOptions.middleware = this.#supportReport.requestTimings.wrap(admission.folder.uri.toString(), clientOptions.middleware);
+    }
     const workspace: AureliaWorkspaceIdentity = {
       key,
       name: admission.folder.name,
@@ -2442,12 +2446,16 @@ function deferInitialDiagnostics(
 ): void {
   const provide = middleware.provideDiagnostics;
   if (!provide) return;
-  void published.then(accepted => {
-    if (accepted) middleware.provideDiagnostics = provide;
-  });
-  middleware.provideDiagnostics = async (document, previous, token, next) => {
-    if (!await published || control.retiring || token.isCancellationRequested) return undefined;
-    return provide(document, previous, token, next);
+  let ready = false;
+  void published.then(accepted => { ready = accepted; });
+  middleware.provideDiagnostics = (document, previous, token, next) => {
+    if (ready) return provide(document, previous, token, next);
+    const stop = beginReadWait("confirmation");
+    return published.then(accepted => {
+      stop?.();
+      if (!accepted || control.retiring || token.isCancellationRequested) return undefined;
+      return provide(document, previous, token, next);
+    });
   };
 }
 

@@ -1,6 +1,7 @@
 import type { CancellationToken } from "vscode";
 import { CodeActionTriggerKind, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import { AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
+import { beginReadWait } from "./editor-request-timing.js";
 
 const MAX_QUEUE_WAIT_MS = 60_000;
 
@@ -30,9 +31,11 @@ export class EditorReadWindow {
   ): Promise<T> {
     if (!this.#running) return this.run(request);
 
+    const stop = beginReadWait("passive");
     return new Promise<T>(resolve => {
       const resume = () => {
         if (!this.#waiting.delete(resume)) return;
+        stop?.();
         clearTimeout(deadline);
         cancellation?.dispose();
         // Even a withdrawn read must hand its slot to the next waiter.

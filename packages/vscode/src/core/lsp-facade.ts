@@ -1,4 +1,5 @@
 import type { CancellationToken, Disposable, WorkspaceEdit } from "vscode";
+import type { EditorRequestTimings } from "./editor-request-timing.js";
 import { LSPErrorCodes, type PrepareRenameParams, type RenameParams } from "vscode-languageserver-protocol";
 import {
   AureliaProtocolNotification,
@@ -95,7 +96,7 @@ export class LspFacade implements Disposable {
   #resourceDiscoveryHostControl: ResourceDiscoveryHostControl | undefined;
   #disposed = false;
 
-  constructor(clients: AureliaLanguageClient, logger: ClientLogger) {
+  constructor(clients: AureliaLanguageClient, logger: ClientLogger, private readonly timings?: EditorRequestTimings) {
     this.#clients = clients;
     this.#logger = logger.child("lsp");
     this.#sessionSubscription = clients.onDidChangeSessions((sessions) => {
@@ -691,12 +692,23 @@ export class LspFacade implements Disposable {
     });
   }
 
-  async #sendRequest<M extends keyof FacadeRequests>(
+  #sendRequest<M extends keyof FacadeRequests>(
     session: AureliaLanguageClientSession,
     method: M,
     params: FacadeRequests[M]["params"],
     token?: CancellationToken,
     retryPolicy: RequestRetryPolicy = "none",
+  ): Promise<FacadeRequests[M]["response"]> {
+    const send = () => this.#sendWithRetry(session, method, params, token, retryPolicy);
+    return this.timings ? this.timings.facade(session.workspace.uri, method, token, send) : send();
+  }
+
+  async #sendWithRetry<M extends keyof FacadeRequests>(
+    session: AureliaLanguageClientSession,
+    method: M,
+    params: FacadeRequests[M]["params"],
+    token: CancellationToken | undefined,
+    retryPolicy: RequestRetryPolicy,
   ): Promise<FacadeRequests[M]["response"]> {
     type Response = FacadeRequests[M]["response"];
     // Both the RPC error and its data can carry authored names and locations.

@@ -21,6 +21,8 @@ import { registerLifecycleHandlers } from "./handlers/lifecycle.js";
 import { registerDiagnosticHandlers } from "./handlers/diagnostics.js";
 import { createLanguageServerConnection } from "./transport.js";
 import { installWorkerProgress } from "./worker-progress.js";
+import { installWorkerRequestTiming } from "./worker-request-timing.js";
+import { WORKER_REQUEST_SCHEMA } from "./worker-request-protocol.js";
 import { AURELIA_WORKER_PROGRESS_SCHEMA } from "./worker-progress-protocol.js";
 
 // Create LSP connection and document store
@@ -36,7 +38,10 @@ if (parentPort != null && transportOptions != null && typeof transportOptions ==
   const stopProgress = installWorkerProgress((message) => port.postMessage(message));
   port.once("close", stopProgress);
 }
-const connection = createLanguageServerConnection(parentPort);
+const timing = parentPort && transportOptions != null && typeof transportOptions === "object"
+  && "aureliaWorkerRequest" in transportOptions && transportOptions.aureliaWorkerRequest === WORKER_REQUEST_SCHEMA
+  ? installWorkerRequestTiming(parentPort) : undefined;
+const connection = createLanguageServerConnection(parentPort, timing);
 const documents = new TextDocuments(TextDocument);
 
 // Create logger that writes to LSP connection console

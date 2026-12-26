@@ -21,6 +21,7 @@ import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage } from "./client-languages.js";
 import { EditorReadDelivery } from "./core/editor-read-delivery.js";
+import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
 import { EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
 import { untilContextCancellation } from "./core/context-readiness.js";
 import { sameDocumentUri } from "./core/uri-identity.js";
@@ -282,8 +283,10 @@ function prioritizeEditorReads(
     if (pending) {
       // Superseded cursor work must not wait for a slow workspace to start.
       // The confirmation itself only resolves, and belongs to the whole client.
+      const stop = beginReadWait("confirmation");
       const approval = token ? untilContextCancellation(pending, token).catch(() => false) : pending;
       return approval.then(accepted => {
+        stop?.();
         if (token?.isCancellationRequested || !accepted) {
           throw new ResponseError(LSPErrorCodes.RequestCancelled, "Workspace confirmation interrupted.");
         }
@@ -388,6 +391,7 @@ function providerMiddleware(
       || revision !== latestRevision || raw !== client.client
       || (raw && incarnation != null && client.currentIncarnation(raw, key) !== incarnation)) {
       const error = new vscode.CancellationError();
+      markReadWithdrawal();
       if (!token.isCancellationRequested && revision < latestRevision) withdrawals?.set(error, latestRevision);
       throw error;
     }

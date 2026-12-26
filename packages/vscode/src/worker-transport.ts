@@ -1,9 +1,13 @@
 import { Worker } from "node:worker_threads";
 import {
   AURELIA_WORKER_PROGRESS_SCHEMA,
+  WORKER_REQUEST_SCHEMA,
   isAureliaWorkerProgressMessage,
+  isWorkerTimingEnvelope,
   readAureliaWorkerProgressSnapshot,
+  readWorkerRequestTiming,
   type AureliaWorkerProgressSnapshot,
+  type WorkerRequestTiming,
 } from "@aurelia-ls/language-server/protocol";
 import {
   AbstractMessageReader,
@@ -39,6 +43,11 @@ export type WorkerTransportEvent =
   | { readonly type: "force-terminate"; readonly graceMilliseconds: number };
 
 export interface WorkerTransportOptions {
+  /** Private timing channel. The request id is scoped to this Worker, not to the workspace. */
+  readonly timing?: {
+    posted(worker: number, id: number, method: string): void;
+    observed(worker: number, timing: WorkerRequestTiming): void;
+  };
   readonly shutdownGraceMilliseconds?: number;
   readonly createWorker?: (serverModule: string) => Worker;
   readonly onEvent?: (event: WorkerTransportEvent, workerInstance: number) => void;
@@ -90,7 +99,10 @@ export function createWorkerMessageTransports(
   const worker = options.createWorker?.(serverModule) ?? new Worker(serverModule, {
     stdout: true,
     stderr: true,
-    workerData: { aureliaWorkerProgress: AURELIA_WORKER_PROGRESS_SCHEMA, aureliaWorkerRetiring: retiring },
+    workerData: {
+      aureliaWorkerProgress: AURELIA_WORKER_PROGRESS_SCHEMA, aureliaWorkerRetiring: retiring,
+      ...(options.timing && { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA }),
+    },
   });
   worker.unref();
   const lifetime = new WorkerLifetime(
@@ -98,6 +110,7 @@ export function createWorkerMessageTransports(
     retiring,
     shutdownGraceMilliseconds,
     options.onEvent,
+    options.timing,
   );
   const reader = new OwnedWorkerMessageReader(worker, lifetime);
   const writer = new OwnedWorkerMessageWriter(worker, lifetime);
@@ -139,6 +152,7 @@ class WorkerLifetime {
     retiring: Int32Array,
     shutdownGraceMilliseconds: number,
     onEvent: WorkerTransportOptions["onEvent"],
+    private readonly timing: WorkerTransportOptions["timing"],
   ) {
     this.#worker = worker;
     this.#retiring = retiring;
@@ -217,6 +231,13 @@ class WorkerLifetime {
   }
 
   readonly #handleProgress = (message: unknown): void => {
+    if (this.#exitCode == null && this.timing && isWorkerTimingEnvelope(message)) {
+      const event = readWorkerRequestTiming(message);
+      if (event) {
+        try { this.timing.observed(this.#workerInstance, event); } catch { /* observer only */ }
+      }
+      return;
+    }
     if (this.#exitCode != null || !isAureliaWorkerProgressMessage(message)) return;
     const snapshot = readAureliaWorkerProgressSnapshot(message.snapshot);
     if (snapshot == null || snapshot.sequence <= (this.#lastProgress?.snapshot.sequence ?? 0)) return;
@@ -224,6 +245,13 @@ class WorkerLifetime {
     this.#lastProgress = progress;
     this.#report({ type: "progress", progress });
   };
+
+  posted(message: Message): void {
+    if (this.timing && "id" in message && typeof message.id === "number"
+      && "method" in message && typeof message.method === "string") {
+      try { this.timing.posted(this.#workerInstance, message.id, message.method); } catch { /* observer only */ }
+    }
+  }
 
   #report(event: WorkerTransportEvent): void {
     try {
@@ -255,7 +283,7 @@ class OwnedWorkerMessageReader extends AbstractMessageReader {
     this.#listened = true;
     const listener = (message: Message): void => {
       // Operational messages are consumed by the lifetime owner, never admitted as JSON-RPC traffic.
-      if (!isAureliaWorkerProgressMessage(message)) callback(message);
+      if (!isAureliaWorkerProgressMessage(message) && !isWorkerTimingEnvelope(message)) callback(message);
     };
     this.#messageListener = listener;
     this.#worker.on("message", listener);
@@ -301,6 +329,7 @@ class OwnedWorkerMessageWriter extends AbstractMessageWriter {
   write(message: Message): Promise<void> {
     try {
       this.#worker.postMessage(message);
+      this.#lifetime.posted(message);
       this.#errorCount = 0;
       if (isShutdownRequest(message)) {
         this.#lifetime.requestGracefulStop();

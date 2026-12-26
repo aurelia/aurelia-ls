@@ -1,0 +1,217 @@
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { CancellationToken } from "vscode";
+import type { Middleware } from "vscode-languageclient/node";
+import {
+  isEditorReadMethod,
+  type EditorReadMethod,
+  type WorkerRequestTiming,
+} from "@aurelia-ls/language-server/protocol";
+
+const MAX_READS = 48;
+const MAX_ATTEMPTS = 3;
+type Wait = "confirmation" | "passive" | "forwarding" | "retry";
+type Outcome = "pending" | "cancelled" | "withdrawn" | "rejected" | "empty" | "returned";
+
+interface Attempt {
+  readonly admitted: number;
+  readonly sent: number;
+  readonly method: EditorReadMethod;
+  wire?: { worker: number; id: number; posted: number };
+  dispatched?: { noticed: number; queuedMs: number };
+  server?: Extract<WorkerRequestTiming, { state: "finished" }>;
+  settled?: number;
+  failed?: boolean;
+}
+
+interface Read {
+  readonly ordinal: number;
+  readonly workspace: string;
+  readonly method: EditorReadMethod;
+  readonly origin: "provider" | "facade" | "request";
+  readonly start: number;
+  readonly attempts: Attempt[];
+  readonly waits: Partial<Record<Wait, number>>;
+  waiting?: { reason: Wait; since: number };
+  omitted: number;
+  outcome: Outcome;
+  end?: number;
+}
+
+// The SDK may convert a result, reschedule a read or issue a second RPC.
+// Never use token identity to infer which native provider asked for a reply.
+const active = new AsyncLocalStorage<Read>();
+const posting = new AsyncLocalStorage<Attempt>();
+const ms = (value: number) => Math.max(0, Math.round(value));
+const now = () => performance.now();
+
+export function beginReadWait(reason: Wait): (() => void) | undefined {
+  const read = active.getStore();
+  if (!read || read.end != null) return;
+  const waiting = { reason, since: now() };
+  read.waiting = waiting;
+  return () => {
+    if (read.waiting === waiting) {
+      read.waits[reason] = (read.waits[reason] ?? 0) + ms(now() - waiting.since);
+      delete read.waiting;
+    }
+  };
+}
+
+export function markReadWithdrawal(): void {
+  const read = active.getStore();
+  if (read && read.end == null) read.outcome = "withdrawn";
+}
+
+/** Tap the existing promise. An extra async return between the final
+ * presentation check and the SDK would create a new withdrawal race. */
+function observe<T>(run: () => T, finish: (failed: boolean, value?: unknown) => void): T {
+  try {
+    const result = run();
+    if (result instanceof Promise) void result.then(value => finish(false, value), () => finish(true));
+    else finish(false, result);
+    return result;
+  } catch (error) {
+    finish(true);
+    throw error;
+  }
+}
+
+/** Per-activation, bounded, and never an input to admission or delivery.
+ * Only pseudonymize the workspace at report time. No document text, result
+ * values, errors, RPC ids or settings cross the report boundary. */
+export class EditorRequestTimings {
+  readonly #rows: Read[] = [];
+  #ordinal = 0;
+  #disposed = false;
+
+  clear(): void {
+    this.#disposed = true;
+    this.#rows.length = 0;
+  }
+
+  #run<T>(workspace: string, method: EditorReadMethod, origin: Read["origin"], token: CancellationToken | undefined,
+    run: () => T): T {
+    if (this.#disposed) return run();
+    const read: Read = { ordinal: ++this.#ordinal, workspace, method, origin, start: now(),
+      attempts: [], waits: {}, omitted: 0, outcome: "pending" };
+    if (this.#rows.length === MAX_READS) {
+      // Prefer to retain the waiting request even under decoration churn.
+      const completed = this.#rows.findIndex(r => r.end != null);
+      const drop = completed >= 0 ? completed : this.#rows.findIndex(r => !r.attempts.length);
+      // When all reads have already dispatched, keep the oldest blocker.
+      this.#rows.splice(drop >= 0 ? drop : this.#rows.length - 1, 1);
+    }
+    this.#rows.push(read);
+    return active.run(read, () => observe(run, (failed, result) => {
+      read.end = now();
+      read.outcome = token?.isCancellationRequested ? "cancelled"
+        : read.outcome === "withdrawn" ? "withdrawn" : failed ? "rejected" : result == null ? "empty" : "returned";
+    }));
+  }
+
+  /** Group custom read retries, including SDK open-document flushing
+   * before the wire middleware sees the first request. Never trace edits. */
+  facade<T>(workspace: string, method: string, token: CancellationToken | undefined, run: () => T): T {
+    return isEditorReadMethod(method) ? this.#run(workspace, method, "facade", token, run) : run();
+  }
+
+  /** Wrap the whole provider at its outer edge and the dispatch at its
+   * inner edge. Capture the issuer before a different read drains a queue. */
+  wrap(workspace: string, middleware: Middleware): Middleware {
+    const { sendRequest, provideHover, provideCompletionItem, provideDiagnostics, provideDefinition,
+      provideReferences, provideDocumentHighlights, provideInlayHints } = middleware;
+    const wrapped: Middleware = { ...middleware };
+    const provider = <T>(method: EditorReadMethod, token: CancellationToken, run: () => T) =>
+      this.#run(workspace, method, "provider", token, run);
+    if (provideHover) wrapped.provideHover = (d, p, t, next) =>
+      provider("textDocument/hover", t, () => provideHover(d, p, t, next));
+    if (provideDiagnostics) wrapped.provideDiagnostics = (d, previous, t, next) =>
+      provider("textDocument/diagnostic", t, () => provideDiagnostics(d, previous, t, next));
+    if (provideDefinition) wrapped.provideDefinition = (d, p, t, next) =>
+      provider("textDocument/definition", t, () => provideDefinition(d, p, t, next));
+    if (provideReferences) wrapped.provideReferences = (d, p, c, t, next) =>
+      provider("textDocument/references", t, () => provideReferences(d, p, c, t, next));
+    if (provideCompletionItem) wrapped.provideCompletionItem = (d, p, c, t, next) =>
+      provider("textDocument/completion", t, () => provideCompletionItem(d, p, c, t, next));
+    if (provideDocumentHighlights) wrapped.provideDocumentHighlights = (d, p, t, next) =>
+      provider("textDocument/documentHighlight", t, () => provideDocumentHighlights(d, p, t, next));
+    if (provideInlayHints) wrapped.provideInlayHints = (d, range, t, next) =>
+      provider("textDocument/inlayHint", t, () => provideInlayHints(d, range, t, next));
+    if (sendRequest) wrapped.sendRequest = (type, params, token, next) => {
+      const method = typeof type === "string" ? type : type.method;
+      if (!isEditorReadMethod(method) || this.#disposed) return sendRequest(type, params, token, next);
+      const send = () => {
+        const admitted = now();
+        const read = active.getStore()!;
+        return sendRequest(type, params, token, (request, values, cancellation) => {
+          const attempt: Attempt = { method, admitted, sent: now() };
+          if (read.attempts.length === MAX_ATTEMPTS) {
+            read.attempts.shift();
+            read.omitted++;
+          }
+          read.attempts.push(attempt);
+          return posting.run(attempt, () => observe(() => next(request, values, cancellation), failed => {
+            attempt.settled = now();
+            attempt.failed = failed;
+          }));
+        });
+      };
+      const read = active.getStore();
+      return read && read.origin !== "request" && read.method === method && read.workspace === workspace && read.end == null
+        ? send() : this.#run(workspace, method, "request", token, send);
+    };
+    return wrapped;
+  }
+
+  posted(worker: number, id: number, method: string): void {
+    const attempt = posting.getStore();
+    if (!attempt || attempt.wire || attempt.settled != null || attempt.method !== method) return;
+    attempt.wire = { worker, id, posted: now() };
+  }
+
+  observed(worker: number, timing: WorkerRequestTiming): void {
+    for (const read of this.#rows) {
+      const attempt = read.attempts.find(a => a.wire?.worker === worker && a.wire.id === timing.requestId);
+      if (!attempt) continue;
+      if (timing.state === "dispatched") {
+        attempt.dispatched ??= { noticed: now(), queuedMs: timing.queuedMs };
+      } else {
+        attempt.server ??= timing;
+      }
+      return;
+    }
+  }
+
+  snapshot(identifyWorkspace: (workspace: string) => string) {
+    const at = now();
+    const recent = this.#rows.map(read => {
+      const last = read.attempts.at(-1);
+      const end = read.end ?? at;
+      return {
+        logicalRequest: read.ordinal, workspaceId: identifyWorkspace(read.workspace), method: read.method, origin: read.origin,
+        outcome: read.end == null ? "pending" : read.outcome,
+        elapsedMs: ms(end - read.start),
+        waiting: read.waiting ? { reason: read.waiting.reason, elapsedMs: ms(end - read.waiting.since) } : null,
+        waitsMs: { ...read.waits },
+        // Includes SDK conversion AND any final client-side guard, not UI painting.
+        providerTailMs: read.origin === "provider" && last?.settled != null ? ms(end - last.settled) : null,
+        omittedAttempts: read.omitted,
+        attempts: read.attempts.map((a, index) => ({
+          attempt: index + read.omitted + 1,
+          middlewareOffsetMs: ms(a.admitted - read.start),
+          dispatchOffsetMs: ms(a.sent - read.start),
+          rpcMs: ms((a.settled ?? at) - a.sent), rpcOutcome: a.settled == null ? "pending" : a.failed ? "rejected" : "resolved",
+          workerInstance: a.wire?.worker ?? null,
+          postOffsetMs: a.wire ? ms(a.wire.posted - read.start) : null,
+          // A round trip to a dispatch notification, not one-way queue time.
+          postToDispatchNoticeMs: a.wire && a.dispatched ? ms(a.dispatched.noticed - a.wire.posted) : null,
+          receiptToDispatchMs: a.dispatched?.queuedMs ?? null,
+          workerMs: a.server?.elapsedMs ?? null,
+          serverSequence: a.server?.sequence ?? null,
+          phasesMs: a.server ? { ...a.server.phases } : null,
+        })),
+      };
+    });
+    return { maximumReads: MAX_READS, omittedReads: this.#ordinal - recent.length, recent };
+  }
+}

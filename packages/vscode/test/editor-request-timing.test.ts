@@ -1,0 +1,198 @@
+import path from "node:path";
+import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { setTimeout as delay } from "node:timers/promises";
+import type { Middleware } from "vscode-languageclient/node";
+import { CancellationToken, createMessageConnection } from "vscode-jsonrpc/node";
+import { afterEach, expect, test, vi } from "vitest";
+import {
+  isAdmissionProgress, isWorkerTimingEnvelope, readWorkerRequestTiming, WORKER_REQUEST_SCHEMA,
+} from "@aurelia-ls/language-server/protocol";
+import { beginReadWait, EditorRequestTimings, markReadWithdrawal } from "../out/core/editor-request-timing.js";
+import { EditorReadWindow } from "../out/core/editor-read-window.js";
+import { createWorkerMessageTransports } from "../out/worker-transport.js";
+import { SupportReportService } from "../out/support-report.js";
+import type { VscodeApi } from "../out/vscode-api.js";
+import { createVscodeApi, stubExtensionContext } from "./helpers/vscode-stub.js";
+
+afterEach(() => vi.restoreAllMocks());
+
+const secret = "file:///ConfidentialWorkspace/SecretMember";
+const passthrough: Middleware = {
+  sendRequest: (type, params, token, next) => next(type, params, token),
+};
+const token = CancellationToken.None;
+const hover = "textDocument/hover";
+const rows = (h: EditorRequestTimings) => h.snapshot(() => "redacted").recent;
+
+test("one provider keeps its own two wire attempts, conversion tail and forwarding wait", async () => {
+  let time = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => time);
+  const h = new EditorRequestTimings();
+  const wrapped = h.wrap(secret, {
+    ...passthrough,
+    provideHover: async () => {
+      for (let i = 0; i < 2; i++) {
+        const finish = beginReadWait("forwarding");
+        time += 12;
+        finish!();
+        await wrapped.sendRequest!(hover, { textDocument: { uri: secret } }, token, async () => {
+          h.posted(3, 10 + i, hover);
+          time += 30;
+          return null as never;
+        });
+      }
+      time += 24; // Conversion after last wire reply.
+      markReadWithdrawal();
+      return null;
+    },
+  });
+  const result = await wrapped.provideHover!({} as never, {} as never, token, vi.fn());
+  expect(result).toBeNull();
+  expect(rows(h)).toEqual([expect.objectContaining({
+    method: hover, origin: "provider", logicalRequest: 1, elapsedMs: 108, providerTailMs: 24,
+    waitsMs: { forwarding: 24 }, outcome: "withdrawn", attempts: [
+      expect.objectContaining({ attempt: 1, workerInstance: 3, dispatchOffsetMs: 12, rpcMs: 30 }),
+      expect.objectContaining({ attempt: 2, workerInstance: 3, dispatchOffsetMs: 54, rpcMs: 30 }),
+    ],
+  })]);
+});
+
+test("passive waits remain visible before dispatch, including cancellation and a different draining context", async () => {
+  const h = new EditorRequestTimings(), gate = new EditorReadWindow();
+  let unblock!: () => void;
+  const running = gate.run(() => new Promise<void>(resolve => { unblock = resolve; }));
+  const wrapped = h.wrap(secret, {
+    sendRequest: (type, params, cancellation, next) =>
+      gate.background(cancellation, () => true, () => next(type, params, cancellation)),
+  });
+  const method = "aurelia/sourceOwnership";
+  const send = () => wrapped.sendRequest!(method, { uri: secret }, token, async () => {
+    h.posted(4, 9, method);
+    return 17 as never;
+  });
+  const answer = h.facade(secret, method, token, send);
+  expect(rows(h)).toMatchObject([{ origin: "facade", outcome: "pending", waiting: { reason: "passive" }, attempts: [] }]);
+  unblock();
+  await running;
+  expect(await answer).toBe(17);
+  expect(rows(h)).toMatchObject([{ waiting: null, outcome: "returned", attempts: [{ workerInstance: 4 }] }]);
+});
+
+test("blocked reads survive a flood of unissued providers; abandoned or retired activity cannot grow the report", async () => {
+  const h = new EditorRequestTimings();
+  const wrapped = h.wrap(secret, passthrough);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const first = wrapped.sendRequest!("aurelia/workspaceStatus", {}, undefined, async () => {
+    h.posted(1, 1500, "aurelia/workspaceStatus");
+    await gate;
+    return {} as never;
+  });
+  const pending = Array.from({ length: 60 }, () => h.facade(secret, hover, token, () => gate));
+  expect(h.snapshot(() => "masked")).toMatchObject({ maximumReads: 48, omittedReads: 13 });
+  expect(rows(h)[0]).toMatchObject({ method: "aurelia/workspaceStatus", outcome: "pending", attempts: [{ workerInstance: 1, workerMs: null }] });
+  release();
+  await Promise.all([first, ...pending]);
+  await h.facade(secret, hover, token, async () => {
+    for (let i = 0; i < 8; i++) await wrapped.sendRequest!(hover, {}, undefined, async () => null as never);
+  });
+  expect(rows(h).at(-1)).toMatchObject({ omittedAttempts: 5, attempts: [{ attempt: 6 }, { attempt: 7 }, { attempt: 8 }] });
+  h.clear();
+  await wrapped.sendRequest!(hover, {}, undefined, async () => null as never);
+  expect(rows(h)).toHaveLength(0);
+});
+
+test("timing data cannot promote unrelated work to startup progress, leak an error, or join another Worker's id", async () => {
+  for (const phase of ["operation-validation", "overlay-build", "app-commit", "other"] as const) {
+    expect(isAdmissionProgress(phase)).toBe(false);
+  }
+  expect(isAdmissionProgress("workspace-discovery")).toBe(true);
+  const { vscode } = createVscodeApi();
+  const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+    transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+  });
+  const h = service.requestTimings;
+  const wrapped = h.wrap(secret, passthrough);
+  const fail = async () => {
+    h.posted(5, 78901234, hover);
+    throw new Error(secret);
+  };
+  await expect(wrapped.sendRequest!(hover, { secret }, undefined, fail)).rejects.toThrow(secret);
+  await wrapped.sendRequest!(secret, { secret }, undefined, async () => null as never);
+  const packet = {
+    aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, state: "finished", requestId: 78901234,
+    sequence: 14, elapsedMs: 74, phases: { handler: 64, arbitrary: secret }, extra: secret,
+  };
+  expect(isWorkerTimingEnvelope({ ...packet, jsonrpc: "2.0", id: 1, result: null })).toBe(false);
+  for (const handler of [secret, -1, 0.1, null, [], Infinity, {}]) {
+    expect(readWorkerRequestTiming({ ...packet, phases: { handler } })).toBeNull();
+  }
+  const clean = readWorkerRequestTiming(packet)!;
+  h.observed(6, clean);
+  expect(rows(h)[0]?.attempts[0]?.workerMs).toBeNull();
+  h.observed(5, clean);
+  const report = await service.createReport();
+  expect(report.editorRequests).toMatchObject({ recent: [{
+    outcome: "rejected", workspaceId: expect.stringMatching(/^workspace:[0-9a-f]{20}$/u),
+    attempts: [{ workerInstance: 5, workerMs: 74, phasesMs: { handler: 64 }, serverSequence: 14 }],
+  }] });
+  expect(JSON.stringify(report)).not.toMatch(/SecretMember|ConfidentialWorkspace|arbitrary|78901234/);
+  service.dispose();
+});
+
+test("measures a real Worker's cold commit and a concurrent hover before, during and after a held policy request", async () => {
+  const history = new EditorRequestTimings();
+  const transports = createWorkerMessageTransports(
+    path.resolve(import.meta.dirname, "../../language-server/out/main.js"), { timing: history },
+  );
+  const connection = createMessageConnection(transports.reader, transports.writer);
+  const fixture = path.resolve(import.meta.dirname, "../../../fixtures/hello-world");
+  const file = path.join(fixture, "src/my-app.html");
+  const uri = pathToFileURL(file).href, rootUri = pathToFileURL(fixture).href;
+  const middleware = history.wrap(rootUri, passthrough);
+  const ask = (name: string, params: object) =>
+    middleware.sendRequest!(name, params, undefined, () => connection.sendRequest(name, params));
+  const pending: unknown[] = [];
+  connection.onRequest("workspace/configuration", async (params: { items: unknown[] }) => {
+    pending.push(rows(history).find(r => r.method === hover));
+    await delay(55);
+    return params.items.map(() => null);
+  });
+  connection.listen();
+  try {
+    await connection.sendRequest("initialize", {
+      processId: process.pid, rootUri, capabilities: { textDocument: { diagnostic: {} }, workspace: { configuration: true } },
+    });
+    await connection.sendNotification("initialized", {});
+    await ask("aurelia/workspaceStatus", { projectAnalysisScope: "first-aurelia" });
+    const text = readFileSync(file, "utf8");
+    await connection.sendNotification("textDocument/didOpen", { textDocument: { uri, version: 1, languageId: "html", text } });
+    const before = text.slice(0, text.indexOf("heading") + 1).split("\n");
+    const diagnostic = ask("textDocument/diagnostic", { textDocument: { uri }, identifier: "aurelia" });
+    const card = ask(hover, { textDocument: { uri }, position: { line: before.length - 1, character: before.at(-1)!.length } });
+    expect(await diagnostic).toMatchObject({ kind: "full" });
+    expect(await card).toMatchObject({ contents: { value: expect.stringContaining("Aurelia IDE playground") } });
+    await connection.sendRequest("shutdown");
+    expect(pending).toEqual([expect.objectContaining({ outcome: "pending",
+      attempts: [expect.objectContaining({ postToDispatchNoticeMs: expect.any(Number), workerMs: null })] })]);
+    const [status, pull, request] = rows(history).map(r => r.attempts[0]);
+    expect(status?.serverSequence).toBe(1);
+    expect(pull?.serverSequence).toBe(2);
+    expect(request?.serverSequence).toBe(3);
+    const phases = pull!.phasesMs!;
+    for (const phase of ["app-preflight", "app-construction", "app-commit", "child-preparation", "overlay-build",
+      "overlay-diagnostics", "operation-validation", "template-compilation"] as const) {
+      expect(phases[phase], phase).toEqual(expect.any(Number));
+    }
+    expect(phases["app-commit"]!).toBeGreaterThanOrEqual(phases["child-preparation"]!);
+    expect(phases.configuration).toBeUndefined();
+    expect(request?.phasesMs?.configuration).toBeGreaterThanOrEqual(45);
+    expect(request?.phasesMs?.["app-commit"]).toBeUndefined();
+    expect(request?.receiptToDispatchMs).toEqual(expect.any(Number));
+    expect(request?.phasesMs?.handler).toEqual(expect.any(Number));
+  } finally {
+    connection.dispose();
+    await transports.terminate();
+  }
+}, 60_000);

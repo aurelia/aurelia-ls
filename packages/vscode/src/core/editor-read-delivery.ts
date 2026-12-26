@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { CancellationToken } from "vscode";
 import { TEMPLATE_LANGUAGE_IDS } from "../client-languages.js";
 import { untilContextCancellation } from "./context-readiness.js";
+import { beginReadWait, markReadWithdrawal } from "./editor-request-timing.js";
 import { isContentModifiedError } from "./lsp-facade.js";
 
 // Bound waiting for local forwarding, not CPU work in the server.
@@ -66,6 +67,7 @@ export class EditorReadDelivery {
   }
 
   async #waitForSends(token?: CancellationToken): Promise<void> {
+    const stop = beginReadWait("forwarding");
     let timer: ReturnType<typeof setTimeout> | undefined;
     let release!: () => void;
     try {
@@ -78,6 +80,7 @@ export class EditorReadDelivery {
     } finally {
       this.#waiters.delete(release);
       clearTimeout(timer);
+      stop?.();
     }
   }
 
@@ -113,9 +116,9 @@ export class EditorReadDelivery {
     for (let attempt = 0; ; attempt++) {
       if (this.#pending) {
         await this.#waitForSends(token);
-        if (!current()) return null;
+        if (!current()) return withdraw();
       }
-      if (this.#inputs.size || token?.isCancellationRequested || (attempt > 0 && !current())) return null;
+      if (this.#inputs.size || token?.isCancellationRequested || (attempt > 0 && !current())) return withdraw();
       const sync = this.#revision;
       const context = this.contextualRevision();
       const turn: Attempt = { connection: this.#connection, method, key: target.key, token, modified: false, contextual: false };
@@ -132,18 +135,24 @@ export class EditorReadDelivery {
         await waitForHoverRetry(token);
         if (current()) continue;
       }
-      if (!current()) return null;
+      if (!current()) return withdraw();
       // Raw watcher noise doesn't establish that a closed input changed.
       // Closed-file proofs stay with the server; route/form projections
       // retain their stricter workspace-wide input guard.
-      if (turn.contextual && context !== this.contextualRevision()) return null;
+      if (turn.contextual && context !== this.contextualRevision()) return withdraw();
       if (sync === this.#revision) return value;
-      if (value == null || !hover || attempt || turn.contextual) return null;
+      if (value == null || !hover || attempt || turn.contextual) return withdraw();
     }
   }
 }
 
+function withdraw(): null {
+  markReadWithdrawal();
+  return null;
+}
+
 async function waitForHoverRetry(token: CancellationToken | undefined): Promise<void> {
+  const stop = beginReadWait("retry");
   let subscription: { dispose(): void } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -154,5 +163,6 @@ async function waitForHoverRetry(token: CancellationToken | undefined): Promise<
   } finally {
     clearTimeout(timer);
     subscription?.dispose();
+    stop?.();
   }
 }

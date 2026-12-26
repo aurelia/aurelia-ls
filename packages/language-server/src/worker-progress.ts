@@ -58,7 +58,9 @@ export function installWorkerProgress(
       // A closing transport or failed sample must never interrupt the compiler.
     }
   };
-  const observe = (name: string, status: SemanticRuntimePhaseProgress): void => {
+  const observe = (name: string, status: SemanticRuntimePhaseProgress, at?: number): void => {
+    // Historical subphases are timing evidence, not fresh progress.
+    if (at !== undefined) return;
     if (disposed) return;
     const phase = AURELIA_WORKER_PROGRESS_PHASES.includes(name as AureliaWorkerProgressPhase)
       ? name as AureliaWorkerProgressPhase : "other";

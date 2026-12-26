@@ -21,6 +21,7 @@ import {
   type AureliaSupportSnapshotResponse,
 } from "@aurelia-ls/language-server/protocol";
 import { AureliaCommand } from "./product-contract.js";
+import { EditorRequestTimings } from "./core/editor-request-timing.js";
 import type { ClientLogger } from "./log.js";
 import type { VscodeApi } from "./vscode-api.js";
 import type { WorkerProgressEvidence, WorkerTransportEvent } from "./worker-transport.js";
@@ -161,6 +162,7 @@ export interface SupportReportServiceOptions {
  * only its own bounded state projection.
  */
 export class SupportReportService implements Disposable {
+  readonly requestTimings = new EditorRequestTimings();
   readonly #extension: ExtensionContext;
   readonly #vscode: VscodeApi;
   readonly #transportMode: SupportTransportMode;
@@ -352,6 +354,10 @@ export class SupportReportService implements Disposable {
     const identities = new SupportReportIdentities(this.#randomSalt());
     const failures: Array<{ readonly section: string; readonly reason: string }> = [];
     const client = this.#readClientState(identities, failures);
+    const workspace = this.#workspaceState(identities);
+    // Capture before the snapshot RPC: an unresponsive Worker may recover
+    // or the active document change while that request is in flight.
+    const editorRequests = this.requestTimings.snapshot(uri => identities.id("workspace", uri));
     const first = this.#firstDiagnosticFailure;
     const startup = this.#firstWorkspaceStartupFailure;
     const explorer = this.#readResourceExplorerState(failures);
@@ -379,8 +385,9 @@ export class SupportReportService implements Disposable {
         reviewBeforeSharing: true,
       },
       product: this.#productState(),
-      workspace: this.#workspaceState(identities),
+      workspace,
       client,
+      editorRequests,
       firstWorkspaceStartupFailure: startup == null ? null : {
         workspaceId: identities.id("workspace", startup.workspaceUri),
         recordedAt: startup.recordedAt,
@@ -424,6 +431,7 @@ export class SupportReportService implements Disposable {
 
   dispose(): void {
     this.#disposed = true;
+    this.requestTimings.clear();
     this.#firstDiagnosticFailure = null;
     this.#firstWorkspaceStartupFailure = null;
     this.#languageClient = null;

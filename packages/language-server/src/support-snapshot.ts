@@ -25,6 +25,7 @@ import {
 import type { ServerContext } from "./context.js";
 import type { DiagnosticFailureFacts } from "./diagnostic-failure.js";
 import { readLifecycleSupportSnapshot } from "./handlers/lifecycle.js";
+import { observeWorkerHandler } from "./worker-request-timing.js";
 
 export const SUPPORT_SNAPSHOT_MAXIMUM_FEATURE_AGGREGATES = 64;
 export const SUPPORT_SNAPSHOT_MAXIMUM_RECENT_TERMINALS = 128;
@@ -115,6 +116,7 @@ export class LanguageServerSupportLedger {
     const aggregate = this.#aggregateFor(normalizedFeature);
     aggregate.started += 1;
     const sequence = this.#nextSequence++;
+    const stopTiming = observeWorkerHandler(sequence);
     const startedAt = this.#monotonicNow();
     const retainedDocumentUri = boundedDocumentUri(documentUri);
     let tracked = false;
@@ -137,6 +139,7 @@ export class LanguageServerSupportLedger {
       finish: (facts: LanguageServerRequestTerminalFacts): void => {
         if (finished) return;
         finished = true;
+        stopTiming?.();
         const finishedAt = this.#monotonicNow();
         if (tracked) {
           this.#inFlight.delete(sequence);
