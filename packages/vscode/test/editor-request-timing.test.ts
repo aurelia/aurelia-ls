@@ -180,6 +180,30 @@ test("passive waits remain visible before dispatch even in a different draining 
   expect(rows(h)).toMatchObject([{ waiting: null, outcome: "returned", attempts: [{ workerInstance: 4 }] }]);
 });
 
+test("resuming a queued read cannot assign its waits or withdrawal to the read that released it", async () => {
+  const h = new EditorRequestTimings();
+  const window = new EditorReadWindow();
+  let release!: () => void;
+  const held = h.facade(secret, hover, token, () =>
+    window.run(() => new Promise<number>(resolve => { release = () => resolve(5); })));
+  const queued = h.facade(secret, "aurelia/getRelatedFileSources", token, () =>
+    window.background(token, () => true, async () => {
+      const end = beginReadWait("watch");
+      markReadWithdrawal("watch-uncertain");
+      end?.();
+      return null;
+    }));
+  release();
+  expect(await held).toBe(5);
+  expect(await queued).toBeNull();
+  expect(rows(h)).toMatchObject([
+    { outcome: "returned" },
+    { outcome: "withdrawn", withdrawal: "watch-uncertain",
+      waitsMs: { passive: expect.any(Number), watch: expect.any(Number) } },
+  ]);
+  expect(rows(h)[0]!.waitsMs).not.toHaveProperty("watch");
+});
+
 test("parallel providers sharing a token retain independent outcomes, timings and Worker ids", async () => {
   const h = new EditorRequestTimings();
   const api = h.wrap(secret, {

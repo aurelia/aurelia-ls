@@ -118,7 +118,10 @@ export class EditorReadWindow {
     const queue = uri ? this.#inactive : this.#passive;
     const stop = beginReadWait(uri ? "inactive" : "passive");
     return new Promise<T>(resolve => {
-      const resume = () => {
+      // Another provider's release or a visibility event can drain this
+      // queue. The resumed request must still run in its own delivery,
+      // timing and retry context, not the context of whoever woke it.
+      const resume = AsyncLocalStorage.bind(() => {
         if (!queue.delete(waiter)) return;
         stop?.();
         clearTimeout(timer);
@@ -144,7 +147,7 @@ export class EditorReadWindow {
           }
           return request();
         }, uri ? "inactive" : "normal"));
-      };
+      });
       // A stuck predecessor must not disable live readers forever. This
       // bounds queueing only; never time out an actual operation here.
       const end = uri ? undefined : deadline.getStore();
