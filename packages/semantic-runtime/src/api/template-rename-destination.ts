@@ -24,9 +24,10 @@ import type { SemanticTemplateRenameEditRow } from './contracts.js';
 import { describeAddress, semanticExactSourceReference, type SemanticSourceReference } from './source-reference.js';
 import { bindableRenameCallbackConflict } from './bindable-rename-callback.js';
 import { bindableAttributeConflict } from './bindable-rename-attribute.js';
+import { unionContainsMember } from './template-rename-member.js';
 
 function selectedScopeSlot(
-  store: KernelStore, access: CheckerTypeShapeAccess, oldName: string,
+  store: KernelStore, emission: AureliaAppWorldProjectEmission, access: CheckerTypeShapeAccess, oldName: string,
   owns: (source: SemanticSourceReference | null) => boolean,
 ) {
   const selected = new Map<BindingScopeContext, boolean>();
@@ -37,20 +38,22 @@ function selectedScopeSlot(
     const shape = slot == null && context.contextType != null ? access.resolveReference(context.contextType) : null;
     const member = shape == null ? null : access.memberValueAccess(shape, oldName, `rename-declaration:${shape.productHandle}:${oldName}`).member;
     const source = slot?.sourceAddressHandle ?? (member == null ? null : checkerTypeMemberSourceAddressHandle(store, member));
-    const matches = owns(describeAddress(store, source));
+    const matches = owns(describeAddress(store, source)) || unionContainsMember(emission.project, shape?.carrier, oldName, owns);
     selected.set(context, matches);
     return matches;
   };
 }
 
 function receiverOwnsMember(
-  store: KernelStore, access: CheckerTypeShapeAccess, receiver: ProductHandle | null, oldName: string,
+  store: KernelStore, emission: AureliaAppWorldProjectEmission, access: CheckerTypeShapeAccess,
+  receiver: ProductHandle | null, oldName: string,
   owns: (source: SemanticSourceReference | null) => boolean,
 ): boolean {
   const owner = readCheckerTypeShapeByProductHandle(store, receiver);
   if (!owner) return false;
   const previous = access.memberValueAccess(owner, oldName, `rename-source:${owner.productHandle}:${oldName}`);
-  return previous.member != null && owns(describeAddress(store, previous.memberSourceAddressHandle));
+  return (previous.member != null && owns(describeAddress(store, previous.memberSourceAddressHandle)))
+    || unionContainsMember(emission.project, owner.carrier, oldName, owns);
 }
 
 /** Some editors select the provider before a new name exists. An unresolved
@@ -61,14 +64,14 @@ export function templateReceiverNeedsRenameCheck(
   owns: (source: SemanticSourceReference | null) => boolean,
 ): boolean {
   const access = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
-  const ownsSlot = selectedScopeSlot(store, access, oldName, owns);
+  const ownsSlot = selectedScopeSlot(store, emission, access, oldName, owns);
   for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
     for (const resolution of resourceLocalRuntimeBindingExpressionAccessResolutions(store, resource)) {
       if (resolution.targetResolution === RuntimeExpressionAccessTargetResolution.Exact
         || resolution.targetResolution === RuntimeExpressionAccessTargetResolution.Finite) continue;
       const node = resolution.occurrence.expression;
       if (node.$kind === 'AccessMember' || node.$kind === 'CallMember' || node.$kind === 'AccessKeyed') {
-        if (receiverOwnsMember(store, access, resolution.receiverTypeProductHandle, oldName, owns)) return true;
+        if (receiverOwnsMember(store, emission, access, resolution.receiverTypeProductHandle, oldName, owns)) return true;
       } else if ((node.$kind === 'AccessScope' || node.$kind === 'CallScope') && resolution.scopeProductHandle != null) {
         const scope = store.readProductDetail(ConfigurationProductDetails.BindingScope, resolution.scopeProductHandle);
         if (scope && scopeBindingMayChange(access, scope, oldName, node.name.name, resolution.authoredScopeAncestor ?? 0, false, ownsSlot)) return true;
@@ -111,7 +114,7 @@ export function templateRenameDestinationConflict(
   const typeAccess = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
   const callbackConflict = bindableRenameCallbackConflict(store, emission, typeAccess, oldName, newName, isChanged);
   if (callbackConflict != null) return callbackConflict;
-  const ownsRenamedSlot = selectedScopeSlot(store, typeAccess, oldName, isChanged);
+  const ownsRenamedSlot = selectedScopeSlot(store, emission, typeAccess, oldName, isChanged);
   const parser = new ExpressionParser();
   const parsedAccessKinds = new Map<string, string>();
   const scopeAccessKind = (prefix: string): string => {
@@ -143,7 +146,7 @@ export function templateRenameDestinationConflict(
         // though it has no named declaration, and therefore no reference row.
         // Resolve the old name on this receiver, not every 'discount' in the app.
         if (!edited) {
-          if (receiverOwnsMember(store, typeAccess, resolution.receiverTypeProductHandle, oldName, isChanged)) {
+          if (receiverOwnsMember(store, emission, typeAccess, resolution.receiverTypeProductHandle, oldName, isChanged)) {
             return name == null
               ? `Cannot prove the computed key at ${source.label} stays independent of '${oldName}' and '${newName}'. Narrow the key before renaming.`
               : `Renaming '${oldName}' to '${newName}' would capture the existing lookup at ${source.label}.`;
@@ -168,7 +171,7 @@ export function templateRenameDestinationConflict(
         const kind = scopeAccessKind(qualifier + separator);
         if (kind !== 'AccessScope') return `'${qualifier}${separator}${newName}' would not read the renamed member at ${source.label} (${kind}).`;
       }
-      const conflict = `Rename cannot preserve the binding of '${name}' at ${source.label} when changing '${oldName}' to '${newName}'.`;
+      const conflict = `Rename cannot preserve the binding of '${node.name.name}' at ${source.label} when changing '${oldName}' to '${newName}'.`;
       if (path == null && (resolution.callbackScopeDepth ?? 0) > 0) {
         const owner = renamedArrowParameterWins(store, arrows, resolution.expressionProductHandle, source, oldName, newName, isChanged);
         if (owner != null) {
