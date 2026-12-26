@@ -376,7 +376,9 @@ describe("native TypeScript rename cooperation", () => {
     const getExtension = vi.fn((id: string) => id === "TypeScriptTeam.native-preview" ? extension : undefined);
     Object.assign(h.ctx.vscode, { extensions: { getExtension } });
     const transform = (method: string, result: unknown, uri = "file:///app.ts") =>
-      handlers.get("textDocument/" + method)!(result, { params: { textDocument: { uri }, position } });
+      handlers.get("textDocument/" + method)!(result, {
+        params: { textDocument: { uri }, position, ...(method === "rename" ? { newName: "heading" } : {}) },
+      });
     return { handlers, transform, activate, extension };
   }
 
@@ -387,6 +389,7 @@ describe("native TypeScript rename cooperation", () => {
     expect(await transform("prepareRename", location)).toEqual({ defaultBehavior: true });
     expect(await transform("rename", partial)).toBeNull();
     expect(h.renameFromTs).toHaveBeenCalledWith("file:///app.ts", position, undefined, undefined, 1);
+    expect(h.renameFromTs).toHaveBeenLastCalledWith("file:///app.ts", position, "heading", undefined, 1);
     expect(h.convertWorkspaceEdit).not.toHaveBeenCalled();
     expect(h.providers).toHaveLength(1);
     const provider = h.providers[0]!;
@@ -405,6 +408,22 @@ describe("native TypeScript rename cooperation", () => {
     expect(await transform("rename", partial)).toBeNull();
     hidden.languageId = "typescript";
     expect(await transform("rename", partial)).toBe(partial);
+  });
+
+  test("an owned native submit needs its own destination, not a guess from the edits", async () => {
+    const h = createContext();
+    const { handlers } = native(h);
+    const feature = await activateFeature(h.ctx);
+    try {
+      const submit = handlers.get("textDocument/rename")!;
+      const target = { textDocument: { uri: "file:///app.ts" }, position };
+      for (const extra of [{}, { newName: null }, { newName: 42 }, { newName: " " }]) {
+        expect(await submit(partial, { params: { ...target, ...extra } })).toBeNull();
+      }
+      expect(h.renameFromTs).not.toHaveBeenCalled();
+      Object.assign(h.ctx.languageClient, { semanticSessionStateForUri: () => "unowned" });
+      expect(await submit(partial, { params: target })).toBe(partial);
+    } finally { feature.dispose(); }
   });
 
   test("a conflicting repeat member cannot fall through to a TypeScript-only edit", async () => {

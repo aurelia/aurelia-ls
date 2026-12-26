@@ -23,7 +23,8 @@ export const RenameFeature: ClientFeature = {
   id: "rename.tsPropagate",
   activate: (ctx, own) => {
     own(ctx.vscode.languages.registerRenameProvider(renameLanguages, createRenameProvider(ctx)));
-    coordinateNativeTypeScriptRename(ctx, own, (document, position) => prepareScript(ctx, document, position));
+    coordinateNativeTypeScriptRename(ctx, own, async (document, position, newName) =>
+      (await scriptClaim(ctx, document, position, newName)) == null);
   },
 };
 
@@ -135,7 +136,16 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
 async function prepareScript(
   ctx: ClientContext, document: TextDocument, position: Position, token?: CancellationToken,
 ): Promise<RenamePreparation | undefined> {
-  const result = await ctx.lsp.renameFromTs(document.uri.toString(), position, undefined, token, document.version);
+  const result = await scriptClaim(ctx, document, position, undefined, token);
+  if (result == null) return undefined;
+  if (result.status !== "available") throw new Error("Aurelia rename returned an edit during preparation.");
+  return result;
+}
+
+async function scriptClaim(
+  ctx: ClientContext, document: TextDocument, position: Position, newName?: string, token?: CancellationToken,
+) {
+  const result = await ctx.lsp.renameFromTs(document.uri.toString(), position, newName, token, document.version);
   if (result.status === "blocked" || result.status === "refused") throw scriptRenameFailure(result);
   assertNoUnresolvedCandidates(result);
   // An invisible template can supply the first use of a member. Do not hand
@@ -143,9 +153,7 @@ async function prepareScript(
   if (result.status !== "not-applicable" || result.reason === "no-aurelia-references") {
     requireSynchronizedInputs(ctx, document.uri.toString());
   }
-  if (result.status === "not-applicable") return undefined;
-  if (result.status !== "available") throw new Error("Aurelia rename returned an edit during preparation.");
-  return result;
+  return result.status === "not-applicable" ? undefined : result;
 }
 
 async function scriptEdit(

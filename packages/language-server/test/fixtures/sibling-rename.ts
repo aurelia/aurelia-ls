@@ -1,6 +1,6 @@
 export const applications = ["north", "south"] as const;
 export type AppName = typeof applications[number];
-export type Sharing = "alias" | "barrel" | "view" | "model" | "copies";
+export type Sharing = "alias" | "barrel" | "view" | "model" | "peer-only" | "copies";
 
 export const source = (app: AppName, name: string) => `apps/${app}/src/${name}`;
 
@@ -13,7 +13,9 @@ export function siblingRenameFiles(owner: AppName, sharing: Sharing) {
     const peer = owner !== app;
     const shared = peer && (sharing === "alias" || sharing === "barrel");
     const barrel = peer && sharing === "barrel";
-    const model = peer && sharing === "model" ? `../${owner}/src/*` : "./src/*";
+    const externalModel = peer && (sharing === "model" || sharing === "peer-only");
+    const sameSpelling = peer && sharing === "peer-only";
+    const model = externalModel ? `../${owner}/src/*` : "./src/*";
     const view = peer && sharing === "view" ? `../../${owner}/src/queue.html` : "./queue.html";
     const put = (name: string, ...lines: string[]) => { files[source(app, name)] = lines.join("\r\n") + "\r\n"; };
     files[`apps/${app}/package.json`] = JSON.stringify({
@@ -35,19 +37,24 @@ export function siblingRenameFiles(owner: AppName, sharing: Sharing) {
       `import { ShippingQueue } from '${barrel ? "./ui" : "@ui/queue"}';`,
       "import type { Shipment } from '@model/details';",
       "@customElement({ name: 'dispatch-app', dependencies: [ShippingQueue], template })",
-      "export class App { caption = 'Board'; current: Shipment[] = []; debugCount = 0; }",
+      `export class App { caption = 'Board'; current: Shipment[] = []; debugCount = 0;${sameSpelling ? " serial = 1;" : ""} }`,
     );
     put("app.html", "<h1>🚚 ${caption}</h1>", '<shipping-queue shipments.bind="current"></shipping-queue>');
-    if (!peer || sharing !== "model") put("details.ts", "export interface Shipment { bay?: string; }");
+    if (sameSpelling) files[source(app, "app.html")] += '<p>${serial}</p>\r\n';
+    if (!externalModel) put("details.ts", "export interface Shipment { bay?: string; serial?: number; }");
     if (shared) continue;
     put("queue.ts",
       "import { customElement, bindable } from 'aurelia';",
       `import template from '${view}';`,
       "import type { Shipment } from '@model/details';",
       "@customElement({ name: 'shipping-queue', template })",
-      "export class ShippingQueue { @bindable shipments: readonly Shipment[] = []; }",
+      `export class ShippingQueue { @bindable shipments: readonly Shipment[] = [];${sameSpelling ? " discount = 'Promo';" : ""} }`,
     );
-    if (!peer || sharing !== "view") put("queue.html", '<li repeat.for="item of shipments">🧾 ${item.bay}</li>');
+    if (!peer && sharing === "peer-only") put("queue.html", "<p>Preview</p>");
+    else if (!peer || sharing !== "view") {
+      const read = sameSpelling ? '<span with.bind="item">${discount}</span>' : "";
+      put("queue.html", '<li repeat.for="item of shipments">🧾 ${item.bay}' + read + '</li>');
+    }
   }
   return files;
 }

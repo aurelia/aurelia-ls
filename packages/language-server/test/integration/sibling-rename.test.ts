@@ -14,6 +14,7 @@ test.each([
   ["south", "barrel"],
   ["north", "view"],
   ["north", "model"],
+  ["north", "peer-only"],
   ["north", "copies"],
 ] as const)("sibling rename: %s owns the files (%s)", async (owner: AppName, sharing: Sharing) => {
   const peer = owner === "north" ? "south" : "north";
@@ -104,11 +105,41 @@ test.each([
       // The first F2 may happen in TS with every template closed. A not-applicable
       // reply would let the native extension make just the declaration edit.
       await refuseScript(model, "bay");
-      await refuseView(view, "bay");
-      expect(await connection.sendRequest("textDocument/definition", where(view, "bay"))).toMatchObject([
+      const reader = sharing === "peer-only" ? source(peer, "queue.html") : view;
+      await refuseView(reader, "bay", sharing === "peer-only" ? "typescript-related-source-not-editable" : undefined);
+      expect(await connection.sendRequest("textDocument/definition", where(reader, "bay"))).toMatchObject([
         { targetUri: uri(model), targetSelectionRange: select(model, "bay").range },
       ]);
-      if (sharing !== "model") {
+      if (sharing === "peer-only") {
+        // The second project reads App.serial, never Shipment.serial.
+        const nativeOnly = async (field: string) => {
+          for (const name of [undefined, "numbering"]) {
+            expect(await script(model, field, name)).toMatchObject({
+              status: "not-applicable", reason: "no-aurelia-references", candidateCount: 0,
+            });
+          }
+        };
+        await nativeOnly("serial");
+        // A new name can capture an untouched outer read in the peer's with-scope.
+        const outer = source(peer, "queue.ts");
+        expect(await connection.sendRequest("textDocument/definition", where(reader, "discount"))).toMatchObject([
+          { targetUri: uri(outer), targetSelectionRange: select(outer, "discount").range },
+        ]);
+        const conflict = await script(model, "serial", "discount");
+        expect(conflict).toMatchObject({ status: "blocked", reason: "incomplete-template-coverage" });
+        expect(conflict).not.toHaveProperty("workspaceEdit");
+        // An unsaved edit in the other project reverses the two decisions.
+        // Rechecking just this script or the disk copy of the peer is insufficient.
+        const open = documents.get(uri(reader))!;
+        open.text = original[reader].replace("item.bay", "item.serial");
+        changeDocument(connection, open.uri, open.text, ++open.version);
+        await refuseScript(model, "serial");
+        await nativeOnly("bay");
+        open.text = original[reader];
+        changeDocument(connection, open.uri, open.text, ++open.version);
+        await refuseScript(model, "bay");
+        await nativeOnly("serial");
+      } else if (sharing !== "model") {
         await refuseScript(controller, "shipments");
         await refuseView(parent, "shipments");
       }

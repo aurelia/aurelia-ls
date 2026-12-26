@@ -17,8 +17,8 @@ type Transform = (result: unknown, request: unknown) => Promise<unknown>;
 
 // Only the editor API and the native extension's public interception hook are
 // doubles. The TypeScript claim crosses the real facade and Worker in both directions.
-test("a sibling's closed template prevents a TS-only rename without capturing unrelated symbols", async () => {
-  const files = siblingRenameFiles("south", "alias");
+test.each(["alias", "peer-only"] as const)("a closed sibling view vetoes only the TS-only rename it needs (%s)", async sharing => {
+  const files = siblingRenameFiles("south", sharing);
   const root = mkdtempSync(path.join(tmpdir(), "dispatch-editor-"));
   for (const [file, text] of Object.entries(files)) {
     mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
@@ -30,12 +30,13 @@ test("a sibling's closed template prevents a TS-only rename without capturing un
   const transports = createWorkerMessageTransports(server);
   const connection = createMessageConnection(transports.reader, transports.writer);
   const rootUri = pathToFileURL(root).href;
-  const targets = [
+  const targets: readonly [name: string, word: string, shared: boolean][] = [
     ["details.ts", "bay", true],
-    ["queue.ts", "shipments", true],
+    sharing === "alias" ? ["queue.ts", "shipments", true] : ["details.ts", "serial", false],
     ["app.ts", "debugCount", false],
-  ] as const;
-  const openDocuments = targets.map(([name]) => {
+  ];
+  const names = [...new Set(targets.map(([name]) => name))];
+  const openDocuments = names.map(name => {
     const file = source("south", name);
     return { uri: pathToFileURL(path.join(root, file)).href, languageId: "typescript", text: files[file] };
   });
@@ -76,9 +77,14 @@ test("a sibling's closed template prevents a TS-only rename without capturing un
       disposables.push(item);
       return item;
     });
-    for (const [index, [, word, shared]] of targets.entries()) {
+    const opened = new Set<string>();
+    for (const [name, word, shared] of targets) {
+      const index = names.indexOf(name);
       const { uri, text, languageId } = openDocuments[index];
-      await connection.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId, text, version: 1 } });
+      if (!opened.has(uri)) {
+        await connection.sendNotification("textDocument/didOpen", { textDocument: { uri, languageId, text, version: 1 } });
+        opened.add(uri);
+      }
       const lines = text.slice(0, text.indexOf(word)).split("\n");
       const position = new vscode.Position(lines.length - 1, lines.at(-1)!.length) as Position;
       const range = new vscode.Range(position, new vscode.Position(position.line, position.character + word.length));
@@ -89,25 +95,49 @@ test("a sibling's closed template prevents a TS-only rename without capturing un
       const location = { range, placeholder: word };
       const partial = { changes: { [uri]: [{ range, newText: "updated" }] } };
       const nativePrepare = await handlers.get("textDocument/prepareRename")!(location, request);
-      const nativeEdit = await handlers.get("textDocument/rename")!(partial, request);
+      const submit = handlers.get("textDocument/rename")!;
+      const nativeEdit = await submit(partial, { params: { ...request.params, newName: "updated" } });
       expect(claims).toHaveBeenCalledTimes(2);
+      if (shared) {
+        expect(nativeEdit).toBeNull();
+        expect(nativePrepare).toEqual({ defaultBehavior: true });
+      } else {
+        expect(nativePrepare).toBe(location);
+        expect(nativeEdit).toBe(partial);
+      }
       for (const result of claims.mock.results) {
         expect(await result.value).toMatchObject(shared
           ? { status: "refused", reason: "shared-template-targets" }
           : { status: "not-applicable", reason: "no-aurelia-references" });
       }
       claims.mockClear();
+      if (word === "serial") {
+        const edit = { changes: { [uri]: [{ range, newText: "discount" }] } };
+        const rename = () => submit(edit, { params: { ...request.params, newName: "discount" } });
+        expect(await rename()).toBeNull();
+        expect(await claims.mock.results.at(-1)?.value).toMatchObject({
+          status: "blocked", reason: "incomplete-template-coverage",
+        });
+        // Without the outer lookup the same rename is safe; Undo restores the veto.
+        const reader = source("north", "queue.html"), peer = pathToFileURL(path.join(root, reader)).href;
+        const draft = files[reader].replace('<span with.bind="item">${discount}</span>', "");
+        expect(draft).not.toBe(files[reader]);
+        await connection.sendNotification("textDocument/didOpen", {
+          textDocument: { uri: peer, languageId: "html", version: 1, text: draft },
+        });
+        expect(await rename()).toBe(edit);
+        await connection.sendNotification("textDocument/didChange", {
+          textDocument: { uri: peer, version: 2 }, contentChanges: [{ text: files[reader] }],
+        });
+        expect(await rename()).toBeNull();
+        claims.mockClear();
+      }
       if (shared) {
-        expect(nativePrepare).toEqual({ defaultBehavior: true });
-        expect(nativeEdit).toBeNull();
         expect(await provider!.prepareRename!(document, position, CancellationToken.None)).toBe(range);
         const consumed = await provider!.provideRenameEdits(document, position, "updated", CancellationToken.None);
         expect(consumed).toBeInstanceOf(EmptyEdit);
         expect(consumed!.entries()).toEqual([]);
         claims.mockClear();
-      } else {
-        expect(nativePrepare).toBe(location);
-        expect(nativeEdit).toBe(partial);
       }
     }
     for (const [file, text] of Object.entries(files)) expect(readFileSync(path.join(root, file), "utf8")).toBe(text);

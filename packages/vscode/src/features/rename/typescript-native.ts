@@ -1,5 +1,4 @@
 import type { Disposable, Position, TextDocument } from "vscode";
-import type { RenamePreparation } from "@aurelia-ls/language-server/protocol";
 import { AureliaSemanticSessionState } from "../../client-core.js";
 import { SCRIPT_LANGUAGE_IDS } from "../../client-languages.js";
 import type { ClientContext } from "../../core/context.js";
@@ -11,6 +10,7 @@ type Request = {
   readonly params: {
     readonly textDocument: { readonly uri: string };
     readonly position: { readonly line: number; readonly character: number };
+    readonly newName?: unknown;
   };
 };
 type NativeApi = {
@@ -33,7 +33,7 @@ function isScript(document: TextDocument): boolean {
 export function coordinateNativeTypeScriptRename(
   ctx: ClientContext,
   own: OwnContribution,
-  prepare: (document: TextDocument, position: Position) => Promise<RenamePreparation | undefined>,
+  isNativeOnly: (document: TextDocument, position: Position, newName?: string) => Promise<boolean>,
 ): void {
   const { vscode, languageClient } = ctx;
   const extension = vscode.extensions?.getExtension<NativeApi | undefined>("TypeScriptTeam.native-preview");
@@ -64,12 +64,19 @@ export function coordinateNativeTypeScriptRename(
       const { client, incarnation } = owner;
       try {
         const { line, character } = params.position;
-        const claim = await prepare(document, new vscode.Position(line, character));
+        // A new name can capture an untouched template read even when the
+        // old name has no uses. A prepare verdict cannot authorize that edit.
+        let newName: string | undefined;
+        if (method === "textDocument/rename") {
+          if (typeof params.newName !== "string" || !params.newName.trim()) return defer;
+          newName = params.newName;
+        }
+        const nativeOnly = await isNativeOnly(document, new vscode.Position(line, character), newName);
         const current = languageClient.sessionForUri(document.uri);
         // Keep native ranges (including quoted names) only after a current
         // not-applicable result. The ordinary Aurelia provider does its own
         // prepare, refusal and transaction checks on the actual F2 request.
-        if (claim == null && !document.isClosed && version === document.version && languageId === document.languageId
+        if (nativeOnly && !document.isClosed && version === document.version && languageId === document.languageId
           && current?.client === client && current.incarnation === incarnation) return result;
       } catch {
         // Throwing from middleware would restore the partial native answer.
