@@ -893,6 +893,7 @@ export class TemplateCompilationProjectPass {
     plan: TemplateCompilationProjectPlan,
     project: ProjectBootFrame | null = null,
     previous: TemplateCompilationFrontDoorEmission | null = null,
+    installedApp: TemplateCompilationCohortProjectPlan | null = null,
   ): TemplateCompilationFrontDoorEmission {
     const started = performance.now();
     const phases = new TemplateCompilationPhaseRecorder(this.publication, plan.telemetry);
@@ -902,6 +903,7 @@ export class TemplateCompilationProjectPass {
       phases,
       project,
       previous,
+      installedApp,
     );
     return new TemplateCompilationFrontDoorEmission(
       plan,
@@ -1131,8 +1133,12 @@ export class TemplateCompilationProjectPass {
     phases: TemplateCompilationPhaseRecorder,
     project: ProjectBootFrame | null,
     previous: TemplateCompilationFrontDoorEmission | null,
+    installedApp: TemplateCompilationCohortProjectPlan | null,
   ): readonly TemplateCompilationFamilyFrontDoorEmission[] {
     const families: TemplateCompilationFamilyFrontDoorEmission[] = [];
+    // Supplementation preserves the app owner objects, not just their names
+    // or handles. Newly selected standalone owners always use ordinary carry.
+    const installedOwners = installedApp == null ? null : new Set(installedApp.ownerPlans);
     for (const owner of plan.ownerPlans) {
       if (
         owner.cohorts.length === 0
@@ -1142,17 +1148,22 @@ export class TemplateCompilationProjectPass {
       }
       const locus = new TemplateCompilationLocus(plan.projectKey, owner.ownerHandle);
       const previousFamily = previous?.familyForOwner(owner.ownerHandle) ?? null;
-      const familyRebaser = previousFamily == null
-        ? null
-        : new TemplateCompilationFamilyCarryRebaser(owner, previousFamily, project, this.publication);
       if (
         previousFamily?.matches(owner) === true
         && previousFamily.occurrencePrecedentsRequested === includeCompilerOccurrencePrecedents
-        && familyRebaser != null
       ) {
-        const carry = this.publication.tryCarryChild(locus, familyRebaser.rebaseRead);
-        if (carry != null) {
-          families.push(familyRebaser.rebase(carry));
+        // Each attempt has its own prospective read view. A declined install
+        // must not lend that view's compiler-scope cache to ordinary carry.
+        const reuse = (install: boolean) => {
+          const family = new TemplateCompilationFamilyCarryRebaser(owner, previousFamily, project, this.publication);
+          const carry = install
+            ? this.publication.tryInstallChild(locus, family.rebaseRead)
+            : this.publication.tryCarryChild(locus, family.rebaseRead);
+          return carry == null ? null : family.rebase(carry);
+        };
+        const retained = (installedOwners?.has(owner) ? reuse(true) : null) ?? reuse(false);
+        if (retained != null) {
+          families.push(retained);
           continue;
         }
       }

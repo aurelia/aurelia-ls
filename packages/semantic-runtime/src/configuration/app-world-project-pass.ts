@@ -98,7 +98,7 @@ import {
   normalizeSemanticTemplateAnalysisBreadth,
   type SemanticAppAnalysisDepth,
   type SemanticApplicationEntrypointPolicy,
-  type SemanticTemplateAnalysisBreadth,
+  SemanticTemplateAnalysisBreadth,
 } from './app-analysis.js';
 import type { NormalizedSemanticAppNominatedEntry } from './nominated-app-entry.js';
 import {
@@ -657,7 +657,7 @@ export class AureliaAppWorldProjectPass {
 
   constructOwnership(): AureliaTemplateOwnershipEmission {
     const pass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
-    const preTemplate = this.prepareCompiler(pass);
+    const { preTemplate } = this.prepareCompiler(pass);
     const { templatePlan, resourceIndex } = preTemplate;
     const inputs = this.project.inputGeneration.createReadScope('template-ownership');
     const exact = observeSemanticRuntimePhase('ownership-sources', () =>
@@ -669,7 +669,10 @@ export class AureliaAppWorldProjectPass {
     return new AureliaTemplateOwnershipEmission(preTemplate, frontDoor, pass.ownershipDefinitions(frontDoor, resourceIndex));
   }
 
-  private prepareCompiler(templatePass: TemplateCompilationProjectPass): AureliaAppWorldPreTemplateEmission {
+  private prepareCompiler(templatePass: TemplateCompilationProjectPass): {
+    readonly preTemplate: AureliaAppWorldPreTemplateEmission;
+    readonly installed: boolean;
+  } {
     const preTemplateLocus = new AureliaAppAnalysisPhaseLocus(
       this.project.projectKey,
       AureliaAppAnalysisPhase.PreTemplate,
@@ -693,20 +696,32 @@ export class AureliaAppWorldProjectPass {
         // child consumes those exact references instead of re-pulling each
         // complete dependency graph twice. Commit still validates all reads.
         for (const read of this.upstreamReads) this.publication.observe(read);
-      }
-      if (plan && this.publication.tryCarryChild(preTemplateLocus) != null) {
-        return {
-          ...previous,
-          project: this.project,
-          analysisDepth: this.analysisDepth,
-          templateAnalysisBreadth: this.templateAnalysisBreadth,
-          templatePlan: plan,
-          appTemplatePlan: plan,
-        };
+        // Only a document demand can keep the incumbent's app-only compiler
+        // installed. This proves neither a standalone selection nor a runtime
+        // scope. Both are derived again below, even for an unchanged subject.
+        const installed = this.runtimeTemplateFiles.length > 0
+          && this.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
+          && this.frameworkProfile === previous.framework.profile
+          && !this.includeCompilerOccurrencePrecedents && !previous.appTemplatePlan.includeCompilerOccurrencePrecedents
+          && !this.conventionTransformAdmissions.length && !previous.conventionTransformAdmissions.length
+          && this.publication.tryInstallChild(preTemplateLocus) != null;
+        if (installed || this.publication.tryCarryChild(preTemplateLocus) != null) {
+          return {
+            installed,
+            preTemplate: {
+              ...previous,
+              project: this.project,
+              analysisDepth: this.analysisDepth,
+              templateAnalysisBreadth: this.templateAnalysisBreadth,
+              templatePlan: plan,
+              appTemplatePlan: plan,
+            },
+          };
+        }
       }
     }
     const preTemplateInputs = this.project.inputGeneration.createReadScope('aurelia-app-analysis:pre-template');
-    return this.publication.withChild(preTemplateLocus, () => {
+    const preTemplate = this.publication.withChild(preTemplateLocus, () => {
       const emission = this.project.inputGeneration.withReadScope(
         preTemplateInputs,
         () => this.constructPreTemplate(templatePass, preTemplateInputs),
@@ -722,6 +737,7 @@ export class AureliaAppWorldProjectPass {
       }
       return emission;
     });
+    return { preTemplate, installed: false };
   }
 
   constructAndEmit(): AureliaAppWorldProjectEmission {
@@ -760,12 +776,14 @@ export class AureliaAppWorldProjectPass {
       AureliaAppAnalysisPhase.PostTemplate,
     );
     const templatePass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
-    const preTemplate = this.prepareAuthoring(templatePass, this.prepareCompiler(templatePass));
+    const prepared = this.prepareCompiler(templatePass);
+    const preTemplate = this.prepareAuthoring(templatePass, prepared.preTemplate);
     const frontDoor = templatePass.compileFrontDoors(
       preTemplate.templatePlan,
       this.project,
       this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.incumbent.templates.frontDoor
         : this.ownership?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.ownership.frontDoor : null,
+      prepared.installed ? preTemplate.appTemplatePlan.cohortPlan : null,
     );
     const carriedTemplateRuntime = this.prepareCarriedTemplateRuntime(templatePass, preTemplate, frontDoor);
     const templates = carriedTemplateRuntime != null
