@@ -2125,6 +2125,23 @@ export class SemanticRuntime {
     const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
       && (cachedBefore == null || request.appRetention === 'dispose-app');
     const { canonicalRequest } = cachePreflight;
+    const classifyOwnership = canonicalRequest.kind === SemanticAppQueryKind.TemplateDocumentOwnership
+      && request.includeOwnershipAnalysisKind === true;
+    const policyKey = routedAnswerReuseKey(
+      catalogRow.supportsPaging ? request.pagePolicy : null, cachePreflight, [canonicalRequest],
+    );
+    // The classification has its own planning evidence. Observe it inside
+    // this claim, on the very project generation selected for ownership.
+    // Calling projectCandidates after the answer would capture it again.
+    const projectOwnership = (answer: SemanticRuntimeAnswer<unknown>): SemanticRuntimeAnswer<unknown> => {
+      if (!classifyOwnership || answer.result !== SemanticRuntimeAnswerResult.Answered) return answer;
+      this.observePlanningReads(plan.project.projectConfiguration.readRegisteredInputs());
+      const value: SemanticTemplateDocumentOwnershipResult = {
+        ...answer.value as SemanticTemplateDocumentOwnershipResult,
+        projectAnalysisKind: this.readProjectShape(plan.project).analysisKind,
+      };
+      return { ...answer, value };
+    };
     const routedPreflightCompletedAt = routedAnswerStartedAt == null ? null : performance.now();
     let openedApp: SemanticApp | null = null;
     let compiler = cachePreflight.ownership;
@@ -2133,11 +2150,7 @@ export class SemanticRuntime {
         inquiryProfile,
         queryKind: canonicalRequest.kind,
         queryKey: semanticRuntimeRoutedAppQueryKey(canonicalRequest, plan),
-        responsePolicyKey: routedAnswerReuseKey(
-          catalogRow.supportsPaging ? request.pagePolicy : null,
-          cachePreflight,
-          [canonicalRequest],
-        ),
+        responsePolicyKey: classifyOwnership ? JSON.stringify(['ownership-analysis', policyKey]) : policyKey,
         locusKey: semanticAppQueryLocusKey(plan.project.projectKey, canonicalRequest),
         epochKeys: semanticRuntimeRoutedAppQueryEpochKeys(
           this.workspace.workspaceKey,
@@ -2165,7 +2178,7 @@ export class SemanticRuntime {
       },
       (transaction) => {
         if (compiler !== undefined) {
-          return observeSemanticRuntimePhase('compact-ownership', () => {
+          return projectOwnership(observeSemanticRuntimePhase('compact-ownership', () => {
             if (compiler == null) {
               compiler = this.replaceProject(plan, transaction.token,
                 () => this.appAnalysisComputations.publishOwnership(plan.project, plan));
@@ -2178,14 +2191,14 @@ export class SemanticRuntime {
               withSemanticAppQueryContinuations(canonicalRequest, ownershipAnswer(value), catalogRow),
               plan.analysisDepth, plan.applicationEntrypointPolicy, plan.templateAnalysisBreadth,
             );
-          });
+          }));
         }
         const app = this.openPlannedApp(plan, transaction, cachePreflight);
         openedApp = app;
-        return app.answerRoutedQuery({
+        return projectOwnership(app.answerRoutedQuery({
           ...canonicalRequest,
           inquiryProfile,
-        }, request.pagePolicy ?? null, transaction);
+        }, request.pagePolicy ?? null, transaction));
       },
     );
     const app = openedApp ?? cachedBefore;

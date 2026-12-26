@@ -5,6 +5,7 @@ import type { ConfigurationKernelEmission } from '../configuration/configuration
 import { ConfigurationProductDetails } from '../configuration/product-details.js';
 import { BindingContextKind, type BindingScope } from '../configuration/scope.js';
 import type { ProjectBootFrame, SourceFileAdmission } from '../boot/frames.js';
+import type { SemanticProjectAnalysisKind } from '../boot/project-shape.js';
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
@@ -369,6 +370,8 @@ export interface SemanticApplicationTopologyResult {
  */
 export interface SemanticTemplateDocumentOwnershipResult {
   readonly projectKey: string;
+  /** Only when requested on the routed query. Template ownership alone does not establish project eligibility. */
+  readonly projectAnalysisKind?: SemanticProjectAnalysisKind | `${SemanticProjectAnalysisKind}`;
   readonly rootDir: string;
   readonly sources: readonly SemanticSourceReference[];
   readonly components: readonly SemanticComponentFileOwnership[];

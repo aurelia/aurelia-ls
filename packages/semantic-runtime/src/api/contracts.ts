@@ -975,6 +975,8 @@ export interface SemanticAppQuery {
 }
 
 export interface SemanticRuntimeAppQueryRequest extends SemanticAppQuery {
+  /** Classify the selected project alongside a routed TemplateDocumentOwnership answer. */
+  readonly includeOwnershipAnalysisKind?: boolean;
   /** Project key selected from the booted workspace. Omit to use source-file or default app selection. */
   readonly projectKey?: string | null;
   /** Optional source file used to select the owning project when cursor/sourceFile is absent. */

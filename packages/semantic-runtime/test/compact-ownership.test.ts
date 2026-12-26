@@ -92,6 +92,38 @@ test('compact ownership seals exact sources and a broader successor carries the 
   } finally { stop(); compile.mockRestore(); analyze.mockRestore(); runtime.retireWorkspaceIncarnation(); fixture.dispose(); }
 }, 90_000);
 
+test('requested ownership classification follows the selected generation without leaking into plain reads', async () => {
+  const fixture = routerReviewApp();
+  const runtime = await createSemanticRuntime({ workspaceRoot: fixture.root });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  const plain = { ...compact, projectKey };
+  const classified = { ...plain, includeOwnershipAnalysisKind: true };
+  const check = async (expected: string) => {
+    const original = await runtime.answerAppQuery(plain);
+    const answer = await runtime.answerAppQuery(classified);
+    const project = runtime.projectCandidates({ projectKeys: [projectKey] }, 'lsp-cursor').value[0]!;
+    expect(project.analysisKind).toBe(expected);
+    expect(original.value).not.toHaveProperty('projectAnalysisKind');
+    expect(answer.value).toEqual({ ...original.value as object, projectAnalysisKind: project.analysisKind });
+    expect((await runtime.answerAppQuery(plain)).value).toEqual(original.value);
+    expect((await runtime.answerAppQuery(classified)).value).toEqual(answer.value);
+    return answer;
+  };
+  try {
+    const initial = await check('app-world');
+    expect(runtime.sessionAnalysisCacheOverview().value.cachedAppCount).toBe(0);
+    await runtime.answerAppQuery(diagnostics(path.join(fixture.root, 'app.html')));
+    const expanded = await check('app-world');
+    expect(expanded.analysisDepth).toBe('binding-observation');
+    fixture.save('app.ts', declarations.split('new Aurelia()')[0]!);
+    await check('resource-library-authoring');
+    expect(receipt(initial)?.isCurrent()).toBe(false);
+    expect(receipt(expanded)?.isCurrent()).toBe(false);
+    fixture.save('app.ts', declarations);
+    await check('app-world');
+  } finally { runtime.retireWorkspaceIncarnation(); fixture.dispose(); }
+}, 90_000);
+
 test('recursive local definitions preserve compiler order without running the template runtime for ownership', async () => {
   const workspaceRoot = path.resolve(import.meta.dirname, '../fixtures/pressure/resource-registration-local-templates');
   const runtime = await createSemanticRuntime({ workspaceRoot });
