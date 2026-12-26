@@ -1,14 +1,51 @@
 import { performance } from 'node:perf_hooks';
+import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 import { ManagedSemanticWorkspaceSession, ManagedSemanticWorkspaceOperationStaleError } from '../src/api/managed-workspace-session.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { ComputationRun } from '../src/kernel/computation-lifecycle.js';
+import {
+  SemanticRuntimeProjectInputAuthority,
+  SemanticRuntimeProjectInputChange,
+  SemanticRuntimeProjectInputChangeKind,
+} from '../src/kernel/project-input.js';
 import { observeSemanticRuntimePhase, observeSemanticRuntimePhases, measureSemanticRuntimePhase } from '../src/telemetry/phase.js';
 import { normalizeSemanticRuntimeTelemetryOptions } from '../src/telemetry/options.js';
 import type { KernelTelemetryReadView } from '../src/kernel/store.js';
 import { routerReviewApp } from './support/router-review-app.js';
 
 describe('semantic phase observers', () => {
+  test.each(['requested', 'unrelated'] as const)('preserves currentness when a terminal observer changes the %s input', async kind => {
+    const app = routerReviewApp();
+    const authority = new SemanticRuntimeProjectInputAuthority();
+    const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root, projectInputAuthority: authority });
+    const requested = path.join(app.root, 'app.html');
+    app.save('app.html', 'old');
+    let changes = 0;
+    let callbacks = 0;
+    const stop = observeSemanticRuntimePhases((phase, status) => {
+      if (phase !== 'operation-validation' || status !== 'completed' || changes++) return;
+      const file = kind === 'requested' ? 'app.html' : 'app.ts';
+      app.save(file, 'new');
+      authority.advance([new SemanticRuntimeProjectInputChange(
+        SemanticRuntimeProjectInputChangeKind.FileValue, path.join(app.root, file),
+      )]);
+    });
+    try {
+      const read = () => session.run(({ readSourceText }) => { callbacks++; return readSourceText(requested); });
+      if (kind === 'requested') await expect(read()).rejects.toMatchObject({ reason: 'analysis-basis-changed' });
+      else await expect(read()).resolves.toBe('old');
+      expect(changes).toBe(1);
+      expect(callbacks).toBe(1);
+      stop();
+      await expect(read()).resolves.toBe(kind === 'requested' ? 'new' : 'old');
+    } finally {
+      stop();
+      await session.dispose();
+      app.dispose();
+    }
+  });
+
   test('brackets real diagnostic work, replaying child timings only after leaving publication', async () => {
     const app = routerReviewApp();
     const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });

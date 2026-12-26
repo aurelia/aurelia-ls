@@ -467,8 +467,19 @@ export class ManagedSemanticWorkspaceSession {
         }
         throw error;
       }
-      const analysisReceipt = observeSemanticRuntimePhase('operation-validation', () =>
-        this.completeOperationEgress(incarnation, receiptBuilder));
+      const { authority } = this.inputs;
+      const { receipt: analysisReceipt, validatedAt } = observeSemanticRuntimePhase('operation-validation', () => {
+        if (incarnation.invalidation != null) throw sourceWorldStaleError(incarnation.invalidation);
+        const receipt = receiptBuilder.seal();
+        this.validateOperationEgress(incarnation, receipt);
+        return { receipt, validatedAt: authority.currentEventSequence };
+      });
+      // A synchronous completion observer may itself publish an input change.
+      // Recheck the sealed proof in that case, never re-run the consumer or
+      // call the observer again. Ordinary delivery pays no second sweep.
+      if (authority.currentEventSequence !== validatedAt) {
+        this.validateOperationEgress(incarnation, analysisReceipt);
+      }
       return Object.freeze({
         value: result,
         receipt: managedSemanticWorkspaceOperationReceipt(analysisReceipt),
@@ -502,19 +513,16 @@ export class ManagedSemanticWorkspaceSession {
     }
   }
 
-  private completeOperationEgress(
+  private validateOperationEgress(
     incarnation: ManagedSemanticWorkspaceIncarnation,
-    builder: SemanticRuntimeAnalysisReceiptBuilder,
-  ): SemanticRuntimeAnalysisReceipt {
-    if (incarnation.invalidation != null) throw sourceWorldStaleError(incarnation.invalidation);
-    const receipt = builder.seal();
+    receipt: SemanticRuntimeAnalysisReceipt,
+  ): void {
     try {
       const validation = receipt.validate(() => {
         const staleSourceWorld = this.observeIncarnationCurrentness(incarnation);
         if (staleSourceWorld != null) throw sourceWorldStaleError(staleSourceWorld);
       });
       if (!validation.isCurrent) throw analysisBasisStaleError(receipt, validation);
-      return receipt;
     } catch (error) {
       receipt.dispose();
       throw error;
