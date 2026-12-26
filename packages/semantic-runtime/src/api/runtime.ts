@@ -4196,11 +4196,14 @@ function semanticRuntimeAppWorldFreeProfileSummary(
   };
 }
 
-/** One dynamic scope per app materialization. A nested call inherits all three values together. */
+/** Only the verdict escapes a peer inspection. Its portable input and
+ * semantic reads are added to the requesting answer before the peer retires. */
 type InspectRenamePeer = (
   projectKey: string, receipt: SemanticRuntimeAnalysisReceiptBuilder, read: (app: SemanticApp) => PeerRenameLimit | null,
 ) => PeerRenameLimit | null;
 
+/** One dynamic scope per app materialization. Nested answers join the same
+ * transaction but collect evidence in their own receipt builder. */
 interface ActiveAppQuery {
   readonly receipt: SemanticRuntimeAnalysisReceiptBuilder;
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;

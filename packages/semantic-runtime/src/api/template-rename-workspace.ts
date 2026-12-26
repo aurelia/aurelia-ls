@@ -31,6 +31,9 @@ export interface PeerTemplateMember {
  * Authored membership answers who may edit a file, not who uses it. A sibling
  * can compile the same component under another config and supply different
  * values through its own templates. No single-app rename proves both uses.
+ * A positive import is a reason to withhold a project-local edit, not a
+ * reference row. Before yielding an otherwise unclaimed member to TypeScript,
+ * the caller can inspect that peer for actual template uses of its declaration.
  */
 export function peerRenameLimit(
   workspace: WorkspaceBootFrame,
