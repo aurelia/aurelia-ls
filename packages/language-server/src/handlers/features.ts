@@ -676,17 +676,27 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
       }
       return edit;
     }));
-  ctx.connection.onCodeAction((params, token) => documentRequest(ctx, "codeAction", token, params.textDocument.uri,
-    () => null,
-    async guard => {
+  ctx.connection.onCodeAction((params, token) => {
+    const uri = params.textDocument.uri;
+    const automatic = params.context.triggerKind === CodeActionTriggerKind.Automatic
+      && !params.context.diagnostics.length && isTemplateDocument(params.textDocument)
+      && codeActionKindMatchesOnly(CodeActionKind.QuickFix, params.context.only);
+    // Promotion to the full repair graph can retire the narrower diagnostic
+    // proof. Finish the latter first; never transfer its authority to an edit.
+    const current = automatic ? capturePresentation(ctx, uri) : undefined;
+    return documentRequest(ctx, "codeAction", token, uri, () => null, async guard => {
       const actions = await handleCodeAction(ctx, params, guard);
       if (!actions || ctx.clientSupportsCodeActionResolveEdit) return actions;
       const available: CodeAction[] = [];
       for (const action of actions) {
-        if (!await codeActionTargetProblem(ctx, guard, params.textDocument.uri, action)) available.push(action);
+        if (!await codeActionTargetProblem(ctx, guard, uri, action)) available.push(action);
       }
       return available.length ? available : null;
-    }));
+    }, current, automatic ? async guard => {
+      if (!guard.documents.openDocument(uri)) return undefined;
+      return await guard.templateDiagnosticAbsentAt(uri, params.range.start) ? null : undefined;
+    } : undefined);
+  });
   ctx.connection.onCodeActionResolve((action, token) => {
     const uri = semanticRuntimeTemplateCodeActionResolveData(action.data)?.textDocument.uri;
     return uri == null
@@ -744,6 +754,7 @@ function documentRequest<T>(
   whenUnavailable: (operation: SemanticRuntimeLspOperation, failure: SemanticRuntimeDocumentAdmissionFailure) => T | Promise<T>,
   handler: (operation: SemanticRuntimeLspOperation) => T | Promise<T>,
   assertCurrent?: () => void,
+  preflight?: (operation: SemanticRuntimeLspOperation) => Promise<T | undefined>,
 ): Promise<T> {
   // Standard LSP document requests carry no Aurelia project selector. Multiple exact owners must therefore fall back
   // neutrally; project-aware custom requests use their own wrapper and preserve the candidate set for user selection.
@@ -758,7 +769,13 @@ function documentRequest<T>(
       const issue = ctx.presentations.inspect(uri)?.issue;
       return issue ? whenUnavailable(operation, issue) : handler(operation);
     },
-    { requireExactProjectOwner: true },
+    {
+      requireExactProjectOwner: true,
+      preflight: preflight && (async operation => {
+        assertCurrent?.();
+        return ctx.presentations.inspect(uri)?.issue ? undefined : preflight(operation);
+      }),
+    },
   );
 }
 

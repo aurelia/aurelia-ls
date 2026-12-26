@@ -10,6 +10,7 @@ import {
   semanticRuntimeOptionsForWorkspaceDescriptor,
   semanticWorkspaceDescriptorForRuntimeOptions,
   semanticWorkspaceDescriptorKey,
+  semanticSourceReferenceContainsOffset,
   appDiagnosticPresentation,
   InquiryContinuationKind,
   SemanticRuntimeProjectInputAuthority,
@@ -18,6 +19,8 @@ import {
   SemanticRuntimeProjectInputCurrentnessMode,
   SemanticRuntimeProjectInputReadKind,
   SemanticAppQueryKind,
+  SemanticRuntimeAnswerCoverage,
+  SemanticRuntimeAnswerResult,
   type SemanticAttributeInterpretationExplanationResult,
   type SemanticAnalysisLimitationsResult,
   type SemanticApplicationEntrypointPolicy,
@@ -60,6 +63,7 @@ import {
   type SemanticTemplateCompletionResult,
   type SemanticTemplateCodeActionsResult,
   type SemanticTemplateCursorInfoResult,
+  type SemanticTemplateDiagnosticsResult,
   type SemanticTemplateFoldingRangesResult,
   type SemanticTemplateReferencesResult,
   type SemanticTemplateRenameResult,
@@ -148,6 +152,7 @@ export interface SemanticRuntimeLspOperation {
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateReferencesResult>>;
   templateRename(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
   templateRenameFromTypeScript(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
+  templateDiagnosticAbsentAt(uri: DocumentUri, position: Position): Promise<boolean>;
   templateCodeActions(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCodeActionsResult>>;
   resourceDefinitions(): Promise<SemanticRuntimeAnswer<SemanticResourceDefinitionsResult>>;
   resourceInventory(
@@ -1060,6 +1065,7 @@ export class SemanticRuntimeLspSession {
       templateRename: (uri, position, newName) => this.templateRename(uri, position, token, newName),
       templateRenameFromTypeScript: (uri, position, newName) =>
         this.templateRenameFromTypeScript(uri, position, token, newName),
+      templateDiagnosticAbsentAt: (uri, position) => this.templateDiagnosticAbsentAt(uri, position, token),
       templateCodeActions: (uri, position) => this.templateCodeActions(uri, position, token),
       resourceDefinitions: () => this.resourceDefinitions(token),
       resourceInventory: (projectKey, includeTypeSurfaces, applicationEntrypointPolicy) =>
@@ -1416,6 +1422,40 @@ export class SemanticRuntimeLspSession {
     }) as SemanticRuntimeAnswer<SemanticTemplateRenameResult>;
     this.assertRequestTokenActive(token);
     return answer;
+  }
+
+  /** Automatic empty-context lightbulbs are common at startup. Every repair
+   * starts from the same raw template diagnostic scan, not from the
+   * editor's (possibly empty) list. A complete page with no touching source
+   * can prove absence; it can never authorize an edit. */
+  private async templateDiagnosticAbsentAt(
+    uri: DocumentUri,
+    position: Position,
+    token: SemanticRuntimeLspRequestToken,
+  ): Promise<boolean> {
+    const runtime = this.runtimeForOperation(token);
+    const cursor = this.operationSourceCursor(uri, position, token);
+    const answer = await runtime.answerAppQuery({
+      kind: SemanticAppQueryKind.TemplateDiagnostics,
+      sourceFile: { filePath: cursor.filePath },
+      sourceFilePath: cursor.filePath,
+      inquiryProfile: "lsp-cursor",
+      diagnosticProjection: "type-projection",
+      analysisDepth: "binding-observation",
+      includeAuthoringTemplates: true,
+      appRetention: "retain-app",
+      page: { size: 200 },
+    }) as SemanticRuntimeAnswer<SemanticTemplateDiagnosticsResult>;
+    this.assertRequestTokenActive(token);
+    const { page, value } = answer;
+    if (answer.result !== SemanticRuntimeAnswerResult.Answered || answer.coverage !== SemanticRuntimeAnswerCoverage.Complete
+      || answer.diagnosticOmissions?.length || cursor.offset == null || value.templateScope.request !== "template-file"
+      || value.templateScope.representation !== "represented" || value.templateScope.discoveryTruncated
+      || !page?.exhausted || page.cursor != null || page.nextCursor != null
+      || page.cursorProblem != null || page.returnedRows !== value.rows.length || page.totalRows !== value.rows.length) return false;
+    // Test a superset of the repair selector. An offset on an anchor in
+    // another file can force the normal plan, not exclude a real repair.
+    return !value.rows.some(row => semanticSourceReferenceContainsOffset(row.source, cursor.offset));
   }
 
   private async templateCodeActions(

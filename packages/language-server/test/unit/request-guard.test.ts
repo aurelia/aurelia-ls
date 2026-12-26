@@ -263,6 +263,34 @@ describe("semantic-runtime request boundary", () => {
     expect(ctx.testOperation.authoredSourceOwnership).not.toHaveBeenCalled();
   });
 
+  test.each(["empty", "candidate", "ambiguous", "cancelled"] as const)(
+    "keeps one request but never uses the diagnostic preflight as authority for a repair: %s", async outcome => {
+      const ctx = context();
+      const live = { ...token };
+      const handler = vi.fn(async () => "planned");
+      const answer = runSemanticRuntimeDocumentRequest(
+        ctx as never, "codeAction", live as never, diagnosticRequest.uri, () => "unavailable", handler, {
+          requireExactProjectOwner: true,
+          preflight: async () => {
+            if (outcome === "cancelled") live.isCancellationRequested = true;
+            if (outcome === "ambiguous") ctx.testOperation.authoredSourceOwnership.mockResolvedValue({
+              value: { sourceFilePath: "/app/src/app.html", templateOwned: true, owners: [{ projectKey: "app" }, { projectKey: "other" }] },
+            });
+            return outcome === "empty" ? null : undefined;
+          },
+        },
+      );
+      if (outcome === "cancelled") await expect(answer).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+      else expect(await answer).toBe(outcome === "empty" ? null : outcome === "candidate" ? "planned" : "unavailable");
+      const admissions = outcome === "candidate" || outcome === "ambiguous" ? 2 : 1;
+      expect(ctx.semanticRuntime.runRequest).toHaveBeenCalledTimes(admissions);
+      expect(ctx.testOperation.authoredSourceOwnership).toHaveBeenCalledTimes(admissions);
+      expect(handler).toHaveBeenCalledTimes(outcome === "candidate" ? 1 : 0);
+      expect(ctx.supportLedger.snapshot(new Uint8Array(32).fill(9)).recentTerminals).toMatchObject([
+        { feature: "codeAction", outcome: outcome === "cancelled" ? "client-cancelled" : "succeeded" },
+      ]);
+    },
+  );
   test("maps nominal managed-operation staleness without accepting shaped impostors", async () => {
     const ctx = context();
     const staleRequest = runSemanticRuntimeRequest(

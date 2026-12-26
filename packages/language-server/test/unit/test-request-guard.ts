@@ -53,6 +53,7 @@ export function createTestOperation(
     templateReferences: unsupportedTestOperationMethod,
     templateRename: unsupportedTestOperationMethod,
     templateRenameFromTypeScript: unsupportedTestOperationMethod,
+    templateDiagnosticAbsentAt: unsupportedTestOperationMethod,
     templateCodeActions: unsupportedTestOperationMethod,
     resourceDefinitions: unsupportedTestOperationMethod,
     resourceInventory: unsupportedTestOperationMethod,

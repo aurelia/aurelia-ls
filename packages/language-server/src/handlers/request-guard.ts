@@ -99,12 +99,17 @@ export async function runSemanticRuntimeDocumentRequest<T>(
     failure: SemanticRuntimeDocumentAdmissionFailure,
   ) => T | Promise<T>,
   request: (operation: SemanticRuntimeLspOperation) => T | Promise<T>,
-  options: { readonly requireExactProjectOwner?: boolean } = {},
+  options: {
+    readonly requireExactProjectOwner?: boolean;
+    /** An optional independent read. Undefined requires fresh admission
+     * for the normal request; no receipt or authority crosses this boundary. */
+    readonly preflight?: (operation: SemanticRuntimeLspOperation) => Promise<T | undefined>;
+  } = {},
 ): Promise<T> {
   const observation = beginSupportObservation(ctx, feature, uri);
   try {
-    const result = await runServerOperation(ctx, () =>
-      ctx.semanticRuntime.runRequest(
+    const admitted = <R>(read: (operation: SemanticRuntimeLspOperation) => R | Promise<R>) =>
+      ctx.semanticRuntime.runRequest<T | R>(
         semanticRuntimeCancellationProbe(token),
         async (operation) => {
           if (!ctx.ownsDocument(uri)) {
@@ -121,9 +126,16 @@ export async function runSemanticRuntimeDocumentRequest<T>(
               ownerCount === 0 ? "not-authored" : "ambiguous",
             );
           }
-          return await request(operation);
+          return await read(operation);
         },
-      ));
+      );
+    const result = await runServerOperation(ctx, () => {
+      if (!options.preflight) return admitted(request);
+      return admitted(options.preflight).then(early => {
+        if (token.isCancellationRequested) throw new SemanticRuntimeLspRequestAbortedError("cancelled");
+        return early === undefined ? admitted(request) : early;
+      });
+    });
     observation.finish({ outcome: "succeeded" });
     return result;
   } catch (error) {
