@@ -141,6 +141,9 @@ export class CheckerExpressionTypeEvaluationCacheMarker {
  */
 export class CheckerExpressionTypeEvaluationCache {
   private readonly evaluations = new Map<string, CheckerExpressionTypeEvaluation>();
+  // A template takes two snapshots of the same growing cache. Count membership
+  // at insertion and removal, independently of cumulative write/stale events.
+  private readonly entriesByBucket = new Map<string, number>();
   private hits = 0;
   private misses = 0;
   private stale = 0;
@@ -158,9 +161,19 @@ export class CheckerExpressionTypeEvaluationCache {
     localKey: string,
     evaluation: CheckerExpressionTypeEvaluation,
   ): CheckerExpressionTypeEvaluation {
+    return this.recordWrite(localKey, evaluation, cacheKeyBucket(localKey));
+  }
+
+  private recordWrite(
+    localKey: string,
+    evaluation: CheckerExpressionTypeEvaluation,
+    bucket: string,
+  ): CheckerExpressionTypeEvaluation {
+    const previousSize = this.evaluations.size;
     this.evaluations.set(localKey, evaluation);
+    if (this.evaluations.size !== previousSize) incrementCacheBucket(this.entriesByBucket, bucket);
     this.writes += 1;
-    incrementCacheBucket(this.writesByBucket, cacheKeyBucket(localKey));
+    incrementCacheBucket(this.writesByBucket, bucket);
     return evaluation;
   }
 
@@ -170,19 +183,26 @@ export class CheckerExpressionTypeEvaluationCache {
     canReuse: (evaluation: CheckerExpressionTypeEvaluation) => boolean = () => true,
   ): CheckerExpressionTypeEvaluation {
     const existing = this.read(localKey);
+    const bucket = cacheKeyBucket(localKey);
     if (existing != null) {
       if (canReuse(existing)) {
         this.hits += 1;
-        incrementCacheBucket(this.hitsByBucket, cacheKeyBucket(localKey));
+        incrementCacheBucket(this.hitsByBucket, bucket);
         return existing;
       }
-      this.evaluations.delete(localKey);
+      // The callback can reenter this cache. Account for an actual removal
+      // before evaluating again, even if the new evaluation throws.
+      if (this.evaluations.delete(localKey)) {
+        const remaining = this.entriesByBucket.get(bucket)! - 1;
+        if (remaining === 0) this.entriesByBucket.delete(bucket);
+        else this.entriesByBucket.set(bucket, remaining);
+      }
       this.stale += 1;
-      incrementCacheBucket(this.staleByBucket, cacheKeyBucket(localKey));
+      incrementCacheBucket(this.staleByBucket, bucket);
     }
     this.misses += 1;
-    incrementCacheBucket(this.missesByBucket, cacheKeyBucket(localKey));
-    return this.write(localKey, evaluate());
+    incrementCacheBucket(this.missesByBucket, bucket);
+    return this.recordWrite(localKey, evaluate(), bucket);
   }
 
   snapshot(): CheckerExpressionTypeEvaluationCacheStats {
@@ -192,7 +212,7 @@ export class CheckerExpressionTypeEvaluationCache {
       misses: this.misses,
       stale: this.stale,
       writes: this.writes,
-      entriesByBucket: cacheEntriesByBucket(this.evaluations.keys()),
+      entriesByBucket: cacheBucketSnapshot(this.entriesByBucket),
       hitsByBucket: cacheBucketSnapshot(this.hitsByBucket),
       missesByBucket: cacheBucketSnapshot(this.missesByBucket),
       staleByBucket: cacheBucketSnapshot(this.staleByBucket),
@@ -251,14 +271,6 @@ function cacheKeyBucket(localKey: string): string {
     return `binding-expression${contextual}`;
   }
   return `other${contextual}`;
-}
-
-function cacheEntriesByBucket(keys: Iterable<string>): Readonly<Record<string, number>> {
-  const buckets = new Map<string, number>();
-  for (const key of keys) {
-    incrementCacheBucket(buckets, cacheKeyBucket(key));
-  }
-  return cacheBucketSnapshot(buckets);
 }
 
 function incrementCacheBucket(buckets: Map<string, number>, bucket: string): void {
