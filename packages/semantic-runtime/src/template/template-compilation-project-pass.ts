@@ -22,6 +22,7 @@ import {
 } from '../telemetry/phase.js';
 import type { RouteConfigContextMaterializationProjectResult } from '../router/route-context-materialization.js';
 import type {
+  AddressHandle,
   IdentityHandle,
   ProductHandle,
 } from '../kernel/handles.js';
@@ -154,6 +155,7 @@ import {
   encodeTemplateCompilationKeyParts,
 } from './template-compilation-cohort.js';
 import {
+  selectAuthoringTemplateDefinitions,
   TemplateCompilationCohortPlanner,
   TemplateCompilationCohortPlanningPhase,
   TemplateCompilationCohortPlanningRequest,
@@ -894,6 +896,77 @@ export class TemplateCompilationProjectPass {
     );
   }
 
+  /** Reuse the committed compiler worlds only if the new demand would admit
+   * exactly the same (app-only) families. A dormant or budgeted owner replans. */
+  reuseOwnershipPlan(
+    previous: TemplateCompilationProjectPlan,
+    definitions: ResourceDefinitionIndex,
+    options: TemplateCompilationProjectOptions,
+  ): TemplateCompilationProjectPlan | null {
+    const cohorts = previous.cohortPlan;
+    if (cohorts.authoringCompilerWorld || cohorts.budgetOmittedTemplateSources.length) return null;
+    const files = normalizedAuthoringTemplateSourceFiles(options.authoringTemplateSourceFiles);
+    const limit = normalizedAuthoringTemplateLimit(options.authoringTemplateLimit);
+    if (options.includeAuthoringTemplates && cohorts.omittedAuthoringDefinitions) {
+      const { selected, budgetOmittedTemplateSources } = selectAuthoringTemplateDefinitions(
+        this.store,
+        definitions.entries.map(row => row.definition),
+        new Set(cohorts.ownerPlans.map(owner => owner.ownerHandle)),
+        { includeAuthoringTemplates: true, authoringTemplateSourceFiles: files, authoringTemplateLimit: limit },
+      );
+      if (selected.length || budgetOmittedTemplateSources.length) return null;
+    }
+    return new TemplateCompilationProjectPlan(
+      previous.appWorld, cohorts, previous.stateStoreVisibility, files, limit,
+      options.includeCompilerOccurrencePrecedents === true,
+      normalizeSemanticRuntimeTelemetryOptions(options.telemetry, DEFAULT_SEMANTIC_RUNTIME_INQUIRY_PROFILE),
+      templateCompilationProfile(performance.now(), []),
+    );
+  }
+
+  /** The compact join uses the first matching product OR identity. When every
+   * possible match retains the same template address, even no compilation
+   * produces the same result. Local definitions can add new matches, so keep
+   * the real compiler path for those, uncertain keys and divergent details. */
+  verifyOwnershipSources(
+    project: ProjectBootFrame,
+    plan: TemplateCompilationProjectPlan,
+    definitions: ResourceDefinitionIndex,
+  ): boolean {
+    const templates = new Map<ProductHandle | IdentityHandle, AddressHandle | null>();
+    for (const { definition } of definitions.entries) {
+      if (!(definition instanceof CustomElementDefinition)) continue;
+      const address = definition.template?.addressHandle ?? null;
+      for (const handle of [definition.productHandle, definition.identityHandle]) {
+        if (handle == null || (templates.has(handle) && templates.get(handle) !== address)) return false;
+        templates.set(handle, address);
+      }
+    }
+    for (const owner of plan.cohortPlan.ownerPlans) {
+      if (!owner.cohorts.length || templateCompilerCompileState(owner.definition) !== TemplateCompilerCompileState.Compiled) continue;
+      const definition = this.requireCurrentTemplateOwnerDefinition(owner);
+      const template = definition.template;
+      if (definition !== owner.definition || !template || hasAuthoredLocalTemplateSyntax(template.markup)
+        || definition.productHandle == null || definition.identityHandle == null
+        || templates.get(definition.productHandle) !== template.addressHandle
+        || templates.get(definition.identityHandle) !== template.addressHandle) return false;
+      // Skipping lowering must not skip the compiler's missing vs unreadable
+      // distinction, exact source revision, or the proof of those inputs.
+      this.requireCurrentTemplateSource(project, owner);
+    }
+    return true;
+  }
+
+  /** Preserve runtime join order on the non-elided path without rendering or binding. */
+  ownershipDefinitions(
+    frontDoor: TemplateCompilationFrontDoorEmission,
+    definitions: ResourceDefinitionIndex,
+  ): readonly CustomElementDefinition[] {
+    return runtimeAnalysisCohorts(frontDoor.appCompilations).flatMap(cohort =>
+      this.scheduleCohort(cohort, frontDoor.plan, definitions).groups.flatMap(group => group.map(row => row.definition)),
+    );
+  }
+
   /** Materialize the shared runtime/checker graph from already compiled family front doors. */
   analyzeFrontDoors(
     frontDoor: TemplateCompilationFrontDoorEmission,
@@ -1204,6 +1277,16 @@ export class TemplateCompilationProjectPass {
     }
   }
 
+  private scheduleCohort(
+    cohort: readonly TemplateResourceCompilationEmission[],
+    plan: TemplateCompilationProjectPlan,
+    definitions: ResourceDefinitionIndex | null,
+  ) {
+    const projectContext = templateRuntimeAnalysisProjectContext(this.publication, cohort, plan, definitions);
+    const current = cohort.map(compilation => projectContext.requireCompilation(compilation));
+    return { projectContext, groups: runtimeAnalysisScheduleGroups(current, definitions) };
+  }
+
   private analyzeCompiledResources(
     compilations: readonly TemplateResourceCompilationEmission[],
     plan: TemplateCompilationProjectPlan,
@@ -1220,12 +1303,9 @@ export class TemplateCompilationProjectPass {
   ): readonly TemplateResourceRuntimeAnalysisEmission[] {
     const resources: TemplateResourceRuntimeAnalysisEmission[] = [];
     for (const cohort of runtimeAnalysisCohorts(compilations)) {
-      const projectContext = templateRuntimeAnalysisProjectContext(this.publication, cohort, plan, resourceDefinitions);
-      // Current definition details own both scheduling and analysis. The project context spends every exact compiler
-      // product at this boundary and serves the same registered resource to recursive runtime consumers.
-      const currentCohort = cohort.map((compilation) => projectContext.requireCompilation(compilation));
+      const { projectContext, groups } = this.scheduleCohort(cohort, plan, resourceDefinitions);
       const cohortResources: TemplateResourceRuntimeAnalysisEmission[] = [];
-      for (const group of runtimeAnalysisScheduleGroups(currentCohort, resourceDefinitions)) {
+      for (const group of groups) {
         const predecessorBoundControllerValues = runtimeBoundControllerValueTableForTemplateResources(
           cohortResources,
         );

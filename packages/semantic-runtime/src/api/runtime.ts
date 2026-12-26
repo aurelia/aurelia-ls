@@ -77,6 +77,7 @@ import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-
 import {
   AureliaAppWorldProjectComputationService,
   type AureliaAppWorldProjectGeneration,
+  type AureliaTemplateOwnershipGeneration,
 } from '../configuration/app-analysis-computation.js';
 import {
   aureliaAppProjectEvaluationProfile,
@@ -121,6 +122,7 @@ import {
   readSemanticApplicationTopology,
   readSemanticApplicationTopologySummary,
   readSemanticTemplateDocumentOwnership,
+  readComponentTemplateOwnership,
   type SemanticApplicationTopologyResult,
   type SemanticTemplateDocumentOwnershipResult,
 } from './app-topology.js';
@@ -586,6 +588,8 @@ interface SemanticAppCachePreflight {
   readonly plan: SemanticAppOpenPlan;
   readonly cachedApp: SemanticApp | null;
   readonly usingWiderGraph: boolean;
+  /** Presence selects the standalone compact compiler product, even on a miss. */
+  readonly ownership?: AureliaTemplateOwnershipGeneration | null;
 }
 
 interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
@@ -668,6 +672,8 @@ export class SemanticRuntime {
     projectKey: string; bytes: number; value: SemanticRouterMigrationEditResult;
   }>();
   private readonly appsByCacheKey = new Map<string, SemanticApp>();
+  private readonly lastProjectUse = new WeakMap<SemanticApp | AureliaTemplateOwnershipGeneration, number>();
+  private projectUseOrdinal = 0;
   private readonly projectShapesByGenerationKey = new Map<string, SemanticProjectShapeCacheEntry>();
   private readonly queryClaimsByProfile = new Map<SemanticRuntimeInquiryProfile, QueryClaimGraph>();
   private readonly analysisLifetime = new SemanticRuntimeAnalysisLifetimeAuthority();
@@ -1543,6 +1549,7 @@ export class SemanticRuntime {
     const runtimeQueryClaimProfiles = this.runtimeQueryClaimProfileSummaries(rowLimit, request.includeQueryClaimRows === true);
     const valueWithoutDisplayText: Omit<SemanticRuntimeSessionAnalysisCacheOverviewResult, 'displayText'> = {
       cachedAppCount,
+      compactOwnershipCount: this.appAnalysisComputations.ownershipGenerations().length,
       typeSystemProjectCount: this.typeSystemProjects.readEntryCount(),
       cachedApps,
       runtimeQueryClaimProfiles,
@@ -1625,10 +1632,19 @@ export class SemanticRuntime {
     if (!Number.isSafeInteger(limit) || limit < 1 || this.activeAnalysisTransactions.size > 0) {
       throw new Error('Trimming app epochs requires a positive limit and an idle runtime.');
     }
-    while (this.appsByCacheKey.size > limit) {
-      const oldest = this.appsByCacheKey.values().next().value!;
-      const key = oldest.project.projectKey;
-      this.disposeCachedAppEpochs(QueryClaimDisposalReason.RetentionBudgetExceeded, undefined, oldest);
+    // Both halves of the project lifecycle share the idle budget. An admitted
+    // compiler owns checker inputs even when there is no complete app to list.
+    const epochs = [...this.appsByCacheKey.values(), ...this.appAnalysisComputations.ownershipGenerations()];
+    if (epochs.length <= limit) return;
+    epochs.sort((a, b) => (this.lastProjectUse.get(a) ?? 0) - (this.lastProjectUse.get(b) ?? 0));
+    for (const oldest of epochs.slice(0, -limit)) {
+      const key = oldest instanceof SemanticApp ? oldest.project.projectKey : oldest.projectKey;
+      if (oldest instanceof SemanticApp) {
+        this.disposeCachedAppEpochs(QueryClaimDisposalReason.RetentionBudgetExceeded, undefined, oldest);
+      } else {
+        this.appAnalysisComputations.retire(oldest);
+        this.typeSystemProjects.retire(key);
+      }
       if (!this.hasCachedAppForProject(key)) {
         this.projectEvaluations.retireProject(key);
         this.disposeRuntimeQueryClaimsByPolicy(queryClaimDisposalPolicy(QueryClaimDisposalReason.RetentionBudgetExceeded, {
@@ -1649,6 +1665,9 @@ export class SemanticRuntime {
     this.migrationCache.clear();
     this.migrationEditCache.clear();
     const kernelBefore = this.workspace.store.readTelemetrySnapshot({ includeBreakdowns: false });
+    for (const generation of this.appAnalysisComputations.ownershipGenerations()) {
+      this.appAnalysisComputations.retire(generation);
+    }
     const disposed = this.disposeCachedAppEpochs(QueryClaimDisposalReason.AppEpochDisposed);
     const disposedTypeSystemProjects = disposed.typeSystemProjects + this.typeSystemProjects.retireAll();
     const disposedStaticProjectEvaluations = this.projectEvaluations.retireAll();
@@ -1918,12 +1937,24 @@ export class SemanticRuntime {
         inquiryProfile,
       },
     }, cachePreflightValidationScope, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request));
-    return this.readAppCachePreflight(
-      plan, cachePreflightValidationScope,
-      request.kind === SemanticAppQueryKind.TemplateDocumentOwnership
-        && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact)
-        ? 'compact-ownership' : undefined,
-    );
+    const compact = request.kind === SemanticAppQueryKind.TemplateDocumentOwnership
+      && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact);
+    const app = this.readAppCachePreflight(plan, cachePreflightValidationScope, compact ? 'compact-ownership' : undefined);
+    if (!compact || app.cachedApp || inquiryProfile !== 'lsp-cursor' || request.appRetention !== 'retain-app'
+      || plan.analysisDepth !== SemanticAppAnalysisDepth.RuntimeTopology
+      || plan.applicationEntrypointPolicy !== SemanticApplicationEntrypointPolicy.RequireSingleGraph
+      || plan.templateAnalysisBreadth !== SemanticTemplateAnalysisBreadth.ResourceLocal
+      || plan.includeAuthoringTemplates || plan.includeCompilerOccurrencePrecedents
+      || plan.nominatedEntry != null || plan.conventionTransformAdmissions.length > 0
+      // Leave valid but incompatible shapes to normal app replacement.
+      // A revoked incumbent after editing is *not* such an app.
+      || [...this.appsByCacheKey.values()].some(candidate =>
+        candidate.project.projectKey === plan.project.projectKey && candidate.isCurrent(cachePreflightValidationScope))) return app;
+    const previous = this.appAnalysisComputations.authorityFor(plan.project.projectKey).ownership();
+    const ownership = previous?.readCommittedEmission().matchesProject(plan.project)
+      && previous.isCurrent(cachePreflightValidationScope) ? previous : null;
+    if (ownership) this.lastProjectUse.set(ownership, ++this.projectUseOrdinal);
+    return { ...app, ownership };
   }
 
   private answerAppWorldQuery(
@@ -1950,6 +1981,7 @@ export class SemanticRuntime {
     ) as SemanticRuntimeAppQueryRequest;
     const routedPreflightCompletedAt = routedAnswerStartedAt == null ? null : performance.now();
     let openedApp: SemanticApp | null = null;
+    let compiler = cachePreflight.ownership;
     const result = this.answerRuntimeQuery(
       {
         inquiryProfile,
@@ -1970,12 +2002,13 @@ export class SemanticRuntime {
         materializationPolicy: semanticAppQueryMaterializationPolicy(canonicalRequest, catalogRow.materializationPolicy),
         planningReads: plan.planningReads,
         projectInputGenerations: [plan.project.inputGeneration],
-        readComputationGenerations: () => openedApp == null
-          ? []
-          : [openedApp.analysisGenerationReference],
+        readComputationGenerations: () => compiler != null ? [compiler]
+          : openedApp == null ? [] : [openedApp.analysisGenerationReference],
+        additionalReads: () => compiler == null ? []
+          : appAnswerInputs(plan.project, compiler.readCommittedEmission().preTemplate),
         kernelBoundary: 'observe-only',
         shouldReuseRetainedAnswer: () =>
-          shouldDisposeAppAfterRoutedQuery(request, inquiryProfile) || cachedBefore != null,
+          shouldDisposeAppAfterRoutedQuery(request, inquiryProfile) || cachedBefore != null || compiler != null,
         disposeAnswerSideEffects: (transaction) => {
           return this.disposeRoutedAppAnswerSideEffects(
             disposeApp ? openedApp ?? cachedBefore : null,
@@ -1985,6 +2018,22 @@ export class SemanticRuntime {
         },
       },
       (transaction) => {
+        if (compiler !== undefined) {
+          return observeSemanticRuntimePhase('compact-ownership', () => {
+            if (compiler == null) {
+              compiler = this.replaceProject(plan, transaction.token,
+                () => this.appAnalysisComputations.publishOwnership(plan.project, plan));
+              this.retireStaleCachedApps(plan.project.projectKey, QueryClaimDisposalReason.AppEpochDisposed);
+              this.lastProjectUse.set(compiler, ++this.projectUseOrdinal);
+            }
+            const { preTemplate, compiledDefinitions } = compiler.readCommittedEmission();
+            const value = readComponentTemplateOwnership(this.workspace.store, preTemplate, compiledDefinitions);
+            return withAnswerAppAnalysisShape(
+              withSemanticAppQueryContinuations(canonicalRequest, ownershipAnswer(value), catalogRow),
+              plan.analysisDepth, plan.applicationEntrypointPolicy, plan.templateAnalysisBreadth,
+            );
+          });
+        }
         const app = this.openPlannedApp(plan, transaction, cachePreflight);
         openedApp = app;
         return app.answerRoutedQuery({
@@ -2589,8 +2638,8 @@ export class SemanticRuntime {
     const transactionToken = transaction?.token;
     const {
       project, analysisDepth, applicationEntrypointPolicy, templateAnalysisBreadth, includeAuthoringTemplates,
-      includeCompilerOccurrencePrecedents, authoringTemplateSourceFiles, authoringTemplateLimit, telemetry,
-      nominatedEntry, conventionTransformAdmissions, conventionTransformAdmissionsIdentityKey,
+      includeCompilerOccurrencePrecedents, authoringTemplateSourceFiles, authoringTemplateLimit,
+      nominatedEntry, conventionTransformAdmissionsIdentityKey,
     } = plan;
     if (
       cachePreflight != null
@@ -2607,51 +2656,8 @@ export class SemanticRuntime {
     if (existing != null) {
       return existing;
     }
-    const result = (() => {
-      try {
-        if (this.hasCachedAppForProject(project.projectKey)) {
-          // A policy-mismatched request may be refused before construction. Prove that boundary before reclaiming any
-          // valid incumbent answer state so an accidental default request cannot disturb an explicit aggregate cache.
-          this.appAnalysisComputations.requireSupportedApplicationEntrypoints(
-            project,
-            applicationEntrypointPolicy,
-          );
-          // A replacement may still be cancelled in acquisition, preparation or
-          // commit. A shape mismatch alone cannot retire a live app's query
-          // targets. Release only irrevocably revoked owners before rebuilding
-          // checker data; the committed replacement reclaims the rest below.
-          for (const app of this.appsByCacheKey.values()) {
-            if (app.project.projectKey === project.projectKey && !app.project.inputGeneration.isCurrent()) {
-              app.disposeAnswerState(QueryClaimDisposalReason.AppEpochDisposed, transactionToken);
-            }
-          }
-        }
-        return this.appAnalysisComputations.prepare(project, {
-          frameworkProfile: plan.frameworkProfile,
-          analysisDepth,
-          applicationEntrypointPolicy,
-          templateAnalysisBreadth,
-          includeAuthoringTemplates,
-          includeCompilerOccurrencePrecedents,
-          authoringTemplateSourceFiles,
-          authoringTemplateLimit,
-          telemetry,
-          nominatedEntry,
-          conventionTransformAdmissions,
-        }).commit();
-      } catch (error) {
-        if (isSemanticApplicationEntrypointSelectionRequiredError(error)) {
-          // Supported replacements need the committed family graph for incremental reconciliation. A refused
-          // entrypoint has no replacement to publish, so reclaim only its stale incumbent after that decision.
-          const disposedStaleApps = this.disposeStaleProjectAppEpochsAfterRefusal(
-            project.projectKey,
-            QueryClaimDisposalReason.AppEpochDisposed,
-          );
-          this.retireStaleProjectUpstreamsAfterRefusal(project.projectKey, disposedStaleApps);
-        }
-        throw error;
-      }
-    })();
+    const result = this.replaceProject(plan, transactionToken,
+      () => this.appAnalysisComputations.prepare(project, plan).commit());
     if (result.commit.state !== ComputationCommitState.Committed || result.committedGeneration == null) {
       throw computationCommitCurrentnessError(
         result.commit,
@@ -2687,7 +2693,43 @@ export class SemanticRuntime {
       },
     );
     this.appsByCacheKey.set(appCacheKey(plan), app);
+    this.lastProjectUse.set(app, ++this.projectUseOrdinal);
     return app;
+  }
+
+  private replaceProject<T>(plan: SemanticAppOpenPlan, transactionToken: object | undefined, acquire: () => T): T {
+    const { project, applicationEntrypointPolicy } = plan;
+    try {
+      if (this.hasCachedAppForProject(project.projectKey)) {
+        // A policy-mismatched request may be refused before construction. Prove that boundary before reclaiming any
+        // valid incumbent answer state so an accidental default request cannot disturb an explicit aggregate cache.
+        this.appAnalysisComputations.requireSupportedApplicationEntrypoints(project, applicationEntrypointPolicy);
+        // A replacement may still be cancelled in acquisition, preparation or
+        // commit. A shape mismatch alone cannot retire a live app's query
+        // targets. Release only irrevocably revoked owners before rebuilding
+        // checker data; the committed replacement reclaims the rest below.
+        for (const app of this.appsByCacheKey.values()) {
+          if (app.project.projectKey === project.projectKey && !app.project.inputGeneration.isCurrent()) {
+            app.disposeAnswerState(QueryClaimDisposalReason.AppEpochDisposed, transactionToken);
+          }
+        }
+      }
+      return acquire();
+    } catch (error) {
+      if (isSemanticApplicationEntrypointSelectionRequiredError(error)) {
+        const disposed = this.disposeStaleProjectAppEpochsAfterRefusal(
+          project.projectKey, QueryClaimDisposalReason.AppEpochDisposed,
+        );
+        const ownership = this.appAnalysisComputations.authorityFor(project.projectKey).ownership();
+        if (ownership && !ownership.isCurrent()) this.appAnalysisComputations.retire(ownership);
+        if (disposed || (ownership && !ownership.isAdmitted())) {
+          this.typeSystemProjects.retire(project.projectKey);
+          this.projectEvaluations.retireProject(project.projectKey);
+          this.typeSystemProjects.compactProgramSources();
+        }
+      }
+      throw error;
+    }
   }
 
   private readAppCachePreflight(
@@ -2724,6 +2766,7 @@ export class SemanticRuntime {
   }
 
   private cachedAppHit(key: string, app: SemanticApp): SemanticApp {
+    this.lastProjectUse.set(app, ++this.projectUseOrdinal);
     // One callback can visit several projects before the very first idle trim.
     if (this.appsByCacheKey.size > 1) {
       this.appsByCacheKey.delete(key);
@@ -2754,18 +2797,6 @@ export class SemanticRuntime {
       app.disposeAnswerState(reason);
     }
     return queryClaimRecords;
-  }
-
-  private retireStaleProjectUpstreamsAfterRefusal(
-    projectKey: string,
-    disposedStaleApps: number,
-  ): void {
-    if (disposedStaleApps === 0) {
-      return;
-    }
-    this.typeSystemProjects.retire(projectKey);
-    this.projectEvaluations.retireProject(projectKey);
-    this.typeSystemProjects.compactProgramSources();
   }
 
   /** Retire stale variants after entrypoint refusal leaves them without a replacement. */
@@ -5456,12 +5487,7 @@ export class SemanticApp {
       return claimed;
     }
     const value = readSemanticTemplateDocumentOwnership(this.runtime.workspace.store, this.emission, includeHandles(detail));
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Recovered ${value.sources.length} exact component-template source(s).`,
-      value,
-      COMPLETE_COLLECTION_ANSWER_OPTIONS,
-    );
+    return ownershipAnswer(value);
   }
 
   stateStores(
@@ -6077,7 +6103,7 @@ export class SemanticApp {
  */
 function appAnswerInputs(
   project: ProjectBootFrame,
-  emission: AureliaAppWorldProjectEmission,
+  emission: Pick<AureliaAppWorldProjectEmission, 'typeSystem'>,
 ): readonly SemanticRuntimeProjectInputRead[] {
   return [
     ...project.readRegisteredInputs().filter(
@@ -6085,6 +6111,15 @@ function appAnswerInputs(
     ),
     ...emission.typeSystem.readRegisteredInputs(),
   ];
+}
+
+function ownershipAnswer(value: SemanticTemplateDocumentOwnershipResult): SemanticRuntimeAnswer<SemanticTemplateDocumentOwnershipResult> {
+  return answer(
+    SemanticRuntimeAnswerResult.Answered,
+    `Recovered ${value.sources.length} exact component-template source(s).`,
+    value,
+    COMPLETE_COLLECTION_ANSWER_OPTIONS,
+  );
 }
 
 interface SemanticAppCacheRequest {

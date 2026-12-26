@@ -1,6 +1,7 @@
 import {
   ComputationCommitState,
   ComputationReadValidationScope,
+  computationCommitCurrentnessError,
   computationReadCurrentnessError,
   type ComputationCommitResult,
   type ComputationGenerationAuthority,
@@ -43,6 +44,7 @@ import {
 } from '../resources/resource-convention-transform-admission.js';
 import {
   AureliaAppWorldProjectPass,
+  type AureliaTemplateOwnershipEmission,
   type AureliaAppWorldProjectEmission,
   type AureliaAppWorldProjectOptions,
 } from './app-world-project-pass.js';
@@ -68,15 +70,17 @@ export class AureliaAppAnalysisLocus implements ComputationLocus {
   }
 }
 
-/** One committed app object graph guarded by the computation that owns all of its kernel publications. */
-export class AureliaAppWorldProjectGeneration implements GenerationAuthority, ComputationGenerationReference {
+/** Both publications live at the same project locus, never concurrent owners of
+ * the same handles. Only a complete app has runtime and post-template products. */
+class ProjectGeneration<T extends AureliaAppWorldProjectEmission | AureliaTemplateOwnershipEmission>
+implements GenerationAuthority, ComputationGenerationReference {
   readonly key: string;
   readonly projectKey: string;
   readonly currentnessWitness: GenerationCurrentnessWitness;
 
   constructor(
     readonly computationAuthority: ComputationGenerationAuthority,
-    private readonly currentEmission: AureliaAppWorldProjectEmission,
+    private readonly currentEmission: T,
     private readonly directInputs: readonly ComputationRead[],
   ) {
     this.key = computationAuthority.key;
@@ -131,21 +135,25 @@ export class AureliaAppWorldProjectGeneration implements GenerationAuthority, Co
     requireGenerationCurrentness(this.currentnessWitness);
   }
 
-  get emission(): AureliaAppWorldProjectEmission {
+  get emission(): T {
     this.requireCurrent();
     return this.currentEmission;
   }
 
   /** Internal committed handoff; unlike the public emission it may be read while source inputs are temporarily stale. */
-  readCommittedEmission(): AureliaAppWorldProjectEmission {
+  readCommittedEmission(): T {
     this.computationAuthority.requireCurrent();
     return this.currentEmission;
   }
 }
 
+export class AureliaAppWorldProjectGeneration extends ProjectGeneration<AureliaAppWorldProjectEmission> {}
+export class AureliaTemplateOwnershipGeneration extends ProjectGeneration<AureliaTemplateOwnershipEmission> {}
+type CommittedProject = AureliaAppWorldProjectGeneration | AureliaTemplateOwnershipGeneration;
+
 /** Current committed app generation at one project locus. */
 export class AureliaAppWorldProjectAuthority {
-  private generation: AureliaAppWorldProjectGeneration | null = null;
+  private generation: CommittedProject | null = null;
 
   constructor(
     readonly projectKey: string,
@@ -159,6 +167,16 @@ export class AureliaAppWorldProjectAuthority {
 
   /** Private committed incumbent retained across temporary input invalidity until replacement or retirement. */
   committed(): AureliaAppWorldProjectGeneration | null {
+    const generation = this.admitted();
+    return generation instanceof AureliaAppWorldProjectGeneration ? generation : null;
+  }
+
+  ownership(): AureliaTemplateOwnershipGeneration | null {
+    const generation = this.admitted();
+    return generation instanceof AureliaTemplateOwnershipGeneration ? generation : null;
+  }
+
+  admitted(): CommittedProject | null {
     if (this.generation?.isAdmitted() !== true) {
       this.generation = null;
     }
@@ -166,7 +184,7 @@ export class AureliaAppWorldProjectAuthority {
   }
 
   /** Release the exact retired graph immediately, even when no subsequent lookup occurs. */
-  releaseRetired(generation: AureliaAppWorldProjectGeneration): void {
+  releaseRetired(generation: CommittedProject): void {
     if (this.generation === generation && !generation.isAdmitted()) {
       this.generation = null;
     }
@@ -177,6 +195,16 @@ export class AureliaAppWorldProjectAuthority {
     runSequence: number,
     candidate: AureliaAppWorldProjectEmission,
   ): AureliaAppWorldProjectGeneration {
+    const { authority, inputs } = this.admission(computationId, runSequence, candidate.project.projectKey);
+    return this.generation = new AureliaAppWorldProjectGeneration(authority, candidate.forCommittedGeneration(authority), inputs);
+  }
+
+  acceptOwnership(run: ComputationRun, candidate: AureliaTemplateOwnershipEmission): AureliaTemplateOwnershipGeneration {
+    const { authority, inputs } = this.admission(run.computationId, run.runSequence, candidate.project.projectKey);
+    return this.generation = new AureliaTemplateOwnershipGeneration(authority, candidate, inputs);
+  }
+
+  private admission(computationId: ComputationId, runSequence: number, projectKey: string) {
     const state = this.lifecycle.readState(computationId);
     if (state?.committedRunSequence !== runSequence) {
       throw new Error(`Cannot admit uncommitted app-analysis run ${computationId}@${runSequence}.`);
@@ -187,9 +215,9 @@ export class AureliaAppWorldProjectAuthority {
     ) {
       throw new Error(`App-analysis run ${computationId}@${runSequence} belongs to another project locus.`);
     }
-    if (candidate.project.projectKey !== this.projectKey) {
+    if (projectKey !== this.projectKey) {
       throw new Error(
-        `Cannot admit app-analysis candidate for ${candidate.project.projectKey} at project ${this.projectKey}.`,
+        `Cannot admit app-analysis candidate for ${projectKey} at project ${this.projectKey}.`,
       );
     }
     const generationAuthority = this.lifecycle.admitCommittedGeneration(
@@ -197,16 +225,13 @@ export class AureliaAppWorldProjectAuthority {
       runSequence,
       'aurelia-app-analysis',
     );
-    const generation = new AureliaAppWorldProjectGeneration(
-      generationAuthority,
-      candidate.forCommittedGeneration(generationAuthority),
+    return {
+      authority: generationAuthority,
       // Convention-paired HTML and other app-owned reads need not appear in
       // the evaluator or checker. Use this commit's sealed set, never all reads
       // that other consumers happen to register on the same input generation.
-      state.reads.filter(read => read.domain === 'project-input'),
-    );
-    this.generation = generation;
-    return generation;
+      inputs: state.reads.filter(read => read.domain === 'project-input'),
+    };
   }
 }
 
@@ -275,7 +300,7 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     SemanticApplicationEntrypointPreflightResult
   >();
   readonly key = 'aurelia-app-analysis-authorities';
-  readonly summary = 'Current committed complete Aurelia app-analysis generations.';
+  readonly summary = 'Current committed Aurelia compiler-ownership or complete app generations.';
 
   constructor(
     private readonly store: KernelStore,
@@ -289,13 +314,13 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
 
   readEntryCount(): number {
     return [...this.authoritiesByProjectKey.values()]
-      .filter((authority) => authority.committed() != null)
+      .filter((authority) => authority.admitted() != null)
       .length;
   }
 
   dispose(_context: KernelStoreDisposalContext): void {
     for (const [projectKey, authority] of this.authoritiesByProjectKey) {
-      if (authority.committed() == null) {
+      if (authority.admitted() == null) {
         this.authoritiesByProjectKey.delete(projectKey);
       }
     }
@@ -314,7 +339,11 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     return authority;
   }
 
-  retire(generation: AureliaAppWorldProjectGeneration): boolean {
+  ownershipGenerations(): AureliaTemplateOwnershipGeneration[] {
+    return [...this.authoritiesByProjectKey.values()].flatMap(authority => authority.ownership() ?? []);
+  }
+
+  retire(generation: CommittedProject): boolean {
     const retired = this.lifecycle.retireCommittedGeneration(generation.computationId, generation.runSequence);
     this.authoritiesByProjectKey.get(generation.projectKey)?.releaseRetired(generation);
     return retired;
@@ -379,6 +408,33 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     project: ProjectBootFrame,
     options: AureliaAppWorldProjectOptions = {},
   ): AureliaAppWorldProjectComputationAttempt {
+    const { run, authority, locus, candidate } = this.build(project, options, pass => pass.constructAndEmit());
+    return new AureliaAppWorldProjectComputationAttempt(
+      run, authority, () => this.typeSystemProjects.compactProgramSources(), locus, candidate,
+    );
+  }
+
+  publishOwnership(
+    project: ProjectBootFrame,
+    options: AureliaAppWorldProjectOptions,
+  ): AureliaTemplateOwnershipGeneration {
+    const { run, authority, candidate } = this.build(project, options, pass => pass.constructOwnership());
+    return observeAppCommit(run, () => {
+      const commit = run.commit();
+      if (commit.state !== ComputationCommitState.Committed) {
+        throw computationCommitCurrentnessError(commit, `Ownership for ${project.projectKey} did not commit: ${commit.state}.`);
+      }
+      const generation = authority.acceptOwnership(run, candidate);
+      this.typeSystemProjects.compactProgramSources();
+      return { committedGeneration: generation };
+    }).committedGeneration;
+  }
+
+  private build<T>(
+    project: ProjectBootFrame,
+    options: AureliaAppWorldProjectOptions,
+    construct: (pass: AureliaAppWorldProjectPass) => T,
+  ) {
     project.requireCurrent();
     const validationScope = new ComputationReadValidationScope();
     const appEvaluationAccess = this.acquireSupportedAppEvaluation(
@@ -420,7 +476,8 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     const conventionToolingEvaluationProfile = conventionToolingEvaluationAccess.readProfile();
     const locus = new AureliaAppAnalysisLocus(project.projectKey);
     const authority = this.authorityFor(project.projectKey);
-    const committedIncumbent = authority.committed()?.readCommittedEmission() ?? null;
+    const previous = authority.admitted();
+    const committedIncumbent = previous?.readCommittedEmission() ?? null;
     const nominatedEntryKey = options.nominatedEntry?.identityKey ?? null;
     const conventionTransformAdmissionsKey = resourceConventionTransformAdmissionsIdentityKey(
       options.conventionTransformAdmissions ?? [],
@@ -438,10 +495,11 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     const run = this.lifecycle.begin(locus);
     try {
       run.guardCurrent(project.inputGeneration.currentnessGuardKey, project.inputGeneration);
-      const candidate = new AureliaAppWorldProjectPass(this.support).constructAndEmit(
+      const candidate = construct(new AureliaAppWorldProjectPass(
         this.store,
         run,
         project,
+        this.support,
         appEvaluationAccess.generation,
         nominatedEvaluation ?? appEvaluationAccess.forkSession(),
         typeSystemProjectAccess.generation,
@@ -458,15 +516,10 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
           typeSystemProjectAccess.generation,
         ],
         options,
-        incumbent,
-      );
-      return new AureliaAppWorldProjectComputationAttempt(
-        run,
-        authority,
-        () => this.typeSystemProjects.compactProgramSources(),
-        locus,
-        candidate,
-      );
+        incumbent && previous instanceof AureliaAppWorldProjectGeneration ? previous.readCommittedEmission() : null,
+        incumbent && previous instanceof AureliaTemplateOwnershipGeneration ? previous.readCommittedEmission() : null,
+      ));
+      return { run, authority, locus, candidate };
     } catch (error) {
       run.abort();
       throw error;

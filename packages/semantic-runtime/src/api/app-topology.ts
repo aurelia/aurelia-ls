@@ -425,16 +425,32 @@ export function readSemanticTemplateDocumentOwnership(
   emission: AureliaAppWorldProjectEmission,
   includeFeatureSources = false,
 ): SemanticTemplateDocumentOwnershipResult {
+  const ownership = readComponentTemplateOwnership(
+    store, emission, emission.templates.resources.map(row => row.compilation.definition), includeFeatureSources,
+  );
+  return includeFeatureSources
+    ? { ...ownership, features: templateFeatureSources(store, emission, ownership.components) }
+    : ownership;
+}
+
+/** Compact ownership does not spend route, binding or rendering products. The compiler
+ * supplies the matching definitions in the same order used by full topology. */
+export function readComponentTemplateOwnership(
+  store: KernelStore,
+  emission: Pick<AureliaAppWorldProjectEmission, 'project' | 'resourceIndex'>,
+  compiledDefinitions: readonly CustomElementDefinition[],
+  includeHandles = false,
+): SemanticTemplateDocumentOwnershipResult {
   const sources = new Map<string, SemanticSourceReference>();
   const components: SemanticComponentFileOwnership[] = [];
   const fileSource = (handle: AddressHandle | null): SemanticSourceReference | null => {
     const source = describeAddress(store, handle);
     return source?.path == null ? null : source.anchor ?? source;
   };
-  const firstCompilation = firstByHandles(emission.templates.resources, row => row.compilation.definition);
+  const firstCompilation = firstByHandles(compiledDefinitions, row => row);
   for (const definition of uniqueCustomElementDefinitions(emission)) {
     const compilation = firstCompilation(definition);
-    const template = fileSource(compilation?.compilation.definition.template?.addressHandle
+    const template = fileSource(compilation?.template?.addressHandle
       ?? definition.template?.addressHandle ?? null);
     if (template?.path == null) continue;
     if (!sources.has(template.path)) sources.set(template.path, template);
@@ -444,7 +460,7 @@ export function readSemanticTemplateDocumentOwnership(
       registrationSource: fileSource(definition.sourceAddressHandle),
       targetDeclarationSource: fileSource(definition.target.declarationSourceAddressHandle),
       templateSource: template,
-      ...(includeFeatureSources ? { handles: { definitionProductHandle: definition.productHandle } } : {}),
+      ...(includeHandles ? { handles: { definitionProductHandle: definition.productHandle } } : {}),
     });
   }
   components.sort((left, right) =>
@@ -458,7 +474,6 @@ export function readSemanticTemplateDocumentOwnership(
       .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
       .map(([, source]) => source),
     components,
-    ...(includeFeatureSources ? { features: templateFeatureSources(store, emission, components) } : {}),
   };
 }
 
@@ -732,7 +747,7 @@ function indexApplicationRoots(emission: AureliaAppWorldProjectEmission, configu
 }
 
 function uniqueCustomElementDefinitions(
-  emission: AureliaAppWorldProjectEmission,
+  emission: Pick<AureliaAppWorldProjectEmission, 'resourceIndex'>,
 ): readonly CustomElementDefinition[] {
   const definitions: CustomElementDefinition[] = [];
   const seen = new Set<string>();

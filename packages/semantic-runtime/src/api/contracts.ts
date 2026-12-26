@@ -1432,6 +1432,8 @@ export interface SemanticRuntimeAnalysisCacheOverviewRequest
 export interface SemanticRuntimeSessionAnalysisCacheOverviewResult {
   readonly displayText: string;
   readonly cachedAppCount: number;
+  /** Retained compiler-only generations, not full apps or additional project keys. */
+  readonly compactOwnershipCount: number;
   readonly typeSystemProjectCount: number;
   readonly cachedApps: readonly SemanticRuntimeCachedAppSummary[];
   readonly runtimeQueryClaimProfiles: readonly SemanticRuntimeCachedAppQueryClaimProfileSummary[];

@@ -5,7 +5,7 @@ import {
 } from '../kernel/source-address.js';
 import { sameTypeSystemSourcePath } from '../type-system/source-file-path.js';
 import type { KernelPublicationContext } from '../kernel/publication.js';
-import type { KernelStore } from '../kernel/store.js';
+import type { KernelStore, KernelStoreReadView } from '../kernel/store.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
 import { BindingCommandDefinition } from '../resources/binding-command-definition.js';
 import type { FullResourceDefinition } from '../resources/resource-definition.js';
@@ -391,11 +391,14 @@ function appRootDefinitionProductHandleForCompilerWorld(
   return resourceDefinitions.lookupByTargetReference(appRoot?.component ?? null)?.productHandle ?? null;
 }
 
-function selectAuthoringTemplateDefinitions(
-  publication: KernelPublicationContext,
+export function selectAuthoringTemplateDefinitions(
+  publication: KernelStoreReadView,
   definitions: readonly FullResourceDefinition[],
   appOwnerHandles: ReadonlySet<IdentityHandle | ProductHandle>,
-  { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit }: TemplateCompilationCohortPlanningRequest,
+  { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit }: Pick<
+    TemplateCompilationCohortPlanningRequest,
+    'includeAuthoringTemplates' | 'authoringTemplateSourceFiles' | 'authoringTemplateLimit'
+  >,
 ) {
   const selected: CustomElementDefinition[] = [];
   const budgetOmittedTemplateSources: (AddressHandle | null)[] = [];
@@ -427,7 +430,7 @@ function selectAuthoringTemplateDefinitions(
 }
 
 function definitionBelongsToAuthoringSourceFile(
-  publication: KernelPublicationContext,
+  publication: KernelStoreReadView,
   definition: CustomElementDefinition,
   sourceFileNames: readonly string[],
 ): boolean {

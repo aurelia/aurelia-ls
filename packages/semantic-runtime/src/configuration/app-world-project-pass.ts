@@ -517,6 +517,7 @@ export class AureliaAppWorldProjectEmission {
     return this.preTemplate.templateAnalysisBreadth;
   }
   get project(): ProjectBootFrame { return this.preTemplate.project; }
+
   get evaluation(): StaticProjectEvaluationResult { return this.preTemplate.evaluation; }
   get typeSystem(): TypeSystemProject { return this.preTemplate.typeSystem; }
   get evaluationIssues(): EvaluationIssueProjectResult { return this.preTemplate.evaluationIssues; }
@@ -570,48 +571,28 @@ export class AureliaAppWorldProjectEmission {
   }
 }
 
-/** Compose the current project-level Aurelia semantic passes over one booted project frame. */
-export class AureliaAppWorldProjectPass {
+/** Compiler-only incumbent. No expression world, runtime analysis or post-template
+ * product exists, so this cannot fulfill an app request. */
+export class AureliaTemplateOwnershipEmission {
   constructor(
-    private readonly support: SemanticRuntimeSupport,
+    readonly preTemplate: AureliaAppWorldPreTemplateEmission,
+    readonly frontDoor: TemplateCompilationFrontDoorEmission | null,
+    readonly compiledDefinitions: ReturnType<TemplateCompilationProjectPass['ownershipDefinitions']>,
   ) {}
 
-  constructAndEmit(
-    store: KernelStore,
-    publication: ComputationRun,
-    project: ProjectBootFrame,
-    evaluationGeneration: StaticProjectEvaluationGeneration<null>,
-    evaluation: StaticProjectEvaluationResult,
-    typeSystemProject: TypeSystemProjectGeneration,
-    typeSystem: TypeSystemProject,
-    conventionToolingEvaluation: StaticProjectEvaluationAccess<ResourceConventionToolingEvaluationContext>,
-    evaluationAcquisitions: readonly StaticProjectEvaluationAcquisitionProfile[],
-    typeSystemAcquisition: TypeSystemProjectAcquisitionProfile,
-    upstreamReads: readonly ComputationRead[],
-    options: AureliaAppWorldProjectOptions = {},
-    incumbent: AureliaAppWorldProjectEmission | null = null,
-  ): AureliaAppWorldProjectEmission {
-    const frame = new AureliaAppWorldProjectConstructionFrame(
-      store,
-      publication,
-      project,
-      this.support,
-      evaluationGeneration,
-      evaluation,
-      typeSystemProject,
-      typeSystem,
-      conventionToolingEvaluation,
-      evaluationAcquisitions,
-      typeSystemAcquisition,
-      upstreamReads,
-      options,
-      incumbent,
-    );
-    return observeSemanticRuntimePhase('app-construction', () => frame.constructAndEmit());
+  get project(): ProjectBootFrame { return this.preTemplate.project; }
+
+  /** After an edit, forInputGeneration can rebind the same boot admissions
+   * into a different frame object on every request. Neither the boot
+   * revision nor the input generation by itself is sufficient. */
+  matchesProject(project: ProjectBootFrame): boolean {
+    return this.project.inputGeneration === project.inputGeneration
+      && this.project.observedRevision === project.observedRevision;
   }
 }
 
-class AureliaAppWorldProjectConstructionFrame {
+/** Compose the current project-level Aurelia semantic passes over one booted project frame. */
+export class AureliaAppWorldProjectPass {
   private readonly started = performance.now();
   private readonly analysisDepth: SemanticAppAnalysisDepth;
   private readonly templateAnalysisBreadth: SemanticTemplateAnalysisBreadth;
@@ -640,6 +621,7 @@ class AureliaAppWorldProjectConstructionFrame {
     private readonly upstreamReads: readonly ComputationRead[],
     options: AureliaAppWorldProjectOptions,
     private readonly incumbent: AureliaAppWorldProjectEmission | null,
+    private readonly ownership: AureliaTemplateOwnershipEmission | null,
   ) {
     this.analysisDepth = normalizeSemanticAppAnalysisDepth(
       options.analysisDepth ?? DEFAULT_SEMANTIC_APP_ANALYSIS_DEPTH,
@@ -662,22 +644,54 @@ class AureliaAppWorldProjectConstructionFrame {
     this.conventionTransformAdmissions = options.conventionTransformAdmissions ?? [];
   }
 
-  constructAndEmit(): AureliaAppWorldProjectEmission {
+  constructOwnership(): AureliaTemplateOwnershipEmission {
+    const pass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
+    const preTemplate = this.prepareCompiler(pass);
+    const { templatePlan, resourceIndex } = preTemplate;
+    const inputs = this.project.inputGeneration.createReadScope('template-ownership');
+    const exact = observeSemanticRuntimePhase('ownership-sources', () =>
+      this.project.inputGeneration.withReadScope(inputs, () =>
+        pass.verifyOwnershipSources(this.project, templatePlan, resourceIndex)));
+    for (const read of inputs.readRegisteredInputs()) this.publication.observe(read);
+    if (exact) return new AureliaTemplateOwnershipEmission(preTemplate, null, []);
+    const frontDoor = pass.compileFrontDoors(templatePlan, this.project);
+    return new AureliaTemplateOwnershipEmission(preTemplate, frontDoor, pass.ownershipDefinitions(frontDoor, resourceIndex));
+  }
+
+  private prepareCompiler(templatePass: TemplateCompilationProjectPass): AureliaAppWorldPreTemplateEmission {
     const preTemplateLocus = new AureliaAppAnalysisPhaseLocus(
       this.project.projectKey,
       AureliaAppAnalysisPhase.PreTemplate,
     );
-    const templateRuntimeLocus = new AureliaAppAnalysisPhaseLocus(
-      this.project.projectKey,
-      AureliaAppAnalysisPhase.TemplateRuntime,
-    );
-    const postTemplateLocus = new AureliaAppAnalysisPhaseLocus(
-      this.project.projectKey,
-      AureliaAppAnalysisPhase.PostTemplate,
-    );
-    const templatePass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
+    const previous = this.ownership?.preTemplate;
+    if (previous != null
+      && this.ownership?.matchesProject(this.project)
+      && previous.evaluationGeneration === this.evaluationGeneration
+      && previous.conventionToolingEvaluationGeneration === this.conventionToolingEvaluation.generation
+      && previous.typeSystemGeneration === this.typeSystemProject) {
+      const plan = templatePass.reuseOwnershipPlan(
+        previous.templatePlan, previous.resourceIndex,
+        this.templateCompilationOptions(previous.evaluation, previous.stateBase, previous.computedObserverSources),
+      );
+      if (plan) {
+        // The freshly acquired evaluation and checker generations *are* the
+        // candidate's upstream reads. Register them before carrying, so the
+        // child consumes those exact references instead of re-pulling each
+        // complete dependency graph twice. Commit still validates all reads.
+        for (const read of this.upstreamReads) this.publication.observe(read);
+      }
+      if (plan && this.publication.tryCarryChild(preTemplateLocus) != null) {
+        return {
+          ...previous,
+          project: this.project,
+          analysisDepth: this.analysisDepth,
+          templateAnalysisBreadth: this.templateAnalysisBreadth,
+          templatePlan: plan,
+        };
+      }
+    }
     const preTemplateInputs = this.project.inputGeneration.createReadScope('aurelia-app-analysis:pre-template');
-    const preTemplate = this.publication.withChild(preTemplateLocus, () => {
+    return this.publication.withChild(preTemplateLocus, () => {
       const emission = this.project.inputGeneration.withReadScope(
         preTemplateInputs,
         () => this.constructPreTemplate(templatePass, preTemplateInputs),
@@ -693,10 +707,28 @@ class AureliaAppWorldProjectConstructionFrame {
       }
       return emission;
     });
+  }
+
+  constructAndEmit(): AureliaAppWorldProjectEmission {
+    return observeSemanticRuntimePhase('app-construction', () => this.constructApplication());
+  }
+
+  private constructApplication(): AureliaAppWorldProjectEmission {
+    const templateRuntimeLocus = new AureliaAppAnalysisPhaseLocus(
+      this.project.projectKey,
+      AureliaAppAnalysisPhase.TemplateRuntime,
+    );
+    const postTemplateLocus = new AureliaAppAnalysisPhaseLocus(
+      this.project.projectKey,
+      AureliaAppAnalysisPhase.PostTemplate,
+    );
+    const templatePass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
+    const preTemplate = this.prepareCompiler(templatePass);
     const frontDoor = templatePass.compileFrontDoors(
       preTemplate.templatePlan,
       this.project,
-      this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.incumbent.templates.frontDoor : null,
+      this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.incumbent.templates.frontDoor
+        : this.ownership?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.ownership.frontDoor : null,
     );
     const carriedTemplateRuntime = this.prepareCarriedTemplateRuntime(templatePass, preTemplate, frontDoor);
     const templates = carriedTemplateRuntime != null
