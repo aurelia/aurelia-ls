@@ -396,6 +396,9 @@ function readSafeAnalysisCache(
       }),
       analysisDepth: safeOperationalLabel(String(app.analysisDepth), "unknown"),
       templateAnalysisBreadth: safeOperationalLabel(String(app.templateAnalysisBreadth), "unknown"),
+      ...(app.runtimeTemplateFileCount == null ? {} : {
+        runtimeTemplateFileCount: nonNegativeInteger(app.runtimeTemplateFileCount),
+      }),
       includeAuthoringTemplates: app.includeAuthoringTemplates,
       authoringTemplateSourceFileCount: nonNegativeInteger(app.authoringTemplateSourceFileCount),
       authoringTemplateLimit: app.authoringTemplateLimit == null

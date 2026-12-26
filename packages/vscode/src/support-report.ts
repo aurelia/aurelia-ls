@@ -847,6 +847,10 @@ class SupportRequestCancellation {
   }
 }
 
+function isCacheCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
 function projectServerSnapshot(value: unknown): AureliaSupportSnapshotResponse | null {
   if (
     value == null
@@ -860,18 +864,21 @@ function projectServerSnapshot(value: unknown): AureliaSupportSnapshotResponse |
   // cannot bypass the support report's privacy or payload assumptions merely by spoofing the schema version.
   const projected = JSON.parse(JSON.stringify(value, [...SERVER_SUPPORT_PROPERTY_ALLOWLIST])) as AureliaSupportSnapshotResponse;
   if (projected?.schemaVersion !== "aurelia-support-snapshot/1") return null;
-  // Version evidence is meaningful only at its cached project. Never allow arbitrary version properties elsewhere.
+  // These optional fields only have meaning at their original cache level. Older snapshots may omit them.
   const cache = "analysisCache" in value ? value.analysisCache : null;
   if (projected.analysisCache?.status === "available" && cache != null && typeof cache === "object"
-    && "compactOwnershipCount" in cache && typeof cache.compactOwnershipCount === "number"
-    && Number.isSafeInteger(cache.compactOwnershipCount) && cache.compactOwnershipCount >= 0) {
+    && "compactOwnershipCount" in cache && isCacheCount(cache.compactOwnershipCount)) {
     Object.assign(projected.analysisCache, { compactOwnershipCount: cache.compactOwnershipCount });
   }
   if (projected.analysisCache?.status === "available" && Array.isArray(projected.analysisCache.cachedApps)
     && cache != null && typeof cache === "object" && "cachedApps" in cache && Array.isArray(cache.cachedApps)) {
     for (const [index, app] of projected.analysisCache.cachedApps.entries()) {
       const raw: unknown = cache.cachedApps[index];
-      if (app != null && raw != null && typeof raw === "object" && "typeScript" in raw) {
+      if (app == null || raw == null || typeof raw !== "object") continue;
+      if ("runtimeTemplateFileCount" in raw && isCacheCount(raw.runtimeTemplateFileCount)) {
+        Object.assign(app, { runtimeTemplateFileCount: raw.runtimeTemplateFileCount });
+      }
+      if ("typeScript" in raw) {
         Object.assign(app, { typeScript: readAureliaSupportTypeScriptEnvironment(raw.typeScript) });
       }
     }

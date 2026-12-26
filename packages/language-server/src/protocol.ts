@@ -384,6 +384,8 @@ export interface AureliaSupportCachedAppSnapshot {
   readonly typeScript?: AureliaSupportTypeScriptEnvironment | null;
   readonly analysisDepth: string;
   readonly templateAnalysisBreadth: string;
+  /** Selected runtime documents, not authoring inputs. Absent for unscoped or older servers. */
+  readonly runtimeTemplateFileCount?: number;
   readonly includeAuthoringTemplates: boolean;
   readonly authoringTemplateSourceFileCount: number;
   readonly authoringTemplateLimit: number | null;

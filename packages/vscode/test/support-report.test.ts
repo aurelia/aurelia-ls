@@ -620,12 +620,13 @@ describe("SupportReportService", () => {
               analysisCache: {
                 status: "available",
                 compactOwnershipCount: requests.length === 1 ? 2 : "DO_NOT_EMBED_SERVER_OVERRIDE_SOURCE",
+                runtimeTemplateFileCount: 42, // Not meaningful at the cache root.
                 cachedApps: [
-                  { projectId: "project:1", typeScript: {
+                  { projectId: "project:1", runtimeTemplateFileCount: requests.length === 1 ? 3 : "DO_NOT_EMBED_SERVER_OVERRIDE_SOURCE", typeScript: {
                     analyzerVersion: "6.1.0-dev.20260709", workspaceVersion: "5.9.3",
                     versionRelation: "different-version", packageJsonPath: "DO_NOT_EMBED_SERVER_OVERRIDE_SOURCE",
                   } },
-                  { projectId: "project:2", typeScript: {
+                  { projectId: "project:2", runtimeTemplateFileCount: -1, typeScript: {
                     analyzerVersion: "6.0.3", workspaceVersion: "5.9.3-DO_NOT_EMBED_SERVER_OVERRIDE_SOURCE",
                     versionRelation: "different-version",
                   } },
@@ -684,8 +685,9 @@ describe("SupportReportService", () => {
     expect(report.servers.snapshots[0].snapshot.requests.recentTerminals[0].documentId)
       .toBe(report.workspace.activeDocument.documentId);
     expect(report.servers.snapshots[0].snapshot.analysisCache.compactOwnershipCount).toBe(2);
+    expect(report.servers.snapshots[0].snapshot.analysisCache).not.toHaveProperty("runtimeTemplateFileCount");
     expect(report.servers.snapshots[0].snapshot.analysisCache.cachedApps).toEqual([
-      { projectId: "project:1", typeScript: {
+      { projectId: "project:1", runtimeTemplateFileCount: 3, typeScript: {
         analyzerVersion: "6.1.0-dev.20260709", workspaceVersion: "5.9.3", versionRelation: "different-version",
       } },
       { projectId: "project:2", typeScript: {
@@ -707,6 +709,7 @@ describe("SupportReportService", () => {
     expect(JSON.stringify(report)).not.toContain("DO_NOT_EMBED_SERVER_OVERRIDE_SOURCE");
     const malformed = await service.createReport() as typeof report;
     expect(malformed.servers.snapshots[0].snapshot.analysisCache).not.toHaveProperty("compactOwnershipCount");
+    expect(malformed.servers.snapshots[0].snapshot.analysisCache.cachedApps[0]).not.toHaveProperty("runtimeTemplateFileCount");
     expect(JSON.stringify(malformed)).not.toContain("DO_NOT_EMBED_SERVER_OVERRIDE_SOURCE");
   });
 

@@ -135,6 +135,8 @@ describe("language-server support snapshot", () => {
         projectId: expect.stringMatching(/^project:[a-f0-9]{20}$/),
         typeScript: { analyzerVersion: "6.0.3", workspaceVersion: "5.9.3", versionRelation: "different-version" },
         analysisDepth: "binding-observation",
+        runtimeTemplateFileCount: 2,
+        authoringTemplateSourceFileCount: 1,
       })],
     });
     expect(response.process.memory.heapLimitBytes).toBe(2_147_483_648);
@@ -205,6 +207,7 @@ function fakeAnalysisCacheOverview() {
       templateAnalysisBreadth: "resource-local",
       includeAuthoringTemplates: true,
       authoringTemplateSourceFileCount: 1,
+      runtimeTemplateFileCount: 2,
       authoringTemplateLimit: 1,
       profile: {
         typeScript: {
