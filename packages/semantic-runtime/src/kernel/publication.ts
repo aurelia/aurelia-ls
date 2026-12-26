@@ -650,6 +650,9 @@ export class SealedKernelPublicationCandidate {
     handle: string,
     detailKind: string,
   ): boolean {
+    if (surface === KernelPublicationSurface.Record && this.installedRecordRevisions.has(handle as KernelRecordHandle)) {
+      return this.#recordRevisions.get(handle as KernelRecordHandle)?.actualKind === detailKind;
+    }
     return this.#retainedOutputsByKey.get(stagedRevisionKey(surface, handle))?.detailKind === detailKind;
   }
 
@@ -741,6 +744,7 @@ export class KernelPublicationDecisionPreviewCandidate {
     private readonly assertCurrentValue: () => void,
     /** Still require exact manifest membership, owner, identity and kind; no comparison for these rows. */
     readonly installing: readonly KernelPublicationEntryDescriptor[],
+    private readonly installedKind: (handle: KernelRecordHandle) => string | null,
   ) {
     if (authority !== kernelPublicationDecisionPreviewCandidateAuthority) {
       throw new Error('Kernel publication decision preview candidates can only be minted by staged publication.');
@@ -756,6 +760,7 @@ export class KernelPublicationDecisionPreviewCandidate {
     handle: string,
     detailKind: string,
   ): boolean {
+    if (surface === KernelPublicationSurface.Record && this.installedKind(handle as KernelRecordHandle) === detailKind) return true;
     return publicationEntryFromIndexes(
       this.#retainedOutputIndexes,
       stagedRevisionKey(surface, handle),
@@ -808,6 +813,7 @@ function mintKernelPublicationDecisionPreviewCandidate(
   hasStagedRecord: (handle: KernelRecordHandle) => boolean,
   assertCurrent: () => void,
   installing: readonly KernelPublicationEntryDescriptor[],
+  installedKind: (handle: KernelRecordHandle) => string | null,
 ): KernelPublicationDecisionPreviewCandidate {
   return new KernelPublicationDecisionPreviewCandidate(
     kernelPublicationDecisionPreviewCandidateAuthority,
@@ -822,6 +828,7 @@ function mintKernelPublicationDecisionPreviewCandidate(
     hasStagedRecord,
     assertCurrent,
     installing,
+    installedKind,
   );
 }
 
@@ -933,6 +940,10 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
   private readonly hotDetailAdmissionWriters = new Map<HotDetailHandle, Set<KernelPublicationWriterId>>();
   private readonly activityByWriter = new Map<KernelPublicationWriterId, number>();
   private readonly carriedOutputsByKey = new Map<string, KernelPublicationEntryDescriptor & { readonly index: number }>();
+  // Issue a record receipt only after the whole carry succeeds. A nested carry
+  // may finish before an older staged ordinal, so snapshot completion, not staging.
+  private readonly installedAt: number[] = [];
+  private installation = 0;
   private readonly stagedMaterializationsByOwner = new Map<
     MaterializationOwnerHandle,
     MaterializationRecord[]
@@ -1549,7 +1560,13 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
     );
     // The prospective view owns a frozen, deduplicated batch. Only a successful publication
     // extends the retained prefix; never clone the entire prior prefix for each sibling.
+    const epoch = installRecords ? ++this.installation : 0;
     for (const [key, output] of outputs) {
+      if (epoch && output.surface === KernelPublicationSurface.Record) {
+        const revision = this.recordRevisions.get(output.handle as KernelRecordHandle)!;
+        this.installedAt[revision.mutationOrdinal!] = epoch;
+        continue;
+      }
       this.carriedOutputsByKey.set(key, { ...output, index: this.carriedOutputsByKey.size });
     }
     return reads;
@@ -1634,6 +1651,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
       this.assertProspectiveCarryReadView(prospectiveCarry);
     }
     // Preserve the preview's exact retained snapshot even when a later carry extends the index.
+    const epoch = this.installation;
     const retainedCount = this.carriedOutputsByKey.size;
     const retainedOutputIndexes: RetainedOutputIndex[] = [{
       get: (key) => {
@@ -1723,6 +1741,11 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
         }
       },
       Object.freeze(installing),
+      handle => {
+        const row = this.recordRevisions.get(handle);
+        return row?.mutationOrdinal != null && (this.installedAt[row.mutationOrdinal] ?? Infinity) <= epoch
+          ? row.actualKind : null;
+      },
     );
   }
 

@@ -2987,8 +2987,9 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       entry.committedCurrentness.capture(computationGenerationCurrentnessKey(entry.computationId)),
     );
     this.replaceReadIndex(previousState?.reads ?? [], committedReads, entry.computationId);
-    this.commitProducerReplacement(previousState?.outputs ?? [], outputs, entry.computationId);
-    this.commitChildReplacement(previousState?.children ?? [], childPreparation.states);
+    const installed = candidate.installedRecordRevisions.size ? candidate.installedRecordRevisions : null;
+    this.commitProducerReplacement(previousState?.outputs ?? [], outputs, entry.computationId, installed);
+    this.commitChildReplacement(previousState?.children ?? [], childPreparation.states, installed);
     entry.state = nextState;
     entry.admittedGenerationDomains.clear();
     const transition = new ComputationTransition(
@@ -3083,13 +3084,16 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     previous: readonly ComputationOutput[],
     next: readonly ComputationOutput[],
     computationId: ComputationId,
+    installed: ReadonlyMap<KernelRecordHandle, number> | null = null,
   ): void {
     for (const output of previous) {
+      if (isInstalled(output, installed)) continue;
       if (this.producerByKey.get(output.readKey) === computationId) {
         this.producerByKey.delete(output.readKey);
       }
     }
     for (const output of next) {
+      if (isInstalled(output, installed)) continue;
       this.producerByKey.set(output.readKey, computationId);
     }
   }
@@ -3134,6 +3138,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
   private commitChildReplacement(
     previous: readonly ComputationChildState[],
     next: readonly ComputationChildState[],
+    installed: ReadonlyMap<KernelRecordHandle, number> | null = null,
   ): void {
     for (const child of previous) {
       for (const readKey of computationChildReadKeys(child)) {
@@ -3144,6 +3149,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
         }
       }
       for (const output of child.outputs) {
+        if (isInstalled(output, installed)) continue;
         if (this.childProducerByKey.get(output.readKey) === child.childId) {
           this.childProducerByKey.delete(output.readKey);
         }
@@ -3163,12 +3169,20 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
         readers.add(child.childId);
       }
       for (const output of child.outputs) {
+        if (isInstalled(output, installed)) continue;
         this.childProducerByKey.set(output.readKey, child.childId);
       }
       this.childProducerByKey.set(computationChildResultReadKey(child.childId), child.childId);
     }
   }
 
+}
+
+// Producer identities for installed rows have already been checked on both sides
+// of the commit. Reader membership, including negatives, is still replaced.
+function isInstalled(output: ComputationOutput, installed: ReadonlyMap<KernelRecordHandle, number> | null): boolean {
+  return installed != null && output.surface === KernelPublicationSurface.Record
+    && installed.has(output.handle as KernelRecordHandle);
 }
 
 function preparedComputationChildHasContent(child: PreparedComputationChild): boolean {

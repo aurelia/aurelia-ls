@@ -1699,6 +1699,7 @@ describe("computation lifecycle", () => {
       new Map(),
       [],
       [],
+      new Map(),
     )).toThrow(/only be minted by sealing staged publication/);
   });
 
@@ -1881,7 +1882,7 @@ describe("computation lifecycle", () => {
     ]);
   });
 
-  test("retains a preview's own prefix when later sibling carries extend the candidate", () => {
+  test.each([false, true])("retains only the preview's completed prefix (install: %s)", install => {
     const store = new KernelStore("publication-carry-prefix");
     const writer = "test:carry-prefix" as KernelPublicationWriterId;
     const files = ["a", "b", "c"].map((name) => new SourceFileAddress(
@@ -1896,17 +1897,71 @@ describe("computation lifecycle", () => {
     const staged = new StagedKernelPublicationContext(store, previous.manifest, writer);
     const outputs = files.map(({ handle, kind }) => ({ surface: KernelPublicationSurface.Record, handle, detailKind: kind }));
     const [first, second, third] = outputs.map((entry) => staged.createProspectiveCarryReadView([entry]));
-    staged.carryFrom(writer, first!);
+    staged.carryFrom(writer, first!, install);
     const preview = staged.toDecisionPreviewCandidate("first plus second", outputs.slice(0, 2), second);
-    staged.carryFrom(writer, second!);
-    staged.carryFrom(writer, third!);
+    staged.carryFrom(writer, second!, install);
+    staged.carryFrom(writer, third!, install);
     expect(() => preview.assertCurrent()).toThrow(/stale/);
     const final = staged.seal("all siblings");
     const retained = (index: Pick<SealedKernelPublicationCandidate, "explicitlyRetains">) =>
       outputs.map(({ surface, handle, detailKind }) => index.explicitlyRetains(surface, handle, detailKind));
     expect(retained(preview)).toEqual([true, true, false]);
     expect(retained(final)).toEqual([true, true, true]);
+    expect(final.plan.batch.records).toHaveLength(install ? 0 : 3);
     staged.finishCandidateBindings(false);
+  });
+
+  test("a superseded install cannot transfer a sibling's unchanged row or its reader edge", () => {
+    const store = new KernelStore("install-transfer");
+    const lifecycle = new ComputationLifecycleRegistry(store);
+    const begin = () => lifecycle.begin(locus("install-transfer"));
+    const pre = childLocus("pre");
+    const left = childLocus("left");
+    const right = childLocus("right");
+    const file = (name: string) => new SourceFileAddress(store.handles.address(name), "test", name, SourceLanguage.Html);
+    const source = file("source");
+    const view = file("view");
+    const sourceKey = computationRecordReadKey(source.handle);
+    const viewKey = computationRecordReadKey(view.handle);
+    const consume = (run: ComputationRun, reader: ComputationLocus) => run.withChild(reader, () => {
+      expect(run.read(source.handle)).toBe(source);
+      run.publish(publication("view", [view]));
+    });
+    const initial = begin();
+    initial.withChildPartition(() => {
+      initial.withChild(pre, () => initial.publish(publication("source", [source])));
+      consume(initial, left);
+    });
+    expect(initial.commit().state).toBe(ComputationCommitState.Committed);
+    const prior = lifecycle.readState(initial.computationId);
+    const writer = lifecycle.childProducerFor(sourceKey);
+    const previousReader = lifecycle.childProducerFor(viewKey);
+    const prepare = (run: ComputationRun) => run.withChildPartition(() => {
+      expect(run.tryInstallChild(pre)).not.toBeNull();
+      consume(run, right);
+    });
+    const superseded = begin();
+    prepare(superseded);
+    const successors: ComputationRun[] = [];
+    superseded.observe(validationRead("input:transfer", "current", () => successors.push(begin())));
+    expect(superseded.commit().state).toBe(ComputationCommitState.RejectedSuperseded);
+    expect(lifecycle.readState(initial.computationId)).toBe(prior);
+    expect(lifecycle.childReadersFor(sourceKey)).toEqual([previousReader]);
+    expect(lifecycle.childProducerFor(viewKey)).toBe(previousReader);
+
+    expect(successors).toHaveLength(1);
+    const winner = successors[0]!;
+    prepare(winner);
+    const { state, transition } = winner.commit();
+    expect(state).toBe(ComputationCommitState.Committed);
+    expect(transition.installedRecordCount).toBe(1);
+    expect(transition.publications.map(row => row.decision)).toEqual(["retain", "retain"]);
+    const nextReader = transition.children.find(c => c.locus.reconciliationKey === right.reconciliationKey)!.childId;
+    expect(nextReader).not.toBe(previousReader);
+    expect(lifecycle.producerFor(sourceKey)).toBe(initial.computationId);
+    expect(lifecycle.childProducerFor(sourceKey)).toBe(writer);
+    expect(lifecycle.childProducerFor(viewKey)).toBe(nextReader);
+    expect(lifecycle.childReadersFor(sourceKey)).toEqual([nextReader]);
   });
 
   test("previews only requested retention decisions and rejects a stale targeted candidate", () => {
