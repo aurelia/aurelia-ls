@@ -1655,6 +1655,8 @@ export interface EmbeddedValidationRequest {
 export interface SourceOwnershipParams {
   readonly uri: string;
   readonly embeddedValidation?: EmbeddedValidationRequest;
+  /** One existing Related read for this exact open template, never a workspace inventory. */
+  readonly relatedSources?: { readonly documentVersion: number; readonly previousResultId?: string };
 }
 
 /** One exact boot-authored project admission, expressed only in URI-safe transport vocabulary. */
@@ -1698,6 +1700,8 @@ export type ActiveFileCheckResponse =
   ));
 
 export interface SourceOwnershipResponse extends TemplateOwnershipLimits {
+  /** Absent unless the requested projection shares the same proved project and presentation. */
+  readonly relatedSources?: RelatedFileSourcesResponse & { readonly documentVersion: number };
   /** Exact revision examined for embedded validation. Null diagnostics keep the native language mode. */
   readonly embeddedValidation?: {
     readonly revision: string;

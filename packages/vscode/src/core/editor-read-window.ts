@@ -10,15 +10,16 @@ const MAX_QUEUE_WAIT_MS = 60_000;
 const HANDOFF_MS = 20;
 const MAX_FOREGROUND_TURNS = 3;
 
-const deadline = new AsyncLocalStorage<number>();
+const discovery = new AsyncLocalStorage<{ deadline: number; attempted: boolean }>();
 
 /** One bound across an entire discovery read, including currentness retries.
  * A cancellation token can be shared by independent calls; it isn't an ID. */
 export function withDiscoveryDeadline<T>(request: () => Promise<T>): Promise<T> {
-  return deadline.run(performance.now() + MAX_QUEUE_WAIT_MS, request);
+  return discovery.run({ deadline: performance.now() + MAX_QUEUE_WAIT_MS, attempted: false }, request);
 }
 
 type Turn = "normal" | "foreground" | "inactive";
+type WhileWaiting<T> = (offer: (answer: T) => boolean) => () => void;
 interface Waiter {
   readonly uri?: string;
   readonly resume: () => void;
@@ -107,25 +108,37 @@ export class EditorReadWindow {
 
   background<T>(
     token: CancellationToken | undefined, current: () => boolean, request: () => Promise<T>,
+    whileWaiting?: WhileWaiting<NoInfer<T>>,
   ): Promise<T> {
+    const read = discovery.getStore();
+    const first = read && !read.attempted;
+    if (read) read.attempted = true;
     if (!this.#running && !this.#inactive.size) return this.run(request);
-    return this.#enqueue(token, current, request);
+    return this.#enqueue(token, current, request, undefined, first ? whileWaiting : undefined);
   }
 
   #enqueue<T>(
     token: CancellationToken | undefined, current: () => boolean, request: () => Promise<T>, uri?: string,
+    whileWaiting?: WhileWaiting<T>,
   ): Promise<T> {
     const queue = uri ? this.#inactive : this.#passive;
     const stop = beginReadWait(uri ? "inactive" : "passive");
     return new Promise<T>(resolve => {
+      let stopOffering: (() => void) | undefined;
       // Another provider's release or a visibility event can drain this
       // queue. The resumed request must still run in its own delivery,
       // timing and retry context, not the context of whoever woke it.
-      const resume = AsyncLocalStorage.bind(() => {
-        if (!queue.delete(waiter)) return;
+      const resume = AsyncLocalStorage.bind((projection?: { value: T }) => {
+        if (!queue.delete(waiter)) return false;
         stop?.();
+        stopOffering?.();
         clearTimeout(timer);
         cancellation?.dispose();
+        if (projection) {
+          resolve(projection.value);
+          this.#drain();
+          return true;
+        }
         if (uri && !queue.size) {
           this.#visibility?.dispose();
           this.#visibility = undefined;
@@ -147,16 +160,20 @@ export class EditorReadWindow {
           }
           return request();
         }, uri ? "inactive" : "normal"));
+        return false;
       });
       // A stuck predecessor must not disable live readers forever. This
       // bounds queueing only; never time out an actual operation here.
-      const end = uri ? undefined : deadline.getStore();
+      const end = uri ? undefined : discovery.getStore()?.deadline;
       const remaining = end == null ? MAX_QUEUE_WAIT_MS : Math.max(0, end - performance.now());
       const timer = setTimeout(resume, remaining);
       const waiter = { uri, resume };
       queue.add(waiter);
       // Do not dispose before a synchronously firing subscription returns.
       const cancellation = token?.onCancellationRequested(() => queueMicrotask(resume));
+      stopOffering = whileWaiting?.(value =>
+        !token?.isCancellationRequested && current() && resume({ value }));
+      if (!queue.has(waiter)) stopOffering?.(); // Synchronous offer during registration.
       if (token?.isCancellationRequested || !remaining) resume();
     });
   }

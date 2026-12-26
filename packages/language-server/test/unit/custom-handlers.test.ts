@@ -316,7 +316,7 @@ describe("related file admission", () => {
     "example", 2, 2, 2, "authored-direct", "connectivity-inconclusive", 1,
   );
 
-  function setup() {
+  function setup(kind = "resource-library-authoring") {
     const ctx = createMockContext();
     const owners = new Map([
       [view, ["ui"]], [script, ["ui"]], [other, ["example"]], [shared, ["example", "ui"]],
@@ -335,11 +335,13 @@ describe("related file admission", () => {
         projectKey, projectRootDir: defaultWorkspaceRoot, role: "template",
       })) },
     }));
-    const templateDocumentOwnership = vi.fn(async (projectKey: string) => {
+    const templateDocumentOwnership = vi.fn(async (request: string | { projectKey: string }) => {
+      const projectKey = typeof request === "string" ? request : request.projectKey;
       if (projectKey === "example") throw refusal;
       const source = (path: string) => ({ path });
       return { value: {
         projectKey,
+        ...(typeof request !== "string" && { projectAnalysisKind: kind }),
         sources: [source("src/panel.html"), source("shared.html")],
         components: projectKey !== "ui" ? [] : [
           { elementName: "panel", templateSource: source("src/panel.html"), targetDeclarationSource: source("src/panel.ts") },
@@ -350,8 +352,62 @@ describe("related file admission", () => {
     const operation = createTestOperation({ workspaceSummary, projectCandidates, authoredSourceOwnership, templateDocumentOwnership });
     const read = (scope?: readonly string[], previous?: string) =>
       handleRelatedFileSources(ctx as never, operation, previous, scope);
-    return { read, ctx, operation, templateDocumentOwnership, authoredSourceOwnership, workspaceSummary, projectCandidates };
+    let current = true;
+    const probe = (params = { documentVersion: 4 } as { documentVersion: number; previousResultId?: string }, uri = view) =>
+      handleSourceOwnership({
+        ...ctx, presentations: {
+          capture: () => ({ version: 4, isCurrent: () => current }),
+          inspect: () => ({ shared: false, issue: null }),
+        },
+      } as never, { uri, relatedSources: params }, operation);
+    return {
+      read, probe, ctx, operation, templateDocumentOwnership, authoredSourceOwnership, workspaceSummary, projectCandidates,
+      invalidate: () => { current = false; },
+    };
   }
+
+  test.each(["app-world", "resource-library-authoring"])("shares only the active %s proof with the exact key projection", async kind => {
+    const h = setup(kind);
+    const response = await h.probe();
+    expect(h.templateDocumentOwnership.mock.calls).toEqual([[{ projectKey: "ui", includeOwnershipAnalysisKind: true }]]);
+    expect(h.projectCandidates).not.toHaveBeenCalled();
+    expect(h.workspaceSummary).not.toHaveBeenCalled();
+    const separate = await h.read([view]);
+    expect(response.relatedSources).toEqual({ ...separate, documentVersion: 4 });
+    expect(response.relatedSources?.uris).toEqual([view, script]);
+    expect((await h.probe({ documentVersion: 4, previousResultId: separate.resultId })).relatedSources)
+      .toEqual({ documentVersion: 4, resultId: separate.resultId, uris: null });
+  });
+
+  test("does not generalize a template claim across project or presentation boundaries", async () => {
+    const h = setup();
+    expect((await h.probe({ documentVersion: 3 })).relatedSources).toBeUndefined();
+    expect((await h.probe({ documentVersion: 4 }, shared)).relatedSources).toBeUndefined();
+    expect(h.templateDocumentOwnership.mock.calls.every(([request]) => typeof request === "string")).toBe(true);
+    expect((await setup("outside-aurelia").probe()).relatedSources).toBeUndefined();
+    h.authoredSourceOwnership.mockImplementationOnce(async () => ({
+      value: { owners: [{ projectKey: "ui", projectRootDir: defaultWorkspaceRoot, role: "template" }] },
+    })).mockImplementationOnce(async () => {
+      h.invalidate();
+      return { value: { owners: [] } };
+    });
+    expect((await h.probe()).relatedSources).toBeUndefined();
+  });
+
+  test("a failed optional projection neither asserts a pair nor poisons an independently proved owner", async () => {
+    const h = setup();
+    h.templateDocumentOwnership.mockRejectedValueOnce(new Error("classification failed"));
+    const plain = await h.probe();
+    expect(plain.templateOwned).toBe(true);
+    expect(plain.relatedSources).toBeUndefined();
+    expect(h.templateDocumentOwnership).toHaveBeenLastCalledWith("ui");
+    h.authoredSourceOwnership.mockImplementationOnce(async () => ({
+      value: { owners: [{ projectKey: "ui", projectRootDir: defaultWorkspaceRoot, role: "template" }] },
+    })).mockRejectedValueOnce(new Error("counterpart failed"));
+    const fallback = await h.probe();
+    expect(fallback.templateOwned).toBe(true);
+    expect(fallback.relatedSources).toBeUndefined();
+  });
 
   test("opens only the exact visible owner once, retaining its paired shortcut but not an ambiguous one", async () => {
     const h = setup();

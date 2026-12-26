@@ -1,0 +1,185 @@
+import { describe, expect, test } from "vitest";
+import { CancellationTokenSource, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
+import { createMiddleware } from "../../out/client-middleware.js";
+import { ActiveTemplateOwnership } from "../../out/core/active-template-ownership.js";
+import { EditorRequestTimings } from "../../out/core/editor-request-timing.js";
+import { EditorReadWindow, withDiscoveryDeadline } from "../../out/core/editor-read-window.js";
+import { LspFacade } from "../../out/core/lsp-facade.js";
+import { createVscodeApi } from "../helpers/vscode-stub.js";
+
+const owner = "aurelia/sourceOwnership";
+const keys = "aurelia/getRelatedFileSources";
+const uri = "file:///app/panel.html";
+const paired = { resultId: "result", uris: [uri, "file:///app/panel.ts"] };
+const fallback = { resultId: "fallback", uris: [uri] };
+const answer = { templateOwned: true, sourceUri: uri, owners: [{ role: "template" }] };
+
+function fixture() {
+  const { vscode, recorded } = createVscodeApi();
+  const doc = { uri: vscode.Uri.parse(uri), version: 1, languageId: "html", isClosed: false, text: "", getText: () => "" };
+  recorded.fireDocumentOpened(doc);
+  vscode.window.activeTextEditor = { document: doc } as never;
+  const calls: { method: string; requested?: { documentVersion: number; previousResultId?: string } }[] = [];
+  let reply = async (): Promise<unknown> => ({ ...answer, relatedSources: { ...paired, documentVersion: 1 } });
+  let release!: () => void;
+  const busy = new Promise<void>(resolve => { release = resolve; });
+  const primary = new CancellationTokenSource(), secondary = new CancellationTokenSource();
+  const timings = new EditorRequestTimings();
+  const raw = {
+    sendRequest: (method: string, params: unknown, token = secondary.token) =>
+      send(method, params, token, async (_method, actual) => {
+        calls.push({ method, requested: (actual as { relatedSources?: never })?.relatedSources });
+        if (method === "textDocument/diagnostic") return busy;
+        return method === owner ? reply() : fallback;
+      }),
+  };
+  const session = { workspace: { key: "app", uri: "file:///app" }, incarnation: 1, client: raw };
+  const manager = {
+    client: raw, sessions: [session], currentIncarnation: () => session.incarnation, sessionForUri: () => session,
+    onDidChangeSessions: () => ({ dispose() {} }),
+  };
+  const logger = { child: () => ({ debug() {}, warn() {} }) };
+  const facade = new LspFacade(manager as never, logger as never, timings);
+  const middleware = createMiddleware(vscode as never, logger as never, manager as never);
+  const send = timings.wrap(session.workspace.uri, middleware).sendRequest!;
+  const block = raw.sendRequest("textDocument/diagnostic", { textDocument: { uri } }, new CancellationTokenSource().token);
+  const snapshot = () => timings.snapshot(() => "app").recent;
+  return {
+    calls, doc, primary, secondary, release, snapshot,
+    respond: (read: typeof reply) => { reply = read; },
+    current: () => new ActiveTemplateOwnership(doc as never, primary.token)
+      .run(() => facade.getSourceOwnership(uri, primary.token)),
+    ordinary: () => facade.getSourceOwnership(uri, primary.token),
+    read: (sourceUris = [uri], previous?: string) =>
+      facade.getRelatedFileSources(session as never, secondary.token, previous, sourceUris),
+    dispose: async () => {
+      release();
+      await block;
+      facade.dispose();
+      primary.dispose();
+      secondary.dispose();
+    },
+  };
+}
+
+describe("visible Related sources at active ownership handoff", () => {
+  test("answers both real readers in one owner turn without inventing a second attempt", async () => {
+    const h = fixture();
+    try {
+      const queued = h.read();
+      expect(await h.current()).toMatchObject(answer);
+      expect(h.calls.map(x => x.method)).toEqual(["textDocument/diagnostic", owner]);
+      expect(h.calls[1].requested?.documentVersion).toBe(1);
+      expect(await queued).toEqual(paired);
+      const trace = h.snapshot(), served = trace.find(r => r.method === owner)!;
+      expect(trace.find(r => r.method === keys)).toMatchObject({
+        servedBy: served.logicalRequest, attempts: [], outcome: "returned",
+      });
+      expect(served.attempts).toHaveLength(1);
+    } finally { await h.dispose(); }
+  });
+
+  test("preserves an unchanged result id only for its own request", async () => {
+    const h = fixture();
+    try {
+      const known = h.read([uri], "previous");
+      h.respond(async () => ({ ...answer, relatedSources: { documentVersion: 1, resultId: "previous", uris: null } }));
+      await h.current();
+      expect(h.calls[1].requested?.previousResultId).toBe("previous");
+      expect(await known).toEqual({ resultId: "previous", uris: null });
+    } finally { await h.dispose(); }
+  });
+
+  test.each(["old server", "wrong version", "mismatched result id", "wrong URI", "unknown keys", "malformed", "throwing getter"])(
+    "leaves the live key request intact: %s", async kind => {
+      const h = fixture();
+      try {
+        const queued = h.read();
+        const result = {
+          ...answer, sourceUri: kind === "wrong URI" ? "file:///app/other.html" : uri,
+          relatedSources: kind === "old server" ? undefined : {
+            ...paired, documentVersion: kind === "wrong version" ? 2 : 1,
+            uris: kind === "mismatched result id" ? null : kind === "malformed" ? [17] : kind === "unknown keys" ? undefined : paired.uris,
+          },
+        };
+        if (kind === "throwing getter") Object.defineProperty(result.relatedSources!, "uris", {
+          get: () => { throw new Error("malformed"); },
+        });
+        h.respond(async () => result);
+        expect((await h.current())?.templateOwned).toBe(true);
+        h.release();
+        expect(await queued).toEqual(fallback);
+        expect(h.calls.filter(c => c.method === keys)).toHaveLength(1);
+      } finally { await h.dispose(); }
+    },
+  );
+
+  test.each(["solo", "multiple", "different", "edited", "discovery"])("no extra proof for %s", async kind => {
+    const h = fixture();
+    try {
+      const peer = "file:///app/second.html";
+      const wait = kind === "solo" ? null : h.read(kind === "multiple" ? [uri, peer] : kind === "different" ? [peer] : [uri]);
+      if (kind === "edited") h.doc.version++;
+      const primary = kind === "discovery" ? h.ordinary() : h.current();
+      if (kind === "discovery") h.release();
+      await primary;
+      h.release();
+      if (wait) expect(await wait).toEqual(fallback);
+      expect(h.calls.find(x => x.method === owner)?.requested).toBeUndefined();
+    } finally { await h.dispose(); }
+  });
+
+  test("a stale active attempt does not claim keys on its retry", async () => {
+    const h = fixture();
+    let attempts = 0;
+    h.respond(async () => {
+      if (!attempts++) throw new ResponseError(LSPErrorCodes.ContentModified, "stale");
+      return { ...answer, relatedSources: { ...paired, documentVersion: 1 } };
+    });
+    try {
+      const queued = h.read();
+      expect(await h.current()).toMatchObject(answer);
+      expect(h.calls.filter(c => c.method === owner).map(c => c.requested?.documentVersion)).toEqual([1, undefined]);
+      h.release();
+      expect(await queued).toEqual(fallback);
+    } finally { await h.dispose(); }
+  });
+
+  test("cancelling the parked request does not revoke the active response or release withdrawn keys", async () => {
+    const h = fixture();
+    try {
+      const queued = expect(h.read()).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+      h.respond(async () => { h.secondary.cancel(); return { ...answer, relatedSources: { ...paired, documentVersion: 1 } }; });
+      expect(await h.current()).toMatchObject(answer);
+      await queued;
+      expect(h.calls.some(c => c.method === keys)).toBe(false);
+      expect(h.snapshot().find(r => r.method === keys)?.servedBy).toBeUndefined();
+    } finally { await h.dispose(); }
+  });
+
+  test("cancelling the owner leaves the parked reader its own operation", async () => {
+    const h = fixture();
+    try {
+      const queued = h.read();
+      h.respond(async () => { h.primary.cancel(); return { ...answer, relatedSources: { ...paired, documentVersion: 1 } }; });
+      await expect(h.current()).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+      h.release();
+      expect(await queued).toEqual(fallback);
+      expect(h.snapshot().find(r => r.method === keys)?.servedBy).toBeUndefined();
+    } finally { await h.dispose(); }
+  });
+
+  test("an offer made during registration still releases the observer exactly once", async () => {
+    const window = new EditorReadWindow();
+    let disposed = 0;
+    const predecessor = window.run(async () => {});
+    const queued = withDiscoveryDeadline(() =>
+      window.background(undefined, () => true, async () => "wire", complete => {
+        expect(complete("already proved")).toBe(true);
+        return () => { disposed++; };
+      }));
+    await predecessor;
+    expect(await queued).toBe("already proved");
+    expect(disposed).toBe(1);
+  });
+});

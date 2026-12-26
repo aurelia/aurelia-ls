@@ -24,6 +24,7 @@ import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import { EditorReadDelivery } from "./core/editor-read-delivery.js";
 import { activeOwnershipRead } from "./core/active-template-ownership.js";
+import { RelatedSourceHandoff } from "./core/related-source-handoff.js";
 import type { WatchImpact } from "./core/watch-impact.js";
 import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
 import { EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
@@ -299,6 +300,7 @@ function prioritizeEditorReads(
   send: NonNullable<Middleware["sendRequest"]>,
 ): NonNullable<Middleware["sendRequest"]> {
   const admission = client.initialConfirmation;
+  const related = new RelatedSourceHandoff(vscode);
   let opening: Promise<boolean> | undefined;
   if (admission) {
     // Let initial diagnostic pulls enter first. A separate cold graph for
@@ -344,6 +346,11 @@ function prioritizeEditorReads(
     // Only the active editor's explicit ownership transition carries a
     // startup deadline. Don't make it wait for decorations or SDK conversion.
     const active = method === AureliaProtocolRequest.SourceOwnership && activeOwnershipRead(params, token);
+    const park = method === AureliaProtocolRequest.RelatedFileSources
+      ? related.park(params, token, doc =>
+          captureEditorTarget(vscode, client, { textDocument: { uri: doc.uri.toString() } }, doc).current)
+      : undefined;
+    const issue = () => active ? related.send(active, params, p => send(type, p, token, next)) : dispatch();
     // The SDK already chose a connection and synchronized its open documents.
     // Never apply a queued position to a different buffer or Worker.
     const target = active
@@ -363,13 +370,13 @@ function prioritizeEditorReads(
         if (!target.sameBuffer()) {
           throw new ResponseError(LSPErrorCodes.ContentModified, "Editor changed during workspace confirmation.");
         }
-        if (active) return dispatch();
+        if (active) return issue();
         const admitted = captureEditorTarget(vscode, client, params);
-        return reads.background(token, admitted.current, dispatch);
+        return reads.background(token, admitted.current, dispatch, park);
       });
       return active ? reads.run(after) : after();
     }
-    return active || target.incarnation == null ? reads.run(dispatch) : reads.background(token, target.current, dispatch);
+    return active || target.incarnation == null ? reads.run(issue) : reads.background(token, target.current, dispatch, park);
   };
 }
 

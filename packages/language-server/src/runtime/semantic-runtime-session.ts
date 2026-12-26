@@ -177,7 +177,7 @@ export interface SemanticRuntimeLspOperation {
     templateResourceScopeIdentityKey: string | null,
   ): Promise<SemanticRuntimeAnswer<SemanticResourceAvailabilityExplanationResult>>;
   templateDocumentOwnership(
-    project: string | { readonly sourceFilePath: string },
+    project: string | { readonly sourceFilePath: string } | { readonly projectKey: string; readonly includeOwnershipAnalysisKind: true },
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateDocumentOwnershipResult>>;
   templateInlayHints(document: TextDocument): Promise<SemanticRuntimeAnswer<SemanticTemplateInlayHintsResult>>;
   templateSemanticTokens(document: TextDocument): Promise<SemanticRuntimeAnswer<SemanticTemplateSemanticTokensResult>>;
@@ -1719,7 +1719,7 @@ export class SemanticRuntimeLspSession {
   }
 
   private async templateDocumentOwnership(
-    project: string | { readonly sourceFilePath: string },
+    project: Parameters<SemanticRuntimeLspOperation["templateDocumentOwnership"]>[0],
     token: SemanticRuntimeLspRequestToken,
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateDocumentOwnershipResult>> {
     const runtime = this.runtimeForOperation(token);
