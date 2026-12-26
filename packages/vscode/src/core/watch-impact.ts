@@ -33,6 +33,7 @@ export class WatchImpact {
   #client?: LanguageClient;
   #failed: FileEvent[] = [];
   #session = 0;
+  #activation?: { id: number; event: FileEvent; matched: boolean };
   readonly #sending = new Set<number>();
   readonly #pending = new Set<number>();
   readonly #waiters = new Set<() => void>();
@@ -59,8 +60,38 @@ export class WatchImpact {
       queue.resolve(); // A retired connection must never flush into its successor.
     }
     this.#pending.clear();
+    this.#activation = undefined;
     this.#sending.clear();
     this.#notify();
+  }
+
+  /** Package and native config events have a separate, global sender.
+   * Re-admission can prove it is safe to ask again, never that the old
+   * answer was unchanged. Keep at most one overlapping handoff alive. */
+  activation(event: FileEvent, admitted: Promise<boolean>): void {
+    if (!this.#readers && !this.#waiters.size) return;
+    const superseded = this.#activation != null;
+    if (superseded) this.#unknown = this.#id;
+    const id = ++this.#id;
+    this.#activation = { id, event, matched: false };
+    if (superseded) this.#notify();
+    const finish = (ok: boolean) => {
+      if (this.#activation?.id !== id) return;
+      this.#activation = undefined;
+      if (ok) this.#changed = Math.max(this.#changed, id);
+      else this.#unknown = Math.max(this.#unknown, id);
+      this.#notify();
+    };
+    void admitted.then(finish, () => finish(false));
+  }
+
+  /** Only suppress the SDK duplicate while the exact global handoff
+   * is pending. A missing, different or later event stays uncertain. */
+  matchesActivation(event: FileEvent): boolean {
+    const active = this.#activation;
+    if (!active || active.matched || active.event.uri !== event.uri || active.event.type !== event.type) return false;
+    active.matched = true;
+    return true;
   }
 
   dispose(): void {
@@ -151,13 +182,17 @@ export class WatchImpact {
   }
 
   end(): void {
-    if (--this.#readers === 0) this.#pending.clear();
+    if (--this.#readers === 0) {
+      this.#pending.clear();
+      // Another provider may still be awaiting admission before begin().
+      if (!this.#waiters.size) this.#activation = undefined;
+    }
   }
 
   /** null at entry means only ordering is required. At delivery every
    * crossing batch must also have been classified by this exact Worker. */
   waiting(since: number | null): boolean {
-    if (this.#sending.size) return true;
+    if (this.#sending.size || this.#activation) return true;
     if (since != null) for (const id of this.#pending) if (id > since) return true;
     return false;
   }
@@ -191,6 +226,7 @@ export class WatchImpact {
       return await (token ? untilContextCancellation(ready, token).catch(() => false) : ready);
     } finally {
       this.#waiters.delete(check);
+      if (!this.#readers && !this.#waiters.size) this.#activation = undefined;
       clearTimeout(timer);
       stop?.();
     }

@@ -238,6 +238,7 @@ interface PendingTopologyChange {
   readonly uri: Uri;
   readonly type: FileChangeType;
   readonly workspaceKeys: ReadonlySet<string>;
+  readonly notified: WeakSet<LanguageClient>;
 }
 
 type LifecycleAwaitResult<T> =
@@ -345,6 +346,7 @@ export class AureliaLanguageClient {
   readonly #recordedClientFailures = new WeakSet<LanguageClient>();
   #lifecycleIntent = createLifecycleIntent(0);
   #pendingTopologyChanges = new Map<string, PendingTopologyChange>();
+  readonly #lastConfirmedAdmission = new WeakMap<LanguageClient, LifecycleIntent>();
   // A global request dominates later topology-only requests until one current
   // pass completes, so watcher churn cannot narrow away a workspace/policy change.
   #pendingGlobalReconciliation = false;
@@ -753,28 +755,14 @@ export class AureliaLanguageClient {
         for (const client of clients) client.getFeature("textDocument/diagnostic").refresh();
       }));
     }
-    const packageWatcher = this.#vscode.workspace.createFileSystemWatcher("**/package.json");
-    lifecycle.push(packageWatcher);
-    lifecycle.push(packageWatcher.onDidCreate((uri) => {
-      this.#handlePackageChange(uri, FileChangeType.Created);
-    }));
-    lifecycle.push(packageWatcher.onDidChange((uri) => {
-      this.#handlePackageChange(uri, FileChangeType.Changed);
-    }));
-    lifecycle.push(packageWatcher.onDidDelete((uri) => {
-      this.#handlePackageChange(uri, FileChangeType.Deleted);
-    }));
-    const projectConfigurationWatcher = this.#vscode.workspace.createFileSystemWatcher("**/aurelia.project.json");
-    lifecycle.push(projectConfigurationWatcher);
-    lifecycle.push(projectConfigurationWatcher.onDidCreate((uri) => {
-      this.#handleProjectConfigurationChange(uri, FileChangeType.Created);
-    }));
-    lifecycle.push(projectConfigurationWatcher.onDidChange((uri) => {
-      this.#handleProjectConfigurationChange(uri, FileChangeType.Changed);
-    }));
-    lifecycle.push(projectConfigurationWatcher.onDidDelete((uri) => {
-      this.#handleProjectConfigurationChange(uri, FileChangeType.Deleted);
-    }));
+    for (const pattern of ["**/package.json", "**/aurelia.project.json"]) {
+      const watcher = this.#vscode.workspace.createFileSystemWatcher(pattern);
+      // Register each disposable before acquiring the next one can throw.
+      lifecycle.push(watcher);
+      lifecycle.push(watcher.onDidCreate(uri => this.#handleActivationFileChange(uri, FileChangeType.Created)));
+      lifecycle.push(watcher.onDidChange(uri => this.#handleActivationFileChange(uri, FileChangeType.Changed)));
+      lifecycle.push(watcher.onDidDelete(uri => this.#handleActivationFileChange(uri, FileChangeType.Deleted)));
+    }
     lifecycle.push(this.#vscode.workspace.onDidChangeWorkspaceFolders(() => {
       this.#requestReconcile({ reconfirmExisting: true });
     }));
@@ -815,28 +803,36 @@ export class AureliaLanguageClient {
     }));
   }
 
-  #handlePackageChange(uri: Uri, changeType: FileChangeType): void {
+  #handleActivationFileChange(uri: Uri, changeType: FileChangeType): void {
     const topology = readWorkspaceActivationTopology(this.#vscode);
     const owner = globalActivationTopologyOwner(topology, uri);
     if (owner == null || !this.#acceptingLifecycleRequests) return;
-    this.#pendingTopologyChanges.set(uri.toString(), {
+    const change: PendingTopologyChange = {
       uri,
       type: changeType,
       workspaceKeys: containmentConnectedWorkspaceKeys(topology.folders, owner),
+      notified: new WeakSet(),
+    };
+    this.#pendingTopologyChanges.set(uri.toString(), change);
+    const session = this.sessionForUri(uri);
+    const transition = this.#enqueueReconcile({ reconfirmExisting: true }, "topology");
+    const intent = this.#lifecycleIntent;
+    void transition.catch((error) => {
+      this.#logger.warn(`[client] workspace reconciliation failed: ${errorMessage(error)}`);
     });
-    this.#requestTopologyReconcile({ reconfirmExisting: true });
-  }
-
-  #handleProjectConfigurationChange(uri: Uri, changeType: FileChangeType): void {
-    const topology = readWorkspaceActivationTopology(this.#vscode);
-    const owner = globalActivationTopologyOwner(topology, uri);
-    if (owner == null || !this.#acceptingLifecycleRequests) return;
-    this.#pendingTopologyChanges.set(uri.toString(), {
-      uri,
-      type: changeType,
-      workspaceKeys: containmentConnectedWorkspaceKeys(topology.folders, owner),
-    });
-    this.#requestTopologyReconcile({ reconfirmExisting: true });
+    if (!session) return;
+    // Admission may retain a client after a transient status failure. Only
+    // this event's delivered notification AND a positive status for this
+    // incarnation can authorize a fresh read in place of the old one.
+    this.#clientRestartControls.get(session.client)?.watches.activation(
+      { uri: uri.toString(), type: changeType }, transition.then(() => {
+        const current = this.sessionForUri(uri);
+        return this.#isCurrentLifecycle(intent) && change.notified.has(session.client)
+          && !this.#pendingTopologyChanges.has(uri.toString())
+          && this.#lastConfirmedAdmission.get(session.client) === intent
+          && current?.client === session.client && current.incarnation === session.incarnation;
+      }, () => false),
+    );
   }
 
   #scheduleSourceAdmission(openedIn?: WorkspaceFolder): void {
@@ -996,7 +992,10 @@ export class AureliaLanguageClient {
           }),
         );
         if (result.status === "invalidated") return delivered;
-        for (const [key] of entries) delivered.add(key);
+        for (const [key, change] of entries) {
+          change.notified.add(session.client);
+          delivered.add(key);
+        }
       } catch (error) {
         this.#logger.warn(`[client] project topology notification failed for ${session.workspace.uri}: ${errorMessage(error)}`);
       }
@@ -1313,6 +1312,7 @@ export class AureliaLanguageClient {
           this.#pendingAdmissionKeys.delete(key);
           continue;
         }
+        if (status != null) this.#lastConfirmedAdmission.set(session.client, intent);
         if (status != null && status !== session.status) {
           session = { ...session, status };
         }
@@ -1990,12 +1990,6 @@ export class AureliaLanguageClient {
 
   #requestReconcile(options: ReconcileOptions): void {
     void this.reconcile(options).catch((error) => {
-      this.#logger.warn(`[client] workspace reconciliation failed: ${errorMessage(error)}`);
-    });
-  }
-
-  #requestTopologyReconcile(options: ReconcileOptions): void {
-    void this.#enqueueReconcile(options, "topology").catch((error) => {
       this.#logger.warn(`[client] workspace reconciliation failed: ${errorMessage(error)}`);
     });
   }

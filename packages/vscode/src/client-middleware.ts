@@ -181,7 +181,7 @@ export function createMiddleware(
           || client.currentIncarnation(raw, event.uri) != null) ? client.watches : undefined;
         if (globalActivationTopologyOwner(topology, uri) != null) {
           outsideWatchBatches++;
-          if (watched) currentDelivery().invalidate();
+          if (watched && !watched.matchesActivation(event)) currentDelivery().invalidate();
           return;
         }
         if (watched) return watched.observe(event, () => next(event));
@@ -404,7 +404,7 @@ function contextualRequests(
         }, token, dispatch).then(value => {
           if (value == null) throw stale();
           return value;
-        }) as ReturnType<typeof dispatch>;
+        });
       }
     }
     if (method !== "textDocument/hover" && method !== "textDocument/definition") {

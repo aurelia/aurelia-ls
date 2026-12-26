@@ -2059,6 +2059,66 @@ describe("AureliaLanguageClient workspace ownership", () => {
     }
   });
 
+  test.each(["retained", "notification-failed", "unconfirmed", "retired", "superseded", "cancelled", "missing", "different"] as const)(
+    "hover crosses both an activation-file event and a source write: %s", async outcome => {
+      const root = "file:///work/app";
+      const manifest = root + "/package.json";
+      const view = root + "/card.html";
+      const { vscode, recorded } = createVscodeApi({
+        workspaceFolders: [{ name: "app", uri: root }],
+        files: { [manifest]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+        openDocuments: [{ uri: view, languageId: "html", text: '<level-meter amount.bind="score"></level-meter>' }],
+      });
+      const entered = deferred<void>(), release = deferred<void>();
+      const harness = createClientHarness(new Map(), {
+        workspaceStatus: async (_uri, index) => {
+          if (index === 1) {
+            entered.resolve();
+            await release.promise;
+            if (outcome === "unconfirmed") return null;
+            if (outcome === "retired") return workspaceStatus("outside-aurelia");
+          }
+          return workspaceStatus("app-world");
+        },
+        clientNotification: () => { if (outcome === "notification-failed") throw new Error("not delivered"); },
+      });
+      const manager = createManager(vscode, harness);
+      const cancel = testCancellationToken();
+      await manager.start(stubExtensionContext(vscode));
+      try {
+        const client = harness.clients[0]!;
+        const m = client.options.middleware!;
+        const watcher = recorded.fileWatchers.find(event => event.globPattern === "**/package.json")!;
+        const send = vi.fn(async () => {});
+        const old = { contents: "old" }, fresh = { contents: "fresh" };
+        const next = vi.fn(async () => {
+          if (next.mock.calls.length > 1) return fresh;
+          if (outcome !== "missing") watcher.fireChange(vscode.Uri.parse(manifest));
+          await m.workspace!.didChangeWatchedFile!({ uri: manifest, type: outcome === "different" ? 1 : 2 }, send);
+          await m.workspace!.didChangeWatchedFile!({ uri: root + "/meter.ts", type: 2 }, send);
+          return old;
+        });
+        const read = m.provideHover!(vscode.workspace.textDocuments[0] as never, {} as never,
+          cancel.token as never, next as never);
+        if (outcome !== "missing") {
+          await entered.promise;
+          expect(next).toHaveBeenCalledOnce();
+          if (outcome === "cancelled") cancel.cancel();
+          if (outcome === "superseded") await manager.reconcile();
+        }
+        release.resolve();
+        expect(await read).toBe(outcome === "retained" ? fresh : null);
+        expect(next).toHaveBeenCalledTimes(outcome === "retained" ? 2 : 1);
+        if (outcome === "retired") expect(manager.clientForUri(view)).toBeUndefined();
+        expect(send).toHaveBeenCalledOnce(); // no global event forwarded by the SDK
+        expect(client.sendNotification).toHaveBeenCalledTimes(outcome === "missing" ? 0 : outcome === "superseded" ? 2 : 1);
+      } finally {
+        release.resolve();
+        await manager.stop();
+      }
+    },
+  );
+
   test("preserves a package topology change when a newer reconciliation supersedes its request", async () => {
     const { vscode, recorded } = createVscodeApi({
       workspaceFolders: [{ name: "app", uri: "file:///work/app" }],

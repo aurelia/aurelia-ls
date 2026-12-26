@@ -45,6 +45,69 @@ function held() {
   return { open, wait: () => promise };
 }
 
+describe("activation-file handoff", () => {
+  afterEach(() => vi.useRealTimers());
+  const config = { uri: "file:///app/aurelia.project.json", type: 2 as const };
+
+  test("a matching handoff permits a fresh hover, not re-use of the first or a second retry", async () => {
+    const h = fixture();
+    const serve = vi.fn(async () => {
+      h.watches.activation(config, Promise.resolve(true));
+      expect(h.watches.matchesActivation({ ...config, type: 3 })).toBe(false);
+      expect(h.watches.matchesActivation(owner)).toBe(false);
+      expect(h.watches.matchesActivation(config)).toBe(true);
+      expect(h.watches.matchesActivation(config)).toBe(false);
+      return "before";
+    });
+    expect(await h.read(serve)).toBeNull();
+    expect(serve).toHaveBeenCalledTimes(2);
+    expect(h.watches.matchesActivation(config)).toBe(false);
+    expect(await h.read(async () => "now")).toBe("now");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test.each(["timeout", "replacement", "superseded", "rejection"] as const)(
+    "%s cannot authorize a replay or retain the next reader", async why => {
+      const h = fixture(), admission = held();
+      const serve = vi.fn(async () => {
+        h.watches.activation(config, why === "rejection"
+          ? Promise.reject(new Error("not admitted")) : admission.wait().then(() => true));
+        return "before";
+      });
+      const candidate = h.read(serve);
+      await vi.advanceTimersByTimeAsync(0);
+      if (why === "replacement") h.watches.reset();
+      if (why === "superseded") h.watches.activation(config, Promise.resolve(true));
+      if (why === "timeout") await vi.advanceTimersByTimeAsync(1000);
+      expect(await candidate).toBeNull();
+      expect(serve).toHaveBeenCalledOnce();
+      expect(h.watches.matchesActivation(config)).toBe(false);
+      expect(await h.read(async () => { admission.open(); return "now"; })).toBe("now");
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  test("cancelling one observer does not revoke a waiting peer's independent admission", async () => {
+    const h = fixture(), admission = held();
+    const first = h.read(async () => {
+      h.watches.activation(config, admission.wait().then(() => true));
+      return "old";
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    const next = vi.fn(async () => "new");
+    const peer = new EditorReadDelivery(() => 0, h.watches).read("textDocument/hover", {
+      key: "file:///app/peer.html", language: "html", current: () => true,
+    }, undefined, next);
+    h.token.cancel();
+    expect(await first).toBeNull();
+    expect(next).not.toHaveBeenCalled();
+    admission.open();
+    expect(await peer).toBe("new");
+    expect(next).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
 function diagnosticFixture() {
   const h = fixture();
   const parse = (s: string) => ({ path: new URL(s).pathname, toString: () => s });
