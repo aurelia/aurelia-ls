@@ -3,6 +3,7 @@ import ts from 'typescript';
 import type { TypeSystemProject } from './project.js';
 import type { TypeSystemOverlaySource, TypeSystemOverlaySourceSegment } from './overlay.js';
 import type { SemanticRuntimeProjectInputReadScope } from '../kernel/project-input.js';
+import { observeSemanticRuntimePhase } from '../telemetry/phase.js';
 import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
 import { sameTypeSystemSourcePath } from './source-file-path.js';
 
@@ -180,14 +181,19 @@ export function readTypeSystemOverlayDiagnostics(
     for (const read of cache.scope.readRegisteredInputs()) generation.observeScopedRead(read);
   }
   const { scope, sources, checked } = cache;
-  const rows = generation.withReadScope(scope, () => sources.flatMap(source => {
-    if (origins && !origins.has(source.originKey)) return [];
+  const selected = origins ? sources.filter(source => origins.has(source.originKey)) : sources;
+  const collect = () => generation.withReadScope(scope, () => selected.flatMap(source => {
     const existing = checked.get(source.originKey);
     if (existing) return existing;
     const diagnostics = overlaySourceDiagnostics(typeSystem, source);
     checked.set(source.originKey, diagnostics);
     return diagnostics;
   }));
+  // Observe one checker pass over all selected misses. Reading cached rows
+  // does not run the checker and must not manufacture a diagnostic interval.
+  const rows = selected.some(source => !checked.has(source.originKey))
+    ? observeSemanticRuntimePhase('overlay-diagnostics', collect)
+    : collect();
   return rows.sort((left, right) =>
     compareTypeSystemDiagnostics(left.diagnostic, right.diagnostic)
     || left.overlayOriginKey.localeCompare(right.overlayOriginKey)

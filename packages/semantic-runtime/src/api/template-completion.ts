@@ -11,6 +11,7 @@ import { templateParameterRead } from './template-parameter-read.js';
 import { compareRouterLink } from './router-comparison.js';
 import { uncertainBindingAtCursor } from './template-binding-uncertainty.js';
 import type { SemanticRuntimeProjectInputRead } from '../kernel/project-input.js';
+import { observeSemanticRuntimePhase } from '../telemetry/phase.js';
 import type { SemanticAppQuery } from './contracts.js';
 
 import {
@@ -2048,7 +2049,8 @@ function templateOverlayChecker(
     return cached.result;
   }
   const scope = generation.createReadScope('template-overlay-diagnostics');
-  const result = generation.withReadScope(scope, () => buildTemplateOverlayChecker(store, emission));
+  const result = observeSemanticRuntimePhase('overlay-build', () =>
+    generation.withReadScope(scope, () => buildTemplateOverlayChecker(store, emission)));
   templateOverlayCheckers.set(emission, { result, reads: scope.readRegisteredInputs() });
   return result;
 }

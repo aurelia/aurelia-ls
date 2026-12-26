@@ -47,6 +47,7 @@ import {
   type AureliaAppWorldProjectOptions,
 } from './app-world-project-pass.js';
 import { aureliaAppProjectEvaluationProfile } from './aurelia-project-evaluation.js';
+import { observeAppCommit } from '../telemetry/phase.js';
 import { activateNominatedSemanticAppEntry } from './nominated-app-entry.js';
 import {
   readSemanticApplicationEntrypointPreflight,
@@ -228,6 +229,10 @@ export class AureliaAppWorldProjectComputationAttempt {
   }
 
   commit(): AureliaAppWorldProjectComputationResult {
+    return observeAppCommit(this.run, () => this.commitAndAccept());
+  }
+
+  private commitAndAccept(): AureliaAppWorldProjectComputationResult {
     const commit = this.run.commit();
     const committedGeneration = commit.state === ComputationCommitState.Committed
       ? this.authority.accept(

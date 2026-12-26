@@ -245,6 +245,7 @@ import {
   normalizeSemanticRuntimeInquiryProfile,
   type SemanticRuntimeInquiryProfile,
 } from '../telemetry/inquiry-profile.js';
+import { observeSemanticRuntimePhase } from '../telemetry/phase.js';
 import {
   formatSemanticRuntimeBytes,
   readSemanticRuntimeMemorySample,
@@ -1892,16 +1893,11 @@ export class SemanticRuntime {
     ), transaction);
   }
 
-  private answerAppWorldQuery(
+  private routedAppPreflight(
     request: SemanticRuntimeAppQueryRequest,
     catalogRow: SemanticAppQueryCatalogRow,
     inquiryProfile: SemanticRuntimeInquiryProfile,
-  ): SemanticRuntimeAnswer<unknown> {
-    assertCompatibleRoutedAppRetention(request);
-    const routedAnswerStartedAt = request.telemetry == null ? null : performance.now();
-    const typeSystemDependencyCacheClearPolicy = normalizeTypeSystemDependencyCacheClearPolicy(
-      typeSystemDependencyCacheClearPolicyForRoutedQuery(request, inquiryProfile),
-    );
+  ): SemanticAppCachePreflight {
     // Planning capture and compatible-app lookup are one synchronous routed preflight. Share only this exact proof;
     // retained-query validation and every publication/managed-operation boundary still create fresh scopes.
     const cachePreflightValidationScope = new ComputationReadValidationScope();
@@ -1922,12 +1918,27 @@ export class SemanticRuntime {
         inquiryProfile,
       },
     }, cachePreflightValidationScope, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request));
-    const cachePreflight = this.readAppCachePreflight(
+    return this.readAppCachePreflight(
       plan, cachePreflightValidationScope,
       request.kind === SemanticAppQueryKind.TemplateDocumentOwnership
         && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact)
         ? 'compact-ownership' : undefined,
     );
+  }
+
+  private answerAppWorldQuery(
+    request: SemanticRuntimeAppQueryRequest,
+    catalogRow: SemanticAppQueryCatalogRow,
+    inquiryProfile: SemanticRuntimeInquiryProfile,
+  ): SemanticRuntimeAnswer<unknown> {
+    assertCompatibleRoutedAppRetention(request);
+    const routedAnswerStartedAt = request.telemetry == null ? null : performance.now();
+    const typeSystemDependencyCacheClearPolicy = normalizeTypeSystemDependencyCacheClearPolicy(
+      typeSystemDependencyCacheClearPolicyForRoutedQuery(request, inquiryProfile),
+    );
+    const cachePreflight = observeSemanticRuntimePhase('app-preflight', () =>
+      this.routedAppPreflight(request, catalogRow, inquiryProfile));
+    const plan = cachePreflight.plan;
     const cachedBefore = cachePreflight.cachedApp;
     const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
       && (cachedBefore == null || request.appRetention === 'dispose-app');

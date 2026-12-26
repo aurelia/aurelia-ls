@@ -62,10 +62,14 @@ interface SemanticRuntimePhaseStackFrame {
 const phaseStacks = new WeakMap<SemanticRuntimePhaseTiming<string>[], SemanticRuntimePhaseStackFrame[]>();
 
 export type SemanticRuntimePhaseProgress = 'started' | 'completed' | 'failed';
-type PhaseObserver = (name: string, progress: SemanticRuntimePhaseProgress) => void;
+type PhaseObserver = (name: string, progress: SemanticRuntimePhaseProgress, at?: number) => void;
 const phaseObservers = new Set<PhaseObserver>();
 
-/** Observe synchronous phase boundaries without retaining values or enabling detailed profiling. */
+/**
+ * Observe synchronous phase boundaries without retaining values or enabling detailed profiling.
+ * The optional timestamp is a retrospective performance.now() reading. Publication cannot call
+ * observers during a mutation, so those events are for elapsed time, not live heap or progress.
+ */
 export function observeSemanticRuntimePhases(observer: PhaseObserver): () => void {
   phaseObservers.add(observer);
   return () => { phaseObservers.delete(observer); };
@@ -85,13 +89,59 @@ export function observeSemanticRuntimePhase<T>(name: string, read: () => T): T {
   }
 }
 
-function publishPhaseProgress(name: string, progress: SemanticRuntimePhaseProgress): void {
+function publishPhaseProgress(name: string, progress: SemanticRuntimePhaseProgress, at?: number): void {
   for (const observer of phaseObservers) {
     try {
-      observer(name, progress);
+      if (at == null) observer(name, progress);
+      else observer(name, progress, at);
     } catch {
       // Operational evidence must not affect semantic evaluation or its original failure.
     }
+  }
+}
+
+// Only an observed app commit needs a child interval. Key by the exact
+// run, never an ambient flag: validation can enter an unrelated computation.
+interface ChildInterval {
+  start?: number;
+  end?: number;
+  completed?: boolean;
+}
+
+const childIntervals = new WeakMap<object, ChildInterval>();
+
+/** @internal The owner, including generation acceptance, has returned before any child events escape. */
+export function observeAppCommit<T extends { readonly committedGeneration: unknown }>(run: object, commit: () => T): T {
+  if (!phaseObservers.size) return commit();
+  publishPhaseProgress('app-commit', 'started');
+  const child: ChildInterval = {};
+  childIntervals.set(run, child);
+  let committed = false;
+  try {
+    const result = commit();
+    committed = result.committedGeneration != null;
+    return result;
+  } finally {
+    childIntervals.delete(run);
+    if (child.start != null && child.end != null) {
+      publishPhaseProgress('child-preparation', 'started', child.start);
+      publishPhaseProgress('child-preparation', child.completed ? 'completed' : 'failed', child.end);
+    }
+    publishPhaseProgress('app-commit', committed ? 'completed' : 'failed');
+  }
+}
+
+/** @internal Record time only. In particular do not dispatch a callback between proof and publication. */
+export function timeChildPreparation<T>(run: object, prepare: () => T): T {
+  const child = childIntervals.get(run);
+  if (!child) return prepare();
+  child.start = performance.now();
+  try {
+    const result = prepare();
+    child.completed = true;
+    return result;
+  } finally {
+    child.end = performance.now();
   }
 }
 

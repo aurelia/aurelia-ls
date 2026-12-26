@@ -112,6 +112,7 @@ import {
 } from '../telemetry/options.js';
 import {
   measureSemanticRuntimePhase,
+  observeSemanticRuntimePhase,
   type SemanticRuntimePhaseKernelProfile,
   type SemanticRuntimePhaseMemoryProfile,
 } from '../telemetry/phase.js';
@@ -590,7 +591,7 @@ export class AureliaAppWorldProjectPass {
     options: AureliaAppWorldProjectOptions = {},
     incumbent: AureliaAppWorldProjectEmission | null = null,
   ): AureliaAppWorldProjectEmission {
-    return new AureliaAppWorldProjectConstructionFrame(
+    const frame = new AureliaAppWorldProjectConstructionFrame(
       store,
       publication,
       project,
@@ -605,7 +606,8 @@ export class AureliaAppWorldProjectPass {
       upstreamReads,
       options,
       incumbent,
-    ).constructAndEmit();
+    );
+    return observeSemanticRuntimePhase('app-construction', () => frame.constructAndEmit());
   }
 }
 

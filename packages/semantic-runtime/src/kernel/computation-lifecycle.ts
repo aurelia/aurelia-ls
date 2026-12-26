@@ -41,6 +41,7 @@ import {
 } from './store.js';
 import { referencedKernelRecordHandles } from './record-comparison.js';
 import type { SemanticRuntimeKernelCountSnapshot } from '../telemetry/kernel-density.js';
+import { timeChildPreparation } from '../telemetry/phase.js';
 import {
   combineGenerationCurrentnessWitnesses,
   GenerationCurrentnessChangedError,
@@ -2789,10 +2790,13 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
             }
             requireCurrentnessGuards(currentnessGuards);
             this.requireLatestRunForCommit(entry, run);
-            childPreparation = run.prepareChildCommit(candidate, decisions);
-            if (childPreparation.invalidReads.length > 0) {
-              throw new ComputationChildReadValidationError(childPreparation.invalidReads);
-            }
+            childPreparation = timeChildPreparation(run, () => {
+              const prepared = run.prepareChildCommit(candidate, decisions);
+              if (prepared.invalidReads.length > 0) {
+                throw new ComputationChildReadValidationError(prepared.invalidReads);
+              }
+              return prepared;
+            });
             this.validateProducerReplacement(
               previousState?.outputs ?? [],
               childPreparation.outputs,

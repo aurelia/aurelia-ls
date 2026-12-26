@@ -467,7 +467,8 @@ export class ManagedSemanticWorkspaceSession {
         }
         throw error;
       }
-      const analysisReceipt = this.completeOperationEgress(incarnation, receiptBuilder);
+      const analysisReceipt = observeSemanticRuntimePhase('operation-validation', () =>
+        this.completeOperationEgress(incarnation, receiptBuilder));
       return Object.freeze({
         value: result,
         receipt: managedSemanticWorkspaceOperationReceipt(analysisReceipt),
