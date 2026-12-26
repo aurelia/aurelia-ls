@@ -696,6 +696,10 @@ export class AureliaAppWorldProjectPass {
         // child consumes those exact references instead of re-pulling each
         // complete dependency graph twice. Commit still validates all reads.
         for (const read of this.upstreamReads) this.publication.observe(read);
+        // Rebase through this exact generation's input table like a template
+        // family. The kernel validates the result here and again at commit;
+        // the default read's tryRebaseCurrent would pull once more here.
+        const rebaseInput = (read: ComputationRead) => this.project.inputGeneration.rebaseComputationRead(read);
         // Only a document demand can keep the incumbent's app-only compiler
         // installed. This proves neither a standalone selection nor a runtime
         // scope. Both are derived again below, even for an unchanged subject.
@@ -704,7 +708,7 @@ export class AureliaAppWorldProjectPass {
           && this.frameworkProfile === previous.framework.profile
           && !this.includeCompilerOccurrencePrecedents && !previous.appTemplatePlan.includeCompilerOccurrencePrecedents
           && !this.conventionTransformAdmissions.length && !previous.conventionTransformAdmissions.length
-          && this.publication.tryInstallChild(preTemplateLocus) != null;
+          && this.publication.tryInstallChild(preTemplateLocus, rebaseInput) != null;
         if (installed || this.publication.tryCarryChild(preTemplateLocus) != null) {
           return {
             installed,

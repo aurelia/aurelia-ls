@@ -128,3 +128,51 @@ test('a declined family keeps ordinary carry; a supplemental authoring world nev
     expect((await diagnose('draft')).value).toEqual(draft.value);
   } finally { close(); }
 }, 90_000);
+
+test('rebasing installed inputs samples each template once but checks for late edits again at commit', async () => {
+  const { runtime, projectKey, authority, diagnose, save, close } = await catalogue();
+  try {
+    const overview = await runtime.answerAppQuery({
+      kind: 'template-document-ownership', projectKey, analysisDepth: 'runtime-topology',
+      templateAnalysisBreadth: 'resource-local', inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+      includeAuthoringTemplates: false,
+    });
+    const owner = authority.ownership()!;
+    const host = runtime.workspace.projectInputAuthority.host;
+    const read = host.readFile.bind(host);
+    const install = ComputationRun.prototype.tryInstallChild;
+    const commit = AureliaAppWorldProjectComputationAttempt.prototype.commit;
+    let sampling = false;
+    let preTemplatePulls = 0;
+    let finalPulls = 0;
+    let changed = false;
+    const watch = vi.spyOn(host, 'readFile').mockImplementation(file => {
+      if (path.basename(file) === 'list.html') {
+        if (sampling) preTemplatePulls++;
+        if (changed) finalPulls++;
+      }
+      return read(file);
+    });
+    const sample = vi.spyOn(ComputationRun.prototype, 'tryInstallChild')
+      .mockImplementation(function (this: ComputationRun, locus, rebase) {
+        sampling = locus.kind === 'aurelia-app-analysis-phase';
+        try { return install.call(this, locus, rebase); } finally { sampling = false; }
+      });
+    const interrupt = vi.spyOn(AureliaAppWorldProjectComputationAttempt.prototype, 'commit')
+      .mockImplementationOnce(function (this: AureliaAppWorldProjectComputationAttempt) {
+        save('list.html', '<p>${missing}</p>');
+        changed = true;
+        return commit.call(this);
+      });
+    try {
+      await expect(diagnose('list')).rejects.toMatchObject({ code: 'SEMANTIC_RUNTIME_ANALYSIS_CURRENTNESS_CHANGED' });
+    } finally { interrupt.mockRestore(); sample.mockRestore(); watch.mockRestore(); }
+    expect(preTemplatePulls).toBe(1);
+    expect(finalPulls).toBeGreaterThan(0);
+    expect(authority.ownership() === owner).toBe(true);
+    expect(receipt(overview)?.isCurrent()).toBe(false);
+    expect(await diagnose('list')).toMatchObject({ value: { rows: [{
+      diagnosticKind: 'missing-expression-member', source: { path: 'list.html', start: 5, end: 12 },
+    }] } });
+  } finally { close(); }
+}, 90_000);
