@@ -25,6 +25,28 @@ const token = CancellationToken.None;
 const hover = "textDocument/hover";
 const rows = (h: EditorRequestTimings) => h.snapshot(() => "redacted").recent;
 
+test("folding and full-token timings follow the provider through conversion", async () => {
+  const h = new EditorRequestTimings();
+  const wrapped = h.wrap(secret, {
+    ...passthrough,
+    provideFoldingRanges: (d, c, t, next) => next(d, c, t),
+    provideDocumentSemanticTokens: (d, t, next) => next(d, t),
+  });
+  const next = (method: string) => async () => {
+    const stop = beginReadWait("inactive");
+    stop?.();
+    await wrapped.sendRequest!(method, {}, token, async () => null as never);
+    markReadWithdrawal();
+    return null;
+  };
+  await wrapped.provideFoldingRanges!({} as never, {}, token, next("textDocument/foldingRange"));
+  await wrapped.provideDocumentSemanticTokens!({} as never, token, next("textDocument/semanticTokens/full"));
+  expect(rows(h)).toMatchObject(["textDocument/foldingRange", "textDocument/semanticTokens/full"].map(method => ({
+    method, origin: "provider", outcome: "withdrawn", waitsMs: { inactive: expect.any(Number) },
+    providerTailMs: expect.any(Number), attempts: [{ attempt: 1 }],
+  })));
+});
+
 test("one provider keeps its own two wire attempts, conversion tail and forwarding wait", async () => {
   let time = 0;
   vi.spyOn(performance, "now").mockImplementation(() => time);

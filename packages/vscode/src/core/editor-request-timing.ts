@@ -9,7 +9,7 @@ import {
 
 const MAX_READS = 48;
 const MAX_ATTEMPTS = 3;
-type Wait = "confirmation" | "passive" | "forwarding" | "retry" | "watch";
+type Wait = "confirmation" | "passive" | "inactive" | "forwarding" | "retry" | "watch";
 type Outcome = "pending" | "cancelled" | "withdrawn" | "rejected" | "empty" | "returned";
 
 interface Attempt {
@@ -133,7 +133,7 @@ export class EditorRequestTimings {
    * inner edge. Capture the issuer before a different read drains a queue. */
   wrap(workspace: string, middleware: Middleware): Middleware {
     const { sendRequest, provideHover, provideCompletionItem, provideDiagnostics, provideDefinition,
-      provideReferences, provideDocumentHighlights, provideInlayHints } = middleware;
+      provideReferences, provideDocumentHighlights, provideInlayHints, provideFoldingRanges, provideDocumentSemanticTokens } = middleware;
     const wrapped: Middleware = { ...middleware };
     const provider = <T>(method: EditorReadMethod, token: CancellationToken, run: () => T) =>
       this.#run(workspace, method, "provider", token, run);
@@ -151,6 +151,10 @@ export class EditorRequestTimings {
       provider("textDocument/documentHighlight", t, () => provideDocumentHighlights(d, p, t, timeConversion(next)));
     if (provideInlayHints) wrapped.provideInlayHints = (d, range, t, next) =>
       provider("textDocument/inlayHint", t, () => provideInlayHints(d, range, t, timeConversion(next)));
+    if (provideFoldingRanges) wrapped.provideFoldingRanges = (d, c, t, next) =>
+      provider("textDocument/foldingRange", t, () => provideFoldingRanges(d, c, t, timeConversion(next)));
+    if (provideDocumentSemanticTokens) wrapped.provideDocumentSemanticTokens = (d, t, next) =>
+      provider("textDocument/semanticTokens/full", t, () => provideDocumentSemanticTokens(d, t, timeConversion(next)));
     if (sendRequest) wrapped.sendRequest = (type, params, token, next) => {
       const method = typeof type === "string" ? type : type.method;
       if (!isEditorReadMethod(method) || this.#disposed) return sendRequest(type, params, token, next);
