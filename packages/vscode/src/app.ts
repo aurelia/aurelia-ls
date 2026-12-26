@@ -9,6 +9,7 @@ import type { AureliaLanguageClient } from "./client-core.js";
 import type { ClientLogger } from "./log.js";
 import type { VscodeApi } from "./vscode-api.js";
 import { createClientContext, type ClientContext } from "./core/context.js";
+import { ActiveTemplateOwnership } from "./core/active-template-ownership.js";
 import { INITIAL_CONTEXT_READINESS_TIMEOUT_MS, settlesBeforeDeadline, untilContextCancellation } from "./core/context-readiness.js";
 import { ErrorReporter } from "./core/errors.js";
 import type { ClientFeature } from "./core/feature.js";
@@ -286,7 +287,8 @@ export class ClientApp {
       ? null
       : this.#analysisVersions.get(workspaceKey) ?? null;
     let ownership: SourceOwnershipSnapshot | null = null;
-    if (uri != null && session != null) {
+    let activeRead: ActiveTemplateOwnership | undefined;
+    if (uri != null && document != null && session != null) {
       // Never carry a positive answer from a previous editor or semantic generation while
       // the exact server-owned answer for this document is still in flight.
       await this.#queueContextCommit(
@@ -323,8 +325,9 @@ export class ClientApp {
         ctx.logger.warn("[client] initial document ownership timed out; retrying once");
       }, INITIAL_CONTEXT_READINESS_TIMEOUT_MS);
       try {
+        activeRead = new ActiveTemplateOwnership(document, cancellation.token);
         ownership = await untilContextCancellation(
-          ctx.lsp.getSourceOwnership(uri, cancellation.token),
+          activeRead.run(() => ctx.lsp.getSourceOwnership(uri, cancellation.token)),
           cancellation.token,
         );
         if (this.#contextCancellation === cancellation) {
@@ -380,7 +383,13 @@ export class ClientApp {
       active,
       documentOwned,
       templateOwned,
+      activeRead,
     );
+    // The facade has finished: a queued commit can still cross an input.
+    // Give that narrow race one fresh read, never another readiness timer.
+    if (!retry && activeRead?.superseded && this.#contextRequestIsCurrent(
+      ctx, request, uri, languageId, session?.client, session?.incarnation ?? null,
+    )) void this.#queueContextTransition(ctx, true);
   }
 
   #queueContextCommit(
@@ -394,11 +403,14 @@ export class ClientApp {
     active: boolean,
     documentOwned: boolean,
     templateOwned: boolean,
+    read?: ActiveTemplateOwnership,
   ): Promise<void> {
     const commit = this.#contextCommit.then(async () => {
-      if (!this.#contextRequestIsCurrent(ctx, request, uri, languageId, sessionClient, incarnation)) return;
+      if (!this.#contextRequestIsCurrent(ctx, request, uri, languageId, sessionClient, incarnation)
+        || read?.superseded) return;
       await setClientContextKeys(ctx.vscode, active, documentOwned, templateOwned, languageId);
-      if (!this.#contextRequestIsCurrent(ctx, request, uri, languageId, sessionClient, incarnation)) {
+      if (!this.#contextRequestIsCurrent(ctx, request, uri, languageId, sessionClient, incarnation)
+        || read?.superseded) {
         const currentLanguageId = ctx.vscode.window.activeTextEditor?.document.languageId ?? null;
         await setClientContextKeys(
           ctx.vscode,

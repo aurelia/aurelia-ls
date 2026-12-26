@@ -1,6 +1,8 @@
 import { expect, test, vi } from "vitest";
 import type { LanguageClient } from "vscode-languageclient/node";
 import { ClientApp } from "../../out/app.js";
+import { createMiddleware } from "../../out/client-middleware.js";
+import { activeOwnershipRead } from "../../out/core/active-template-ownership.js";
 import type { ClientFeature } from "../../out/core/feature.js";
 import { ClientLogger } from "../../out/log.js";
 import type { VscodeApi } from "../../out/vscode-api.js";
@@ -250,6 +252,58 @@ test("a failed initial pass remains observable without taking the reporting UI d
   expect(recorded.contextValues.get("aurelia.active")).toBe(false);
   await app.deactivate();
 });
+
+test.each(["wire", "handoff", "publication"] as const)(
+  "an owner edit at %s cannot leave a superseded template context active", async moment => {
+    const uri = "file:///workspace/src/card.html";
+    const { vscode, recorded } = createVscodeApi({ openDocuments: [
+      { uri, languageId: "html", text: "<p>standalone</p>" },
+      { uri: "file:///workspace/src/card.ts", languageId: "typescript", text: "export class Card {}" },
+    ] });
+    const [view, owner] = vscode.workspace.textDocuments;
+    vscode.window.activeTextEditor = { document: view! };
+    const raw = stubProtocolClient();
+    const languageClient = new StubLanguageClient(raw);
+    const app = createApp(vscode, languageClient, []);
+    const m = createMiddleware(vscode as never, {} as never, { client: raw, currentIncarnation: () => 1 });
+    const events: boolean[] = [];
+    const active: boolean[] = [];
+    const edit = async () => {
+      owner!.text = "export class Card { static template = '<p>inline</p>'; }";
+      await m.didChange!({ document: owner, contentChanges: [{ text: owner!.text }] } as never, async () => {});
+    };
+    const execute = vscode.commands.executeCommand;
+    vscode.commands.executeCommand = async (command, ...args) => {
+      if (command === "setContext" && args[0] === "aurelia.activeTemplateOwned") {
+        events.push(args[1] === true);
+        if (moment === "publication" && args[1] === true && active.length === 1) await edit();
+      }
+      return execute(command, ...args);
+    };
+    raw.sendRequestMock.mockImplementation(async (method, params, token) => {
+      active.push(activeOwnershipRead(params, token) != null);
+      expect(activeOwnershipRead({ uri, embeddedValidation: {} }, token)).toBeUndefined();
+      expect(activeOwnershipRead({ uri: uri + ".other" }, token)).toBeUndefined();
+      expect(activeOwnershipRead(params, undefined)).toBeUndefined();
+      const first = active.length === 1;
+      const reply = await m.sendRequest!(method, params, token, async () => {
+        if (moment === "wire" && first) await edit();
+        return sourceOwnershipResponse(uri, true, "same-generation", first) as never;
+      });
+      if (moment === "handoff" && first) await edit();
+      return reply;
+    });
+    try {
+      await app.activate();
+      expect(active).toEqual([true, true]);
+      expect(events.at(-1)).toBe(false);
+      if (moment !== "publication") expect(events).not.toContain(true);
+      expect(recorded.contextValues.get("aurelia.activeTemplateOwned")).toBe(false);
+      expect(recorded.contextValues.get("aurelia.documentOwned")).toBe(true);
+      expect(activeOwnershipRead({ uri }, undefined)).toBeUndefined();
+    } finally { await app.deactivate(); }
+  },
+);
 
 test("holds feature activation behind delayed initial document ownership", async () => {
   const ownership = deferred<ReturnType<typeof sourceOwnershipResponse>>();

@@ -3,6 +3,8 @@ import { CancellationTokenSource, LSPErrorCodes } from "vscode-languageserver-pr
 import { createMiddleware } from "../../out/client-middleware.js";
 import { EditorReadDelivery } from "../../out/core/editor-read-delivery.js";
 
+class Cancelled extends Error {}
+
 function gate() {
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
@@ -18,6 +20,7 @@ function fixture() {
   const client = {};
   let incarnation = 1;
   const middleware = createMiddleware({
+    CancellationError: Cancelled,
     Uri: { parse: (value: string) => uri(new URL(value).pathname) },
     workspace: { textDocuments: docs, workspaceFolders: [], getConfiguration: () => ({ get: () => "auto" }) },
   } as never, {} as never, {
@@ -33,6 +36,10 @@ function fixture() {
   const forward = async () => {};
   return {
     request, hover, view, owner, peer, token,
+    tokens: (read: () => Promise<unknown>) =>
+      middleware.provideDocumentSemanticTokens!(view as never, token.token, () => read() as never),
+    folding: (read: () => Promise<unknown>) =>
+      middleware.provideFoldingRanges!(view as never, {}, token.token, () => read() as never),
     replace: () => incarnation++,
     change: (send = forward, document = owner) => middleware.didChange!({
       document, contentChanges: [{ text: "title" }],
@@ -142,6 +149,25 @@ describe("editor read delivery", () => {
   const old = { contents: "count: number" };
   const fresh = { contents: "count: string" };
   const failed = async () => { throw new Error("not sent"); };
+
+  test.each(["tokens", "folding"] as const)("a withdrawn %s conversion is not a successful empty result", async method => {
+    const h = fixture();
+    const empty = method === "tokens" ? { data: new Uint32Array() } : [];
+    const next = vi.fn(async () => {
+      await h.close(h.view);
+      await h.open(h.view);
+      return old;
+    });
+    const result = h[method](next);
+    if (method === "tokens") await expect(result).rejects.toBeInstanceOf(Cancelled);
+    else expect(await result).toBeNull();
+    expect(next).toHaveBeenCalledOnce();
+    expect(await h[method](async () => empty)).toBe(empty);
+    await expect(h[method](failed)).rejects.toThrow("not sent");
+    const pending = h[method](async () => fresh);
+    h.token.cancel();
+    expect(await pending).toBeNull();
+  });
 
   test("an intervening topology withdrawal wins over a successful reply even at the same target", async () => {
     const delivery = new EditorReadDelivery(() => 0);

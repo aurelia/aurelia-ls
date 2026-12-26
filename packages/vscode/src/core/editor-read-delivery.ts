@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { CancellationToken } from "vscode";
 import { TEMPLATE_LANGUAGE_IDS } from "../client-languages.js";
 import { untilContextCancellation } from "./context-readiness.js";
-import { beginReadWait, markReadWithdrawal } from "./editor-request-timing.js";
+import { beginReadWait, markReadWithdrawal, type ReadWithdrawal } from "./editor-request-timing.js";
 import type { WatchImpact } from "./watch-impact.js";
 import { isContentModifiedError } from "./lsp-facade.js";
 
@@ -15,6 +15,9 @@ interface Target {
   readonly key: string;
   readonly language?: string;
   readonly current: () => boolean;
+  readonly retired?: () => boolean;
+  readonly onStale?: () => never;
+  readonly onAccepted?: (current: () => boolean) => void;
 }
 
 interface Attempt {
@@ -115,9 +118,15 @@ export class EditorReadDelivery {
     next: (turn: Attempt) => T | PromiseLike<T>,
     confirm?: () => Promise<Target | null>,
   ): Promise<T | null> {
+    const withdraw = (reason: ReadWithdrawal): null => {
+      if (token?.isCancellationRequested) return null;
+      markReadWithdrawal(reason);
+      return target.onStale?.() ?? null;
+    };
+    const superseded = () => withdraw(target.retired?.() ? "session" : "presentation");
     if (confirm) {
       const active = await confirm();
-      if (!active?.current()) return withdraw();
+      if (!active?.current()) return superseded();
       target = active;
     }
     const current = () => !token?.isCancellationRequested && target.current();
@@ -125,13 +134,16 @@ export class EditorReadDelivery {
     for (let attempt = 0; ; attempt++) {
       if (this.#pending) {
         await this.#waitForSends(token);
-        if (!current()) return withdraw();
+        if (!current()) return superseded();
       }
       const watches = this.watches;
       if (watches?.waiting(null)) {
-        if (!await watches.settle(null, token) || watches.waiting(null) || !current()) return withdraw();
+        const settled = await watches.settle(null, token);
+        if (!current()) return superseded();
+        if (!settled || watches.waiting(null)) return withdraw(watches.waiting(null) ? "watch-pending" : "watch-uncertain");
       }
-      if (this.#inputs.size || token?.isCancellationRequested || (attempt > 0 && !current())) return withdraw();
+      if (token?.isCancellationRequested || (attempt > 0 && !current())) return superseded();
+      if (this.#inputs.size) return withdraw("input-uncertain");
       const uncertain = this.#uncertain;
       const sync = this.#revision;
       const since = watches?.begin();
@@ -141,10 +153,13 @@ export class EditorReadDelivery {
       try {
         value = await invocation.run(turn, () => next(turn));
         if (value != null && current() && since != null && watches?.waiting(since)) {
-          if (!await watches.settle(since, token) || watches.waiting(since)) return withdraw();
+          const settled = await watches.settle(since, token);
+          if (!current()) return superseded();
+          if (!settled || watches.waiting(since)) return withdraw(watches.uncertain(since) ? "watch-uncertain" : "watch-pending");
         }
       } catch (error) {
         if (!turn.modified || !hover || attempt || !current()) throw error;
+        markReadWithdrawal("stale-result");
         await waitForHoverRetry(token);
         if (!current()) throw error;
         continue;
@@ -153,24 +168,33 @@ export class EditorReadDelivery {
         watches?.end();
       }
       if (turn.modified && hover && !attempt && current()) {
+        markReadWithdrawal("stale-result");
         await waitForHoverRetry(token);
         if (current()) continue;
       }
-      if (!current() || (turn.policy && !turn.policy.current())) return withdraw();
+      if (!current()) return superseded();
+      if (turn.policy && !turn.policy.current()) return withdraw("policy");
       // Raw watcher noise doesn't establish that a closed input changed.
       // Closed-file proofs stay with the server; route/form projections
       // retain their stricter workspace-wide input guard.
-      if (turn.contextual && context !== this.contextualRevision()) return withdraw();
-      if (uncertain !== this.#uncertain || (since != null && watches?.uncertain(since))) return withdraw();
-      if (sync === this.#revision && (since == null || !watches?.changed(since))) return value;
-      if (value == null || !hover || attempt || turn.contextual) return withdraw();
+      if (turn.contextual && context !== this.contextualRevision()) return withdraw("context");
+      if (uncertain !== this.#uncertain) return withdraw("input-uncertain");
+      if (since != null && watches?.uncertain(since)) return withdraw("watch-uncertain");
+      if (sync === this.#revision && (since == null || !watches?.changed(since))) {
+        if (target.onAccepted) {
+          // A command context can be queued behind a previous publication.
+          // After releasing watch receipts any new input revokes this handoff.
+          const input = this.contextualRevision();
+          target.onAccepted(() => current() && sync === this.#revision && uncertain === this.#uncertain
+            && input === this.contextualRevision());
+        }
+        return value;
+      }
+      const reason = sync !== this.#revision ? "input-changed" : "watch-changed";
+      if (value == null || !hover || attempt || turn.contextual) return withdraw(reason);
+      markReadWithdrawal(reason);
     }
   }
-}
-
-function withdraw(): null {
-  markReadWithdrawal();
-  return null;
 }
 
 async function waitForHoverRetry(token: CancellationToken | undefined): Promise<void> {

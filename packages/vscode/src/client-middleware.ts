@@ -23,6 +23,7 @@ import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import { EditorReadDelivery } from "./core/editor-read-delivery.js";
+import { activeOwnershipRead } from "./core/active-template-ownership.js";
 import type { WatchImpact } from "./core/watch-impact.js";
 import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
 import { EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
@@ -97,7 +98,11 @@ export function createMiddleware(
   }
   function deliver<T>(method: string, document: TextDocument, token: CancellationToken, read: () => T | PromiseLike<T>) {
     const key = document.uri.toString();
-    const capture = () => captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document);
+    // A withdrawn token projection is cancellation, not a successful empty
+    // token list. Folding providers can signal non-participation with null.
+    const onStale = method === "textDocument/semanticTokens/full"
+      ? () => { throw new vscode.CancellationError(); } : undefined;
+    const capture = () => ({ ...captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document), onStale });
     const target = capture();
     const pending = client.initialConfirmation;
     const confirm = target.incarnation == null && pending ? async () => {
@@ -110,7 +115,8 @@ export function createMiddleware(
       }
     } : undefined;
     if (!confirm && !target.current()) {
-      markReadWithdrawal();
+      markReadWithdrawal(target.retired() ? "session" : "presentation");
+      if (onStale && !token?.isCancellationRequested) return Promise.reject(new vscode.CancellationError());
       return Promise.resolve(null);
     }
     return currentDelivery().read(method, { ...target, key }, token, read, confirm);
@@ -132,6 +138,10 @@ export function createMiddleware(
       deliver("textDocument/documentHighlight", doc, token, () => next(doc, pos, token)),
     provideInlayHints: (doc, range, token, next) =>
       deliver("textDocument/inlayHint", doc, token, () => next(doc, range, token)),
+    provideFoldingRanges: (doc, context, token, next) =>
+      deliver("textDocument/foldingRange", doc, token, () => next(doc, context, token)),
+    provideDocumentSemanticTokens: (doc, token, next) =>
+      deliver("textDocument/semanticTokens/full", doc, token, () => next(doc, token)),
     didOpen: (document, next) => {
       outsideWatchBatches++;
       // A clean presentation can displace a linked dirty dependency. Directory links
@@ -272,6 +282,7 @@ function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient
       && vscode.workspace.textDocuments.includes(document)));
   return {
     raw, key, incarnation, language, sameBuffer,
+    retired: () => !raw || incarnation == null || client.client !== raw || client.currentIncarnation(raw, key) !== incarnation,
     current: () => raw != null && incarnation != null && sameBuffer()
       && client.currentIncarnation(raw, key) === incarnation,
   };
@@ -340,6 +351,31 @@ function contextualRequests(
       || ("aureliaFormWrite" in value && value.aureliaFormWrite === true));
   return (type, params, token, next) => {
     const method = typeof type === "string" ? type : type.method;
+    if (method === AureliaProtocolRequest.SourceOwnership) {
+      const active = activeOwnershipRead(params, token);
+      if (active) {
+        const key = active.document.uri.toString();
+        const target = captureEditorTarget(vscode, client, { textDocument: { uri: key } }, active.document);
+        const dispatch = () => observe ? observe(type, params, token, next) : next(type, params, token);
+        const current = () => target.current() && vscode.window.activeTextEditor?.document === active.document;
+        // The facade owns the retry budget. Never turn a withdrawn owner into
+        // an authoritative "not owned", or retry an unrelated background read.
+        const stale = () => new ResponseError(
+          active.token.isCancellationRequested ? LSPErrorCodes.RequestCancelled : LSPErrorCodes.ContentModified,
+          "Active document ownership was superseded.",
+        );
+        if (!current() || active.token.isCancellationRequested) {
+          markReadWithdrawal(target.retired() ? "session" : "presentation");
+          return Promise.reject(stale());
+        }
+        return delivery().read(method, {
+          ...target, key, current, onAccepted: check => active.accept(check),
+        }, token, dispatch).then(value => {
+          if (value == null) throw stale();
+          return value;
+        }) as ReturnType<typeof dispatch>;
+      }
+    }
     if (method !== "textDocument/hover" && method !== "textDocument/definition") {
       return observe ? observe(type, params, token, next) : next(type, params, token);
     }
@@ -481,7 +517,11 @@ function providerMiddleware(
       || raw !== client.client
       || (raw && incarnation != null && client.currentIncarnation(raw, key) !== incarnation)) {
       const error = new vscode.CancellationError();
-      markReadWithdrawal();
+      markReadWithdrawal(raw !== client.client
+        || (raw && incarnation != null && client.currentIncarnation(raw, key) !== incarnation) ? "session"
+        : now !== visible || active?.isClosed || active?.version !== version ? "presentation"
+        : watches && since != null && watches.uncertain(since) ? "watch-uncertain"
+        : watches && since != null && watches.changed(since) ? "watch-changed" : "input-changed");
       if (!token.isCancellationRequested && revision < latestRevision) withdrawals?.set(error, latestRevision);
       throw error;
     }
