@@ -66,8 +66,11 @@ export function createMiddleware(
   // A dependent template can still have the same version when its owner changes.
   // Count this client's synchronized inputs, not all edits in the VS Code window.
   let inputRevision = 0;
+  // Only watch-impact receipts can discharge an overlapping file batch.
+  // They say nothing about synchronized buffers or global topology changes.
+  let outsideWatchBatches = 0;
   const reads = new EditorReadWindow();
-  const providers = providerMiddleware(vscode, client, () => inputRevision, nativeOwnership, support);
+  const providers = providerMiddleware(vscode, client, () => inputRevision, () => outsideWatchBatches, nativeOwnership, support);
   let delivery = new EditorReadDelivery(() => inputRevision, client.watches);
   let connection = client.client;
   let incarnation: number | null = null;
@@ -126,6 +129,7 @@ export function createMiddleware(
     provideInlayHints: (doc, range, token, next) =>
       deliver("textDocument/inlayHint", doc, token, () => next(doc, range, token)),
     didOpen: (document, next) => {
+      outsideWatchBatches++;
       // A clean presentation can displace a linked dirty dependency. Directory links
       // preserve the leaf name; use that as a conservative invalidation filter only.
       // Physical identity and overlay authority remain the server's responsibility.
@@ -142,10 +146,12 @@ export function createMiddleware(
     },
     didChange: (event, next) => {
       if (!event.contentChanges.length) return next(event);
+      outsideWatchBatches++;
       inputRevision++;
       return forward(event.document, true, () => next(event));
     },
     didClose: (document, next) => {
+      outsideWatchBatches++;
       inputRevision++;
       presentationLifetimes.set(document, (presentationLifetimes.get(document) ?? 0) + 1);
       return forward(document, false, () => next(document));
@@ -160,10 +166,12 @@ export function createMiddleware(
         const watched = raw && (client.currentIncarnation(raw) == null
           || client.currentIncarnation(raw, event.uri) != null) ? client.watches : undefined;
         if (globalActivationTopologyOwner(topology, uri) != null) {
+          outsideWatchBatches++;
           if (watched) currentDelivery().invalidate();
           return;
         }
         if (watched) return watched.observe(event, () => next(event));
+        outsideWatchBatches++;
         await next(event);
       },
     },
@@ -359,6 +367,7 @@ function providerMiddleware(
   vscode: VscodeApi,
   client: MiddlewareLanguageClient,
   inputRevision: () => number,
+  outsideWatchBatches: () => number,
   nativeOwnership?: NativeTypeScriptProblemOwnership,
   support?: Pick<SupportReportService, "acceptDiagnosticResult">,
 ): Pick<Middleware, "provideDiagnostics" | "provideCompletionItem"> {
@@ -384,9 +393,24 @@ function providerMiddleware(
     const raw = client.client;
     const incarnation = raw && client.currentIncarnation(raw, key);
     const revision = inputRevision();
+    const otherInputs = outsideWatchBatches();
+    const watches = client.watches;
+    const since = watches?.begin();
+    let unchangedBatch = false;
     let report;
     try {
       report = await next(active ?? uri, previous, token);
+      // A raw invalidation reschedules the entire SDK pull. During a stream
+      // of identical writes that can keep an already repaired Problem visible
+      // forever. Release only this exact, identified report, and only after
+      // every crossing batch has proved it made no semantic change.
+      if (watches && since != null && !token.isCancellationRequested && revision !== inputRevision()
+        && otherInputs === outsideWatchBatches() && report?.resultId
+        && ("items" in report || report.resultId === previous)
+        && !watches.changed(since) && !watches.uncertain(since)) {
+        const settled = !watches.waiting(since) || await watches.settle(since, token);
+        unchangedBatch = settled && !watches.waiting(since) && !watches.changed(since) && !watches.uncertain(since);
+      }
     } catch (error) {
       // didClose already marked this pull outdated. Re-throwing SDK cancellation here
       // would override that state, retry the same URI in Plain Text and mark the version
@@ -394,6 +418,8 @@ function providerMiddleware(
       const current = find();
       if (current && !hasSynchronizedLanguage(current) && error instanceof vscode.CancellationError) return undefined;
       throw error;
+    } finally {
+      watches?.end();
     }
     const now = find();
     if (now && !hasSynchronizedLanguage(now)) return undefined;
@@ -402,7 +428,8 @@ function providerMiddleware(
     // Cancellation reschedules a pull; an empty/unchanged substitute would silently lose work.
     const latestRevision = inputRevision();
     if (token.isCancellationRequested || active?.isClosed || active?.version !== version || now !== visible
-      || revision !== latestRevision || raw !== client.client
+      || (revision !== latestRevision && (!unchangedBatch || otherInputs !== outsideWatchBatches()))
+      || raw !== client.client
       || (raw && incarnation != null && client.currentIncarnation(raw, key) !== incarnation)) {
       const error = new vscode.CancellationError();
       markReadWithdrawal();

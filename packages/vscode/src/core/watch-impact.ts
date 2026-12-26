@@ -145,7 +145,9 @@ export class WatchImpact {
 
   begin(): number {
     this.#readers++;
-    return this.#id;
+    // A diagnostic can start with an open batch. A subsequent write
+    // coalesced into that same id must be included in the overlap proof.
+    return this.#queue ? this.#queue.id - 1 : this.#id;
   }
 
   end(): void {

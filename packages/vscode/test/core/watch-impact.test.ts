@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { CancellationTokenSource } from "vscode-languageserver-protocol";
+import { createMiddleware } from "../../out/client-middleware.js";
 import { WatchImpact } from "../../out/core/watch-impact.js";
 import { EditorReadDelivery } from "../../out/core/editor-read-delivery.js";
 
@@ -43,6 +44,79 @@ function held() {
   const promise = new Promise<void>(resolve => { open = resolve; });
   return { open, wait: () => promise };
 }
+
+function diagnosticFixture() {
+  const h = fixture();
+  const parse = (s: string) => ({ path: new URL(s).pathname, toString: () => s });
+  const doc = { uri: parse("file:///app/view.html"), languageId: "html", version: 1, isClosed: false };
+  const dependency = { ...doc, uri: parse(owner.uri), languageId: "typescript" };
+  const published = vi.fn();
+  const middleware = createMiddleware({
+    CancellationError: class extends Error { override readonly name = "Canceled"; },
+    Uri: { parse },
+    workspace: { textDocuments: [doc], workspaceFolders: [], getConfiguration: () => ({ get: () => "auto" }) },
+  } as never, {} as never, {
+    client: {}, watches: h.watches, currentIncarnation: () => 1,
+  } as never, undefined, { acceptDiagnosticResult: published } as never);
+  const watch = () => middleware.workspace!.didChangeWatchedFile!(owner, async () => {});
+  const pull = (next: () => Promise<unknown>) => middleware.provideDiagnostics!(
+    doc as never, "last", h.token.token, next as never,
+  );
+  const edit = () => middleware.didChange!({ document: dependency, contentChanges: [{}] } as never, async () => {});
+  const open = () => middleware.didOpen!({ ...dependency, isDirty: false } as never, async () => {});
+  return { ...h, doc, published, watch, pull, edit, open };
+}
+
+describe("diagnostic publication across watcher traffic", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test.each([
+    { kind: "full", resultId: "current", items: [{ message: "preserved" }] },
+    { kind: "full", resultId: "repair", items: [] },
+    { kind: "unChanged", resultId: "last" },
+  ])("returns the exact SDK report after all overlapping batches prove no impact: %o", async report => {
+    const h = diagnosticFixture();
+    const next = vi.fn(async () => { void h.watch(); return report; });
+    const answer = expect(h.pull(next)).resolves.toBe(report);
+    await vi.advanceTimersByTimeAsync(0);
+    void h.watch();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.published).not.toHaveBeenCalled();
+    h.acknowledge({ ...h.marker(1), changed: false });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.published).not.toHaveBeenCalled();
+    h.acknowledge({ ...h.marker(0), changed: false });
+    await answer;
+    expect(next).toHaveBeenCalledOnce();
+    expect(h.published).toHaveBeenCalledOnce();
+  });
+
+  test.each(["changed", "edit", "clean open", "cancel", "lost", "fallback", "wrong id"])(
+    "no-impact evidence cannot hide %s during diagnostic delivery", async why => {
+      const h = diagnosticFixture();
+      const report = why === "fallback" ? { kind: "full", items: [] }
+        : why === "wrong id" ? { kind: "unChanged", resultId: "different" }
+          : { kind: "full", resultId: "candidate", items: [] };
+      // These two events can share a batch id, despite the second arriving *after* admission.
+      void h.watch();
+      const next = vi.fn(async () => { void h.watch(); return report; });
+      const answer = expect(h.pull(next)).rejects.toMatchObject({ name: "Canceled" });
+      await vi.advanceTimersByTimeAsync(250);
+      if (why === "edit") await h.edit();
+      if (why === "clean open") await h.open();
+      if (why === "cancel") h.token.cancel();
+      if (why === "lost") await vi.advanceTimersByTimeAsync(1_000);
+      else h.acknowledge({ ...h.marker(0), changed: why === "changed" });
+      await answer;
+      expect(h.published).not.toHaveBeenCalled();
+      expect(next).toHaveBeenCalledOnce();
+      if (why !== "cancel") {
+        const fresh = { kind: "full", resultId: "current", items: [] };
+        expect(await h.pull(async () => fresh)).toBe(fresh);
+      }
+    },
+  );
+});
 
 describe("file event ordering and delivery receipts", () => {
   afterEach(() => vi.useRealTimers());
