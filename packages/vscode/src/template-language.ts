@@ -471,6 +471,11 @@ function embeddedValidationRequest(ctx: ClientContext, document: TextDocument): 
   const styles = html.get<boolean>("validate.styles", true) && css.get<boolean>("validate", true);
   const scripts = html.get<boolean>("validate.scripts", true);
   if (!styles && !scripts) return undefined;
+  // Absence only. Don't infer which region contains the interpolation from
+  // an attribute-shaped string in a comment or malformed markup. Keep the
+  // server's parser and compiler authoritative whenever both could occur.
+  if (!styles && !/<script|on\w+\s*=/iu.test(text)) return undefined;
+  if (!scripts && !/style/iu.test(text)) return undefined;
   // WorkspaceConfiguration returns proxies for objects. The Worker transport needs structured-cloneable values.
   const lint: Record<string, string | string[]> = {};
   for (const [key, value] of Object.entries(css.get<Record<string, unknown>>("lint", {}))) {

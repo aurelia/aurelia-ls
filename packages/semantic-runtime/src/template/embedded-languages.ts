@@ -18,8 +18,30 @@ export interface EmbeddedLanguageRegion {
   readonly holes: readonly { readonly start: number; readonly end: number }[];
 }
 
+type EmbeddedInput = Omit<EmbeddedLanguageRegion, 'holes'>;
+
+/** A decoded opener in an enabled region is necessary, never sufficient.
+ * Parse once before asking for the compiler's tokens; on a hit keep *all*
+ * regions so static siblings still receive their own native diagnostics. */
+export function prepareTemplateEmbeddedLanguageRegions(
+  markup: string,
+  enabled: { readonly styles: boolean; readonly scripts: boolean },
+): ((tokens: readonly SemanticTemplateSemanticTokenRow[]) => readonly EmbeddedLanguageRegion[]) | null {
+  const inputs = embeddedInputs(markup);
+  if (!inputs.some(input => (input.language === 'css' ? enabled.styles : enabled.scripts)
+    && input.value.includes('${'))) return null;
+  return tokens => projectRegions(inputs, tokens);
+}
+
 export function templateEmbeddedLanguageRegions(
   markup: string,
+  tokens: readonly SemanticTemplateSemanticTokenRow[],
+): readonly EmbeddedLanguageRegion[] {
+  return tokens.length ? projectRegions(embeddedInputs(markup), tokens) : [];
+}
+
+function projectRegions(
+  inputs: readonly EmbeddedInput[],
   tokens: readonly SemanticTemplateSemanticTokenRow[],
 ): readonly EmbeddedLanguageRegion[] {
   const bounds = new Map<number, number>();
@@ -32,10 +54,8 @@ export function templateEmbeddedLanguageRegions(
   const delimiters = [...bounds].sort(([left], [right]) => left - right);
   let cursor = 0;
   const regions: EmbeddedLanguageRegion[] = [];
-  function append(
-    language: EmbeddedLanguageRegion['language'], context: EmbeddedLanguageRegion['context'],
-    start: number, end: number, value: string, offsets?: readonly number[], isModule?: boolean,
-  ): void {
+  for (const input of inputs) {
+    const { start, end, value, offsets } = input;
     const holes: { start: number; end: number }[] = [];
     let opener: number | null = null;
     while (cursor < delimiters.length && delimiters[cursor]![0] < end) {
@@ -53,7 +73,18 @@ export function templateEmbeddedLanguageRegions(
     }
     // Keep the authored incomplete expression under Aurelia's recovery diagnostics.
     if (opener != null) holes.push({ start: opener, end: value.length });
-    regions.push({ language, context, start, end, value, offsets, holes, ...(isModule && { module: true }) });
+    regions.push({ ...input, holes });
+  }
+  return regions.some(region => region.holes.length > 0) ? regions : [];
+}
+
+function embeddedInputs(markup: string): readonly EmbeddedInput[] {
+  const regions: EmbeddedInput[] = [];
+  function append(
+    language: EmbeddedInput['language'], context: EmbeddedInput['context'],
+    start: number, end: number, value: string, offsets?: readonly number[], isModule?: boolean,
+  ): void {
+    regions.push({ language, context, start, end, value, offsets, ...(isModule && { module: true }) });
   }
   function visit(node: ParsedHtmlNodeDraft, parentLanguage?: EmbeddedLanguageRegion['language'], scriptModule?: boolean): void {
     if (node.nodeKind === HtmlIrNodeKind.Text && parentLanguage && node.text != null) {
@@ -77,5 +108,5 @@ export function templateEmbeddedLanguageRegions(
   }
   const draft = parseHtmlDocumentDraft(markup, TemplateRecoveryPolicy.Recover);
   for (const node of draft.rootNodes) visit(node);
-  return regions.some(region => region.holes.length > 0) ? regions : [];
+  return regions;
 }

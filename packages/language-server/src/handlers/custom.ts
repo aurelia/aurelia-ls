@@ -5,7 +5,7 @@
  * request boundary keeps cancellation, staleness, and operational failure
  * distinct from normal semantic absence and refusal.
  */
-import { templateEmbeddedLanguageRegions } from "@aurelia-ls/semantic-runtime/embedded-languages";
+import { prepareTemplateEmbeddedLanguageRegions } from "@aurelia-ls/semantic-runtime/embedded-languages";
 import { validateEmbeddedLanguages } from "../embedded-validation.js";
 import { aureliaWorkspaceEditContentRevision } from "../protocol.js";
 import {
@@ -521,8 +521,10 @@ export async function handleSourceOwnership(
     const document = operation.documents.ensureProgramDocument(params.uri);
     const text = document?.getText();
     if (document && text != null && aureliaWorkspaceEditContentRevision(text) === request.revision) {
-      const tokens = await operation.templateSemanticTokens(document);
-      const regions = templateEmbeddedLanguageRegions(text, tokens.value.rows);
+      // Membership alone must not open the deeper template-token graph.
+      // Only a possible enabled interpolation needs compiler evidence.
+      const project = prepareTemplateEmbeddedLanguageRegions(text, request);
+      const regions = project ? project((await operation.templateSemanticTokens(document)).value.rows) : [];
       const hasEnabledInterpolation = regions.some(region =>
         region.holes.length > 0 && (region.language === "css" ? request.styles : request.scripts)
       );
@@ -967,7 +969,7 @@ export async function handleRelatedFileSources(
     throw new ResponseError(ErrorCodes.InvalidParams, "Expected an array of related-file source URIs.");
   }
   // Match the exact-owner requirement of getRelatedFiles. Authored ownership is a boot-index
-  // lookup; template ownership, by contrast, can build an entire app on a cold project.
+  // lookup; template ownership still needs the project's converged definitions.
   const owners = new Map<string, string | null>();
   const ownerOf = async (uri: string) => {
     const file = ctx.documentUris.authoredHostPath(uri);

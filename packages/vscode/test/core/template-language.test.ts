@@ -57,6 +57,34 @@ describe("owned template language containment", () => {
     await harness.controller.disposeAsync();
   });
 
+  test.each([
+    ["html.validate.styles", '<p style="width: ${n}%"></p>'],
+    ["css.validate", "<STYLE>.x {width: ${n}px}</STYLE>"],
+    ["html.validate.scripts", '<p ONCLICK="run(&#36;{n})"></p>'],
+    ["html.validate.scripts", '<script type="module">const v=${n};</script>'],
+  ] as const)("doesn't request a mode switch for a disabled language (%s: %s)", async (setting, text) => {
+    const uri = "file:///workspace/src/card.html";
+    const settings = { [setting]: false };
+    const h = createHarness([[uri, "html"]], key => ownership(key, true), {
+      suppressNative: false, workspaceConfiguration: { "file:///workspace": settings },
+      embedded: request => ({ revision: request.revision, diagnostics: [] }),
+    });
+    h.vscode.workspace.textDocuments[0]!.text = text;
+    h.controller.start();
+    await settleAsyncWork();
+    expect(h.requests).not.toHaveBeenCalled();
+    expect(h.languageIds()).toEqual(["html"]);
+    settings[setting] = true;
+    h.recorded.fireConfigurationChanged(setting.split(".")[0]!);
+    await vi.waitFor(() => expect(h.languageIds()).toEqual(["aurelia-html"]));
+    const before = h.requests.mock.calls.length;
+    settings[setting] = false;
+    h.recorded.fireConfigurationChanged(setting.split(".")[0]!);
+    await vi.waitFor(() => expect(h.languageIds()).toEqual(["html"]));
+    expect(h.requests).toHaveBeenCalledTimes(before);
+    await h.controller.disposeAsync();
+  });
+
   test("waits for the server to observe the same source revision before projecting a validation", async () => {
     const uri = "file:///workspace/src/app.html";
     let stale = true;

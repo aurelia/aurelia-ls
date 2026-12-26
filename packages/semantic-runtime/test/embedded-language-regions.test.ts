@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { templateEmbeddedLanguageRegions } from '../src/template/embedded-languages.js';
+import { prepareTemplateEmbeddedLanguageRegions, templateEmbeddedLanguageRegions } from '../src/template/embedded-languages.js';
 import type { SemanticTemplateSemanticTokenRow } from '../src/api/contracts.js';
 
 function delimiter(text: string, marker: string, from = 0): SemanticTemplateSemanticTokenRow {
@@ -38,4 +38,28 @@ test('an unclosed interpolation ends at its own inline value and preserves subse
   const [style,event] = templateEmbeddedLanguageRegions(text, [delimiter(text, '${')]);
   expect(style!.value.slice(style!.holes[0]!.start,style!.holes[0]!.end)).toBe('${name');
   expect(event?.value).toBe('const x = ;');
+});
+
+test('only an enabled decoded opener can demand token evidence; neither markup nor the opener alone is a verdict', () => {
+  const css = { styles: true, scripts: false };
+  const js = { styles: false, scripts: true };
+  const both = { styles: true, scripts: true };
+  const inert = '<!-- <i style="width: ${n}px"></i> --><script type="application/json">"${n}"</script>'
+    + '<style type="text/plain">${n}</style><span>${message}</span>';
+  expect(prepareTemplateEmbeddedLanguageRegions(inert, both)).toBeNull();
+  const style = '<i STYLE="width: &#36;&#123;n}px" onclick="broken("></i>';
+  const tokens = [delimiter(style, '&#36;&#123;'), delimiter(style, '}')];
+  expect(prepareTemplateEmbeddedLanguageRegions(style, js)).toBeNull();
+  const project = prepareTemplateEmbeddedLanguageRegions(style, css)!;
+  expect(project([])).toEqual([]);
+  expect(project(tokens).map(r => [r.language, r.holes.length])).toEqual([['css', 1], ['javascript', 0]]);
+  expect(project(tokens)).toEqual(templateEmbeddedLanguageRegions(style, tokens));
+
+  const listener = '<i onClick="run(${value})"></i>';
+  const script = '<script type="module">const value = ${n};</script>';
+  for (const html of [listener, script]) {
+    expect(prepareTemplateEmbeddedLanguageRegions(html, css)).toBeNull();
+    const read = prepareTemplateEmbeddedLanguageRegions(html, js)!;
+    expect(read([delimiter(html, '${')])[0]?.holes).toHaveLength(1);
+  }
 });
