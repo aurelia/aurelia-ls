@@ -2119,6 +2119,77 @@ describe("AureliaLanguageClient workspace ownership", () => {
     },
   );
 
+  test.each(["delivered", "before-delivery", "extra-sdk", "other-root", "first-failed", "last-unconfirmed", "cancelled"] as const)(
+    "a second package event overtakes admission during a held hover: %s", async outcome => {
+      const { vscode, recorded } = twoWorkspaceApi();
+      const root = "file:///work/a";
+      const manifest = root + "/package.json";
+      const document = { uri: vscode.Uri.parse(root + "/card.html"), languageId: "html", text: "<p>card</p>" };
+      vscode.workspace.textDocuments.push(document as never);
+      const release = deferred<void>(), entered = deferred<void>();
+      const harness = createClientHarness(new Map(), {
+        workspaceStatus: async (_uri, index) => {
+          if (index >= 2) {
+            entered.resolve();
+            await release.promise;
+            if (outcome === "last-unconfirmed") return null;
+          }
+          return workspaceStatus("app-world");
+        },
+        clientNotification: (_uri, _method, _params, index) => {
+          if (!index && outcome === "first-failed") throw new Error("not delivered");
+        },
+      });
+      const manager = createManager(vscode, harness);
+      const cancel = testCancellationToken();
+      await manager.start(stubExtensionContext(vscode));
+      try {
+        const [a, b] = harness.clients;
+        const watcher = recorded.fileWatchers.find(event => event.globPattern === "**/package.json")!;
+        const send = vi.fn(async () => {});
+        const notify = (client = a!, uri = manifest) =>
+          client.options.middleware!.workspace!.didChangeWatchedFile!({ uri, type: 2 }, send);
+        const find = vscode.workspace.findFiles;
+        let repeat = outcome !== "before-delivery";
+        // The global sender has posted the first change. Its preflight
+        // has not finished when the next change arrives.
+        vscode.workspace.findFiles = async (...args) => {
+          if (repeat) {
+            repeat = false;
+            const other = outcome === "other-root";
+            const uri = other ? "file:///work/b/package.json" : manifest;
+            watcher.fireChange(vscode.Uri.parse(uri));
+            await notify(other ? b : a, uri);
+            if (outcome === "extra-sdk") await notify();
+          }
+          return find(...args);
+        };
+        const next = vi.fn(async () => {
+          if (next.mock.calls.length > 1) return { contents: "fresh" };
+          watcher.fireChange(vscode.Uri.parse(manifest));
+          if (outcome === "before-delivery") watcher.fireChange(vscode.Uri.parse(manifest));
+          await notify();
+          if (outcome === "before-delivery") await notify();
+          return { contents: "old" };
+        });
+        const read = a!.options.middleware!.provideHover!(document as never, {} as never, cancel.token as never, next as never);
+        await entered.promise;
+        expect(next).toHaveBeenCalledOnce();
+        if (outcome === "cancelled") cancel.cancel();
+        release.resolve();
+        const recovered = outcome === "delivered";
+        expect(await read).toEqual(recovered ? { contents: "fresh" } : null);
+        expect(next).toHaveBeenCalledTimes(recovered ? 2 : 1);
+        expect(a!.sendNotification).toHaveBeenCalledTimes(outcome === "before-delivery" ? 1 : 2);
+        expect(b!.sendNotification).toHaveBeenCalledTimes(outcome === "other-root" ? 1 : 0);
+        expect(send).not.toHaveBeenCalled();
+      } finally {
+        release.resolve();
+        await manager.stop();
+      }
+    },
+  );
+
   test("preserves a package topology change when a newer reconciliation supersedes its request", async () => {
     const { vscode, recorded } = createVscodeApi({
       workspaceFolders: [{ name: "app", uri: "file:///work/app" }],

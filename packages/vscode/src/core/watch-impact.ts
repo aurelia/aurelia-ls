@@ -20,6 +20,13 @@ interface Batch {
   timer: ReturnType<typeof setTimeout>;
 }
 
+interface Activation {
+  id: number;
+  event: FileEvent;
+  unmatched: number;
+  deliveredBeforeNext?: () => boolean;
+}
+
 /** One watcher stream per client. Only active readers need impact receipts.
  * New reads wait for the SDK hand-off, not earlier readers' acknowledgments.
  * Batch ids never repeat, even if a Worker is replaced under this client. */
@@ -33,7 +40,7 @@ export class WatchImpact {
   #client?: LanguageClient;
   #failed: FileEvent[] = [];
   #session = 0;
-  #activation?: { id: number; event: FileEvent; matched: boolean };
+  #activation?: Activation;
   readonly #sending = new Set<number>();
   readonly #pending = new Set<number>();
   readonly #waiters = new Set<() => void>();
@@ -68,13 +75,18 @@ export class WatchImpact {
   /** Package and native config events have a separate, global sender.
    * Re-admission can prove it is safe to ask again, never that the old
    * answer was unchanged. Keep at most one overlapping handoff alive. */
-  activation(event: FileEvent, admitted: Promise<boolean>): void {
+  activation(event: FileEvent, admitted: Promise<boolean>, deliveredBeforeNext?: () => boolean): void {
     if (!this.#readers && !this.#waiters.size) return;
-    const superseded = this.#activation != null;
-    if (superseded) this.#unknown = this.#id;
+    const previous = this.#activation;
+    // One rewrite can fire twice during preflight. Only transfer the wait
+    // if the previous notification was delivered, not merely queued. Its
+    // eventual admission cannot approve anything: only the last id can.
+    const repeated = previous && previous.event.uri === event.uri && previous.event.type === event.type
+      && previous.unmatched < MAX_PENDING_RECEIPTS && previous.deliveredBeforeNext?.();
+    if (previous && !repeated) this.#unknown = this.#id;
     const id = ++this.#id;
-    this.#activation = { id, event, matched: false };
-    if (superseded) this.#notify();
+    this.#activation = { id, event, deliveredBeforeNext, unmatched: repeated ? previous.unmatched + 1 : 1 };
+    if (previous && !repeated) this.#notify();
     const finish = (ok: boolean) => {
       if (this.#activation?.id !== id) return;
       this.#activation = undefined;
@@ -89,8 +101,8 @@ export class WatchImpact {
    * is pending. A missing, different or later event stays uncertain. */
   matchesActivation(event: FileEvent): boolean {
     const active = this.#activation;
-    if (!active || active.matched || active.event.uri !== event.uri || active.event.type !== event.type) return false;
-    active.matched = true;
+    if (!active || !active.unmatched || active.event.uri !== event.uri || active.event.type !== event.type) return false;
+    active.unmatched--;
     return true;
   }
 

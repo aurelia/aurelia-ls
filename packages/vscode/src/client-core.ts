@@ -824,14 +824,17 @@ export class AureliaLanguageClient {
     // Admission may retain a client after a transient status failure. Only
     // this event's delivered notification AND a positive status for this
     // incarnation can authorize a fresh read in place of the old one.
+    const deliveredHere = () => {
+      const current = this.sessionForUri(uri);
+      return change.notified.has(session.client)
+        && current?.client === session.client && current.incarnation === session.incarnation;
+    };
     this.#clientRestartControls.get(session.client)?.watches.activation(
-      { uri: uri.toString(), type: changeType }, transition.then(() => {
-        const current = this.sessionForUri(uri);
-        return this.#isCurrentLifecycle(intent) && change.notified.has(session.client)
-          && !this.#pendingTopologyChanges.has(uri.toString())
-          && this.#lastConfirmedAdmission.get(session.client) === intent
-          && current?.client === session.client && current.incarnation === session.incarnation;
-      }, () => false),
+      { uri: uri.toString(), type: changeType },
+      transition.then(() => this.#isCurrentLifecycle(intent) && deliveredHere()
+        && !this.#pendingTopologyChanges.has(uri.toString())
+        && this.#lastConfirmedAdmission.get(session.client) === intent, () => false),
+      () => this.#lifecycleIntent.generation === intent.generation + 1 && deliveredHere(),
     );
   }
 

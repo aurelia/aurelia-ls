@@ -106,6 +106,30 @@ describe("activation-file handoff", () => {
     expect(next).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  test.each(["confirmed", "expired"] as const)("a repeated notification inherits the same delivery deadline: %s", async outcome => {
+    const h = fixture(), first = held(), latest = held();
+    const serve = vi.fn().mockImplementationOnce(async () => {
+      h.watches.activation(config, first.wait().then(() => true), () => true);
+      return "before";
+    }).mockResolvedValue("fresh");
+    const candidate = h.read(serve);
+    await vi.advanceTimersByTimeAsync(800);
+    h.watches.activation(config, latest.wait().then(() => true));
+    // Both SDK duplicates may trail both lifecycle notifications.
+    expect(h.watches.matchesActivation(config)).toBe(true);
+    expect(h.watches.matchesActivation(config)).toBe(true);
+    expect(h.watches.matchesActivation(config)).toBe(false);
+    first.open();
+    await vi.advanceTimersByTimeAsync(199);
+    expect(serve).toHaveBeenCalledOnce();
+    if (outcome === "confirmed") latest.open();
+    else await vi.advanceTimersByTimeAsync(1);
+    expect(await candidate).toBe(outcome === "confirmed" ? "fresh" : null);
+    expect(serve).toHaveBeenCalledTimes(outcome === "confirmed" ? 2 : 1);
+    latest.open();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 function diagnosticFixture() {
