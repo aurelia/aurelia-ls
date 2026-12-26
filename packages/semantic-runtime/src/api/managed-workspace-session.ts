@@ -127,8 +127,8 @@ const managedSemanticWorkspaceAnalysisReceipts = new WeakMap<
 /**
  * Opaque process-private proof retained by a consumer cache.
  *
- * Validate and compose it only through `ManagedSemanticWorkspaceOperationContext.tryAbsorbReceipt`, where source-world
- * ingress and egress remain pinned around the proof. The portable basis is safe to serialize; the capability is not.
+ * Compose via `ManagedSemanticWorkspaceOperationContext.tryAbsorbReceipt` within a new operation. An unchanged
+ * result can instead be rechecked by its issuing session for immediate delivery. The capability is not portable.
  */
 export class ManagedSemanticWorkspaceOperationReceipt {
   private constructor(readonly analysisBasis: SemanticRuntimeAnalysisBasis) {}
@@ -252,6 +252,10 @@ export class ManagedSemanticWorkspaceReentrantOperationError extends Error {
  * runtime.
  */
 export class ManagedSemanticWorkspaceSession {
+  // A diagnostic cache can outlive an equivalent-plan rebind. Its portable
+  // revision is not sufficient to recover the exact issuing source world.
+  private readonly deliveryWorlds = new WeakMap<ManagedSemanticWorkspaceOperationReceipt, WeakRef<ResolvedSemanticSourceWorld>>();
+  private checkingDelivery = false;
   private readonly activeTemplateIdentity: ManagedSemanticWorkspaceSessionOptions['activeTemplateIdentity'];
   private readonly descriptor: SemanticWorkspaceDescriptor;
   private readonly inputs: ReturnType<typeof SemanticRuntimeProjectInputAuthority.forManagedSession>;
@@ -321,6 +325,39 @@ export class ManagedSemanticWorkspaceSession {
       true,
       (_runtime, context) => operation(context),
     );
+  }
+
+  /**
+   * Recheck an unchanged, already mapped answer for immediate synchronous
+   * delivery. No new reader, boot, reconciliation, or transfer of ownership.
+   * False means take the ordinary path. True is not authority for another
+   * turn or for applying an edit. The cache owner still disposes the receipt.
+   */
+  isCurrentForDelivery(receipt: ManagedSemanticWorkspaceOperationReceipt): boolean {
+    if (this.checkingDelivery) return false;
+    const incarnation = this.admittedIncarnation();
+    const world = this.deliveryWorlds.get(receipt)?.deref();
+    const analysis = managedSemanticWorkspaceAnalysisReceipts.get(receipt);
+    if (!world || incarnation?.sourceWorld !== world || !analysis?.isRuntimeIncarnationCurrent()) return false;
+    const { authority } = this.inputs;
+    const sequence = authority.currentEventSequence;
+    this.checkingDelivery = true;
+    try {
+      this.assertNotReentrant('run');
+      const current = observeSemanticRuntimePhase('operation-validation', () => {
+        let worldCurrent = false;
+        const validation = analysis.validate(() => { worldCurrent = world.receipt.validate().isCurrent; });
+        return validation.isCurrent && worldCurrent;
+      });
+      // Both host reads and completion observers can reenter the session.
+      return current && analysis.isRuntimeIncarnationCurrent()
+        && this.admittedIncarnation() === incarnation && incarnation.sourceWorld === world
+        && authority.currentEventSequence === sequence;
+    } catch {
+      return false;
+    } finally {
+      this.checkingDelivery = false;
+    }
   }
 
   /** Inspect analysis-cache retention through an ordinary shared managed read and project before source-world egress. */
@@ -485,10 +522,9 @@ export class ManagedSemanticWorkspaceSession {
       if (authority.currentEventSequence !== validatedAt) {
         this.validateOperationEgress(incarnation, analysisReceipt);
       }
-      return Object.freeze({
-        value: result,
-        receipt: managedSemanticWorkspaceOperationReceipt(analysisReceipt),
-      });
+      const receipt = managedSemanticWorkspaceOperationReceipt(analysisReceipt);
+      this.deliveryWorlds.set(receipt, new WeakRef(incarnation.sourceWorld));
+      return Object.freeze({ value: result, receipt });
     } finally {
       this.releaseIncarnation(incarnation);
     }
