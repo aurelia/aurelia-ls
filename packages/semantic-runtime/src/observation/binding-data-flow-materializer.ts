@@ -70,6 +70,7 @@ import {
 } from '../type-system/expression-type-world.js';
 import {
   checkerRepeatableElementTypeInfo,
+  checkerRepeatSourceAcceptance,
 } from '../type-system/checker-related-types.js';
 import {
   checkerCallableReferenceReturnAssignableToPrimitiveType,
@@ -519,6 +520,7 @@ export class RuntimeBindingDataFlowMaterializer {
         this.store,
         input.expressionWorld.projector,
         input.controllerBind,
+        input.scopes,
       ),
     });
   }
@@ -990,8 +992,9 @@ class RuntimeBindingDataFlowDraftMaterializer {
     private readonly store: KernelStore,
     private readonly typeProjector: CheckerTypeProjector,
     controllerBind: RuntimeControllerBindEmission,
+    scopes: TemplateScopeConstructionEmission,
   ) {
-    this.typeAccess = new BindingDataFlowTypeAccess(store, typeProjector);
+    this.typeAccess = new BindingDataFlowTypeAccess(store, typeProjector, scopes);
     this.sourceProjector = new BindingDataFlowSourceProjector(store, this.typeAccess);
     this.assignability = new BindingDataFlowAssignabilityEvaluator(this.typeAccess, controllerBind.targetAccesses);
   }
@@ -1373,6 +1376,7 @@ class BindingDataFlowTypeAccess implements BindingDataFlowAssignabilityTypeAcces
   constructor(
     readonly store: KernelStore,
     typeProjector: CheckerTypeProjector,
+    private readonly scopes: TemplateScopeConstructionEmission,
   ) {
     this.shapeAccess = new CheckerTypeShapeAccess(store, typeProjector);
     this.publication = typeProjector.publication;
@@ -1407,19 +1411,12 @@ class BindingDataFlowTypeAccess implements BindingDataFlowAssignabilityTypeAcces
       : isRuntimeArrayInstanceType(carrier.checker, carrier.type);
   }
 
-  isRepeatSourceRuntimeAccepted(reference: CheckerTypeReference | null): boolean | null {
+  isRepeatSourceRuntimeAccepted(reference: CheckerTypeReference | null, binding: ProductHandle | null): boolean | null {
+    const admission = binding == null ? null : this.scopes.repeatSourceAdmissions?.get(binding);
+    if (admission && admission.sourceTypeHandle === reference?.productHandle) return admission.accepted;
     const carrier = this.readTypeShape(reference)?.carrier ?? null;
-    if (carrier == null) {
-      return null;
-    }
-    const repeatable = checkerRepeatableElementTypeInfo(carrier.checker, carrier.type);
-    if (repeatable.unsupportedConstituents > 0) {
-      return false;
-    }
-    if (repeatable.openConstituents > 0) {
-      return null;
-    }
-    return true;
+    return carrier == null ? null
+      : checkerRepeatSourceAcceptance(checkerRepeatableElementTypeInfo(carrier.checker, carrier.type));
   }
 
   isCallableBooleanFunction(reference: CheckerTypeReference | null, runtimeArgumentCount: number = 0): boolean | null {

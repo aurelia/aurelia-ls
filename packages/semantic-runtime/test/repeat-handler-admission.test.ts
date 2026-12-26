@@ -14,8 +14,13 @@ import {
   noDiProviderActivationValues,
 } from '../src/di/provider-activation.js';
 import { Resolver } from '../src/di/resolver.js';
+import {
+  NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority,
+  SemanticRuntimeProjectInputChange, SemanticRuntimeProjectInputChangeKind,
+} from '../src/kernel/project-input.js';
 import { runtimeRepeatableHandlerAdmission } from '../src/template/repeatable-handler-admission.js';
 import { CheckerRepeatableHandlerCapability } from '../src/type-system/checker-related-types.js';
+import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
 describe('repeat-handler admission', () => {
   let resolverSlotCount = 0;
@@ -25,6 +30,7 @@ describe('repeat-handler admission', () => {
   let customDeclarationRemapped = false;
   let checkerUsedProgramDeclaration = false;
   let checkerUsedEvaluatorDeclaration = false;
+  const assignments = new Map<string, boolean | null>();
 
   beforeAll(async () => {
     const fixtureRoot = path.resolve(fileURLToPath(new URL(
@@ -86,6 +92,19 @@ describe('repeat-handler admission', () => {
     customSourceType = admission.customContracts[0]?.sourceType == null
       ? ''
       : app.emission.typeSystem.checker.typeToString(admission.customContracts[0].sourceType);
+    for (const flow of app.bindingDataFlows({ size: 200 }).value.rows) {
+      if (flow.valueChannelKind === 'template-controller-iteration' && flow.sourceName != null) {
+        assignments.set(flow.sourceName, flow.sourceToTargetAssignable);
+      }
+    }
+    runtime.retireWorkspaceIncarnation();
+  });
+
+  test('shares the source verdict with iteration flows without claiming an open custom contract', () => {
+    expect(assignments.get('tasks')).toBe(true);
+    expect(assignments.get('notIterable')).toBe(false);
+    expect(assignments.get('customTaskWindow')).toBeNull();
+    expect(assignments.get('taskWindow')).toBe(true);
   });
 
   test('joins framework and app handlers through the canonical interface key', () => {
@@ -104,3 +123,60 @@ describe('repeat-handler admission', () => {
     expect(checkerUsedEvaluatorDeclaration).toBe(false);
   });
 });
+
+test('a root handler widens only supported repeat sources and withdrawal restores the rejection', async () => {
+  const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-minimal-app');
+  const main = path.join(root, 'src/main.ts');
+  const overlay = new MutableProjectSourceOverlay();
+  overlay.write(path.join(root, 'src/app.ts'), `
+    import { bindable, customElement } from 'aurelia';
+    import template from './app.html';
+    interface Row { title: string }
+    @customElement({ name: 'text-label', template: '' })
+    class TextLabel { @bindable items = ''; }
+    @customElement({ name: 'row-list', template, dependencies: [TextLabel] })
+    export class App {
+      declare rows: ArrayLike<Row> | undefined;
+      declare mixed: ArrayLike<Row> | { size: number };
+      declare untyped: unknown;
+    }`);
+  const template = [
+    '<p repeat.for="row of rows">${row.titel}</p>',
+    '<p repeat.for="row of mixed"></p>',
+    '<p repeat.for="row of untyped"></p>',
+    '<text-label items.bind="rows"></text-label>',
+  ].join('\n');
+  overlay.write(path.join(root, 'src/app.html'), template);
+  const entry = (registered: boolean) => `
+    import Aurelia, { ArrayLikeHandler } from 'aurelia';
+    import { App } from './app';
+    Aurelia${registered ? '.register(ArrayLikeHandler)' : ''}.app(App).start();`;
+  overlay.write(main, entry(false));
+  const projectInputAuthority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(overlay));
+  const runtime = await createSemanticRuntime({ workspaceRoot: root, projectInputAuthority });
+  try {
+    for (const registered of [false, true, false]) {
+      overlay.write(main, entry(registered));
+      projectInputAuthority.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, main)]);
+      const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+      const flows = app.bindingDataFlows({ size: 100 }).value.rows;
+      const verdict = (name: string) => flows.find(flow => flow.sourceName === name
+        && flow.valueChannelKind === 'template-controller-iteration')?.sourceToTargetAssignable;
+      const rows = app.appDiagnostics({ kind: 'app-diagnostics', sourceFile: { filePath: 'src/app.html' } }).value.rows;
+      const rejected = rows.filter(r => r.frameworkErrorCode === 'AUR0777').map(r => r.source?.start ?? -1);
+      const warnings = rows.filter(r => r.diagnosticKind === 'binding-target-assignment-strictness')
+        .map(r => r.source?.start ?? -1);
+      const expected = registered ? [template.indexOf('mixed')] : [template.indexOf('rows'), template.indexOf('mixed')];
+      expect(verdict('mixed')).toBe(false);
+      expect(verdict('untyped')).toBeNull();
+      expect(rejected.sort((a, b) => a - b)).toEqual(expected);
+      // Same source and target name, but a different runtime binding and value channel.
+      expect(warnings.sort((a, b) => a - b)).toEqual([...expected, template.lastIndexOf('rows')]);
+      expect(verdict('rows')).toBe(registered);
+      if (registered) expect(rows.some(r => r.diagnosticKind === 'missing-expression-member'
+        && r.source?.start === template.indexOf('titel'))).toBe(true);
+    }
+  } finally {
+    runtime.retireWorkspaceIncarnation();
+  }
+}, 60_000);

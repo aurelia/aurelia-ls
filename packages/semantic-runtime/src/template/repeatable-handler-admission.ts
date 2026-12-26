@@ -48,7 +48,8 @@ export function runtimeRepeatableHandlerAdmission(
     ContainerLookupKeyKind.Interface,
     FrameworkIntrinsicDiKey.IRepeatableHandler,
   );
-  for (const lookup of container.getAll(key, false)) {
+  const lookups = container.getAll(key, false);
+  for (const lookup of lookups) {
     for (const slot of lookup.resolverSlots) {
       if (!(slot instanceof ContainerResolverSlot)) {
         continue;
@@ -69,7 +70,10 @@ export function runtimeRepeatableHandlerAdmission(
       ));
     }
   }
-  return new CheckerRepeatableHandlerAdmission(capabilities, customContracts);
+  return new CheckerRepeatableHandlerAdmission(
+    capabilities, customContracts,
+    lookups.length === 1 && lookups[0]?.owner?.identityHandle === container.root.identityHandle,
+  );
 }
 
 function customHandlerContracts(

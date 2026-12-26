@@ -54,6 +54,8 @@ export class CheckerRepeatableHandlerAdmission {
   constructor(
     readonly capabilities: CheckerRepeatableHandlerCapability,
     readonly customContracts: readonly CheckerRepeatableHandlerContract[],
+    /** The selected resolver slots belong to the DI root, not a local override. */
+    readonly rootOwned = false,
   ) {}
 }
 
@@ -269,6 +271,12 @@ export function checkerIterableElementType(
     return checker.getTypeArguments(type as ts.TypeReference)[0] ?? null;
   }
   return null;
+}
+
+/** A rejected constituent still matters in a union; an open handler is not proof of acceptance. */
+export function checkerRepeatSourceAcceptance(info: CheckerRepeatableElementTypeInfo): boolean | null {
+  if (info.unsupportedConstituents > 0) return false;
+  return info.openConstituents > 0 ? null : true;
 }
 
 export function checkerRepeatableElementTypeInfo(

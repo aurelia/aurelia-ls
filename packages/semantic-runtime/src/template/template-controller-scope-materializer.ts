@@ -182,7 +182,7 @@ import { projectRuntimeAssignmentValueConverterWriteback } from '../type-system/
 import {
   TemplateControllerFlowState,
 } from './template-controller-flow-state.js';
-import { TemplateScopeTypeProjector } from './template-scope-type-projector.js';
+import { TemplateScopeTypeProjector, type RepeatSourceAdmission } from './template-scope-type-projector.js';
 import { repeatStaticLocalValue } from './repeat-static-value.js';
 import { sourceAddressForRuntimeExpressionSpan } from './runtime-expression-source-address.js';
 import { TemplateControllerFlowScopeMaterializer } from './template-controller-flow-scope-materializer.js';
@@ -342,6 +342,8 @@ export class TemplateScopeConstructionEmission {
     readonly scopeEmissions: readonly BindingScopeConstructionEmission[],
     /** Immutable rendered-binding source-scope handoffs shared by all later analysis and query consumers. */
     readonly bindingExpressionScopes: RuntimeBindingExpressionScopeProjectionReader,
+    /** Same rendering's Repeat source evidence, keyed by the exact binding rather than the shared source type. */
+    readonly repeatSourceAdmissions: ReadonlyMap<ProductHandle, RepeatSourceAdmission> | null,
   ) {}
 
   readScopes(): readonly BindingScope[] {
@@ -419,6 +421,7 @@ export class TemplateScopeConstructionFrame {
   readonly templateControllerLinks: TemplateControllerLinkApplication[] = [];
   readonly scopeIssues: RuntimeBindingScopeIssue[] = [];
   readonly scopeIssueRecords: KernelStoreRecord[] = [];
+  repeatSourceAdmissions: Map<ProductHandle, RepeatSourceAdmission> | null = null;
   readonly openSeams: OpenSeam[] = [];
   readonly flowState = new TemplateControllerFlowState();
   readonly implicitWrites = new TemplateImplicitWriteScopes();
@@ -562,6 +565,7 @@ export class TemplateScopeConstructionFrame {
       this.openSeams,
       distinctScopeConstructionEmissions(this.scopeEmissions),
       this.services.bindingExpressionScopes.toProjectionTable(),
+      this.repeatSourceAdmissions,
     );
   }
 }
@@ -2542,6 +2546,9 @@ export class TemplateControllerScopeMaterializer {
     const iteratorProjection = this.measure(input, 'iterator-type-projection', () =>
       frame.services.typeSupport.iteratorProjection(input, parent, effect, localSuffix)
     );
+    if (binding && iteratorProjection.repeatSourceAdmission) {
+      (frame.repeatSourceAdmissions ??= new Map()).set(binding.productHandle, iteratorProjection.repeatSourceAdmission);
+    }
     return {
       input,
       parent,

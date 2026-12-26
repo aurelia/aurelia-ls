@@ -1,4 +1,4 @@
-import ts from 'typescript';
+import type ts from 'typescript';
 import type { ExpressionAstNode } from '../expression/ast.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
 import type { SourceSpan } from '../expression/source-span.js';
@@ -6,13 +6,13 @@ import {
   BindingContextSlotMemberType,
   BindingContextSlotAssignmentAccessKind,
   BindingContextSlotDraft,
-  BindingScope,
+  type BindingScope,
 } from '../configuration/scope.js';
 import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import {
-  CheckerTypeProjector,
+  type CheckerTypeProjector,
   CheckerTypeMemberProjectionPolicy,
   type CheckerTypeProjectionRequest,
 } from '../type-system/checker-projector.js';
@@ -48,7 +48,8 @@ import {
   CheckerBindingPatternLocalProjection,
 } from '../type-system/binding-pattern-locals.js';
 import {
-  CheckerTypeNullishPresence,
+  type CheckerTypeNullishPresence,
+  checkerRepeatSourceAcceptance,
   checkerTypeNullPresence,
   NoCheckerRepeatableHandlerAdmission,
   type CheckerRepeatableElementTypeInfo,
@@ -59,10 +60,10 @@ import {
   sameCheckerTypeReference,
   type CheckerTypeReference,
 } from '../type-system/type-shape.js';
-import {
+import type {
   HydrateTemplateControllerInstruction,
 } from './instruction-ir.js';
-import {
+import type {
   IteratorBindingScopeEffect,
   LetBindingScopeEffect,
 } from './runtime-binding.js';
@@ -111,6 +112,11 @@ export class IteratorRepeatableRuntimeIssueProjection {
   ) {}
 }
 
+export interface RepeatSourceAdmission {
+  readonly sourceTypeHandle: ProductHandle;
+  readonly accepted: boolean | null;
+}
+
 export class TemplateIteratorScopeProjection {
   constructor(
     /** Parsed `repeat.for` expression that produced this projection, when parsing succeeded. */
@@ -121,6 +127,8 @@ export class TemplateIteratorScopeProjection {
     readonly localProjection: CheckerBindingPatternLocalProjection,
     /** Static repeatability issue, when the source type cannot satisfy Aurelia repeat source categories. */
     readonly repeatableIssue: IteratorRepeatableRuntimeIssueProjection | null,
+    /** Exact source evidence for the corresponding Repeat.items value channel, when available. */
+    readonly repeatSourceAdmission: RepeatSourceAdmission | null = null,
   ) {}
 }
 
@@ -331,17 +339,24 @@ export class TemplateScopeTypeProjector {
       && assigns
       ? projection.locals
       : new CheckerBindingPatternLocalProjection([], []);
+    const sourceType = projection.iterable.kind === CheckerExpressionTypeEvaluationResultKind.Type
+      ? projection.iterable.typeReference
+      : null;
     return new TemplateIteratorScopeProjection(
       parse,
       elementType,
       localProjection,
       this.iteratorRepeatableIssueFromProjection(
         projection.repeatable,
-        projection.iterable.kind === CheckerExpressionTypeEvaluationResultKind.Type
-          ? projection.iterable.typeReference
-          : null,
+        sourceType,
         parse.result.ast.iterable.span,
       ),
+      // RepeatableHandlerResolver captures its handlers on first resolution.
+      // A component-local lookup alone cannot establish that ordering.
+      effect.templateControllerName === 'repeat' && handlerAdmission.rootOwned
+        && sourceType?.productHandle != null && projection.repeatable != null
+        ? { sourceTypeHandle: sourceType.productHandle, accepted: checkerRepeatSourceAcceptance(projection.repeatable) }
+        : null,
     );
   }
 
@@ -359,7 +374,7 @@ export class TemplateScopeTypeProjector {
       : 'possible';
     return new IteratorRepeatableRuntimeIssueProjection(
       certainty,
-      `Type '${sourceType.display}' does not match the active repeat source categories: array, set, map, number, nullish, or a registered handler.`,
+      `Type '${sourceType.display ?? 'unknown'}' does not match the active repeat source categories: array, set, map, number, nullish, or a registered handler.`,
       sourceType,
       sourceSpan,
     );

@@ -67,7 +67,7 @@ export interface BindingDataFlowAssignabilityTypeAccess {
   readonly publication: ProductDetailReadView;
   readTypeShape(reference: CheckerTypeReference | null): CheckerTypeShape | null;
   isRuntimeArrayInstanceType(reference: CheckerTypeReference | null): boolean;
-  isRepeatSourceRuntimeAccepted(reference: CheckerTypeReference | null): boolean | null;
+  isRepeatSourceRuntimeAccepted(reference: CheckerTypeReference | null, binding: ProductHandle | null): boolean | null;
   isCallableBooleanFunction(reference: CheckerTypeReference | null, runtimeArgumentCount?: number): boolean | null;
 }
 
@@ -211,7 +211,7 @@ export class BindingDataFlowAssignabilityEvaluator {
         : this.isTypeObservableFromSourceCollection(targetType, sourceType, valueChannel);
     }
     if (valueChannel?.channelKind === RuntimeBindingValueChannelKind.TemplateControllerIteration) {
-      return this.typeAccess.isRepeatSourceRuntimeAccepted(sourceType);
+      return this.typeAccess.isRepeatSourceRuntimeAccepted(sourceType, valueChannel.binding.productHandle);
     }
     const checkerAssignable = this.isTypeAssignable(sourceType, targetType);
     if (checkerAssignable != null) {
