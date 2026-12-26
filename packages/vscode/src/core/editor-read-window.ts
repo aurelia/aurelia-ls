@@ -15,12 +15,21 @@ export class EditorReadWindow {
   #running = 0;
   readonly #waiting = new Set<() => void>();
 
-  async run<T>(request: () => Promise<T>): Promise<T> {
+  run<T>(request: () => Promise<T>): Promise<T> {
     this.#running++;
-    try {
-      return await request();
-    } finally {
+    const release = () => {
       if (--this.#running === 0) this.#waiting.values().next().value?.();
+    };
+    try {
+      // Observe settlement without another async return between the
+      // provider's final presentation check and the SDK.
+      const result = Promise.resolve(request());
+      void result.then(release, release);
+      return result;
+    } catch (error) {
+      release();
+      // Preserve direct throws as rejections, including protocol refusal data.
+      return Promise.resolve().then(() => { throw error; });
     }
   }
 

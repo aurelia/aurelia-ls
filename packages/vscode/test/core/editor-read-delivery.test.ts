@@ -137,19 +137,29 @@ describe("editor read delivery", () => {
     expect(await h.hover(async () => fresh)).toBe(fresh);
   });
 
-  test("an ordinary answer survives watcher-only churn, an independent folder and a clean open", async () => {
+  test("an ordinary answer survives an independent folder's edit and watcher events", async () => {
     const h = fixture(), watch = gate();
     const events: Promise<void>[] = [];
     const read = vi.fn(async () => {
       for (let i = 0; i < 10; i++) events.push(h.watch(watch.wait));
       await h.change(async () => {}, h.peer);
-      await h.open();
+      await h.open(h.peer);
       return fresh;
     });
     expect(await h.hover(() => h.request(read))).toBe(fresh);
     expect(read).toHaveBeenCalledOnce();
     watch.release();
     await Promise.all(events);
+  });
+
+  test("a clean new owner may carry a newer disk value even without watcher delivery", async () => {
+    const h = fixture();
+    const read = vi.fn().mockImplementationOnce(async () => {
+      await h.open();
+      return old;
+    }).mockResolvedValue(fresh);
+    expect(await h.hover(() => h.request(read))).toBe(fresh);
+    expect(read).toHaveBeenCalledTimes(2);
   });
 
   test("a clean presentation that can displace an open dirty alias is not a silent open", async () => {

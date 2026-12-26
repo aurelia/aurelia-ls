@@ -1,0 +1,196 @@
+import type { CancellationToken, Disposable } from "vscode";
+import type { LanguageClient } from "vscode-languageclient/node";
+import { DidChangeWatchedFilesNotification, type FileEvent } from "vscode-languageserver-protocol";
+import {
+  AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolNotification, isWatchImpactMarker,
+} from "@aurelia-ls/language-server/protocol";
+import { untilContextCancellation } from "./context-readiness.js";
+import { beginReadWait } from "./editor-request-timing.js";
+
+const WINDOW_MS = 250;
+const WAIT_MS = 1_000;
+const MAX_PENDING_RECEIPTS = 128;
+
+interface Batch {
+  id: number;
+  changes: FileEvent[];
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: unknown) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+/** One watcher stream per client. Only active readers need impact receipts.
+ * New reads wait for the SDK hand-off, not earlier readers' acknowledgments.
+ * Batch ids never repeat, even if a Worker is replaced under this client. */
+export class WatchImpact {
+  #id = 0;
+  #changed = 0;
+  #unknown = 0;
+  #readers = 0;
+  #queue?: Batch;
+  #registration?: Disposable;
+  #client?: LanguageClient;
+  #failed: FileEvent[] = [];
+  #session = 0;
+  readonly #sending = new Set<number>();
+  readonly #pending = new Set<number>();
+  readonly #waiters = new Set<() => void>();
+
+  attach(client: LanguageClient): void {
+    // The SDK restores this subscription on every Worker restart.
+    this.#registration = client.onNotification(AureliaProtocolNotification.WatchImpact, (data: unknown) => {
+      if (!isWatchImpactMarker(data) || !("changed" in data) || typeof data.changed !== "boolean"
+        || !this.#pending.delete(data.id)) return;
+      if (data.changed) this.#changed = Math.max(this.#changed, data.id);
+      this.#notify();
+    });
+    this.#client = client;
+  }
+
+  reset(): void {
+    this.#session++;
+    this.#failed = [];
+    this.#unknown = ++this.#id;
+    const queue = this.#queue;
+    if (queue) {
+      this.#queue = undefined;
+      clearTimeout(queue.timer);
+      queue.resolve(); // A retired connection must never flush into its successor.
+    }
+    this.#pending.clear();
+    this.#sending.clear();
+    this.#notify();
+  }
+
+  dispose(): void {
+    this.reset();
+    this.#registration?.dispose();
+    this.#registration = undefined;
+    this.#client = undefined;
+  }
+
+  /** For negotiated sessions, preserve all file events in the original order
+   * but bound the SDK's trailing debounce. Otherwise continuous writes can
+   * indefinitely postpone the only notification that can release a reader. */
+  observe(event: FileEvent, fallback: () => Promise<void>): Promise<void> {
+    const offered: unknown = this.#client?.initializeResult?.capabilities.experimental;
+    if (offered == null || typeof offered !== "object" || !("aureliaWatchImpact" in offered)
+      || offered.aureliaWatchImpact !== AURELIA_WATCH_IMPACT_SCHEMA) {
+      const id = ++this.#id;
+      this.#sending.add(id);
+      this.#changed = id;
+      return this.#post(id, fallback);
+    }
+    if (!this.#queue) {
+      const id = ++this.#id;
+      this.#sending.add(id);
+      let resolve!: () => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<void>((ok, fail) => { resolve = ok; reject = fail; });
+      const flush = () => { if (this.#queue?.id === id) this.#flush(); };
+      const timer = setTimeout(flush, WINDOW_MS);
+      this.#queue = { id, changes: [], promise, resolve, reject, timer };
+      if (this.#waiters.size) queueMicrotask(flush);
+    }
+    this.#queue.changes.push(event);
+    return this.#queue.promise;
+  }
+
+  #flush(): void {
+    const batch = this.#queue;
+    const client = this.#client;
+    if (!batch || !client) return;
+    this.#queue = undefined;
+    clearTimeout(batch.timer);
+    const { id } = batch;
+    const changes = this.#failed.concat(batch.changes);
+    this.#failed = [];
+    const session = this.#session;
+    const marker = this.#readers > 0;
+    if (marker) {
+      if (this.#pending.size >= MAX_PENDING_RECEIPTS) {
+        this.#unknown = id;
+        this.#pending.clear();
+      }
+      this.#pending.add(id);
+    }
+    void this.#post(id, () => client.sendNotification(DidChangeWatchedFilesNotification.type.method, {
+      changes,
+      ...(marker && { aureliaWatchImpact: { schema: AURELIA_WATCH_IMPACT_SCHEMA, id } }),
+    })).then(batch.resolve, error => {
+      // Match the SDK's recovery: return rejected events to the next
+      // normal batch. Never deliver a retired session's queue to a new one.
+      if (session === this.#session) this.#failed = changes.concat(this.#failed);
+      batch.reject(error);
+    });
+  }
+
+  async #post(id: number, send: () => Promise<void>): Promise<void> {
+    try {
+      await send();
+    } catch (error) {
+      this.#unknown = Math.max(this.#unknown, id);
+      this.#pending.delete(id);
+      throw error;
+    } finally {
+      this.#sending.delete(id);
+      this.#notify();
+    }
+  }
+
+  #notify(): void {
+    for (const waiter of this.#waiters) waiter();
+  }
+
+  begin(): number {
+    this.#readers++;
+    return this.#id;
+  }
+
+  end(): void {
+    if (--this.#readers === 0) this.#pending.clear();
+  }
+
+  /** null at entry means only ordering is required. At delivery every
+   * crossing batch must also have been classified by this exact Worker. */
+  waiting(since: number | null): boolean {
+    if (this.#sending.size) return true;
+    if (since != null) for (const id of this.#pending) if (id > since) return true;
+    return false;
+  }
+
+  changed(since: number): boolean {
+    return this.#changed > since;
+  }
+
+  uncertain(since: number): boolean {
+    return this.#unknown > since;
+  }
+
+  async settle(since: number | null, token?: CancellationToken): Promise<boolean> {
+    const before = this.#unknown;
+    const stop = beginReadWait("watch");
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let check!: () => void;
+    try {
+      const ready = new Promise<boolean>(resolve => {
+        check = () => {
+          if (before !== this.#unknown) resolve(false);
+          else if (!this.waiting(since)) resolve(true);
+        };
+        this.#waiters.add(check);
+        // Bound the *reader*, not the Worker: synchronous analysis may run
+        // much longer than this before returning the candidate to validate.
+        timer = setTimeout(() => resolve(false), WAIT_MS);
+        this.#flush();
+        check();
+      });
+      return await (token ? untilContextCancellation(ready, token).catch(() => false) : ready);
+    } finally {
+      this.#waiters.delete(check);
+      clearTimeout(timer);
+      stop?.();
+    }
+  }
+}

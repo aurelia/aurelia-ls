@@ -21,6 +21,7 @@ import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage } from "./client-languages.js";
 import { EditorReadDelivery } from "./core/editor-read-delivery.js";
+import type { WatchImpact } from "./core/watch-impact.js";
 import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
 import { EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
 import { untilContextCancellation } from "./core/context-readiness.js";
@@ -48,6 +49,7 @@ type MiddlewareRawClient = {
 
 type MiddlewareLanguageClient = {
   readonly client: MiddlewareRawClient | undefined;
+  readonly watches?: WatchImpact;
   readonly initialConfirmation?: Promise<boolean> | undefined;
   /** Exact active server-process incarnation for this client and optional source URI. */
   currentIncarnation(client: MiddlewareRawClient, uri?: string): number | null;
@@ -66,14 +68,14 @@ export function createMiddleware(
   let inputRevision = 0;
   const reads = new EditorReadWindow();
   const providers = providerMiddleware(vscode, client, () => inputRevision, nativeOwnership, support);
-  let delivery = new EditorReadDelivery(() => inputRevision);
+  let delivery = new EditorReadDelivery(() => inputRevision, client.watches);
   let connection = client.client;
   let incarnation: number | null = null;
   const currentDelivery = () => {
     const raw = client.client;
     const active = raw ? client.currentIncarnation(raw) : null;
     if (raw !== connection || (active != null && incarnation != null && active !== incarnation)) {
-      delivery = new EditorReadDelivery(() => inputRevision);
+      delivery = new EditorReadDelivery(() => inputRevision, client.watches);
       connection = raw;
     }
     if (active != null) incarnation = active;
@@ -86,17 +88,25 @@ export function createMiddleware(
     if (key && raw && client.currentIncarnation(raw) != null && client.currentIncarnation(raw, key) == null) return send();
     return currentDelivery().forward(key, incremental, send);
   }
-  async function deliver<T>(method: string, document: TextDocument, token: CancellationToken, read: () => T | PromiseLike<T>) {
+  function deliver<T>(method: string, document: TextDocument, token: CancellationToken, read: () => T | PromiseLike<T>) {
     const key = document.uri.toString();
     const capture = () => captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document);
-    let target = capture();
+    const target = capture();
     const pending = client.initialConfirmation;
-    if (target.incarnation == null && pending) {
-      if (!await untilContextCancellation(pending, token).catch(() => false) || !target.sameBuffer()) return null;
-      target = capture();
+    const confirm = target.incarnation == null && pending ? async () => {
+      const stop = beginReadWait("confirmation");
+      try {
+        return await untilContextCancellation(pending, token).catch(() => false) && target.sameBuffer()
+          ? { ...capture(), key } : null;
+      } finally {
+        stop?.();
+      }
+    } : undefined;
+    if (!confirm && !target.current()) {
+      markReadWithdrawal();
+      return Promise.resolve(null);
     }
-    if (!target.current()) return null;
-    return currentDelivery().read(method, { ...target, key }, token, read);
+    return currentDelivery().read(method, { ...target, key }, token, read, confirm);
   }
   return {
     ...providers,
@@ -121,15 +131,14 @@ export function createMiddleware(
       // Physical identity and overlay authority remain the server's responsibility.
       const leaf = document.uri.path.split("/").at(-1)?.toLowerCase();
       const raw = client.client;
-      if (document.isDirty || currentDelivery().needsFullSync(document.uri.toString()) || vscode.workspace.textDocuments.some(open =>
+      if (document.isDirty || vscode.workspace.textDocuments.some(open =>
         open !== document && open.isDirty && !open.isClosed
         && open.uri.path.split("/").at(-1)?.toLowerCase() === leaf
         && (!raw || client.currentIncarnation(raw, open.uri.toString()) === client.currentIncarnation(raw, document.uri.toString()))
-      )) {
-        inputRevision++;
-        return forward(document, false, () => next(document));
-      }
-      return next(document);
+      )) inputRevision++;
+      // Even a clean open can transfer a *newer* disk value during a read.
+      // A subsequent watcher can legitimately skip that now-open source.
+      return forward(document, false, () => next(document));
     },
     didChange: (event, next) => {
       if (!event.contentChanges.length) return next(event);
@@ -147,9 +156,14 @@ export function createMiddleware(
         // Global topology events are delivered separately, but still invalidate this client's pending report.
         inputRevision++;
         const topology = readWorkspaceActivationTopology(vscode);
+        const raw = client.client;
+        const watched = raw && (client.currentIncarnation(raw) == null
+          || client.currentIncarnation(raw, event.uri) != null) ? client.watches : undefined;
         if (globalActivationTopologyOwner(topology, uri) != null) {
+          if (watched) currentDelivery().invalidate();
           return;
         }
+        if (watched) return watched.observe(event, () => next(event));
         await next(event);
       },
     },

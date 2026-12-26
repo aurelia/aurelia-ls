@@ -452,7 +452,23 @@ export const AureliaProtocolCommand = {
 
 export const AureliaProtocolNotification = {
   AnalysisChanged: "aurelia/analysisChanged",
+  WatchImpact: "aurelia/watchImpact",
 } as const;
+
+/** Optional extension to the standard watched-files notification. Echo only
+ * the correlation marker and whether processing invalidated semantic inputs. */
+export const AURELIA_WATCH_IMPACT_SCHEMA = "aurelia-watch-impact/1" as const;
+
+export interface WatchImpactMarker {
+  readonly schema: typeof AURELIA_WATCH_IMPACT_SCHEMA;
+  readonly id: number;
+}
+
+export function isWatchImpactMarker(value: unknown): value is WatchImpactMarker {
+  return value != null && typeof value === "object"
+    && "schema" in value && value.schema === AURELIA_WATCH_IMPACT_SCHEMA
+    && "id" in value && typeof value.id === "number" && Number.isSafeInteger(value.id) && value.id > 0;
+}
 
 export const AURELIA_TEMPLATE_CODE_ACTION_RESOLVE_SCHEMA = "aurelia.template-code-action-resolve/1" as const;
 export const AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA = "aurelia.workspace-edit-transaction/1" as const;
@@ -483,6 +499,8 @@ export type RouterComparison = NonNullable<SemanticAppQuery["routerComparison"]>
 
 /** Client-owned workspace topology supplied before the server admits documents or projects. */
 export interface AureliaInitializeOptions {
+  /** Opt in to receipts for explicitly marked watched-file batches. */
+  readonly watchImpact?: typeof AURELIA_WATCH_IMPACT_SCHEMA;
   /** This host registers an extension-lifetime F2 provider and calls the standard rename requests itself. */
   readonly clientRegistersRename?: boolean;
   /** Explicit hover preview for clients without resource-scoped workspace/configuration. */

@@ -209,6 +209,63 @@ function document(
   return TextDocument.create(uri, languageId, version, text);
 }
 
+describe("watch impact receipts", () => {
+  const schema = "aurelia-watch-impact/1";
+  function trigger(watchImpact?: string) {
+    const h = createLifecycleHarness();
+    const { capabilities } = handleInitialize(h.ctx as never, {
+      rootUri: workspaceUri, capabilities: {}, initializationOptions: { watchImpact },
+    } as never);
+    const change: WatchedFilesEvent["changes"][number] = { uri: workspaceFileUri("src/app.ts"), type: FileChangeType.Changed };
+    const offer = (marker: unknown, changes = [change]) => {
+      const event = { changes, aureliaWatchImpact: marker };
+      h.handlers.watchedFiles!(event);
+    };
+    return { ...h, capabilities, offer };
+  }
+
+  afterEach(() => vi.useRealTimers());
+
+  test("acknowledges only explicitly negotiated batches after processing, without echoing any source", async () => {
+    vi.useFakeTimers();
+    const h = trigger(schema);
+    expect(h.capabilities.experimental).toEqual({ aureliaWatchImpact: schema });
+    h.offer({ schema, id: 1, ignored: "private" });
+    expect(h.semanticRuntime.recordSourceTextChanged).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.connection.sendNotification.mock.calls).toEqual([["aurelia/watchImpact", { schema, id: 1, changed: true }]]);
+    h.semanticRuntime.mayDependOnFileContent.mockReturnValue(false);
+    h.offer({ schema, id: 2 });
+    h.offer({ schema, id: 3 }, [{ uri: workspaceFileUri("src/new-view.html"), type: FileChangeType.Created }]);
+    h.offer({ schema, id: 4 }, [{ uri: workspaceFileUri("tsconfig.json"), type: FileChangeType.Changed }]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.connection.sendNotification.mock.calls.slice(1)).toEqual([
+      ["aurelia/watchImpact", { schema, id: 2, changed: false }],
+      ["aurelia/watchImpact", { schema, id: 3, changed: true }],
+      ["aurelia/watchImpact", { schema, id: 4, changed: true }],
+    ]);
+  });
+
+  test("never grants an unchanged receipt on errors, malformed markers or to an older client", async () => {
+    vi.useFakeTimers();
+    for (const version of [undefined, "older"]) {
+      const h = trigger(version);
+      expect(h.capabilities.experimental).toBeUndefined();
+      h.offer({ schema, id: 1 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.connection.sendNotification).not.toHaveBeenCalled();
+      expect(h.semanticRuntime.recordSourceTextChanged).toHaveBeenCalledOnce();
+    }
+    const h = trigger(schema);
+    h.semanticRuntime.mayDependOnFileContent.mockImplementationOnce(() => { throw new Error("failed read"); });
+    expect(() => h.offer({ schema, id: 1 })).toThrow("failed read");
+    for (const marker of [null, { schema, id: 0 }, { schema, id: 1.5 }, { schema: "new", id: 2 }]) h.offer(marker);
+    h.offer({ schema, id: 3 }, []);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.connection.sendNotification).not.toHaveBeenCalled();
+  });
+});
+
 describe("initialization", () => {
   test("resolves a workspace folder and records supported refresh capabilities", () => {
     const harness = createLifecycleHarness();

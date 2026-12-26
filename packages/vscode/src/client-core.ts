@@ -24,7 +24,7 @@ import type {
   Uri,
   WorkspaceFolder,
 } from "vscode";
-import { AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
+import { AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
 import type {
   AnalysisChangedPayload,
   AureliaInitializeOptions,
@@ -33,6 +33,7 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { AureliaWorkspaceIdentity } from "./types.js";
 import { createMiddleware } from "./client-middleware.js";
+import { WatchImpact } from "./core/watch-impact.js";
 import {
   emitExtensionHostObservation,
   extensionHostTailObservationEnabled,
@@ -155,6 +156,7 @@ type ForceTerminableLanguageClient = LanguageClient & {
 };
 
 interface ClientRestartControl {
+  readonly watches: WatchImpact;
   retiring: boolean;
   retiringWorkerExited: boolean;
   semanticWork: number;
@@ -1536,6 +1538,7 @@ export class AureliaLanguageClient {
       : undefined;
     const isRetiring = () => restartControl.retiring;
     const middlewareClient = {
+      watches: restartControl.watches,
       get initialConfirmation() {
         return restartControl.settleInitialPulls ? admissionReady : undefined;
       },
@@ -1564,6 +1567,7 @@ export class AureliaLanguageClient {
         // A LanguageClient registration disappears when its Worker exits, even mid-F2.
         // Keep the native handle on the extension's lifetime and issue the RPCs via our facade.
         clientRegistersRename: true,
+        watchImpact: AURELIA_WATCH_IMPACT_SCHEMA,
       } satisfies AureliaInitializeOptions,
       synchronize: { fileEvents },
       // The server requests one standard pull refresh after its semantic source
@@ -1624,6 +1628,7 @@ export class AureliaLanguageClient {
         ? client.createDefaultErrorHandler()
         : fallbackClientErrorHandler();
       this.#clientRestartControls.set(client, restartControl);
+      if (typeof client.onNotification === "function") restartControl.watches.attach(client);
       const starting = client;
       const startResult = await this.#admissionStep(
         intent, key, reason, "initialize-client",
@@ -2046,6 +2051,7 @@ export class AureliaLanguageClient {
       event.newState === LANGUAGE_CLIENT_STATE_STOPPED
       || event.newState === LANGUAGE_CLIENT_STATE_START_FAILED
     ) {
+      this.#clientRestartControls.get(client)?.watches.reset();
       this.#clearStartingClientRecovery(client);
       const session = this.#sessionForClient(client);
       if (session == null) return;
@@ -2192,6 +2198,7 @@ export class AureliaLanguageClient {
     const control = this.#clientRestartControls.get(client);
     if (control != null) {
       control.retiring = true;
+      control.watches.dispose();
       control.settleInitialPulls?.(false);
     }
   }
@@ -2463,6 +2470,7 @@ function createClientRestartControl(
   allowAutomaticRestart: () => boolean,
 ): ClientRestartControl {
   const control: ClientRestartControl = {
+    watches: new WatchImpact(),
     retiring: false,
     retiringWorkerExited: false,
     semanticWork: 0,

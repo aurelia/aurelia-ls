@@ -3,6 +3,7 @@ import type { CancellationToken } from "vscode";
 import { TEMPLATE_LANGUAGE_IDS } from "../client-languages.js";
 import { untilContextCancellation } from "./context-readiness.js";
 import { beginReadWait, markReadWithdrawal } from "./editor-request-timing.js";
+import type { WatchImpact } from "./watch-impact.js";
 import { isContentModifiedError } from "./lsp-facade.js";
 
 // Bound waiting for local forwarding, not CPU work in the server.
@@ -35,15 +36,16 @@ const invocation = new AsyncLocalStorage<Attempt>();
  * second read at that revision can still overtake a pending didChange. */
 export class EditorReadDelivery {
   #revision = 0;
+  #uncertain = 0;
   readonly #connection = Symbol();
   readonly #inputs = new Map<string, { pending: number; settled: number; failed: boolean }>();
   readonly #waiters = new Set<() => void>();
   #pending = 0;
 
-  constructor(private readonly contextualRevision: () => number) {}
+  constructor(private readonly contextualRevision: () => number, private readonly watches?: WatchImpact) {}
 
-  needsFullSync(key: string): boolean {
-    return this.#inputs.has(key);
+  invalidate(): void {
+    this.#uncertain++;
   }
 
   async forward(key: string, incremental: boolean, send: () => Promise<void>): Promise<void> {
@@ -110,7 +112,13 @@ export class EditorReadDelivery {
   async read<T>(
     method: string, target: Target, token: CancellationToken | undefined,
     next: (turn: Attempt) => T | PromiseLike<T>,
+    confirm?: () => Promise<Target | null>,
   ): Promise<T | null> {
+    if (confirm) {
+      const active = await confirm();
+      if (!active?.current()) return withdraw();
+      target = active;
+    }
     const current = () => !token?.isCancellationRequested && target.current();
     const hover = method === "textDocument/hover" && target.language != null && TEMPLATE_LANGUAGE_IDS.has(target.language);
     for (let attempt = 0; ; attempt++) {
@@ -118,18 +126,29 @@ export class EditorReadDelivery {
         await this.#waitForSends(token);
         if (!current()) return withdraw();
       }
+      const watches = this.watches;
+      if (watches?.waiting(null)) {
+        if (!await watches.settle(null, token) || watches.waiting(null) || !current()) return withdraw();
+      }
       if (this.#inputs.size || token?.isCancellationRequested || (attempt > 0 && !current())) return withdraw();
+      const uncertain = this.#uncertain;
       const sync = this.#revision;
+      const since = watches?.begin();
       const context = this.contextualRevision();
       const turn: Attempt = { connection: this.#connection, method, key: target.key, token, modified: false, contextual: false };
       let value: T;
       try {
         value = await invocation.run(turn, () => next(turn));
+        if (value != null && current() && since != null && watches?.waiting(since)) {
+          if (!await watches.settle(since, token) || watches.waiting(since)) return withdraw();
+        }
       } catch (error) {
         if (!turn.modified || !hover || attempt || !current()) throw error;
         await waitForHoverRetry(token);
         if (!current()) throw error;
         continue;
+      } finally {
+        watches?.end();
       }
       if (turn.modified && hover && !attempt && current()) {
         await waitForHoverRetry(token);
@@ -140,7 +159,8 @@ export class EditorReadDelivery {
       // Closed-file proofs stay with the server; route/form projections
       // retain their stricter workspace-wide input guard.
       if (turn.contextual && context !== this.contextualRevision()) return withdraw();
-      if (sync === this.#revision) return value;
+      if (uncertain !== this.#uncertain || (since != null && watches?.uncertain(since))) return withdraw();
+      if (sync === this.#revision && (since == null || !watches?.changed(since))) return value;
       if (value == null || !hover || attempt || turn.contextual) return withdraw();
     }
   }

@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { CancellationTokenSource } from "vscode-languageserver-protocol";
+import { WatchImpact } from "../../out/core/watch-impact.js";
+import { EditorReadDelivery } from "../../out/core/editor-read-delivery.js";
+
+const schema = "aurelia-watch-impact/1";
+const owner = { uri: "file:///app/model.ts", type: 2 as const };
+const other = { uri: "file:///app/other.ts", type: 2 as const };
+type Batch = {
+  changes: typeof owner[];
+  aureliaWatchImpact?: { schema: string; id: number };
+};
+
+function fixture(negotiated = true) {
+  vi.useFakeTimers();
+  const watches = new WatchImpact();
+  let acknowledge!: (value: unknown) => void;
+  const dispose = vi.fn();
+  const send = vi.fn(async (_method: string, _batch: Batch) => {});
+  const client = {
+    initializeResult: { capabilities: { experimental: { aureliaWatchImpact: negotiated ? schema : "different" } } },
+    onNotification(name: string, listener: typeof acknowledge) {
+      expect(name).toBe("aurelia/watchImpact");
+      acknowledge = listener;
+      return { dispose };
+    },
+    sendNotification: send,
+  };
+  watches.attach(client as never);
+  const fallback = vi.fn(async () => {});
+  const change = (event = owner) => watches.observe(event, fallback);
+  const token = new CancellationTokenSource();
+  const delivery = new EditorReadDelivery(() => 0, watches);
+  const read = (next: () => Promise<string>) => delivery.read("textDocument/hover", {
+    key: "file:///app/view.html", language: "html", current: () => true,
+  }, token.token, next);
+  const marker = (i: number) => send.mock.calls[i]![1].aureliaWatchImpact!;
+  return { acknowledge, dispose, watches, change, send, fallback, token, read, marker };
+}
+
+function held() {
+  let open!: () => void;
+  const promise = new Promise<void>(resolve => { open = resolve; });
+  return { open, wait: () => promise };
+}
+
+describe("file event ordering and delivery receipts", () => {
+  afterEach(() => vi.useRealTimers());
+
+  test("caps continuous debounce from the first event and preserves every event without marker traffic when idle", async () => {
+    const h = fixture();
+    const events = Array.from({ length: 10 }, (_, n) => ({ ...owner, uri: owner.uri + n }));
+    const pending = [];
+    for (const event of events) {
+      pending.push(h.change(event));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(h.send.mock.calls.map(([, p]) => p.changes.length)).toEqual([3, 3, 3]);
+    await vi.runAllTimersAsync();
+    await Promise.all(pending);
+    expect(h.send.mock.calls.flatMap(([, p]) => p.changes)).toEqual(events);
+    for (const [method, batch] of h.send.mock.calls) {
+      expect(method).toBe("workspace/didChangeWatchedFiles");
+      expect(batch.aureliaWatchImpact).toBeUndefined();
+    }
+    expect(h.fallback).not.toHaveBeenCalled();
+  });
+
+  test("flushes before a new read instead of allowing it to overtake a pending batch", async () => {
+    const h = fixture(), blocked = held();
+    h.send.mockImplementationOnce(blocked.wait);
+    const posted = h.change();
+    const next = vi.fn(async () => "fresh");
+    const answer = h.read(next);
+    expect(h.send).toHaveBeenCalledOnce();
+    expect(next).not.toHaveBeenCalled();
+    blocked.open();
+    await posted;
+    expect(await answer).toBe("fresh");
+    expect(next).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("waiting for an older reply's receipt does not hold a later independent read", async () => {
+    const h = fixture();
+    const pending = h.read(async () => { void h.change(); return "candidate"; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await h.read(async () => "later")).toBe("later");
+    h.acknowledge({ ...h.marker(0), changed: false });
+    expect(await pending).toBe("candidate");
+  });
+
+  test("a busy Worker has a delivery window after returning, not a deadline starting at send", async () => {
+    const h = fixture(), response = held();
+    const next = vi.fn(async () => { await response.wait(); return "candidate"; });
+    const pending = h.read(next);
+    const sent = h.change();
+    await vi.advanceTimersByTimeAsync(2_000);
+    await sent;
+    response.open();
+    await vi.advanceTimersByTimeAsync(500);
+    h.acknowledge({ ...h.marker(0), changed: false });
+    expect(await pending).toBe("candidate");
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  test("uses each batch once, ignores malformed and out-of-order receipts, and does not lose a real change", async () => {
+    const h = fixture(), response = held();
+    const read = vi.fn().mockImplementationOnce(async () => { await response.wait(); return "old"; }).mockResolvedValue("fresh");
+    const candidate = h.read(read);
+    void h.change();
+    await vi.advanceTimersByTimeAsync(260);
+    void h.change(other);
+    await vi.advanceTimersByTimeAsync(260);
+    response.open();
+    h.acknowledge({ ...h.marker(1), changed: false });
+    h.acknowledge({ ...h.marker(1), changed: false });
+    h.acknowledge({ ...h.marker(0), schema: "old", changed: false });
+    h.acknowledge({ ...h.marker(0), changed: "false" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).toHaveBeenCalledOnce();
+    h.acknowledge({ ...h.marker(0), changed: true });
+    expect(await candidate).toBe("fresh");
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["missing", "stop", "cancel"])("withdraws on %s and a late receipt cannot authorize a successor", async why => {
+    const h = fixture();
+    const read = vi.fn(async () => { void h.change(); return "old"; });
+    const candidate = h.read(read);
+    await vi.advanceTimersByTimeAsync(0);
+    if (why === "missing") await vi.advanceTimersByTimeAsync(1_000);
+    if (why === "stop") h.watches.reset();
+    if (why === "cancel") h.token.cancel();
+    expect(await candidate).toBeNull();
+    expect(read).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+    if (why === "cancel") return;
+    const next = vi.fn().mockImplementationOnce(async () => { void h.change(); return "wrong"; }).mockResolvedValue("new");
+    const successor = h.read(next);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.marker(1).id).toBeGreaterThan(h.marker(0).id);
+    h.acknowledge({ ...h.marker(0), changed: false });
+    h.acknowledge({ ...h.marker(1), changed: true });
+    expect(await successor).toBe("new");
+  });
+
+  test.each([false, true])("restores a failed batch only for the same Worker (restart=%s)", async restart => {
+    const h = fixture(), failed = held();
+    h.send.mockImplementationOnce(async () => { await failed.wait(); throw new Error("could not post"); });
+    const candidate = h.read(async () => "old");
+    const first = expect(h.change()).rejects.toThrow("could not post");
+    await vi.advanceTimersByTimeAsync(0);
+    if (restart) h.watches.reset();
+    failed.open();
+    await first;
+    expect(await candidate).toBeNull();
+    const next = h.change(other);
+    await vi.advanceTimersByTimeAsync(250);
+    await next;
+    expect(h.send.mock.calls[1]![1].changes).toEqual(restart ? [other] : [owner, other]);
+    expect(await h.read(async () => "new")).toBe("new");
+  });
+
+  test("retirement clears queued work without duplicate delivery or a dangling listener", async () => {
+    const h = fixture();
+    const pending = h.change();
+    h.watches.dispose();
+    h.watches.dispose();
+    await pending;
+    await vi.runAllTimersAsync();
+    expect(h.dispose).toHaveBeenCalledOnce();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("a server without the matching capability keeps SDK forwarding, not an assumed no-op", async () => {
+    const h = fixture(false);
+    const read = vi.fn().mockImplementationOnce(async () => { await h.change(); return "old"; }).mockResolvedValue("fresh");
+    expect(await h.read(read)).toBe("fresh");
+    expect(h.fallback).toHaveBeenCalledOnce();
+    expect(h.send).not.toHaveBeenCalled();
+  });
+});

@@ -1713,6 +1713,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
       projectConfigurationParserDiagnostics: "client",
       typeScriptProgramDiagnostics: "client",
       clientRegistersRename: true,
+      watchImpact: "aurelia-watch-impact/1",
     });
     expect(manager.clientForUri("file:///work/repo/src/main.ts")).toBe(harness.clients[0]?.raw);
     expect(manager.clientForUri("file:///work/repo/packages/disabled/src/main.ts")).toBeUndefined();
@@ -1738,6 +1739,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
       projectConfigurationParserDiagnostics: "client",
       typeScriptProgramDiagnostics: "client",
       clientRegistersRename: true,
+      watchImpact: "aurelia-watch-impact/1",
     });
     expect(manager.clientForUri("file:///work/repo/packages/disabled/src/main.ts")).toBe(harness.clients[1]?.raw);
     await manager.stop();
@@ -1770,6 +1772,7 @@ describe("AureliaLanguageClient workspace ownership", () => {
       projectConfigurationParserDiagnostics: "client",
       typeScriptProgramDiagnostics: "client",
       clientRegistersRename: true,
+      watchImpact: "aurelia-watch-impact/1",
     });
     await manager.stop();
   });

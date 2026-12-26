@@ -22,7 +22,7 @@ import {
 } from "vscode-languageserver/node";
 import path from "node:path";
 import type { ServerContext } from "../context.js";
-import { AureliaProtocolNotification } from "../protocol.js";
+import { AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolNotification, isWatchImpactMarker } from "../protocol.js";
 import type {
   AnalysisChangedPayload,
   AureliaInitializeOptions,
@@ -42,6 +42,7 @@ const MAX_ANALYSIS_REFRESH_WAIT_MS = 1_000;
 
 interface LifecycleRefreshState {
   readonly tasks: Set<Promise<unknown>>;
+  watchImpact?: boolean;
   readonly openDocumentEffectiveValues: Map<string, { readonly text: string | undefined; readonly conflicts?: readonly string[] }>;
   /** null means movement outside the synchronized event set; no exact URI list can cover this wave. */
   pendingAnalysisChangedSourceUris: Map<string, string> | null;
@@ -287,6 +288,7 @@ export function handleInitialize(ctx: ServerContext, params: InitializeParams): 
   ctx.projectConfigurationParserDiagnostics = options.projectConfigurationParserDiagnostics ?? "semantic-runtime";
   ctx.typeScriptProgramDiagnostics = options.typeScriptProgramDiagnostics ?? "semantic-runtime";
   ctx.routerComparison = options.routerComparison;
+  lifecycleRefreshState(ctx).watchImpact = options.watchImpact === AURELIA_WATCH_IMPACT_SCHEMA;
   ctx.clientSupport.configurationPull = params.capabilities.workspace?.configuration === true;
   ctx.clientSupport.configurationChangeRegistration =
     params.capabilities.workspace?.didChangeConfiguration?.dynamicRegistration === true;
@@ -297,6 +299,7 @@ export function handleInitialize(ctx: ServerContext, params: InitializeParams): 
 
   return {
     capabilities: {
+      ...(options.watchImpact && { experimental: { aureliaWatchImpact: options.watchImpact } }),
       textDocumentSync: TextDocumentSyncKind.Incremental,
       completionProvider: { triggerCharacters: ["<", " ", ".", ":", "@", "$", "{"] },
       hoverProvider: true,
@@ -353,6 +356,7 @@ function initializeOptions(value: unknown): AureliaInitializeOptions {
   return {
     routerComparison,
     clientRegistersRename,
+    watchImpact: options["watchImpact"] === AURELIA_WATCH_IMPACT_SCHEMA ? AURELIA_WATCH_IMPACT_SCHEMA : undefined,
     excludedWorkspaceRootUris: initializeUriArrayOption(options, "excludedWorkspaceRootUris"),
     projectRootHintUris: initializeUriArrayOption(options, "projectRootHintUris"),
     projectConfigurationParserDiagnostics: initializeProjectConfigurationParserDiagnosticsOption(options),
@@ -509,9 +513,20 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
 
   ctx.connection.onDidChangeWatchedFiles((e: DidChangeWatchedFilesParams) => {
     if (!e.changes?.length) return;
-    lifecycleRefreshState(ctx).supportCounters.watchedFileBatches += 1;
+    const state = lifecycleRefreshState(ctx);
+    state.supportCounters.watchedFileBatches += 1;
+    // A reply already on the way can cross this notification. Confirm
+    // processing, not just receipt, and never acknowledge a failed batch.
+    const acknowledge = (changed: boolean) => {
+      const marker = "aureliaWatchImpact" in e && e.aureliaWatchImpact;
+      if (!state.watchImpact || !isWatchImpactMarker(marker) || ctx.isWorkerRetiring?.()
+        || !e.changes.every(event => typeof event.uri === "string" && event.uri.length > 0
+          && (event.type === FileChangeType.Created || event.type === FileChangeType.Changed || event.type === FileChangeType.Deleted))) return;
+      runLifecycleTask(ctx, "watch impact", () =>
+        ctx.connection.sendNotification(AureliaProtocolNotification.WatchImpact, { schema: marker.schema, id: marker.id, changed }));
+    };
     const changes = e.changes.filter((change) => ctx.documentUris.workspaceHostPath(change.uri) != null);
-    if (changes.length === 0) return;
+    if (changes.length === 0) return acknowledge(false);
 
     const structuralPaths = [...new Set([
       ...projectTopologyConfigurationChangePaths(ctx, changes),
@@ -522,7 +537,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
     if (structuralPaths.length > 0) {
       ctx.logger.log("didChangeWatchedFiles: structural workspace input changed, reloading project");
       recordProjectTopologyChanged(ctx, "watched files", structuralPaths);
-      return;
+      return acknowledge(true);
     }
 
     const { configuration, sources } = watchedValueChanges(ctx, changes);
@@ -535,6 +550,7 @@ export function registerLifecycleHandlers(ctx: ServerContext): void {
       ctx.logger.log("didChangeWatchedFiles: analyzed source content changed");
       recordSourceTextChanged(ctx, "watched files", sources);
     }
+    acknowledge(configuration.length > 0 || sources.length > 0);
   });
 
   ctx.documents.onDidChangeContent((e) => {

@@ -41,6 +41,14 @@ const answer = async () => "answer";
 describe("passive editor reads", () => {
   afterEach(() => vi.useRealTimers());
 
+  test("a synchronous refusal rejects the request and hands off its slot", async () => {
+    const { ask } = fixture();
+    const failure = new Error("no connection");
+    const request = ask(fold, () => { throw failure; });
+    await expect(request).rejects.toBe(failure);
+    await expect(ask(highlight, answer)).resolves.toBe("answer");
+  });
+
   test("holds cold decorations behind admission and diagnostics without holding a hover", async () => {
     vi.useFakeTimers();
     const admission = held(), diagnostics = held();
