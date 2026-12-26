@@ -19,8 +19,8 @@ import {
 import { AureliaCommand } from "./product-contract.js";
 import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
-import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
-import { isContentModifiedError } from "./core/lsp-facade.js";
+import { hasSynchronizedLanguage } from "./client-languages.js";
+import { EditorReadDelivery } from "./core/editor-read-delivery.js";
 import { EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
 import { untilContextCancellation } from "./core/context-readiness.js";
 import { sameDocumentUri } from "./core/uri-identity.js";
@@ -63,29 +63,82 @@ export function createMiddleware(
   // A dependent template can still have the same version when its owner changes.
   // Count this client's synchronized inputs, not all edits in the VS Code window.
   let inputRevision = 0;
+  const reads = new EditorReadWindow();
+  const providers = providerMiddleware(vscode, client, () => inputRevision, nativeOwnership, support);
+  let delivery = new EditorReadDelivery(() => inputRevision);
+  let connection = client.client;
+  let incarnation: number | null = null;
+  const currentDelivery = () => {
+    const raw = client.client;
+    const active = raw ? client.currentIncarnation(raw) : null;
+    if (raw !== connection || (active != null && incarnation != null && active !== incarnation)) {
+      delivery = new EditorReadDelivery(() => inputRevision);
+      connection = raw;
+    }
+    if (active != null) incarnation = active;
+    return delivery;
+  };
+  function forward(document: TextDocument, incremental: boolean, send: () => Promise<void>) {
+    const key = document?.uri.toString();
+    const raw = client.client;
+    // A folder's coarse SDK selector can also match a child workspace.
+    if (key && raw && client.currentIncarnation(raw) != null && client.currentIncarnation(raw, key) == null) return send();
+    return currentDelivery().forward(key, incremental, send);
+  }
+  async function deliver<T>(method: string, document: TextDocument, token: CancellationToken, read: () => T | PromiseLike<T>) {
+    const key = document.uri.toString();
+    const capture = () => captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document);
+    let target = capture();
+    const pending = client.initialConfirmation;
+    if (target.incarnation == null && pending) {
+      if (!await untilContextCancellation(pending, token).catch(() => false) || !target.sameBuffer()) return null;
+      target = capture();
+    }
+    if (!target.current()) return null;
+    return currentDelivery().read(method, { ...target, key }, token, read);
+  }
   return {
-    ...providerMiddleware(vscode, client, () => inputRevision, nativeOwnership, support),
-    sendRequest: prioritizeEditorReads(vscode, client, contextualRequests(vscode, client, () => inputRevision, observeRequest)),
+    ...providers,
+    sendRequest: prioritizeEditorReads(vscode, client, reads, contextualRequests(vscode, client, currentDelivery, observeRequest)),
+    provideHover: (doc, pos, token, next) =>
+      reads.run(() => deliver("textDocument/hover", doc, token, () => next(doc, pos, token))),
+    provideDefinition: (doc, pos, token, next) =>
+      deliver("textDocument/definition", doc, token, () => next(doc, pos, token)),
+    provideReferences: (doc, pos, context, token, next) =>
+      deliver("textDocument/references", doc, token, () => next(doc, pos, context, token)),
+    provideCompletionItem: (doc, pos, context, token, next) =>
+      deliver("textDocument/completion", doc, token, () => providers.provideCompletionItem
+        ? providers.provideCompletionItem(doc, pos, context, token, next)
+        : next(doc, pos, context, token)),
+    provideDocumentHighlights: (doc, pos, token, next) =>
+      deliver("textDocument/documentHighlight", doc, token, () => next(doc, pos, token)),
+    provideInlayHints: (doc, range, token, next) =>
+      deliver("textDocument/inlayHint", doc, token, () => next(doc, range, token)),
     didOpen: (document, next) => {
       // A clean presentation can displace a linked dirty dependency. Directory links
       // preserve the leaf name; use that as a conservative invalidation filter only.
       // Physical identity and overlay authority remain the server's responsibility.
       const leaf = document.uri.path.split("/").at(-1)?.toLowerCase();
       const raw = client.client;
-      if (document.isDirty || vscode.workspace.textDocuments.some(open =>
+      if (document.isDirty || currentDelivery().needsFullSync(document.uri.toString()) || vscode.workspace.textDocuments.some(open =>
         open !== document && open.isDirty && !open.isClosed
         && open.uri.path.split("/").at(-1)?.toLowerCase() === leaf
         && (!raw || client.currentIncarnation(raw, open.uri.toString()) === client.currentIncarnation(raw, document.uri.toString()))
-      )) inputRevision++;
+      )) {
+        inputRevision++;
+        return forward(document, false, () => next(document));
+      }
       return next(document);
     },
     didChange: (event, next) => {
-      if (event.contentChanges.length) inputRevision++;
-      return next(event);
+      if (!event.contentChanges.length) return next(event);
+      inputRevision++;
+      return forward(event.document, true, () => next(event));
     },
     didClose: (document, next) => {
       inputRevision++;
-      return next(document);
+      presentationLifetimes.set(document, (presentationLifetimes.get(document) ?? 0) + 1);
+      return forward(document, false, () => next(document));
     },
     workspace: {
       didChangeWatchedFile: async (event, next) => {
@@ -173,20 +226,25 @@ export function createMiddleware(
   };
 }
 
+// A mode change may close and reopen even the same document object.
+const presentationLifetimes = new WeakMap<TextDocument, number>();
+
 /** A URI and a version can both repeat after a close and reopen. */
-function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient, params: unknown) {
+function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient, params: unknown, origin?: TextDocument) {
   const raw = client.client;
   const key = (params as { textDocument?: { uri?: string } } | undefined)?.textDocument?.uri;
   const incarnation = raw ? client.currentIncarnation(raw, key) : null;
-  const document = key == null ? null : vscode.workspace.textDocuments.find(open => open.uri.toString() === key);
+  const document = origin ?? (key == null ? null : vscode.workspace.textDocuments.find(open => open.uri.toString() === key));
   const version = document?.version;
   const language = document?.languageId;
+  const lifetime = document && presentationLifetimes.get(document);
   const sameBuffer = () => raw != null && client.client === raw
     && (key == null || (document != null && !document.isClosed && document.version === version
+      && presentationLifetimes.get(document) === lifetime
       && document.languageId === language && document.uri.toString() === key
       && vscode.workspace.textDocuments.includes(document)));
   return {
-    raw, incarnation, language, sameBuffer,
+    raw, key, incarnation, language, sameBuffer,
     current: () => raw != null && incarnation != null && sameBuffer()
       && client.currentIncarnation(raw, key) === incarnation,
   };
@@ -195,9 +253,9 @@ function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient
 function prioritizeEditorReads(
   vscode: VscodeApi,
   client: MiddlewareLanguageClient,
+  reads: EditorReadWindow,
   send: NonNullable<Middleware["sendRequest"]>,
 ): NonNullable<Middleware["sendRequest"]> {
-  const reads = new EditorReadWindow();
   const admission = client.initialConfirmation;
   if (admission) {
     // Let initial diagnostic pulls enter first. A separate cold graph for
@@ -240,29 +298,11 @@ function prioritizeEditorReads(
   };
 }
 
-// The server can detect a changed dependency before the client's 250ms
-// watched-file batch arrives. Yield once to that batch, never per change.
-const HOVER_RETRY_DELAY_MS = 300;
-
-async function waitForHoverRetry(token: CancellationToken | undefined): Promise<void> {
-  let subscription: { dispose(): void } | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await new Promise<void>(resolve => {
-      timer = setTimeout(resolve, HOVER_RETRY_DELAY_MS);
-      subscription = token?.onCancellationRequested(() => resolve());
-    });
-  } finally {
-    clearTimeout(timer);
-    subscription?.dispose();
-  }
-}
-
 /** Inspect the typed projection before conversion drops its wire metadata.
  * A hidden draft can change routing or a form's data types without changing
  * the cursor. Never infer the kind of hover from its Markdown. */
 function contextualRequests(
-  vscode: VscodeApi, client: MiddlewareLanguageClient, revision: () => number,
+  vscode: VscodeApi, client: MiddlewareLanguageClient, delivery: () => EditorReadDelivery,
   observe?: Middleware["sendRequest"],
 ): NonNullable<Middleware["sendRequest"]> {
   const marked = (value: unknown): value is ActiveNavigationProjection | ActiveFormProjection =>
@@ -275,27 +315,15 @@ function contextualRequests(
       return observe ? observe(type, params, token, next) : next(type, params, token);
     }
     const target = captureEditorTarget(vscode, client, params);
-    const { raw, incarnation, language } = target;
-    const current = () => language != null && !token?.isCancellationRequested && target.current();
-    let inputs = revision();
-    let retried = false;
-    return next(type, params, token).catch(async (error: unknown) => {
-      // The SDK otherwise converts ContentModified to an empty hover. Only
-      // retry that explicit refusal, not an intentional null or cancellation.
-      if (method !== "textDocument/hover" || !language || !TEMPLATE_LANGUAGE_IDS.has(language)
-        || !isContentModifiedError(error) || !current()) throw error;
-      await waitForHoverRetry(token);
-      if (!current()) throw error;
-      // Incremental edits go over this same connection. The dependency
-      // change that invalidated the first read is input to the second.
-      inputs = revision();
-      retried = true;
-      return next(type, params, token);
-    }).then(result => {
-      const contextual = Array.isArray(result) ? result.some(marked) : marked(result);
-      if (!contextual && !retried) return result;
-      if (!raw || !current() || revision() !== inputs) return null as typeof result;
-      if (!contextual) return result;
+    const { raw, incarnation, key } = target;
+    if (!key) return next(type, params, token);
+    const contextual = (value: unknown) => Array.isArray(value) ? value.some(marked) : marked(value);
+    const send = () => next(type, params, token);
+    // Both protocol methods admit a null result, though the generic SDK
+    // middleware signature can't narrow its result type by method.
+    const guarded = delivery().request(method, { ...target, key }, token, send, contextual) as ReturnType<typeof send>;
+    return guarded.then(result => {
+      if (!raw || !contextual(result)) return result;
       const hidden = unsynchronizedInput(vscode, uri => client.currentIncarnation(raw, uri.toString()) === incarnation);
       if (!hidden) return result;
       if (method === "textDocument/definition") return null as typeof result;

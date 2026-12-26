@@ -789,23 +789,27 @@ describe("Extension Host tail observation middleware", () => {
     expect(result).toBe(response);
   });
 
-  test("guards diagnostics in production and installs provider observations only when both gates are enabled", () => {
-    process.env[observationEnv] = "1";
-    delete process.env[tailObservationEnv];
-    let middleware = createHarness().middleware;
-    expect(middleware.provideDiagnostics).toBeTypeOf("function");
-    expect(middleware.provideCompletionItem).toBeUndefined();
-
+  test.each([observationEnv, tailObservationEnv])("guards completion delivery without emitting observations with only %s", async enabled => {
     delete process.env[observationEnv];
-    process.env[tailObservationEnv] = "1";
-    middleware = createHarness().middleware;
-    expect(middleware.provideDiagnostics).toBeTypeOf("function");
-    expect(middleware.provideCompletionItem).toBeUndefined();
-
-    process.env[observationEnv] = "1";
-    middleware = createHarness().middleware;
-    expect(middleware.provideDiagnostics).toBeTypeOf("function");
-    expect(middleware.provideCompletionItem).toBeTypeOf("function");
+    delete process.env[tailObservationEnv];
+    process.env[enabled] = "1";
+    const { middleware, source } = createHarness();
+    const record = vi.fn();
+    process.on(EXTENSION_HOST_OBSERVATION_EVENT, record);
+    try {
+      expect(middleware.provideDiagnostics).toBeTypeOf("function");
+      const request = () => middleware.provideCompletionItem!(
+        source as never, {} as never, {} as never, { isCancellationRequested: false } as never,
+        async () => [{ label: "heading" }] as never,
+      );
+      const pending = request();
+      source.version++;
+      expect(await pending).toBeNull();
+      expect(await request()).toEqual([{ label: "heading" }]);
+      expect(record).not.toHaveBeenCalled();
+    } finally {
+      process.off(EXTENSION_HOST_OBSERVATION_EVENT, record);
+    }
   });
 
   test.each([false, true])("rejects a converted superseded report and preserves the next pull and genuine errors (observation=%s)", async (observe) => {
@@ -989,11 +993,8 @@ describe("Extension Host tail observation middleware", () => {
     const record = (event: Record<string, unknown>) => events.push(event);
     process.on(EXTENSION_HOST_OBSERVATION_EVENT, record);
     try {
-      const middleware = createHarness().middleware;
-      const document = {
-        uri: new StubUri("file:///work/src/app.html"),
-        version: 1,
-      };
+      const { middleware, source: document } = createHarness();
+      document.version = 1;
       const position = { line: 3, character: 18 };
       const token = { isCancellationRequested: false };
       const completion = {
