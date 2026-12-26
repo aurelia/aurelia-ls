@@ -407,6 +407,33 @@ describe("native TypeScript rename cooperation", () => {
     expect(await transform("rename", partial)).toBe(partial);
   });
 
+  test("a conflicting repeat member cannot fall through to a TypeScript-only edit", async () => {
+    const doc = createDocument();
+    const h = createContext({
+      textDocuments: [doc],
+      renameResponse: {
+        status: "refused", reason: "shared-template-targets", selectedMemberName: "title",
+        message: "The binding reads 'title' from declarations that cannot all be renamed together.",
+        templateReferenceCount: 0, typeScriptReferenceCount: 1, candidateCount: 0,
+      },
+    });
+    const { transform } = native(h);
+    const activation = await activateFeature(h.ctx);
+    try {
+      expect(await transform("prepareRename", location)).toEqual({ defaultBehavior: true });
+      expect(await transform("rename", partial)).toBeNull();
+      const provider = h.providers[0]!;
+      expect(await provider.prepareRename(doc, position)).toBeDefined();
+      // Undefined or an exception here allows VS Code to ask another provider.
+      expect(await provider.provideRenameEdits(doc, position, "heading")).toEqual(new StubWorkspaceEdit());
+      expect(h.convertWorkspaceEdit).not.toHaveBeenCalled();
+      expect(h.applyEdit).not.toHaveBeenCalled();
+      expect(h.warnings.some(warning => warning.includes("title"))).toBe(true);
+    } finally {
+      activation.dispose();
+    }
+  });
+
   test("passes through exact native-only ranges, edit metadata and unrelated files", async () => {
     const h = createContext();
     const { transform } = native(h);
