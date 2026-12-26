@@ -1,6 +1,9 @@
 import { rmSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { AureliaProtocolRequest, aureliaWorkspaceEditContentRevision, type SourceOwnershipResponse } from '../../src/protocol.js';
+import {
+  AureliaProtocolRequest, aureliaWorkspaceEditContentRevision,
+  type AureliaSupportSnapshotResponse, type SourceOwnershipResponse,
+} from '../../src/protocol.js';
 import { changeDocument, createAureliaAppFixture, fileUri, initialize, openDocument, startServer, waitForExit } from './helpers/lsp-harness.js';
 
 test('selects embedded diagnostics only for the owned, exact source with an active interpolated language', async () => {
@@ -28,8 +31,22 @@ test('selects embedded diagnostics only for the owned, exact source with an acti
     await initialize(connection, child, getStderr, root);
     openDocument(connection, uri, 'html', html);
     openDocument(connection, unrelated, 'html', html);
+    // JS has an error, but the only hole is in disabled CSS. Do not warm
+    // an entire template runtime merely to keep the native HTML parser.
+    const disabled = await read(uri, html, false, true);
+    expect(disabled.templateOwned).toBe(true);
+    expect(disabled.embeddedValidation).toEqual({ revision: aureliaWorkspaceEditContentRevision(html), diagnostics: null });
+    const snapshot = () => connection.sendRequest<AureliaSupportSnapshotResponse>(
+      AureliaProtocolRequest.SupportSnapshot, { identitySalt: Buffer.alloc(32, 1).toString('base64url') },
+    );
+    expect((await snapshot()).analysisCache).toMatchObject({
+      status: 'available', cachedAppCount: 0, compactOwnershipCount: 1,
+    });
     const response = await read(uri, html);
     expect(response.templateOwned).toBe(true);
+    expect((await snapshot()).analysisCache).toMatchObject({
+      status: 'available', compactOwnershipCount: 0, cachedApps: [{ analysisDepth: 'runtime-topology' }],
+    });
     expect(response.embeddedValidation?.diagnostics?.map(d => [d.source, d.range.start.line, d.range.start.character])).toEqual([
       ['css', 0, html.indexOf('#12zz34')],
       ['javascript', 1, '<script>const real = '.length],

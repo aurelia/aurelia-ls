@@ -13,6 +13,7 @@ import {
   FrameworkRegistrationCapability,
   ManagedSemanticWorkspaceOperationReceipt,
   NodeSemanticRuntimeProjectInputHost,
+  observeSemanticRuntimePhases,
   SemanticRuntimeProjectInputAuthority,
   SEMANTIC_RUNTIME_API_VERSION,
   SemanticAppQueryKind,
@@ -2693,6 +2694,54 @@ describe("SemanticRuntimeLspSession", () => {
     } finally {
       await session.dispose();
       app.dispose();
+    }
+  });
+
+  test.each(["ownership", "diagnostics"])("shares the compiler proof between project and source ownership with %s first", async first => {
+    const root = minimalFixtureRoot();
+    const pathToTemplate = path.join(root, "src", "app.html");
+    const document = TextDocument.create(pathToFileURL(pathToTemplate).href, "html", 1, fs.readFileSync(pathToTemplate, "utf8"));
+    const docs = new TestDocumentStore();
+    docs.add(document);
+    const session = createSession(root, docs);
+    const started: string[] = [];
+    const stop = observeSemanticRuntimePhases((phase, status) => {
+      if (status === "started") started.push(phase);
+    });
+    const diagnose = () => session.runRequest(null, op => op.appDiagnostics(document));
+    const source = () => session.runRequest(null, op => op.templateDocumentOwnership({ sourceFilePath: pathToTemplate }));
+    try {
+      if (first === "diagnostics") await diagnose();
+      const bySource = await source();
+      const project = () => session.runRequest(null, op => op.templateDocumentOwnership(bySource.value.projectKey));
+      expect(bySource.value.components).toEqual([expect.objectContaining({
+        elementName: "app-root", className: "App", templateSource: expect.objectContaining({ path: "src/app.html" }),
+        targetDeclarationSource: expect.objectContaining({ path: "src/app.ts" }),
+      })]);
+      expect((await project()).value).toEqual(bySource.value);
+      if (first === "ownership") {
+        expect(started).toContain("compact-ownership");
+        expect(started.filter(name => name === "ownership-sources")).toHaveLength(1);
+        expect(started).not.toContain("app-construction");
+        expect(started).not.toContain("runtime-rendering");
+        expect(session.detachedAnalysisCacheOverview()).toMatchObject({ cachedAppCount: 0, compactOwnershipCount: 1 });
+        await diagnose();
+      } else {
+        expect(started).not.toContain("compact-ownership");
+      }
+      expect(started).toContain("runtime-rendering");
+      expect(session.detachedAnalysisCacheOverview()).toMatchObject({
+        compactOwnershipCount: 0, cachedApps: [{ analysisDepth: "binding-observation" }],
+      });
+      started.length = 0;
+      expect((await source()).value).toEqual(bySource.value);
+      expect((await project()).value).toEqual(bySource.value);
+      expect(started).not.toContain("app-construction");
+      expect(started).not.toContain("compact-ownership");
+      expect(started).not.toContain("runtime-rendering");
+    } finally {
+      stop();
+      await session.dispose();
     }
   });
 

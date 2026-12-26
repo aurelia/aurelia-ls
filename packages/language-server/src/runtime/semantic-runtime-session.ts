@@ -1631,9 +1631,9 @@ export class SemanticRuntimeLspSession {
     token: SemanticRuntimeLspRequestToken,
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateDocumentOwnershipResult>> {
     const runtime = this.runtimeForOperation(token);
-    // Resource convergence remains the semantic authority, so a cold project can still open its runtime-topology app
-    // emission. The focused query avoids constructing the much larger public topology DTO, while retain-app and the
-    // project-shaped query identity let every ownership check in this generation reuse both the app and bounded answer.
+    // Both Related and language-mode admission need the same compact source
+    // set. The runtime can seal it without opening a full app, or reuse a
+    // compatible warm app. Never ask for feature handles or dormant templates.
     const answer = await runtime.answerAppQuery({
       kind: SemanticAppQueryKind.TemplateDocumentOwnership,
       ...(typeof project === "string" ? { projectKey: project } : project),

@@ -248,7 +248,10 @@ test("related file keys only open visible projects and survive an independent en
     const snapshot = await connection.sendRequest<AureliaSupportSnapshotResponse>(
       AureliaProtocolRequest.SupportSnapshot, { identitySalt: Buffer.alloc(32, 1).toString("base64url") },
     );
-    expect(snapshot.analysisCache).toMatchObject({ cachedAppCount: 1 });
+    // The pair is real, but only the visible app's compact proof was needed.
+    expect(snapshot.analysisCache).toMatchObject({
+      status: "available", cachedAppCount: 0, compactOwnershipCount: 1,
+    });
     const visible = [view("dashboard"), view("gallery")];
     expect(await sources(visible, initial.resultId)).toEqual({
       uris: null, resultId: initial.resultId, entrypointSelectionRequired: ["gallery"],
