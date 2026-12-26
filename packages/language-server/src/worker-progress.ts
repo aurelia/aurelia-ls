@@ -1,5 +1,6 @@
 import { getHeapStatistics } from "node:v8";
 import { observeSemanticRuntimePhases, type SemanticRuntimePhaseProgress } from "@aurelia-ls/semantic-runtime";
+import { currentWorkerReadId } from "./worker-request-timing.js";
 import {
   AURELIA_WORKER_PROGRESS_PHASES,
   AURELIA_WORKER_PROGRESS_SCHEMA,
@@ -28,7 +29,9 @@ export function installWorkerProgress(
   let lastPublished = -Infinity;
   let sequence = 0;
   let omittedEventCount = 0;
-  let pending: { phase: AureliaWorkerProgressPhase; status: SemanticRuntimePhaseProgress } | null = null;
+  let pending: {
+    phase: AureliaWorkerProgressPhase; status: SemanticRuntimePhaseProgress; requestId: number | undefined;
+  } | null = null;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   const flush = (): void => {
@@ -42,10 +45,12 @@ export function installWorkerProgress(
       const at = now();
       publish({
         aureliaWorkerProgress: AURELIA_WORKER_PROGRESS_SCHEMA,
+        ...(sample.requestId != null && { requestId: sample.requestId }),
         snapshot: {
           sequence: ++sequence,
           elapsedMilliseconds: Math.max(0, Math.round(at - started)),
-          ...sample,
+          phase: sample.phase,
+          status: sample.status,
           heapUsedBytes: heap.used_heap_size,
           heapTotalBytes: heap.total_heap_size,
           heapLimitBytes: heap.heap_size_limit,
@@ -65,7 +70,7 @@ export function installWorkerProgress(
     const phase = AURELIA_WORKER_PROGRESS_PHASES.includes(name as AureliaWorkerProgressPhase)
       ? name as AureliaWorkerProgressPhase : "other";
     if (pending != null) omittedEventCount += 1;
-    pending = { phase, status };
+    pending = { phase, status, requestId: currentWorkerReadId() };
     const key = `${phase}:${status}`;
     if (!firstSamples.has(key) || now() - lastPublished >= SAMPLE_INTERVAL_MS) {
       firstSamples.add(key);

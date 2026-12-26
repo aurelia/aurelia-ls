@@ -31,6 +31,8 @@ export interface AureliaWorkerProgressSnapshot {
 
 export interface AureliaWorkerProgressMessage {
   readonly aureliaWorkerProgress: typeof AURELIA_WORKER_PROGRESS_SCHEMA;
+  /** Private to this Worker connection. Never part of the retained snapshot. */
+  readonly requestId?: number;
   readonly snapshot: AureliaWorkerProgressSnapshot;
 }
 

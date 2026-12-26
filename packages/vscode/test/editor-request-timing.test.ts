@@ -320,10 +320,69 @@ test("timing data cannot promote unrelated work to startup progress, leak an err
   service.dispose();
 });
 
+test("a missing server snapshot still identifies which pending read produced progress", async () => {
+  const { vscode } = createVscodeApi();
+  const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+    transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    serverSnapshotDeadlineMilliseconds: 5,
+  });
+  service.attachLanguageClient({
+    sessions: [{
+      workspace: { key: secret, uri: secret }, incarnation: 3,
+      client: { sendRequest: () => new Promise<never>(() => {}) },
+    }],
+    supportState: () => ({ status: "available", lifecycle: {}, sessionCount: 0, sessions: [] }),
+    semanticSessionStateForUri: () => "active",
+  } as never);
+  const h = service.requestTimings;
+  const wrapped = h.wrap(secret, passthrough);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const pending = [3, 4].map(worker => wrapped.sendRequest!(hover, { secret }, token, async () => {
+    h.posted(worker, 78901234, hover);
+    h.observed(worker, { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, state: "dispatched", queuedMs: 1, requestId: 78901234 });
+    await gate;
+    return {} as never;
+  }));
+  try {
+    const sample = { sequence: 43, elapsedMilliseconds: 122, phase: "app-commit" as const, status: "started" as const,
+      heapUsedBytes: 150, heapTotalBytes: 160, heapLimitBytes: 192, externalBytes: 1, omittedEventCount: 0, extra: secret };
+    h.sampled(4, 78901234, sample);
+    sample.sequence++;
+    const report = await service.createReport();
+    expect(report.collection).toMatchObject({ complete: false,
+      failures: [{ section: "servers[0]", reason: "Error (SUPPORT_SNAPSHOT_TIMEOUT)" }] });
+    expect(report.editorRequests).toMatchObject({ recent: [
+      { outcome: "pending", attempts: [{ workerInstance: 3 }] },
+      { outcome: "pending", attempts: [{ workerInstance: 4, workerMs: null, phasesMs: null,
+        lastWorkerProgress: { phase: "app-commit", status: "started", sequence: 43, receivedAgoMs: expect.any(Number) } }] },
+    ] });
+    expect(rows(h)[0]!.attempts[0]).not.toHaveProperty("lastWorkerProgress");
+    expect(JSON.stringify(report)).not.toMatch(/SecretMember|ConfidentialWorkspace|78901234/);
+    release();
+    await Promise.all(pending);
+    h.sampled(4, 78901234, sample);
+    expect(rows(h)[1]!.attempts[0]).not.toHaveProperty("lastWorkerProgress");
+  } finally {
+    release();
+    service.dispose();
+  }
+});
+
 test.each(["cold", "after ownership"])("measures a real Worker's %s commit and a concurrent hover across a held policy request", async order => {
   const history = new EditorRequestTimings();
+  const samples: string[] = [];
   const transports = createWorkerMessageTransports(
-    path.resolve(import.meta.dirname, "../../language-server/out/main.js"), { timing: history },
+    path.resolve(import.meta.dirname, "../../language-server/out/main.js"), {
+      timing: history,
+      onEvent: event => {
+        if (event.type !== "progress") return;
+        for (const row of rows(history)) {
+          const sample = row.attempts.at(-1)?.lastWorkerProgress;
+          if (sample?.sequence === event.progress.snapshot.sequence) samples.push(row.method + ":" + sample.phase);
+        }
+      },
+    },
   );
   const connection = createMessageConnection(transports.reader, transports.writer);
   const fixture = path.resolve(import.meta.dirname, "../../../fixtures/hello-world");
@@ -373,6 +432,9 @@ test.each(["cold", "after ownership"])("measures a real Worker's %s commit and a
       expect(warm["app-construction"]).toBeUndefined();
     }
     const [pull, request] = attempts.slice(compactFirst ? 2 : 1);
+    // The first sample of a phase is guaranteed. Compact ownership can
+    // already have consumed app-commit, but not overlay diagnostics.
+    expect(samples).toContain("textDocument/diagnostic:overlay-diagnostics");
     const phases = pull!.phasesMs!;
     for (const phase of ["app-preflight", "app-construction", "app-commit", "child-preparation", "overlay-build",
       "overlay-diagnostics", "operation-validation", "template-compilation"] as const) {

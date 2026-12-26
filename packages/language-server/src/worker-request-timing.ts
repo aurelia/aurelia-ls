@@ -17,6 +17,12 @@ class TimedRequest {
   sequence: number | null = null;
   done = false;
 
+  constructor(readonly id: number) {}
+
+  get inHandler(): boolean {
+    return !this.done && this.#open.has("handler");
+  }
+
   /** Accumulate repeated non-overlapping intervals; a nested interval of the same kind counts once. */
   phase(label: WorkerReadPhase, start: boolean, at = performance.now()): void {
     if (this.done) return;
@@ -34,6 +40,13 @@ class TimedRequest {
     this.phase(label, true);
     return () => this.phase(label, false);
   }
+}
+
+/** Sample at the phase boundary. A deferred flush may run in a different
+ * async context, and detached callbacks may outlive the handler. */
+export function currentWorkerReadId(): number | undefined {
+  const request = current.getStore();
+  return request?.inHandler ? request.id : undefined;
 }
 
 /** Link to the existing server ledger without changing where its duration starts. */
@@ -76,7 +89,7 @@ export function installWorkerRequestTiming(port: MessagePort): MessageStrategy {
       const key = { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, requestId: message.id } as const;
       const start = performance.now();
       publish({ ...key, state: "dispatched", queuedMs: milliseconds(start - arrival) });
-      const request = new TimedRequest();
+      const request = new TimedRequest(message.id);
       return current.run(request, async () => {
         try {
           await next(message);

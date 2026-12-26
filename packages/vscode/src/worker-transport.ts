@@ -47,6 +47,7 @@ export interface WorkerTransportOptions {
   readonly timing?: {
     posted(worker: number, id: number, method: string): void;
     observed(worker: number, timing: WorkerRequestTiming): void;
+    sampled?(worker: number, id: number, snapshot: AureliaWorkerProgressSnapshot): void;
   };
   readonly shutdownGraceMilliseconds?: number;
   readonly createWorker?: (serverModule: string) => Worker;
@@ -243,6 +244,10 @@ class WorkerLifetime {
     if (snapshot == null || snapshot.sequence <= (this.#lastProgress?.snapshot.sequence ?? 0)) return;
     const progress = { workerInstance: this.#workerInstance, snapshot };
     this.#lastProgress = progress;
+    const id = message.requestId;
+    if (typeof id === "number" && Number.isSafeInteger(id) && id >= 0) {
+      try { this.timing?.sampled?.(this.#workerInstance, id, snapshot); } catch { /* observer only */ }
+    }
     this.#report({ type: "progress", progress });
   };
 

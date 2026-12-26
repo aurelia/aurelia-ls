@@ -1,11 +1,54 @@
+import { MessageChannel } from "node:worker_threads";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { observeSemanticRuntimePhase } from "@aurelia-ls/semantic-runtime";
 import { installWorkerProgress } from "../../out/worker-progress.js";
+import { installWorkerRequestTiming, observeWorkerHandler } from "../../out/worker-request-timing.js";
 import { type AureliaWorkerProgressMessage, readAureliaWorkerProgressSnapshot } from "../../out/protocol.js";
 
 afterEach(() => { vi.useRealTimers(); });
 
 describe("Worker progress", () => {
+  test("a delayed phase sample belongs to the handler that produced it, not the timer's caller", async () => {
+    vi.useFakeTimers();
+    const { port1, port2 } = new MessageChannel();
+    const strategy = installWorkerRequestTiming(port1);
+    const messages: AureliaWorkerProgressMessage[] = [];
+    const stop = installWorkerProgress(message => messages.push(message));
+    const issue = (id: number, body: () => void) => {
+      const request = { id, method: "textDocument/hover", jsonrpc: "2.0" };
+      port1.emit("message", request);
+      return strategy.handleMessage(request, body);
+    };
+    const phase = () => observeSemanticRuntimePhase("app-construction", () => undefined);
+    try {
+      await issue(41, () => {
+        const end = observeWorkerHandler(1)!;
+        phase();
+        phase(); // schedules the flush in request 41
+        end();
+      });
+      expect(messages.map(m => m.requestId)).toEqual([undefined, 41, 41]);
+      await issue(42, () => {
+        const end = observeWorkerHandler(2)!;
+        phase(); // replaces the pending sample
+        end();
+      });
+      vi.advanceTimersByTime(250);
+      expect(messages.at(-1)).toMatchObject({ requestId: 42, snapshot: { phase: "app-construction" } });
+      expect(messages.at(-1)!.snapshot).not.toHaveProperty("requestId");
+      await issue(43, () => {
+        observeWorkerHandler(3)!();
+        phase(); // the request context still exists but its handler is done
+      });
+      vi.advanceTimersByTime(250);
+      expect(messages.at(-1)).not.toHaveProperty("requestId");
+    } finally {
+      stop();
+      port1.close();
+      port2.close();
+    }
+  });
+
   test("reports a synchronous allocating phase before completion and retains only fixed labels", () => {
     const messages: AureliaWorkerProgressMessage[] = [];
     const stop = installWorkerProgress((message) => { messages.push(message); });

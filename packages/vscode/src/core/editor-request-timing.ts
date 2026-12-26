@@ -3,13 +3,14 @@ import type { CancellationToken } from "vscode";
 import type { Middleware } from "vscode-languageclient/node";
 import {
   isEditorReadMethod,
+  type AureliaWorkerProgressSnapshot,
   type EditorReadMethod,
   type WorkerRequestTiming,
 } from "@aurelia-ls/language-server/protocol";
 
 const MAX_READS = 48;
 const MAX_ATTEMPTS = 3;
-type Wait = "confirmation" | "passive" | "inactive" | "forwarding" | "retry" | "watch";
+type Wait = "confirmation" | "passive" | "inactive" | "forwarding" | "retry" | "watch" | "admission";
 type Outcome = "pending" | "cancelled" | "withdrawn" | "rejected" | "empty" | "returned";
 
 // Classify the guard, never its input: no URI, configuration value, message or error.
@@ -25,6 +26,7 @@ interface Attempt {
   readonly method: EditorReadMethod;
   wire?: { worker: number; id: number; posted: number };
   dispatched?: { noticed: number; queuedMs: number };
+  progress?: Pick<AureliaWorkerProgressSnapshot, "sequence" | "phase" | "status"> & { received: number };
   server?: Extract<WorkerRequestTiming, { state: "finished" }>;
   settled?: number;
   sdkResult?: number;
@@ -203,16 +205,28 @@ export class EditorRequestTimings {
     attempt.wire = { worker, id, posted: now() };
   }
 
-  observed(worker: number, timing: WorkerRequestTiming): void {
+  #attempt(worker: number, id: number): Attempt | undefined {
     for (const read of this.#rows) {
-      const attempt = read.attempts.find(a => a.wire?.worker === worker && a.wire.id === timing.requestId);
-      if (!attempt) continue;
-      if (timing.state === "dispatched") {
-        attempt.dispatched ??= { noticed: now(), queuedMs: timing.queuedMs };
-      } else {
-        attempt.server ??= timing;
-      }
-      return;
+      const attempt = read.attempts.find(a => a.wire?.worker === worker && a.wire.id === id);
+      if (attempt) return attempt;
+    }
+    return undefined;
+  }
+
+  sampled(worker: number, id: number, snapshot: AureliaWorkerProgressSnapshot): void {
+    const attempt = this.#attempt(worker, id);
+    if (!attempt?.dispatched || attempt.server || attempt.settled != null) return;
+    const { sequence, phase, status } = snapshot;
+    attempt.progress = { sequence, phase, status, received: now() };
+  }
+
+  observed(worker: number, timing: WorkerRequestTiming): void {
+    const attempt = this.#attempt(worker, timing.requestId);
+    if (!attempt) return;
+    if (timing.state === "dispatched") {
+      attempt.dispatched ??= { noticed: now(), queuedMs: timing.queuedMs };
+    } else {
+      attempt.server ??= timing;
     }
   }
 
@@ -243,6 +257,14 @@ export class EditorRequestTimings {
           // A round trip to a dispatch notification, not one-way queue time.
           postToDispatchNoticeMs: a.wire && a.dispatched ? ms(a.dispatched.noticed - a.wire.posted) : null,
           receiptToDispatchMs: a.dispatched?.queuedMs ?? null,
+          // A sample seen by the host, not a phase duration or proof that
+          // the Worker is still in that phase. No extra snapshot RPC.
+          ...(a.progress && !a.server && a.settled == null && read.end == null && {
+            lastWorkerProgress: {
+              sequence: a.progress.sequence, phase: a.progress.phase, status: a.progress.status,
+              receivedAgoMs: ms(at - a.progress.received),
+            },
+          }),
           workerMs: a.server?.elapsedMs ?? null,
           serverSequence: a.server?.sequence ?? null,
           phasesMs: a.server ? { ...a.server.phases } : null,
