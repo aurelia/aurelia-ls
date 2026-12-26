@@ -687,6 +687,7 @@ export class SemanticRuntime {
   private readonly diagnosticDemand = new Map<string, {
     readonly input: WeakRef<SemanticRuntimeProjectInputGeneration>;
     readonly files: Map<string, WeakRef<object>>;
+    pending?: ReadonlyMap<string, WeakRef<object>>;
   }>();
   private readonly lastProjectUse = new WeakMap<SemanticApp | AureliaTemplateOwnershipGeneration, number>();
   private projectUseOrdinal = 0;
@@ -1983,6 +1984,17 @@ export class SemanticRuntime {
     const app = this.readAppCachePreflight(plan, cachePreflightValidationScope,
       editorOwnership ? 'editor-ownership' : compact ? 'compact-ownership'
         : projectReferences ? 'project-references' : undefined);
+    // A hover or automatic action may already have published a narrow
+    // runtime for this input. Widen that runtime and serve outstanding
+    // diagnostics together, but don't replace a graph on a cache hit.
+    const demand = plan.documentDemand;
+    if (!app.cachedApp && demand && request.kind === SemanticAppQueryKind.AppDiagnostics
+      && inquiryProfile === 'lsp-diagnostics' && canonicalRequest.page?.cursor == null) {
+      const previousDiagnostics = this.diagnosticsForRefresh(plan.project, demand.subject);
+      if (previousDiagnostics?.length) {
+        return { ...app, canonicalRequest, plan: { ...plan, documentDemand: { ...demand, previousDiagnostics } } };
+      }
+    }
     if (!editorOwnership || app.cachedApp
       // Leave valid but incompatible shapes to normal app replacement.
       // A revoked incumbent after editing is *not* such an app.
@@ -2038,24 +2050,22 @@ export class SemanticRuntime {
         },
       };
     }
-    const previousDiagnostics = query.kind === SemanticAppQueryKind.AppDiagnostics && query.inquiryProfile === 'lsp-diagnostics'
-      && query.page?.cursor == null
-      ? this.diagnosticsForRefresh(plan.project, file) : undefined;
-    return { ...plan, documentDemand: { subject: file, files: [file], previousDiagnostics } };
+    return { ...plan, documentDemand: { subject: file, files: [file] } };
   }
 
   /** Repeated template pulls following an owner change may share one new
    * publication. Never require prior files to exist or admit standalone work
    * for them. The current compiler schedule has the last word. */
   private diagnosticsForRefresh(project: ProjectBootFrame, subject: string): readonly string[] | undefined {
-    const prior = this.diagnosticDemand.get(project.projectKey);
-    if (!prior || prior.files.size < 2 || prior.input.deref() === project.inputGeneration) return;
+    const observed = this.diagnosticDemand.get(project.projectKey);
+    const prior = observed?.input.deref() === project.inputGeneration ? observed.pending : observed?.files;
+    if (!prior || prior.size < 2) return;
     const current = (file: string) => {
-      const observed = prior.files.get(file)?.deref();
-      return observed != null && this.templatePresentation(file) === observed;
+      const token = prior.get(file)?.deref();
+      return token != null && this.templatePresentation(file) === token;
     };
     if (!current(subject)) return;
-    return [...prior.files.keys()].filter(file => file !== subject && current(file));
+    return [...prior.keys()].filter(file => file !== subject && current(file));
   }
 
   private templatePresentation(file: string): object | null {
@@ -2068,11 +2078,11 @@ export class SemanticRuntime {
     }
   }
 
-  private rememberDiagnostic(project: ProjectBootFrame, subject: string, app: SemanticApp): void {
+  private rememberDiagnostic(project: ProjectBootFrame, subject: string, app: SemanticApp, cacheHit: boolean): void {
     const token = this.templatePresentation(subject);
     if (token == null) return;
     let demands = this.diagnosticDemand.get(project.projectKey);
-    if (demands?.input.deref() === project.inputGeneration && demands.files.get(subject)?.deref() === token) return;
+    if (cacheHit && demands?.input.deref() === project.inputGeneration && demands.files.get(subject)?.deref() === token) return;
     const generation = this.appAnalysisComputations.authorityFor(project.projectKey).committed();
     if (generation?.computationAuthority !== app.analysisGenerationReference) return;
     const emission = generation.readCommittedEmission();
@@ -2083,8 +2093,16 @@ export class SemanticRuntime {
       [workspaceSourcePathForHostPath(project.workspaceRootDir, subject)],
     )) return;
     if (demands?.input.deref() !== project.inputGeneration) {
-      demands = { input: new WeakRef(project.inputGeneration), files: new Map() };
+      // The first pull can hit a single site prepared by another feature.
+      // Keep just the immediately preceding wave until a build can use it.
+      // Only actual pulls in this input can seed the following refresh.
+      demands = {
+        input: new WeakRef(project.inputGeneration), files: new Map(),
+        pending: cacheHit && scope ? demands?.files : undefined,
+      };
       this.diagnosticDemand.set(project.projectKey, demands);
+    } else if (!cacheHit || !scope) {
+      demands.pending = undefined;
     }
     demands.files.set(subject, new WeakRef(token));
   }
@@ -2175,7 +2193,7 @@ export class SemanticRuntime {
         || result.selection === SemanticRuntimeAnswerSelection.NotApplicable)) {
       this.lastDocumentByGeneration.set(app.analysisGenerationReference, plan.documentDemand.subject);
       if (canonicalRequest.kind === SemanticAppQueryKind.AppDiagnostics && inquiryProfile === 'lsp-diagnostics') {
-        this.rememberDiagnostic(plan.project, plan.documentDemand.subject, app);
+        this.rememberDiagnostic(plan.project, plan.documentDemand.subject, app, cachedBefore != null);
       }
     }
     const profiled = routedAnswerStartedAt == null || routedPreflightCompletedAt == null
