@@ -110,6 +110,60 @@ test("passive waits remain visible before dispatch even in a different draining 
   expect(rows(h)).toMatchObject([{ waiting: null, outcome: "returned", attempts: [{ workerInstance: 4 }] }]);
 });
 
+test("parallel providers sharing a token retain independent outcomes, timings and Worker ids", async () => {
+  const h = new EditorRequestTimings();
+  const api = h.wrap(secret, {
+    ...passthrough,
+    provideDiagnostics: (doc, id, t, next) => next(doc, id, t),
+    provideDefinition: (doc, pos, t, next) => next(doc, pos, t),
+    provideCompletionItem: (doc, pos, c, t, next) => next(doc, pos, c, t),
+    provideReferences: (doc, pos, c, t, next) => next(doc, pos, c, t),
+    provideDocumentHighlights: (doc, pos, t, next) => next(doc, pos, t),
+    provideInlayHints: (doc, range, t, next) => next(doc, range, t),
+  });
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  const methods: string[] = [];
+  const wire = (feature: string, instance: number) => async () => {
+    const method = "textDocument/" + feature;
+    methods.push(method);
+    // The SDK may flush pending didOpen after the provider has started.
+    await wait;
+    return api.sendRequest!(method, { uri: secret }, token, async () => {
+      h.posted(instance, 1, method);
+      if (instance === 2) throw new Error(secret);
+      return [] as never;
+    }) as Promise<never>;
+  };
+  const doc = {} as never, pos = {} as never;
+  const requests = [
+    api.provideDiagnostics!(doc, undefined, token, wire("diagnostic", 1)),
+    api.provideDefinition!(doc, pos, token, wire("definition", 2)),
+    api.provideCompletionItem!(doc, pos, {} as never, token, wire("completion", 3)),
+    api.provideReferences!(doc, pos, {} as never, token, wire("references", 4)),
+    api.provideDocumentHighlights!(doc, pos, token, wire("documentHighlight", 5)),
+    api.provideInlayHints!(doc, {} as never, token, wire("inlayHint", 6)),
+  ];
+  expect(rows(h).every(row => row.outcome === "pending" && !row.attempts.length)).toBe(true);
+  release();
+  const results = await Promise.allSettled(requests);
+  for (let worker = 6; worker > 0; worker--) {
+    h.observed(worker, { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, requestId: 1,
+      state: "finished", elapsedMs: worker, sequence: 1, phases: { handler: worker } });
+  }
+  const report = rows(h);
+  expect(report).toHaveLength(6);
+  expect(report.map(r => r.method)).toEqual(methods);
+  for (const [j, row] of report.entries()) {
+    expect(results[j]?.status).toBe(j === 1 ? "rejected" : "fulfilled");
+    expect(row).toMatchObject({
+      origin: "provider", logicalRequest: j + 1, outcome: j === 1 ? "rejected" : "returned",
+      attempts: [{ workerInstance: j + 1, phasesMs: { handler: j + 1 }, replyToSdkMs: expect.any(Number) }],
+    });
+  }
+  expect(JSON.stringify(report)).not.toContain("SecretMember");
+});
+
 test("blocked reads survive a flood of unissued providers; abandoned or retired activity cannot grow the report", async () => {
   const h = new EditorRequestTimings();
   const wrapped = h.wrap(secret, passthrough);

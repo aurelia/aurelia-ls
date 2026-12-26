@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { CancellationTokenSource, LSPErrorCodes } from "vscode-languageserver-protocol";
 import { createMiddleware } from "../../out/client-middleware.js";
+import { EditorReadDelivery } from "../../out/core/editor-read-delivery.js";
 
 function gate() {
   let release!: () => void;
@@ -49,6 +50,19 @@ describe("editor read delivery", () => {
   const old = { contents: "count: number" };
   const fresh = { contents: "count: string" };
   const failed = async () => { throw new Error("not sent"); };
+
+  test("an intervening topology withdrawal wins over a successful reply even at the same target", async () => {
+    const delivery = new EditorReadDelivery(() => 0);
+    const target = { key: "file:///app/view.html", language: "html", current: () => true };
+    const held = gate();
+    const answer = vi.fn(async () => { await held.wait(); return old; });
+    const first = delivery.read("textDocument/hover", target, undefined, answer);
+    delivery.invalidate();
+    held.release();
+    await expect(first).resolves.toBeNull();
+    expect(answer).toHaveBeenCalledOnce();
+    expect(await delivery.read("textDocument/hover", target, undefined, () => fresh)).toBe(fresh);
+  });
 
   test("waits for the pending owner send before the one re-read, not just for its revision", async () => {
     const h = fixture(), send = gate();

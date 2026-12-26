@@ -162,6 +162,28 @@ describe("file event ordering and delivery receipts", () => {
     expect(await h.read(async () => "new")).toBe("new");
   });
 
+  test("receipt overflow cannot turn lost evidence into a healthy no-op or poison later readers", async () => {
+    const h = fixture(), blocked = held();
+    const serve = vi.fn(async () => { await blocked.wait(); return "before"; });
+    const earlier = h.read(serve);
+    // Exceed the outstanding-receipt bound without a single acknowledgement.
+    for (let index = 0; index < 129; index++) {
+      const post = h.change();
+      await vi.advanceTimersByTimeAsync(250);
+      await post;
+    }
+    expect(h.send).toHaveBeenCalledTimes(129);
+    expect(await h.read(async () => "independent")).toBe("independent");
+    for (let index = 128; index >= 0; index--) {
+      h.acknowledge({ ...h.marker(index), changed: false });
+    }
+    blocked.open();
+    await expect(earlier).resolves.toBeNull();
+    expect(serve).toHaveBeenCalledOnce();
+    expect(await h.read(async () => "after")).toBe("after");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   test("retirement clears queued work without duplicate delivery or a dangling listener", async () => {
     const h = fixture();
     const pending = h.change();
