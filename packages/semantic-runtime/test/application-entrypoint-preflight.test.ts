@@ -14,6 +14,7 @@ import { aureliaAppProjectEvaluationProfile } from '../src/configuration/aurelia
 import { readSemanticProjectAppSourceSyntax } from '../src/boot/project-shape.js';
 import { SEMANTIC_RUNTIME_ANALYSIS_CURRENTNESS_ERROR_CODE } from '../src/kernel/analysis-currentness.js';
 import { ComputationReadValidationScope } from '../src/kernel/computation-lifecycle.js';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { resourceConventionToolingEvaluationProfile } from '../src/resources/resource-convention-transform-admission.js';
 import {
   AureliaAppWorldProjectPass,
@@ -27,6 +28,48 @@ import {
 
 describe('application entrypoint preflight', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  test('a valid incumbent widens with one actual entrypoint probe, never admission from an earlier preflight', async () => {
+    let interrupt: (() => void) | null = null;
+    let preparing = false;
+    const authority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(null, () => {
+      if (!preparing || !interrupt) return;
+      const run = interrupt;
+      interrupt = null;
+      run();
+    }));
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: pressureFixtureRoot('app-pattern-minimal-app'), projectInputAuthority: authority,
+    });
+    try {
+      const current = await runtime.openApp({ analysisDepth: 'runtime-topology' });
+      const service = runtime.appAnalysisComputations;
+      const releaseCheck = vi.spyOn(service, 'requireSupportedApplicationEntrypoints');
+      const probe = vi.spyOn(runtime.projectEvaluations, 'probeCurrent');
+      const original = service.prepare.bind(service);
+      vi.spyOn(service, 'prepare').mockImplementation((...args) => {
+        preparing = true;
+        try { return original(...args); } finally { preparing = false; }
+      });
+      const widen = () => runtime.openApp({ analysisDepth: 'binding-observation' });
+      // Interrupt inside the real evaluator pull, not the initial project capture.
+      const cancelled = new Error('test: cancelled during activation');
+      interrupt = () => { throw cancelled; };
+      await expect(widen()).rejects.toBe(cancelled);
+      expect(current.isCurrent()).toBe(true);
+      expect(releaseCheck).not.toHaveBeenCalled();
+      expect(probe.mock.calls.filter(([, profile]) => profile === aureliaAppProjectEvaluationProfile)).toHaveLength(1);
+
+      // Identical bytes returned by a reentrant host cannot resurrect the
+      // revoked generation, and a later request still has to re-prove it.
+      interrupt = () => { authority.advance(); };
+      await expect(widen()).rejects.toMatchObject({ code: SEMANTIC_RUNTIME_ANALYSIS_CURRENTNESS_ERROR_CODE });
+      expect(current.isCurrent()).toBe(false);
+      expect(releaseCheck).not.toHaveBeenCalled();
+      expect((await widen()).emission.analysisDepth).toBe('binding-observation');
+      expect(releaseCheck).toHaveBeenCalledOnce();
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  }, 60_000);
 
   test('refuses disjoint application entrypoint graphs before TypeSystem and template construction', async () => {
     const runtime = await createSemanticRuntime({
@@ -80,6 +123,8 @@ describe('application entrypoint preflight', () => {
     }).value.cachedApps[0]?.queryClaims;
 
     // An explicitly aggregated cached app must not bypass the default refusal on a later request.
+    const releaseCheck = vi.spyOn(runtime.appAnalysisComputations, 'requireSupportedApplicationEntrypoints');
+    const drop = vi.spyOn(aggregate, 'disposeAnswerState');
     await expect(runtime.openApp({ analysisDepth: 'runtime-topology' })).rejects.toMatchObject({
       code: SEMANTIC_RUNTIME_APP_ENTRYPOINT_SELECTION_REQUIRED_ERROR_CODE,
       entrypointClusterCount: 3,
@@ -89,6 +134,8 @@ describe('application entrypoint preflight', () => {
       includeQueryClaimRows: true,
     }).value.cachedApps[0]?.queryClaims;
     expect(queryClaimsAfterRefusal).toEqual(queryClaimsBeforeRefusal);
+    expect(releaseCheck).not.toHaveBeenCalled();
+    expect(drop).not.toHaveBeenCalled();
     expect(aggregate.isCurrent()).toBe(true);
     expect(await runtime.openApp({
       analysisDepth: 'runtime-topology',
@@ -104,6 +151,8 @@ describe('application entrypoint preflight', () => {
       code: SEMANTIC_RUNTIME_APP_ENTRYPOINT_SELECTION_REQUIRED_ERROR_CODE,
       entrypointClusterCount: 3,
     });
+    expect(releaseCheck).toHaveBeenCalledOnce();
+    expect(releaseCheck.mock.invocationCallOrder[0]).toBeLessThan(drop.mock.invocationCallOrder[0]!);
     expect(aggregate.isCurrent()).toBe(false);
     expect(runtime.analysisCacheOverview().value.cachedAppCount).toBe(0);
     expect(runtime.projectEvaluations.readEntryCount()).toBe(0);
@@ -157,8 +206,9 @@ describe('application entrypoint preflight', () => {
       new ComputationReadValidationScope(),
     );
     expect(probe.access).toBeNull();
-    expect(probe.replacementProof).not.toBeNull();
-    if (probe.replacementProof == null) throw new Error('Expected evaluator replacement proof.');
+    const { replacementProof } = probe;
+    expect(replacementProof).not.toBeNull();
+    if (replacementProof == null) throw new Error('Expected evaluator replacement proof.');
 
     runtime.workspace.projectInputAuthority.advance();
     const rebound = project.forInputGeneration(runtime.workspace.projectInputAuthority.capture(project));
@@ -166,7 +216,7 @@ describe('application entrypoint preflight', () => {
       rebound,
       aureliaAppProjectEvaluationProfile,
       new ComputationReadValidationScope(),
-      probe.replacementProof,
+      replacementProof,
     )).toThrow(/exact failed current-generation probe/u);
     expect(runtime.projectEvaluations.readEntryCount()).toBe(0);
   });

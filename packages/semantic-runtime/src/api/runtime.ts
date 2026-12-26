@@ -2779,16 +2779,19 @@ export class SemanticRuntime {
   private replaceProject<T>(plan: SemanticAppOpenPlan, transactionToken: object | undefined, acquire: () => T): T {
     const { project, applicationEntrypointPolicy } = plan;
     try {
-      if (this.hasCachedAppForProject(project.projectKey)) {
-        // A policy-mismatched request may be refused before construction. Prove that boundary before reclaiming any
-        // valid incumbent answer state so an accidental default request cannot disturb an explicit aggregate cache.
+      // Acquisition always proves the entrypoint policy. Only pay for an
+      // additional, earlier proof when we have something to release *before*
+      // acquisition. A live app widening its demand needs no such mutation.
+      const revoked = (app: SemanticApp) =>
+        app.project.projectKey === project.projectKey && !app.project.inputGeneration.isCurrent();
+      if ([...this.appsByCacheKey.values()].some(revoked)) {
         this.appAnalysisComputations.requireSupportedApplicationEntrypoints(project, applicationEntrypointPolicy);
         // A replacement may still be cancelled in acquisition, preparation or
         // commit. A shape mismatch alone cannot retire a live app's query
         // targets. Release only irrevocably revoked owners before rebuilding
         // checker data; the committed replacement reclaims the rest below.
         for (const app of this.appsByCacheKey.values()) {
-          if (app.project.projectKey === project.projectKey && !app.project.inputGeneration.isCurrent()) {
+          if (revoked(app)) {
             app.disposeAnswerState(QueryClaimDisposalReason.AppEpochDisposed, transactionToken);
           }
         }
