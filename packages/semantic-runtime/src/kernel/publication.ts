@@ -609,6 +609,8 @@ export class SealedKernelPublicationCandidate {
   readonly recordsByHandle: ReadonlyMap<KernelRecordHandle, KernelStoreRecord>;
   readonly productDetailsByHandle: ReadonlyMap<ProductHandle, KernelProductDetailPublication<unknown>>;
   readonly hotDetailsByHandle: ReadonlyMap<HotDetailHandle, KernelHotDetailPublication<unknown>>;
+  /** Previous immutable rows selected in candidate order. Included in the read view, not in the write batch. */
+  readonly installedRecordRevisions: ReadonlyMap<KernelRecordHandle, number>;
 
   constructor(
     authority: object,
@@ -624,6 +626,7 @@ export class SealedKernelPublicationCandidate {
     hotDetailRevisions: ReadonlyMap<HotDetailHandle, KernelStagedEntryRevision>,
     readonly productDetailAdmissionAttempts: readonly KernelProductDetailAdmissionAttempt[],
     readonly hotDetailAdmissionAttempts: readonly KernelHotDetailAdmissionAttempt[],
+    installedRecordRevisions: ReadonlyMap<KernelRecordHandle, number>,
   ) {
     if (authority !== sealedKernelPublicationCandidateAuthority) {
       throw new Error('Kernel publication candidates can only be minted by sealing staged publication.');
@@ -635,6 +638,7 @@ export class SealedKernelPublicationCandidate {
     this.#recordRevisions = recordRevisions;
     this.#productDetailRevisions = productDetailRevisions;
     this.#hotDetailRevisions = hotDetailRevisions;
+    this.installedRecordRevisions = new ImmutableMapView(installedRecordRevisions);
     this.productDetailAdmissionAttempts = Object.freeze([...productDetailAdmissionAttempts]);
     this.hotDetailAdmissionAttempts = Object.freeze([...hotDetailAdmissionAttempts]);
     sealedKernelPublicationCandidateLineages.set(this, Object.freeze({ store, previousPublication }));
@@ -696,6 +700,7 @@ function mintSealedKernelPublicationCandidate(
   hotDetailRevisions: ReadonlyMap<HotDetailHandle, KernelStagedEntryRevision>,
   productDetailAdmissionAttempts: readonly KernelProductDetailAdmissionAttempt[],
   hotDetailAdmissionAttempts: readonly KernelHotDetailAdmissionAttempt[],
+  installedRecordRevisions: ReadonlyMap<KernelRecordHandle, number>,
 ): SealedKernelPublicationCandidate {
   return new SealedKernelPublicationCandidate(
     sealedKernelPublicationCandidateAuthority,
@@ -711,6 +716,7 @@ function mintSealedKernelPublicationCandidate(
     hotDetailRevisions,
     productDetailAdmissionAttempts,
     hotDetailAdmissionAttempts,
+    installedRecordRevisions,
   );
 }
 
@@ -733,6 +739,8 @@ export class KernelPublicationDecisionPreviewCandidate {
     private readonly hasPreviousRecordValue: (handle: KernelRecordHandle) => boolean,
     private readonly hasStagedRecordValue: (handle: KernelRecordHandle) => boolean,
     private readonly assertCurrentValue: () => void,
+    /** Still require exact manifest membership, owner, identity and kind; no comparison for these rows. */
+    readonly installing: readonly KernelPublicationEntryDescriptor[],
   ) {
     if (authority !== kernelPublicationDecisionPreviewCandidateAuthority) {
       throw new Error('Kernel publication decision preview candidates can only be minted by staged publication.');
@@ -799,6 +807,7 @@ function mintKernelPublicationDecisionPreviewCandidate(
   hasPreviousRecord: (handle: KernelRecordHandle) => boolean,
   hasStagedRecord: (handle: KernelRecordHandle) => boolean,
   assertCurrent: () => void,
+  installing: readonly KernelPublicationEntryDescriptor[],
 ): KernelPublicationDecisionPreviewCandidate {
   return new KernelPublicationDecisionPreviewCandidate(
     kernelPublicationDecisionPreviewCandidateAuthority,
@@ -812,6 +821,7 @@ function mintKernelPublicationDecisionPreviewCandidate(
     hasPreviousRecord,
     hasStagedRecord,
     assertCurrent,
+    installing,
   );
 }
 
@@ -908,6 +918,9 @@ export class GenerationBoundKernelPublicationContext implements KernelPublicatio
 
 /** Run-local collector that keeps every materializer write invisible until lifecycle commit. */
 export class StagedKernelPublicationContext implements KernelPublicationContext, KernelReadProjectionRevisionView {
+  // The ordered record view includes both the changing plan and still-installed writers.
+  // Both supply real local ordinals, materialization ownership and candidate reads.
+  private readonly installedRecordRevisions = new Map<KernelRecordHandle, number>();
   private readonly records = new Map<KernelRecordHandle, KernelStoreRecord>();
   private readonly productDetails = new Map<ProductHandle, KernelProductDetailPublication<unknown>>();
   private readonly hotDetails = new Map<HotDetailHandle, KernelHotDetailPublication<unknown>>();
@@ -1360,6 +1373,14 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
     writerId: KernelPublicationWriterId,
     plan: KernelPublicationPlan,
   ): readonly KernelStagedEntryRevision[] {
+    return this.stage(writerId, plan, null);
+  }
+
+  private stage(
+    writerId: KernelPublicationWriterId,
+    plan: KernelPublicationPlan,
+    installed: readonly KernelStoreRecord[] | null,
+  ): readonly KernelStagedEntryRevision[] {
     this.assertPreparing();
     // These maps belong only to this candidate. A failed write poisons every read and commit path;
     // finishCandidateBindings(false) is the sole permitted cleanup and restores external leases.
@@ -1369,7 +1390,8 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
       }
       const stagedReads: KernelStagedEntryRevision[] = [];
 
-      for (const record of plan.batch.records) {
+      const visible = installed ?? plan.batch.records;
+      for (const record of visible) {
         const handle = record.handle;
         if (
           record.kind === 'materialization-record'
@@ -1381,6 +1403,11 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
         }
         if (this.records.has(handle)) {
           throw new Error(`Staged publication emitted duplicate kernel record ${handle}.`);
+        }
+        if (installed) {
+          const revision = this.store.readRecordRevision(handle);
+          if (revision == null) throw new Error(`Installed record ${handle} lost its committed revision.`);
+          this.installedRecordRevisions.set(handle, revision);
         }
         this.records.set(handle, record);
         this.noteWriterActivity(writerId);
@@ -1445,7 +1472,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
         }
       }
 
-      for (const record of plan.batch.records) {
+      for (const record of visible) {
         if (record.kind !== 'materialization-record') continue;
         const records = this.stagedMaterializationsByOwner.get(record.ownerHandle);
         if (records == null) {
@@ -1465,6 +1492,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
   carryFrom(
     writerId: KernelPublicationWriterId,
     prospectiveCarry: KernelProspectiveCarryReadView,
+    installRecords = false,
   ): readonly KernelStagedEntryRevision[] {
     this.assertPreparing();
     this.assertProspectiveCarryReadView(prospectiveCarry);
@@ -1510,13 +1538,14 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
       }
     }
 
-    const reads = this.publishFrom(
+    const reads = this.stage(
       writerId,
       new KernelPublicationPlan(
-        new KernelStoreBatch(records, `carry:${writerId}`),
+        new KernelStoreBatch(installRecords ? [] : records, `carry:${writerId}`),
         productDetails,
         hotDetails,
       ),
+      installRecords ? records : null,
     );
     // The prospective view owns a frozen, deduplicated batch. Only a successful publication
     // extends the retained prefix; never clone the entire prior prefix for each sibling.
@@ -1589,6 +1618,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
         this.hotDetailAdmissionWriters,
         KernelHotDetailAdmissionAttempt,
       ),
+      this.installedRecordRevisions,
     );
   }
 
@@ -1597,6 +1627,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
     label: string,
     targets: readonly KernelPublicationEntryDescriptor[],
     prospectiveCarry: KernelProspectiveCarryReadView | null = null,
+    installRecords = false,
   ): KernelPublicationDecisionPreviewCandidate {
     this.assertPreparing();
     if (prospectiveCarry != null) {
@@ -1619,6 +1650,14 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
             `Cannot preview ${key}; carried kind ${existing.detailKind} conflicts with ${output.detailKind}.`,
           );
         }
+      }
+    }
+    // Installation is available only for this exact prospective writer. Its dependencies
+    // are still decided individually, even when they are also records.
+    const installing: KernelPublicationEntryDescriptor[] = [];
+    if (installRecords && prospectiveCarry) {
+      for (const output of prospectiveCarry.outputEntriesByKey.values()) {
+        if (output.surface === KernelPublicationSurface.Record) installing.push(output);
       }
     }
     const targetsByKey = publicationEntriesByKey(targets);
@@ -1683,6 +1722,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
           throw new Error(`Publication decision preview ${label} is stale after candidate mutation.`);
         }
       },
+      Object.freeze(installing),
     );
   }
 
@@ -1776,7 +1816,9 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
   private toPlanUnchecked(label: string): KernelPublicationPlan {
     return new KernelPublicationPlan(
       new KernelStoreBatch(
-        [...this.records.values()],
+        this.installedRecordRevisions.size === 0
+          ? [...this.records.values()]
+          : [...this.records.values()].filter((row) => !this.installedRecordRevisions.has(row.handle)),
         label,
       ),
       [...this.productDetails.values()],

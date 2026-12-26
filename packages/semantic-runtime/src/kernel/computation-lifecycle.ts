@@ -8,7 +8,7 @@ import type {
 import type { ProductDetailReadView, ProductDetailSlot } from './product-details.js';
 import {
   KernelDetailAdmission,
-  type KernelPublicationDecision,
+  KernelPublicationDecision,
   KernelPublicationDecisionKind,
   KernelPublicationManifest,
   KernelPublicationPlan,
@@ -288,7 +288,7 @@ class ComputationDomainReadProjectionAuthority implements ComputationDomainReadP
 }
 
 /** Candidate projection after the prospective child carry, available while rebasing its prior reads. */
-export interface ComputationReadRebaseContext extends ComputationDomainReadProjection {}
+export type ComputationReadRebaseContext = ComputationDomainReadProjection;
 
 /**
  * Domain override for reads whose current authority is supplied by the candidate being assembled.
@@ -770,6 +770,8 @@ export class ComputationChildTransition {
     readonly locus: ComputationLocus,
     readonly kind: ComputationChildTransitionKind,
     readonly hadPreviousState: boolean,
+    /** Frozen records retained in place, without a new comparison or write. */
+    readonly installedRecordCount = 0,
   ) {
     Object.freeze(this);
   }
@@ -780,7 +782,9 @@ export class ComputationTransition {
   readonly changedReads: readonly ComputationReadChange[];
   readonly invalidReads: readonly ComputationInvalidRead[];
   readonly invalidCurrentnessGuards: readonly ComputationInvalidCurrentnessGuard[];
-  readonly publications: readonly KernelPublicationDecision[];
+  /** Full logical history, including in-place retains. Expansion is inspection-only. */
+  readonly publications!: readonly KernelPublicationDecision[];
+  readonly installedRecordCount: number;
   readonly children: readonly ComputationChildTransition[];
 
   constructor(
@@ -792,12 +796,35 @@ export class ComputationTransition {
     invalidCurrentnessGuards: readonly ComputationInvalidCurrentnessGuard[],
     publications: readonly KernelPublicationDecision[],
     children: readonly ComputationChildTransition[],
+    installedOrder: readonly (ComputationOutput | null)[] = [],
   ) {
     this.changedReads = Object.freeze([...changedReads]);
     this.invalidReads = Object.freeze([...invalidReads]);
     this.invalidCurrentnessGuards = Object.freeze([...invalidCurrentnessGuards]);
-    this.publications = Object.freeze([...publications]);
     this.children = Object.freeze([...children]);
+    this.installedRecordCount = children.reduce((n, child) => n + child.installedRecordCount, 0);
+    const decisions = Object.freeze([...publications]);
+    if (installedOrder.length === 0) {
+      this.publications = decisions;
+    } else {
+      // Capture immutable descriptors only. No earlier state, store or writer graph
+      // must survive merely to support inspection of the last transition.
+      const order = Object.freeze([...installedOrder]);
+      let expanded: readonly KernelPublicationDecision[] | undefined;
+      Object.defineProperty(this, 'publications', {
+        enumerable: true,
+        get: () => {
+          if (!expanded) {
+            let i = 0;
+            const previous = order.map(output => output == null ? decisions[i++]! : new KernelPublicationDecision(
+              output.handle, output.surface, output.detailKind, KernelPublicationDecisionKind.Retain,
+            ));
+            expanded = Object.freeze(previous.concat(decisions.slice(i)));
+          }
+          return expanded;
+        },
+      });
+    }
     Object.freeze(this);
   }
 }
@@ -1011,6 +1038,7 @@ class MutableComputationChild {
   readonly resultDependenciesByProducerId = new Map<ComputationChildId, ComputationChildResultDependency>();
   readonly openReadsByKey = new Map<string, ComputationChildOpenRead>();
   carriedState: ComputationChildState | null = null;
+  installedRecordCount = 0;
   readonly carriedCandidateReadKeys = new Set<string>();
   activeScopeDepth = 0;
   hasCompletedPreparation = false;
@@ -1063,6 +1091,7 @@ export class ComputationChildPreparation {
     transitions: readonly ComputationChildTransition[],
     invalidReads: readonly ComputationInvalidRead[],
     outputs: readonly ComputationOutput[],
+    readonly installedOrder: readonly (ComputationOutput | null)[] = [],
   ) {
     this.states = Object.freeze([...states]);
     this.transitions = Object.freeze([...transitions]);
@@ -1536,6 +1565,26 @@ export class ComputationRun implements KernelPublicationContext {
     locus: ComputationLocus,
     rebaseRead: ComputationReadRebaser | null = null,
   ): ComputationChildCarry | null {
+    return this.tryReuseChild(locus, rebaseRead, false);
+  }
+
+  /**
+   * Keep the normalized output of a closed writer installed. This is still one
+   * candidate under one publication fence. Missing proof declines before staging;
+   * mutable detail slots still follow the ordinary comparison and binding protocol.
+   */
+  tryInstallChild(
+    locus: ComputationLocus,
+    rebaseRead: ComputationReadRebaser | null = null,
+  ): ComputationChildCarry | null {
+    return this.tryReuseChild(locus, rebaseRead, true);
+  }
+
+  private tryReuseChild(
+    locus: ComputationLocus,
+    rebaseRead: ComputationReadRebaser | null,
+    install: boolean,
+  ): ComputationChildCarry | null {
     this.requirePreparing();
     const capturedLocus = snapshotComputationLocus(locus);
     const childId = computationChildId(this.computationId, capturedLocus);
@@ -1568,6 +1617,7 @@ export class ComputationRun implements KernelPublicationContext {
       throw new Error(`Computation child ${child.childId} cannot be carried after candidate work has started.`);
     }
     if (!this.outputsAreUnclaimed(previous.outputs)) return null;
+    if (install && !this.hasClosedWriters(previous)) return null;
     const rebasedStructuralReferences = this.rebaseStructuralDependencies(previous.structuralDependencies);
     if (rebasedStructuralReferences == null) return null;
     const rebasedResultProducers = this.rebaseResultDependencies(previous.resultDependencies);
@@ -1632,11 +1682,21 @@ export class ComputationRun implements KernelPublicationContext {
     for (const output of previous.outputs) {
       if (this.registry.childProducerFor(output.readKey) !== previous.childId) return null;
     }
+    const installedCount = install
+      ? previous.outputs.reduce((n, output) => n + Number(output.surface === KernelPublicationSurface.Record), 0)
+      : 0;
+    // Ordinarily read-key order groups normalized rows at the end. On a
+    // collation tie or interleaved surfaces, keep the full preview order.
+    const suffix = installedCount > 0 && previous.outputs.findIndex(
+      output => output.surface === KernelPublicationSurface.Record,
+    ) === previous.outputs.length - installedCount;
+    const targets = suffix ? previous.outputs.slice(0, -installedCount) : previous.outputs;
     const preview = this.previewCarryDecisions(
       this.publications.toDecisionPreviewCandidate(
         `preview:${this.computationId}:run:${this.runSequence}:child:${child.childId}`,
-        [...retainedDependencyOutputs, ...previous.outputs],
+        [...retainedDependencyOutputs, ...targets],
         rebaseContext,
+        suffix,
       ),
     );
     if (preview.some((decision) => decision.decision !== KernelPublicationDecisionKind.Retain)) return null;
@@ -1655,7 +1715,8 @@ export class ComputationRun implements KernelPublicationContext {
       registerStagedEntryRevision(carriedStagedReads, child.childId, revision);
     }
 
-    this.publications.carryFrom(child.childId, rebaseContext);
+    this.publications.carryFrom(child.childId, rebaseContext, install);
+    child.installedRecordCount = installedCount;
     for (const read of rebasedReads) {
       const source = SealedComputationRead.sourceOf(read);
       if (source instanceof ComputationMaterializationOwnerRead) {
@@ -1678,6 +1739,20 @@ export class ComputationRun implements KernelPublicationContext {
     for (const readKey of retainedDependencyReadKeys) child.carriedCandidateReadKeys.add(readKey);
     this.hasExplicitChildren = true;
     return new ComputationChildCarry(previous, rebasedReads);
+  }
+
+  private hasClosedWriters(previous: ComputationChildState): boolean {
+    // A previous app's child is not an external input. Same-app dependencies
+    // must already have been carried under their exact original writer.
+    for (const dep of [...previous.structuralDependencies, ...previous.candidateReads]) {
+      const producer = dep.producerChildId;
+      if (producer == null) continue;
+      if (this.registry.childProducerFor(dep.readKey) !== producer) return false;
+      if (this.registry.producerFor(dep.readKey) !== this.computationId) continue;
+      if (this.childrenById.get(producer)?.carriedState == null
+        || this.publications.readStagedRevision(dep.surface, dep.handle)?.writerId !== producer) return false;
+    }
+    return true;
   }
 
   private rebaseCarryRead(
@@ -1908,9 +1983,22 @@ export class ComputationRun implements KernelPublicationContext {
     // Only carried outputs and their candidate reads need a decision lookup.
     // A read can be another child's output; collected evidence must cover both.
     const carry = new Map<string, { output?: ComputationOutput; decision?: KernelPublicationDecisionKind }>();
+    const installed = new Map<KernelRecordHandle, ComputationOutput>();
     for (const child of this.childrenById.values()) {
       if (child.carriedState == null) continue;
-      for (const output of child.carriedState.outputs) carry.set(output.readKey, { output });
+      for (const output of child.carriedState.outputs) {
+        if (child.installedRecordCount && output.surface === KernelPublicationSurface.Record) {
+          const handle = output.handle as KernelRecordHandle;
+          const revision = candidate.readStagedRevision(output.surface, handle);
+          if (!candidate.installedRecordRevisions.has(handle) || installed.has(handle)
+            || revision?.writerId !== child.childId || revision.actualKind !== output.detailKind) {
+            throw new Error(`Installed output ${output.readKey} lost its carried writer.`);
+          }
+          installed.set(handle, output);
+        } else {
+          carry.set(output.readKey, { output });
+        }
+      }
       for (const key of child.carriedCandidateReadKeys) {
         if (!carry.has(key)) carry.set(key, {});
       }
@@ -1918,7 +2006,26 @@ export class ComputationRun implements KernelPublicationContext {
     const outputsByChild = new Map<ComputationChildId, ComputationOutput[]>();
     const outputOwnerByReadKey = new Map<string, ComputationChildId>();
     const outputs: ComputationOutput[] = [];
-    for (const decision of decisions) {
+    if (installed.size !== candidate.installedRecordRevisions.size) {
+      throw new Error('Installed record partition does not match the candidate.');
+    }
+    // Prior record order controls stable collation ties, even when children
+    // are visited in a different order. Null consumes one physical decision.
+    const installedOrder = installed.size > 0
+      ? this.previousState!.publication.recordHandles.map(handle => installed.get(handle) ?? null)
+      : [];
+    let physical = 0;
+    for (let i = 0; i < decisions.length + installed.size; i++) {
+      const stationary = installedOrder[i];
+      if (stationary) {
+        outputs.push(stationary);
+        const writer = requiredCandidateWriter(candidate, stationary.surface, stationary.handle);
+        outputOwnerByReadKey.set(stationary.readKey, writer);
+        const tracked = carry.get(stationary.readKey);
+        if (tracked) tracked.decision = KernelPublicationDecisionKind.Retain;
+        continue;
+      }
+      const decision = decisions[physical++]!;
       const carried = carry.size > 0 ? carry.get(computationOutputReadKey(decision.surface, decision.handle)) : undefined;
       if (carried) carried.decision = decision.decision;
       if (decision.decision === KernelPublicationDecisionKind.Withdraw) {
@@ -2030,6 +2137,7 @@ export class ComputationRun implements KernelPublicationContext {
       });
       if (child.carriedState != null) {
         for (const output of child.carriedState.outputs) {
+          if (child.installedRecordCount && output.surface === KernelPublicationSurface.Record) continue;
           const decision = carry.get(output.readKey)?.decision;
           if (decision !== KernelPublicationDecisionKind.Retain) {
             invalidReads.push(new ComputationInvalidRead(
@@ -2120,6 +2228,7 @@ export class ComputationRun implements KernelPublicationContext {
           ? ComputationChildTransitionKind.Carried
           : ComputationChildTransitionKind.Executed,
         previousIds.has(state.childId),
+        this.requireChild(state.childId).installedRecordCount,
       )),
       ...previousChildren
         .filter((child) => !currentById.has(child.childId))
@@ -2135,6 +2244,7 @@ export class ComputationRun implements KernelPublicationContext {
       transitions,
       invalidReads,
       outputs,
+      Object.freeze(installedOrder),
     );
   }
 
@@ -2890,6 +3000,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       [],
       replacement.decisions,
       childPreparation.transitions,
+      childPreparation.installedOrder,
     );
     entry.latestTransition = transition;
     return new ComputationCommitResult(ComputationCommitState.Committed, transition);

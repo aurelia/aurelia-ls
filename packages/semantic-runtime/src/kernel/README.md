@@ -285,6 +285,21 @@ then installs exact prior
 entries. Preview and final replacement spend distinct runtime-branded capabilities: arbitrary structural lookalikes and
 preview authority cannot authorize commit, and final sealed authority cannot be reused as speculative preview. Final
 commit revalidates the rebased reads and currentness guards under the same atomic replacement barrier.
+
+An expanding app can opt a closed compiler child into `tryInstallChild`. This is a more restrictive carry, not
+a second computation or an earlier commit. The child's normalized records stay in the store. A reader in the
+candidate still sees them in emission order under the candidate's writer and ordinals; a read supplied through
+`observe` still has to pass its own validator. Sibling dependencies require their exact carried writers first.
+The store checks the frozen records against the previous owner's manifest, identity, lifetime and revision.
+Typed details still pass through comparison, binding and late reference checks. The single commit lifts lifetimes
+for both installed and freshly prepared rows. A failed eligibility check returns null before installation; callers
+can try ordinary carry or run the child again.
+
+The commit prepares decisions for the changing plan, not for each installed record. The transition's
+`installedRecordCount` distinguishes those records from values computed again and found equal. Inspecting
+`transition.publications` still returns the complete logical sequence, including these in-place retains in
+the prior manifest's order. Reading that history is not part of publication.
+
 `ComputationRun.domainReadProjection` exposes the same candidate-aware product-detail and materialization-owner values
 without registering generic lower-level reads. A domain may use it only while constructing a typed read that accounts
 for every consumed value itself. Carry rebase receives the equivalent after-carry preview, allowing that typed read to

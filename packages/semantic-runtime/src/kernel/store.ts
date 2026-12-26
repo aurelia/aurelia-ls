@@ -710,6 +710,16 @@ export class KernelStore {
           validatedPreviousEntries,
         );
       }
+      // Check the whole prior suffix before comparison. Read the actual projected
+      // objects only *after* earlier detail comparisons, as for individual decisions.
+      for (const output of next.installing) {
+        const handle = output.handle as KernelRecordHandle;
+        const record = this.records.get(handle);
+        if (!record || record.kind !== output.detailKind || !next.hasPreviousRecord(handle)
+          || this.recordLifetimeOrdinalByHandle.get(handle) !== previous.lifetimeOrdinal) {
+          throw new Error(`Publication ${next.label} cannot reuse unverified record ${handle}.`);
+        }
+      }
       const recordDecisions = new Map<KernelRecordHandle, KernelPublicationDecisionKind>();
       const comparisonContext = this.publicationComparisonContext((handle) => this.recordForDecisionPreview(
         previous,
@@ -725,6 +735,21 @@ export class KernelStore {
         comparisonContext,
         validatedPreviousEntries,
       ));
+      for (const output of next.installing) {
+        const handle = output.handle as KernelRecordHandle;
+        // A detail comparator may have already observed this envelope. Spend
+        // the same result rather than re-reading it or changing callback order.
+        let decision = recordDecisions.get(handle);
+        if (decision == null) {
+          const record = this.records.get(handle)!;
+          const projected = next.readRecord(handle);
+          if (record === projected) continue;
+          decision = this.compareOwnedRecordPublication(handle, record, projected, next);
+        }
+        if (decision !== KernelPublicationDecisionKind.Retain) {
+          decisions.push(new KernelPublicationDecision(handle, output.surface, output.detailKind, decision));
+        }
+      }
       next.assertCurrent();
       return Object.freeze(decisions);
     } finally {
@@ -966,7 +991,10 @@ export class KernelStore {
     // records win, withdrawn handles disappear, other owners stay visible.
     const readNext: ReadKernelRecord = handle => recordsByHandle.get(handle)
       ?? (previousRecordHandles.has(handle) ? null : this.read(handle));
-    this.validateBatch(next.batch, readNext, label);
+    // Frozen records still see the candidate's new endpoint kinds. Do not lose
+    // validation by treating a closed writer as external to this publication.
+    this.validateBatch(next.batch, readNext, label, decisionCandidate?.installedRecordRevisions.size
+      ? recordsByHandle : null);
     const recordDecisions = this.recordPublicationDecisions(
       previousRecordHandles,
       recordsByHandle,
@@ -1598,12 +1626,19 @@ export class KernelStore {
   private recordPublicationDecisions(
     previousRecordHandles: ReadonlySet<KernelRecordHandle>,
     nextByHandle: ReadonlyMap<KernelRecordHandle, KernelStoreRecord>,
-    decisionCandidate: KernelPublicationComparisonAuthority | null,
+    decisionCandidate: SealedKernelPublicationCandidate | null,
   ): ReadonlyMap<KernelRecordHandle, KernelPublicationDecisionKind> {
     const decisions = new Map<KernelRecordHandle, KernelPublicationDecisionKind>();
     for (const handle of previousRecordHandles) {
       const next = nextByHandle.get(handle) ?? null;
       const previous = this.records.get(handle) ?? null;
+      const installed = decisionCandidate?.installedRecordRevisions.get(handle);
+      if (installed != null) {
+        if (!previous || previous !== next || this.recordMutationOrdinalByHandle.get(handle) !== installed) {
+          throw new Error(`Installed record ${handle} no longer denotes the exact prior revision.`);
+        }
+        continue;
+      }
       decisions.set(handle, this.compareOwnedRecordPublication(handle, previous, next, decisionCandidate));
     }
     for (const handle of nextByHandle.keys()) {
@@ -1673,7 +1708,7 @@ export class KernelStore {
     recordDecisions: ReadonlyMap<KernelRecordHandle, KernelPublicationDecisionKind>,
     comparisonContext: KernelPublicationComparisonContext,
     label: string,
-    decisionCandidate: KernelPublicationComparisonAuthority | null,
+    decisionCandidate: SealedKernelPublicationCandidate | null,
   ): PreparedProductDetailPublication {
     const ownedHandles: ProductHandle[] = [];
     const borrowedLifetimeOrdinals = new Map<ProductHandle, number>();
@@ -1698,7 +1733,8 @@ export class KernelStore {
         throw new Error(`Publication ${label} lost owned product detail ${handle} before replacement.`);
       }
       this.validateProductDetailEnvelope(publication, nextRecordsByHandle, previousRecordHandles, label);
-      const productDecision = recordDecisions.get(handle);
+      const productDecision = decisionCandidate?.installedRecordRevisions.has(handle)
+        ? KernelPublicationDecisionKind.Retain : recordDecisions.get(handle);
       const decision = this.compareOwnedProductDetailPublication(
         handle,
         existing,
@@ -1825,7 +1861,7 @@ export class KernelStore {
     recordDecisions: ReadonlyMap<KernelRecordHandle, KernelPublicationDecisionKind>,
     comparisonContext: KernelPublicationComparisonContext,
     label: string,
-    decisionCandidate: KernelPublicationComparisonAuthority | null,
+    decisionCandidate: SealedKernelPublicationCandidate | null,
   ): PreparedHotDetailPublication {
     const ownedHandles: HotDetailHandle[] = [];
     const borrowedLifetimeOrdinals = new Map<HotDetailHandle, number>();
@@ -1856,7 +1892,8 @@ export class KernelStore {
           + `${existing.ownerProductHandle} to ${publication.ownerProductHandle}.`,
         );
       }
-      const ownerDecision = recordDecisions.get(publication.ownerProductHandle);
+      const ownerDecision = decisionCandidate?.installedRecordRevisions.has(publication.ownerProductHandle)
+        ? KernelPublicationDecisionKind.Retain : recordDecisions.get(publication.ownerProductHandle);
       const decision = this.compareOwnedHotDetailPublication(
         handle,
         existing,
@@ -2852,15 +2889,20 @@ export class KernelStore {
     return readSet(this.claimsByPredicate, key);
   }
 
-  private validateBatch(batch: KernelStoreBatch, read: ReadKernelRecord, batchLabel: string): void {
+  private validateBatch(
+    batch: KernelStoreBatch,
+    read: ReadKernelRecord,
+    batchLabel: string,
+    visible: ReadonlyMap<KernelRecordHandle, KernelStoreRecord> | null = null,
+  ): void {
     // Preserve failure precedence independently of declaration order.
-    for (const record of batch.records) {
+    for (const record of visible?.values() ?? batch.records) {
       if (record.kind === 'materialized-product') this.validateProduct(record, batchLabel);
     }
-    for (const record of batch.records) {
+    for (const record of visible?.values() ?? batch.records) {
       if (record.kind === 'semantic-claim') this.validateClaim(record, read, batchLabel);
     }
-    for (const record of batch.records) {
+    for (const record of visible?.values() ?? batch.records) {
       if (record.kind === 'materialization-record') this.validateMaterialization(record, read, batchLabel);
     }
   }
