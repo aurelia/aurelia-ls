@@ -9,13 +9,14 @@ const connection = createLanguageServerConnection(parentPort);
 const entered = Promise.withResolvers();
 const outcome = Promise.withResolvers();
 const stopping = Promise.withResolvers();
-connection.onInitialize(() => ({
+connection.onInitialize(params => ({
   capabilities: {
     diagnosticProvider: { identifier: "aurelia", interFileDependencies: true, workspaceDiagnostics: false },
     hoverProvider: true,
     textDocumentSync: TextDocumentSyncKind.Incremental,
     completionProvider: {}, definitionProvider: true, referencesProvider: true,
     documentHighlightProvider: true, inlayHintProvider: true,
+    experimental: { aureliaWatchImpact: params.initializationOptions?.watchImpact },
   },
 }));
 
@@ -54,8 +55,43 @@ connection.onDefinition(() => ownerRead("definition"));
 connection.onReferences(() => ownerRead("references"));
 connection.onDocumentHighlight(() => ownerRead("highlights"));
 connection.languages.inlayHint.on(() => ownerRead("hints"));
+
+// The watched owner never opens. Give the SDK a chance to send its actual
+// delayed watcher batch before the old hover is released. Process that
+// batch, then put its impact *after* the earlier response on the wire.
+let saved = "number";
+let batch;
+connection.onDidChangeWatchedFiles(event => {
+  if (batch) return batch.resolve(event);
+  const marker = event.aureliaWatchImpact;
+  if (marker) void connection.sendNotification("aurelia/watchImpact", { ...marker, changed: false });
+});
+async function closedRead() {
+  const snapshot = saved;
+  batch = Promise.withResolvers();
+  const next = await connection.sendRequest("test/watchRead", snapshot);
+  if (next != null) {
+    const { changes, aureliaWatchImpact: marker } = await batch.promise;
+    const updated = changes.some(change => change.uri === ownerUri) ? next.value : saved;
+    const changed = updated !== saved;
+    saved = updated;
+    void nextTurn().then(async () => {
+      await connection.sendNotification("test/watchBatch", { changes, marker, changed });
+      if (marker && !next.loseReceipt) {
+        await connection.sendNotification("aurelia/watchImpact", { ...marker, changed });
+      }
+    });
+  }
+  batch = undefined;
+  return {
+    contents: { kind: "markdown", value: "count: " + snapshot },
+    range: { start: { line: 0, character: 5 }, end: { line: 0, character: 10 } },
+  };
+}
+
 connection.onHover(async params => {
   if (params.textDocument.uri.endsWith("/summary.html")) return ownerRead("hover");
+  if (params.textDocument.uri.endsWith("/closed.html")) return closedRead();
   // Let the test supersede the editor input after this request arrives but
   // before the SDK has seen its response. No timers or direct hook into middleware.
   switch (await connection.sendRequest("test/hoverResult", params)) {

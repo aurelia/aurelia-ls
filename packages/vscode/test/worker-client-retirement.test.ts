@@ -178,6 +178,13 @@ test("keeps an unexpected disconnect and distinguishes the Worker that recovers"
   ]);
 });
 
+function templateDocument(file: string, text: string) {
+  return {
+    uri: vscode.Uri.parse(`file:///app/${file}`), languageId: "html", version: 1, isClosed: false, isDirty: false,
+    text, getText(this: { text: string }) { return this.text; },
+  };
+}
+
 test.each([
   ["fresh first read", ["fresh"]],
   ["one stale read", ["stale", "fresh"]],
@@ -193,10 +200,7 @@ test.each([
   const { client } = ctx.languageClient.sessions[0];
   await client.sendNotification("test/finish", "healthy");
   await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce(), 10_000);
-  const template = {
-    uri: vscode.Uri.parse("file:///app/app.html"), languageId: "html", version: 1, isClosed: false, isDirty: false,
-    text: "<time-slot></time-slot>", getText(this: { text: string }) { return this.text; },
-  };
+  const template = templateDocument("app.html", "<time-slot></time-slot>");
   let open = template;
   recorded.fireDocumentOpened(open);
   const token = new CancellationTokenSource();
@@ -257,11 +261,7 @@ test.each([
   const { client } = ctx.languageClient.sessions[0];
   await client.sendNotification("test/finish", "healthy");
   await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce(), 10_000);
-  let target = {
-    uri: vscode.Uri.parse("file:///app/summary.html"), languageId: "html", version: 1, isClosed: false, isDirty: false,
-    text: '<p>${count}</p>\n<counter-input amount.bind="count"></counter-input>',
-    getText(this: { text: string }) { return this.text; },
-  };
+  let target = templateDocument("summary.html", '<p>${count}</p>\n<counter-input amount.bind="count"></counter-input>');
   const counter = (mode: string) => `class CounterInput { @bindable({ mode: BindingMode.${mode} }) amount = 0; }`;
   const owner = {
     ...target, uri: vscode.Uri.parse("file:///app/summary.ts"), languageId: "typescript",
@@ -383,5 +383,109 @@ test.each([
     token.dispose();
     recorded.fireDocumentClosed(target);
     recorded.fireDocumentClosed(owner);
+  }
+});
+
+function sessionWatcher() {
+  const watcher = recorded.fileWatchers.find(item => !item.disposed && item.globPattern instanceof vscode.RelativePattern);
+  if (!watcher) throw new Error("Missing session watcher");
+  return watcher;
+}
+
+test.each([
+  { scenario: "owner changed", writes: ["string"], impact: [true], answer: "string", latest: "string" },
+  { scenario: "changed again on retry", writes: ["string", "boolean"], impact: [true, true], answer: null, latest: "boolean" },
+  { scenario: "identical on retry", writes: ["string", "string"], impact: [true, false], answer: "string", latest: "string" },
+  { scenario: "repeated identical writes", writes: ["number"], impact: [false], answer: "number", latest: "number" },
+  { scenario: "unrelated app", writes: ["string"], impact: [false], answer: "number", latest: "number" },
+  { scenario: "missing impact", writes: ["string"], impact: [true], answer: null, latest: "string" },
+])("the SDK hover provider waits for a closed-file batch: $scenario", async ({ scenario, writes, impact, answer, latest }) => {
+  const { client } = ctx.languageClient.sessions[0];
+  await client.sendNotification("test/finish", "healthy");
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce(), 10_000);
+  const target = templateDocument("closed.html", "<p>${count}</p>");
+  const uri = scenario === "unrelated app" ? "file:///app/other/entry.ts" : "file:///app/summary.ts";
+  const watched = vscode.Uri.parse(uri);
+  const watcher = sessionWatcher();
+  recorded.fireDocumentOpened(target);
+  const token = new CancellationTokenSource();
+  const doc = target as unknown as TextDocument;
+  const provider = client.getFeature("textDocument/hover").getProvider(doc)!;
+  const hover = () => provider.provideHover(doc, new vscode.Position(0, 7) as Position, token.token);
+  const seen: string[] = [];
+  const batches: Array<{ marker: { id: number } }> = [];
+  const repeats = scenario === "repeated identical writes" ? 3 : 1;
+  const loseReceipt = scenario === "missing impact";
+  const events = client.onNotification("test/watchBatch", (batch: typeof batches[number]) => { batches.push(batch); });
+  let race = false;
+  const barrier = client.onRequest("test/watchRead", (value: string) => {
+    seen.push(value);
+    const update = writes[seen.length - 2];
+    if (!race || !update) return null;
+    for (let i = 0; i < repeats; i++) watcher.fireChange(watched);
+    return { value: update, loseReceipt };
+  });
+  const expected = (type: string) => ({
+    contents: [{ value: "count: " + type }],
+    range: { start: { line: 0, character: 5 }, end: { line: 0, character: 10 } },
+  });
+  try {
+    expect(await hover()).toMatchObject(expected("number"));
+    expect(seen).toEqual(["number"]);
+    race = true;
+    const response = await hover();
+    race = false;
+    if (answer === null) expect(response ?? null).toBeNull();
+    else expect(response).toMatchObject(expected(answer));
+    const retry = impact[0] && !loseReceipt;
+    const reads = retry ? ["number", "number", "string"] : ["number", "number"];
+    expect(seen).toEqual(reads);
+    expect(batches).toEqual(impact.map(changed => ({
+      marker: { schema: "aurelia-watch-impact/1", id: expect.any(Number) },
+      changed, changes: Array.from({ length: repeats }, () => ({ uri, type: 2 })),
+    })));
+    const ids = batches.map(batch => batch.marker.id);
+    expect(ids.every(id => Number.isSafeInteger(id) && id > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(writes.length);
+    expect(await hover()).toMatchObject(expected(latest));
+    expect(seen).toEqual([...reads, latest]);
+  } finally {
+    token.dispose();
+    barrier.dispose();
+    events.dispose();
+    recorded.fireDocumentClosed(target);
+  }
+});
+
+test("the SDK can dispatch a hover without waiting for unrelated writes to stop", async () => {
+  const { client } = ctx.languageClient.sessions[0];
+  await client.sendNotification("test/finish", "healthy");
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce(), 10_000);
+  const target = templateDocument("app.html", "<time-slot></time-slot>");
+  recorded.fireDocumentOpened(target);
+  const token = new CancellationTokenSource();
+  const doc = target as unknown as TextDocument;
+  const provider = client.getFeature("textDocument/hover").getProvider(doc)!;
+  const watcher = sessionWatcher();
+  const file = vscode.Uri.parse("file:///app/dist/generated.js");
+  // Keep the stream faster than the SDK's trailing 250 ms debounce.
+  // The result is asserted, not a latency or a particular batch size.
+  const timer = setInterval(() => watcher.fireChange(file), 75);
+  const script = client.onRequest("test/hoverResult", () => {
+    clearInterval(timer);
+    return "fresh";
+  });
+  try {
+    watcher.fireChange(file);
+    const result = await provider.provideHover(doc, new vscode.Position(0, 4) as Position, token.token);
+    expect(result).toMatchObject({
+      contents: [{ value: "`<time-slot>`\n\nAurelia custom element. Implementation: TimeSlot." }],
+      range: { start: { line: 0, character: 1 }, end: { line: 0, character: 10 } },
+    });
+  } finally {
+    clearInterval(timer);
+    token.dispose();
+    script.dispose();
+    recorded.fireDocumentClosed(target);
   }
 });
