@@ -295,34 +295,63 @@ function prioritizeEditorReads(
   send: NonNullable<Middleware["sendRequest"]>,
 ): NonNullable<Middleware["sendRequest"]> {
   const admission = client.initialConfirmation;
+  let opening: Promise<boolean> | undefined;
   if (admission) {
     // Let initial diagnostic pulls enter first. A separate cold graph for
-    // folding or semantic tokens can otherwise block the diagnostic and
-    // everything the user asks for behind it.
-    void reads.run(async () => {
-      if (await admission) await new Promise<void>(resolve => setImmediate(resolve));
+    // ownership or decorations could otherwise get ahead of the first pull.
+    opening = reads.run(async () => {
+      try {
+        const accepted = await admission;
+        if (accepted) await new Promise<void>(resolve => setImmediate(resolve));
+        return accepted;
+      } finally {
+        opening = undefined;
+      }
     });
   }
   return (type, params, token, next) => {
     const method = typeof type === "string" ? type : type.method;
     const dispatch = () => send(type, params, token, next);
     if (method === "textDocument/hover" || method === "textDocument/completion"
-      || method === "textDocument/definition" || method === AureliaProtocolRequest.RelatedFiles
-      || method === "textDocument/diagnostic") {
+      || method === "textDocument/definition" || method === "textDocument/references"
+      || method === AureliaProtocolRequest.RelatedFiles) {
+      return reads.run(dispatch, "foreground");
+    }
+    if (method === "textDocument/diagnostic") {
+      // The SDK pulls all open tabs, even ones no longer on screen. Do not
+      // let a retry from a tab just left get ahead of the next command in
+      // the active editor. Visible split editors and uncertain cases go now.
+      const active = vscode.window?.activeTextEditor?.document;
+      if (token && active && !active.isClosed) {
+        const target = captureEditorTarget(vscode, client, params);
+        const shown = vscode.window.visibleTextEditors;
+        const { raw, key, incarnation, language } = target;
+        if (raw && key && language && TEMPLATE_LANGUAGE_IDS.has(language) && target.current()
+          && shown?.some(editor => editor.document === active)
+          && !shown.some(editor => editor.document.uri.toString() === key)
+          && client.currentIncarnation(raw, active.uri.toString()) === incarnation) {
+          return reads.inactive(token, target.current, dispatch, key, vscode.window.onDidChangeVisibleTextEditors);
+        }
+      }
       return reads.run(dispatch);
     }
     if (!isBackgroundRead(method, params)) return dispatch();
 
+    // Only the active editor's explicit ownership transition carries a
+    // startup deadline. Don't make it wait for decorations or SDK conversion.
+    const active = method === AureliaProtocolRequest.SourceOwnership && activeOwnershipRead(params, token);
     // The SDK already chose a connection and synchronized its open documents.
     // Never apply a queued position to a different buffer or Worker.
-    const target = captureEditorTarget(vscode, client, params);
-    const pending = client.initialConfirmation;
+    const target = active
+      ? captureEditorTarget(vscode, client, { textDocument: { uri: active.document.uri.toString() } }, active.document)
+      : captureEditorTarget(vscode, client, params);
+    const pending = (active ? opening : undefined) ?? client.initialConfirmation;
     if (pending) {
       // Superseded cursor work must not wait for a slow workspace to start.
       // The confirmation itself only resolves, and belongs to the whole client.
       const stop = beginReadWait("confirmation");
       const approval = token ? untilContextCancellation(pending, token).catch(() => false) : pending;
-      return approval.then(accepted => {
+      const after = () => approval.then(accepted => {
         stop?.();
         if (token?.isCancellationRequested || !accepted) {
           throw new ResponseError(LSPErrorCodes.RequestCancelled, "Workspace confirmation interrupted.");
@@ -330,11 +359,13 @@ function prioritizeEditorReads(
         if (!target.sameBuffer()) {
           throw new ResponseError(LSPErrorCodes.ContentModified, "Editor changed during workspace confirmation.");
         }
+        if (active) return dispatch();
         const admitted = captureEditorTarget(vscode, client, params);
         return reads.background(token, admitted.current, dispatch);
       });
+      return active ? reads.run(after) : after();
     }
-    return target.incarnation == null ? reads.run(dispatch) : reads.background(token, target.current, dispatch);
+    return active || target.incarnation == null ? reads.run(dispatch) : reads.background(token, target.current, dispatch);
   };
 }
 

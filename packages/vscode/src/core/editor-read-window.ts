@@ -1,24 +1,68 @@
-import type { CancellationToken } from "vscode";
+import { AsyncLocalStorage } from "node:async_hooks";
+import type { CancellationToken, Disposable, Event, TextEditor } from "vscode";
 import { CodeActionTriggerKind, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import { AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
 import { beginReadWait } from "./editor-request-timing.js";
 
 const MAX_QUEUE_WAIT_MS = 60_000;
+// Allow an already active interaction to hand off to its next command (e.g.
+// F12 after hover). A microtask drains before the Workbench can send it.
+const HANDOFF_MS = 20;
+const MAX_FOREGROUND_TURNS = 3;
+
+const deadline = new AsyncLocalStorage<number>();
+
+/** One bound across an entire discovery read, including currentness retries.
+ * A cancellation token can be shared by independent calls; it isn't an ID. */
+export function withDiscoveryDeadline<T>(request: () => Promise<T>): Promise<T> {
+  return deadline.run(performance.now() + MAX_QUEUE_WAIT_MS, request);
+}
+
+type Turn = "normal" | "foreground" | "inactive";
+interface Waiter {
+  readonly uri?: string;
+  readonly resume: () => void;
+}
 
 /**
- * Do not put an entire window's decoration work on the server's single
- * execution thread in front of the next hover. A user request can go straight
- * through. Its configuration round trip and any fresh read share the same turn.
- * Never queue notifications, replies, diagnostics or lifecycle traffic.
+ * Foreground work never waits for a slot. Only a hidden template pull that
+ * collides with that work yields. Keep unrelated diagnostic pulls, protocol
+ * replies, input synchronization and lifecycle traffic off the passive queue.
  */
 export class EditorReadWindow {
   #running = 0;
-  readonly #waiting = new Set<() => void>();
+  #foreground = 0;
+  #serving = 0;
+  #turns = 0;
+  #handoff?: ReturnType<typeof setTimeout>;
+  #visibility?: Disposable;
+  readonly #inactive = new Set<Waiter>();
+  readonly #passive = new Set<Waiter>();
 
-  run<T>(request: () => Promise<T>): Promise<T> {
+  run<T>(request: () => Promise<T>, turn: Turn = "normal"): Promise<T> {
     this.#running++;
+    if (turn === "foreground") {
+      this.#foreground++;
+      clearTimeout(this.#handoff);
+      this.#handoff = undefined;
+    }
+    if (turn === "inactive") this.#serving++;
     const release = () => {
-      if (--this.#running === 0) this.#waiting.values().next().value?.();
+      this.#running--;
+      if (turn === "inactive") this.#serving--;
+      if (turn === "foreground") {
+        this.#foreground--;
+        if (this.#inactive.size) {
+          this.#turns++;
+          if (!this.#foreground && this.#turns < MAX_FOREGROUND_TURNS) {
+            this.#handoff = setTimeout(() => {
+              this.#handoff = undefined;
+              this.#drain();
+            }, HANDOFF_MS);
+          }
+        }
+      }
+      this.#drain();
     };
     try {
       // Observe settlement without another async return between the
@@ -33,39 +77,84 @@ export class EditorReadWindow {
     }
   }
 
-  background<T>(
-    token: CancellationToken | undefined,
-    current: () => boolean,
-    request: () => Promise<T>,
-  ): Promise<T> {
-    if (!this.#running) return this.run(request);
+  #drain(): void {
+    if (this.#inactive.size) {
+      // Admit one live pull even during a continuous stream of user requests.
+      // A stalled converter on an earlier hover is not occupying the Worker.
+      if (!this.#serving && (this.#turns >= MAX_FOREGROUND_TURNS || (!this.#foreground && !this.#handoff))) {
+        this.#turns = 0;
+        this.#inactive.values().next().value?.resume();
+      }
+    } else if (!this.#running) {
+      this.#passive.values().next().value?.resume();
+    }
+  }
 
-    const stop = beginReadWait("passive");
+  inactive<T>(
+    token: CancellationToken, current: () => boolean, request: () => Promise<T>,
+    uri: string, onVisible: Event<readonly TextEditor[]>,
+  ): Promise<T> {
+    if (!this.#foreground && !this.#inactive.size && !this.#serving) return this.run(request);
+    // One observer for the whole refresh wave, not one per open tab.
+    this.#visibility ??= onVisible(editors => {
+      const visible = new Set(editors.map(editor => editor.document.uri.toString()));
+      for (const waiter of this.#inactive) {
+        if (waiter.uri && visible.has(waiter.uri)) waiter.resume();
+      }
+    });
+    return this.#enqueue(token, current, request, uri);
+  }
+
+  background<T>(
+    token: CancellationToken | undefined, current: () => boolean, request: () => Promise<T>,
+  ): Promise<T> {
+    if (!this.#running && !this.#inactive.size) return this.run(request);
+    return this.#enqueue(token, current, request);
+  }
+
+  #enqueue<T>(
+    token: CancellationToken | undefined, current: () => boolean, request: () => Promise<T>, uri?: string,
+  ): Promise<T> {
+    const queue = uri ? this.#inactive : this.#passive;
+    const stop = beginReadWait(uri ? "inactive" : "passive");
     return new Promise<T>(resolve => {
       const resume = () => {
-        if (!this.#waiting.delete(resume)) return;
+        if (!queue.delete(waiter)) return;
         stop?.();
-        clearTimeout(deadline);
+        clearTimeout(timer);
         cancellation?.dispose();
-        // Even a withdrawn read must hand its slot to the next waiter.
+        if (uri && !queue.size) {
+          this.#visibility?.dispose();
+          this.#visibility = undefined;
+          this.#turns = 0;
+          clearTimeout(this.#handoff);
+          this.#handoff = undefined;
+        }
+        // Every withdrawal must still hand off its slot. ContentModified on
+        // a diagnostic is *not* safe: the SDK translates it to an empty report.
         resolve(this.run(async () => {
           if (token?.isCancellationRequested) {
             throw new ResponseError(LSPErrorCodes.RequestCancelled, "Cancelled before dispatch.");
           }
           if (!current()) {
+            if (uri) {
+              throw new ResponseError(LSPErrorCodes.ServerCancelled, "Document changed before dispatch.", { retriggerRequest: true });
+            }
             throw new ResponseError(LSPErrorCodes.ContentModified, "Editor changed before dispatch.");
           }
           return request();
-        }));
+        }, uri ? "inactive" : "normal"));
       };
-      // Fail open to the normal transport for a *current* read if another
-      // request stops responding. This is a queue bound, not an RPC timeout.
-      const deadline = setTimeout(resume, MAX_QUEUE_WAIT_MS);
-      this.#waiting.add(resume);
-      // Registration may itself observe cancellation. Dispose only once
-      // the subscription has been returned, even for a synchronous listener.
+      // A stuck predecessor must not disable live readers forever. This
+      // bounds queueing only; never time out an actual operation here.
+      const end = uri ? undefined : deadline.getStore();
+      const remaining = end == null ? MAX_QUEUE_WAIT_MS : Math.max(0, end - performance.now());
+      const timer = setTimeout(resume, remaining);
+      const waiter = { uri, resume };
+      queue.add(waiter);
+      // Do not dispose before a synchronously firing subscription returns.
       const cancellation = token?.onCancellationRequested(() => queueMicrotask(resume));
-      if (token?.isCancellationRequested) resume();
+      if (token?.isCancellationRequested || !remaining) resume();
     });
   }
 }

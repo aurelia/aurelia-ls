@@ -1,4 +1,5 @@
 import type { CancellationToken, Disposable, WorkspaceEdit } from "vscode";
+import { withDiscoveryDeadline } from "./editor-read-window.js";
 import type { EditorRequestTimings } from "./editor-request-timing.js";
 import { LSPErrorCodes, type PrepareRenameParams, type RenameParams } from "vscode-languageserver-protocol";
 import {
@@ -699,7 +700,10 @@ export class LspFacade implements Disposable {
     token?: CancellationToken,
     retryPolicy: RequestRetryPolicy = "none",
   ): Promise<FacadeRequests[M]["response"]> {
-    const send = () => this.#sendWithRetry(session, method, params, token, retryPolicy);
+    const request = () => this.#sendWithRetry(session, method, params, token, retryPolicy);
+    const send = method === AureliaProtocolRequest.RelatedFileSources || method === AureliaProtocolRequest.SourceOwnership
+      ? () => withDiscoveryDeadline(request)
+      : request;
     return this.timings ? this.timings.facade(session.workspace.uri, method, token, send) : send();
   }
 
