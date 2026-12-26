@@ -9,7 +9,7 @@ import {
 
 const MAX_READS = 48;
 const MAX_ATTEMPTS = 3;
-type Wait = "confirmation" | "passive" | "forwarding" | "retry";
+type Wait = "confirmation" | "passive" | "forwarding" | "retry" | "watch";
 type Outcome = "pending" | "cancelled" | "withdrawn" | "rejected" | "empty" | "returned";
 
 interface Attempt {
@@ -20,6 +20,7 @@ interface Attempt {
   dispatched?: { noticed: number; queuedMs: number };
   server?: Extract<WorkerRequestTiming, { state: "finished" }>;
   settled?: number;
+  sdkResult?: number;
   failed?: boolean;
 }
 
@@ -76,6 +77,19 @@ function observe<T>(run: () => T, finish: (failed: boolean, value?: unknown) => 
   }
 }
 
+// The SDK's next resolves after conversion (or SDK error handling). The
+// outer provider can still withhold it or wait for a crossed input change.
+function timeConversion<A extends unknown[], T>(next: (...args: A) => T): (...args: A) => T {
+  return (...args) => {
+    const read = active.getStore();
+    const before = read?.attempts.at(-1);
+    return observe(() => next(...args), () => {
+      const last = read?.attempts.at(-1);
+      if (last && last !== before && last.settled != null) last.sdkResult = now();
+    });
+  };
+}
+
 /** Per-activation, bounded, and never an input to admission or delivery.
  * Only pseudonymize the workspace at report time. No document text, result
  * values, errors, RPC ids or settings cross the report boundary. */
@@ -124,19 +138,19 @@ export class EditorRequestTimings {
     const provider = <T>(method: EditorReadMethod, token: CancellationToken, run: () => T) =>
       this.#run(workspace, method, "provider", token, run);
     if (provideHover) wrapped.provideHover = (d, p, t, next) =>
-      provider("textDocument/hover", t, () => provideHover(d, p, t, next));
+      provider("textDocument/hover", t, () => provideHover(d, p, t, timeConversion(next)));
     if (provideDiagnostics) wrapped.provideDiagnostics = (d, previous, t, next) =>
-      provider("textDocument/diagnostic", t, () => provideDiagnostics(d, previous, t, next));
+      provider("textDocument/diagnostic", t, () => provideDiagnostics(d, previous, t, timeConversion(next)));
     if (provideDefinition) wrapped.provideDefinition = (d, p, t, next) =>
-      provider("textDocument/definition", t, () => provideDefinition(d, p, t, next));
+      provider("textDocument/definition", t, () => provideDefinition(d, p, t, timeConversion(next)));
     if (provideReferences) wrapped.provideReferences = (d, p, c, t, next) =>
-      provider("textDocument/references", t, () => provideReferences(d, p, c, t, next));
+      provider("textDocument/references", t, () => provideReferences(d, p, c, t, timeConversion(next)));
     if (provideCompletionItem) wrapped.provideCompletionItem = (d, p, c, t, next) =>
-      provider("textDocument/completion", t, () => provideCompletionItem(d, p, c, t, next));
+      provider("textDocument/completion", t, () => provideCompletionItem(d, p, c, t, timeConversion(next)));
     if (provideDocumentHighlights) wrapped.provideDocumentHighlights = (d, p, t, next) =>
-      provider("textDocument/documentHighlight", t, () => provideDocumentHighlights(d, p, t, next));
+      provider("textDocument/documentHighlight", t, () => provideDocumentHighlights(d, p, t, timeConversion(next)));
     if (provideInlayHints) wrapped.provideInlayHints = (d, range, t, next) =>
-      provider("textDocument/inlayHint", t, () => provideInlayHints(d, range, t, next));
+      provider("textDocument/inlayHint", t, () => provideInlayHints(d, range, t, timeConversion(next)));
     if (sendRequest) wrapped.sendRequest = (type, params, token, next) => {
       const method = typeof type === "string" ? type : type.method;
       if (!isEditorReadMethod(method) || this.#disposed) return sendRequest(type, params, token, next);
@@ -190,7 +204,7 @@ export class EditorRequestTimings {
       return {
         logicalRequest: read.ordinal, workspaceId: identifyWorkspace(read.workspace), method: read.method, origin: read.origin,
         outcome: read.end == null ? "pending" : read.outcome,
-        elapsedMs: ms(end - read.start),
+        issuedAgoMs: ms(at - read.start), elapsedMs: ms(end - read.start),
         waiting: read.waiting ? { reason: read.waiting.reason, elapsedMs: ms(end - read.waiting.since) } : null,
         waitsMs: { ...read.waits },
         // Includes SDK conversion AND any final client-side guard, not UI painting.
@@ -201,6 +215,7 @@ export class EditorRequestTimings {
           middlewareOffsetMs: ms(a.admitted - read.start),
           dispatchOffsetMs: ms(a.sent - read.start),
           rpcMs: ms((a.settled ?? at) - a.sent), rpcOutcome: a.settled == null ? "pending" : a.failed ? "rejected" : "resolved",
+          replyToSdkMs: a.sdkResult != null && a.settled != null ? ms(a.sdkResult - a.settled) : null,
           workerInstance: a.wire?.worker ?? null,
           postOffsetMs: a.wire ? ms(a.wire.posted - read.start) : null,
           // A round trip to a dispatch notification, not one-way queue time.

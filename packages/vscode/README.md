@@ -907,6 +907,17 @@ In the report, look at `firstWorkspaceStartupFailure`. If the stage is
 `resolve-server-module` and the code is `AURELIA_SERVER_MODULE_UNAVAILABLE`,
 VS Code couldn't find the server entry point. Check the extension installation.
 
+### A hover takes a long time or never appears
+
+Before reloading, run **Aurelia: Create Support Report**. Note what you
+hovered over, roughly how long you waited and whether a card appeared.
+A `returned` result doesn’t tell us what VS Code displayed.
+
+In `editorRequests.recent`, look for `textDocument/hover`. Its `elapsedMs`
+can include waits before the server sees the request and more than one
+attempt. Compare it with each attempt’s `workerMs`, when available.
+Don’t add those times together.
+
 ### VS Code says `Request textDocument/diagnostic failed`
 
 Look in `firstDiagnosticFailure` for the error code and, if present,

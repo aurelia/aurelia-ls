@@ -58,7 +58,38 @@ test("one provider keeps its own two wire attempts, conversion tail and forwardi
   })]);
 });
 
-test("passive waits remain visible before dispatch, including cancellation and a different draining context", async () => {
+test("separates SDK mapping from a held provider guard and preserves the exact promise", async () => {
+  let time = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => time);
+  const h = new EditorRequestTimings();
+  let original!: Promise<null>;
+  const wrapped = h.wrap(secret, {
+    ...passthrough,
+    provideHover: (doc, pos, cancel, next) => original = (async () => {
+      await next(doc, pos, cancel);
+      time += 27;
+      markReadWithdrawal();
+      return null;
+    })(),
+  });
+  const result = wrapped.provideHover!({} as never, {} as never, token, async () => {
+    await wrapped.sendRequest!(hover, {}, token, async () => {
+      time += 4;
+      return null as never;
+    });
+    time += 13;
+    return null;
+  });
+  expect(result).toBe(original);
+  await result;
+  time += 70;
+  expect(rows(h)[0]).toMatchObject({
+    issuedAgoMs: 114, elapsedMs: 44, providerTailMs: 40, outcome: "withdrawn",
+    attempts: [{ replyToSdkMs: 13, rpcMs: 4 }],
+  });
+});
+
+test("passive waits remain visible before dispatch even in a different draining context", async () => {
   const h = new EditorRequestTimings(), gate = new EditorReadWindow();
   let unblock!: () => void;
   const running = gate.run(() => new Promise<void>(resolve => { unblock = resolve; }));
