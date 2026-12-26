@@ -12,6 +12,13 @@ const MAX_ATTEMPTS = 3;
 type Wait = "confirmation" | "passive" | "inactive" | "forwarding" | "retry" | "watch";
 type Outcome = "pending" | "cancelled" | "withdrawn" | "rejected" | "empty" | "returned";
 
+// Classify the guard, never its input: no URI, configuration value, message or error.
+const withdrawalReasons = [
+  "presentation", "session", "policy", "context", "input-changed", "input-uncertain",
+  "watch-changed", "watch-uncertain", "watch-pending", "stale-result", "other",
+] as const;
+export type ReadWithdrawal = typeof withdrawalReasons[number];
+
 interface Attempt {
   readonly admitted: number;
   readonly sent: number;
@@ -22,6 +29,7 @@ interface Attempt {
   settled?: number;
   sdkResult?: number;
   failed?: boolean;
+  withdrawnBeforeRetry?: ReadWithdrawal;
 }
 
 interface Read {
@@ -35,6 +43,7 @@ interface Read {
   waiting?: { reason: Wait; since: number };
   omitted: number;
   outcome: Outcome;
+  withdrawal?: ReadWithdrawal;
   end?: number;
 }
 
@@ -58,9 +67,9 @@ export function beginReadWait(reason: Wait): (() => void) | undefined {
   };
 }
 
-export function markReadWithdrawal(): void {
+export function markReadWithdrawal(reason: ReadWithdrawal = "other"): void {
   const read = active.getStore();
-  if (read && read.end == null) read.outcome = "withdrawn";
+  if (read && read.end == null) read.withdrawal = withdrawalReasons.includes(reason) ? reason : "other";
 }
 
 /** Tap the existing promise. An extra async return between the final
@@ -119,7 +128,7 @@ export class EditorRequestTimings {
     return active.run(read, () => observe(run, (failed, result) => {
       read.end = now();
       read.outcome = token?.isCancellationRequested ? "cancelled"
-        : read.outcome === "withdrawn" ? "withdrawn" : failed ? "rejected" : result == null ? "empty" : "returned";
+        : read.withdrawal ? "withdrawn" : failed ? "rejected" : result == null ? "empty" : "returned";
     }));
   }
 
@@ -162,6 +171,13 @@ export class EditorRequestTimings {
         const admitted = now();
         const read = active.getStore()!;
         return sendRequest(type, params, token, (request, values, cancellation) => {
+          // A facade can re-read after vetoing its first answer. Keep that
+          // evidence with the old attempt, not the result of the retry.
+          if (read.withdrawal) {
+            const previous = read.attempts.at(-1);
+            if (previous) previous.withdrawnBeforeRetry = read.withdrawal;
+            delete read.withdrawal;
+          }
           const attempt: Attempt = { method, admitted, sent: now() };
           if (read.attempts.length === MAX_ATTEMPTS) {
             read.attempts.shift();
@@ -208,6 +224,7 @@ export class EditorRequestTimings {
       return {
         logicalRequest: read.ordinal, workspaceId: identifyWorkspace(read.workspace), method: read.method, origin: read.origin,
         outcome: read.end == null ? "pending" : read.outcome,
+        ...(read.outcome === "withdrawn" && { withdrawal: read.withdrawal }),
         issuedAgoMs: ms(at - read.start), elapsedMs: ms(end - read.start),
         waiting: read.waiting ? { reason: read.waiting.reason, elapsedMs: ms(end - read.waiting.since) } : null,
         waitsMs: { ...read.waits },
@@ -216,6 +233,7 @@ export class EditorRequestTimings {
         omittedAttempts: read.omitted,
         attempts: read.attempts.map((a, index) => ({
           attempt: index + read.omitted + 1,
+          ...(a.withdrawnBeforeRetry && { withdrawnBeforeRetry: a.withdrawnBeforeRetry }),
           middlewareOffsetMs: ms(a.admitted - read.start),
           dispatchOffsetMs: ms(a.sent - read.start),
           rpcMs: ms((a.settled ?? at) - a.sent), rpcOutcome: a.settled == null ? "pending" : a.failed ? "rejected" : "resolved",

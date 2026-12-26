@@ -47,6 +47,54 @@ test("folding and full-token timings follow the provider through conversion", as
   })));
 });
 
+test("records a withdrawn attempt without labelling its successful retry as withdrawn", async () => {
+  const h = new EditorRequestTimings();
+  const wrapped = h.wrap(secret, passthrough);
+  const method = "aurelia/sourceOwnership";
+  const send = () => wrapped.sendRequest!(method, { uri: secret }, token, async () => 17 as never);
+  const answer = await h.facade(secret, method, token, async () => {
+    await send();
+    markReadWithdrawal("input-changed");
+    const pending = rows(h)[0]!;
+    expect(pending.outcome).toBe("pending");
+    expect(pending).not.toHaveProperty("withdrawal");
+    return send();
+  });
+  expect(answer).toBe(17);
+  expect(rows(h)).toMatchObject([{
+    outcome: "returned", attempts: [
+      { withdrawnBeforeRetry: "input-changed", rpcOutcome: "resolved" },
+      { rpcOutcome: "resolved" },
+    ],
+  }]);
+  expect(rows(h)[0]).not.toHaveProperty("withdrawal");
+  expect(rows(h)[0]!.attempts[1]).not.toHaveProperty("withdrawnBeforeRetry");
+});
+
+test("keeps guard reasons distinct from cancellation and empty answers in support reports", async () => {
+  const { vscode } = createVscodeApi();
+  const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+    transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+  });
+  const h = service.requestTimings;
+  try {
+    h.facade(secret, hover, token, () => { markReadWithdrawal("watch-uncertain"); return null; });
+    h.facade(secret, hover, token, () => { markReadWithdrawal(secret as never); return null; });
+    h.facade(secret, hover, CancellationToken.Cancelled, () => { markReadWithdrawal("policy"); return null; });
+    h.facade(secret, hover, token, () => null);
+    const report = await service.createReport();
+    expect(report.editorRequests).toMatchObject({ recent: [
+      { outcome: "withdrawn", withdrawal: "watch-uncertain" },
+      { outcome: "withdrawn", withdrawal: "other" },
+      { outcome: "cancelled" },
+      { outcome: "empty" },
+    ] });
+    expect(rows(h)[2]).not.toHaveProperty("withdrawal");
+    expect(rows(h)[3]).not.toHaveProperty("withdrawal");
+    expect(JSON.stringify(report)).not.toMatch(/SecretMember|ConfidentialWorkspace/);
+  } finally { service.dispose(); }
+});
+
 test("one provider keeps its own two wire attempts, conversion tail and forwarding wait", async () => {
   let time = 0;
   vi.spyOn(performance, "now").mockImplementation(() => time);
