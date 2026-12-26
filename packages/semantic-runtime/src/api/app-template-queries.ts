@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
+import type { PeerRenameLimit } from './template-rename-workspace.js';
 import { templateReceiverNeedsRenameCheck, templateRenameDestinationConflict } from './template-rename-destination.js';
 import { attributeRenameUseConflict, resourceRenameDestinationConflict } from './resource-rename-destination.js';
 import { incompleteExpressionReads } from './incomplete-expression-reads.js';
@@ -243,6 +244,7 @@ export class SemanticAppTemplateQueries {
     private readonly store: KernelStore,
     private readonly workspaceRootDir: string,
     private readonly projectRootDir: string,
+    private readonly peerRenameLimit?: (sources: readonly (SemanticSourceReference | null)[]) => PeerRenameLimit | null,
   ) {
     this.sourceTextCache = new AuthoredSourceTextCache('', emission.project.inputGeneration.host);
   }
@@ -592,6 +594,9 @@ export class SemanticAppTemplateQueries {
         activeSource,
       );
     }
+
+    const shared = this.workspaceRenameRefusal(context, activeSource);
+    if (shared) return shared;
 
     if (newName == null) {
       return answer(
@@ -975,6 +980,29 @@ export class SemanticAppTemplateQueries {
     });
   }
 
+  private workspaceRenameRefusal(
+    context: TemplateReferenceContext | TypeScriptReferenceContext,
+    activeSource: SemanticSourceReference | null,
+  ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> | null {
+    const limit = this.peerRenameLimit?.([
+      context.targetSource,
+      ...('observedTargetSources' in context ? context.observedTargetSources : []),
+      ...context.templateUsageRows.map(row => row.source),
+      ...context.bindableConventionCallbackTargetSources,
+    ]);
+    if (!limit) return null;
+    return templateRenameUnavailable(
+      limit === 'shared' ? SemanticTemplateRenameUnavailableReason.SharedTemplateTargets
+        : SemanticTemplateRenameUnavailableReason.IncompleteTemplateCoverage,
+      limit === 'shared'
+        ? `Another Aurelia project imports a source involved in '${context.selectedMemberName}'. This project cannot verify all uses across both configurations.`
+        : `Rename cannot verify usage of '${context.selectedMemberName}' in an incompletely discovered or unreadable project.`,
+      context.selectedMemberName, context.targetSource, activeSource,
+      SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
+      { templateReferenceCount: context.templateUsageRows.length },
+    );
+  }
+
   templateRenameFromTypeScript(
     input: SemanticAppQuery,
   ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> {
@@ -1033,6 +1061,10 @@ export class SemanticAppTemplateQueries {
     }
 
     const scriptOnly = context.templateUsageRows.length === 0 && callbackFamilyReads.length === 0 && !effects.participates;
+    if (!scriptOnly || context.bindable) {
+      const shared = this.workspaceRenameRefusal(context, context.activeSource);
+      if (shared) return shared;
+    }
     const owns = (source: SemanticSourceReference | null) =>
       context.observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target));
     const retainReceiver = scriptOnly && query.retainDormantListeners && (
@@ -1912,6 +1944,7 @@ export class SemanticAppTemplateQueries {
     const metadataDeclarationRows: SemanticTemplateReferenceRow[] = [];
     const callbackTargetSources: SemanticSourceReference[] = [];
     const fixedHandlers: SemanticSourceReference[] = [];
+    let matched = false;
     let blocker: RenameBlocker | null = null;
     for (const definition of this.emission.resources.readDefinitions()) {
       if (!('bindables' in definition)) {
@@ -1950,6 +1983,7 @@ export class SemanticAppTemplateQueries {
         )) {
           continue;
         }
+        matched = true;
         if (bindable.attributeOrigin === 'open' || bindable.callbackOrigin === 'open') {
           const option = bindable.attributeOrigin === 'open' ? 'attribute' : 'callback';
           blocker = {
@@ -2002,6 +2036,7 @@ export class SemanticAppTemplateQueries {
     }
     return {
       metadataDeclarationRows: uniqueSortedTemplateReferenceRows(metadataDeclarationRows),
+      matched,
       callbackTargetSources: uniqueSourceReferences(callbackTargetSources),
       blocker,
     };
@@ -2346,6 +2381,7 @@ export class SemanticAppTemplateQueries {
       activeSource,
       relatedMemberRead,
       observedTargetSources,
+      bindable: bindableEvidence.matched,
       templateUsageRows: uniqueSortedTemplateReferenceRows([
         ...bindableEvidence.metadataDeclarationRows,
         ...references.templateUsageRows,
@@ -2495,6 +2531,7 @@ type BindableAttributeReferenceTarget = {
 };
 
 interface BindablePropertyReferenceEvidence {
+  readonly matched: boolean;
   readonly blocker: RenameBlocker | null;
   readonly metadataDeclarationRows: readonly SemanticTemplateReferenceRow[];
   readonly callbackTargetSources: readonly SemanticSourceReference[];
@@ -2502,6 +2539,7 @@ interface BindablePropertyReferenceEvidence {
 
 function emptyBindablePropertyReferenceEvidence(): BindablePropertyReferenceEvidence {
   return {
+    matched: false,
     blocker: null,
     metadataDeclarationRows: [],
     callbackTargetSources: [],
@@ -2683,6 +2721,7 @@ interface TemplateRuntimeExpressionAccessSite {
 }
 
 interface TypeScriptReferenceContext {
+  readonly bindable: boolean;
   readonly observedTargetSources: readonly SemanticSourceReference[];
   readonly relatedMemberRead: TypeSystemRelatedMemberFamilyRead;
   readonly referenceBlocker: RenameBlocker | null;

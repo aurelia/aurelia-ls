@@ -548,6 +548,7 @@ import {
 } from './answer-helpers.js';
 import { SemanticAppRouteQueries } from './app-route-queries.js';
 import { SemanticAppTemplateQueries } from './app-template-queries.js';
+import { peerRenameLimit } from './template-rename-workspace.js';
 import {
   readSemanticRouterOverview,
 } from './router-overview.js';
@@ -4218,6 +4219,10 @@ export class SemanticApp {
       runtime.workspace.store,
       runtime.workspace.rootDir,
       project.rootDir,
+      runtime.workspace.projects.length < 2 ? undefined : sources => {
+        if (!this.activeQuery) throw new Error('Workspace rename evidence requires an active query.');
+        return peerRenameLimit(runtime.workspace, appEmission, sources, this.activeQuery.transaction);
+      },
     );
   }
 
