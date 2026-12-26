@@ -1192,6 +1192,42 @@ describe("computation lifecycle", () => {
     expect(lifecycle.childReadersFor("source:family-a")).toEqual([]);
   });
 
+  test("finished runs release the preceding computation without disturbing pending child carry", () => {
+    const store = new KernelStore("computation-predecessor-lifetime");
+    const lifecycle = new ComputationLifecycleRegistry(store);
+    const project = locus("predecessor");
+    const family = childLocus("catalog");
+    const handle = store.handles.address("catalog:view");
+    const file = new SourceFileAddress(handle, "test", "src/catalog.html", SourceLanguage.Html);
+    const first = lifecycle.begin(project);
+    first.withChild(family, () => first.publish(publication("catalog", [file])));
+    expect(first.commit().state).toBe(ComputationCommitState.Committed);
+    const previous = lifecycle.readState(first.computationId);
+    const child = previous?.children.find(row => row.locus.reconciliationKey === family.reconciliationKey);
+    if (!previous || !child) throw new Error("Missing first committed family.");
+
+    // A surviving compiler world can keep its creating run alive. Check the
+    // direct retaining edge by identity, not engine-specific GC or heap size.
+    const pinsPrevious = (run: ComputationRun) => Object.values(run).some(value => value === previous);
+    const aborted = lifecycle.begin(project);
+    const superseded = lifecycle.begin(project);
+    const pending = lifecycle.begin(project);
+    aborted.abort();
+    expect(superseded.commit().state).toBe(ComputationCommitState.RejectedSuperseded);
+    expect(lifecycle.readState(first.computationId)).toBe(previous);
+
+    const carried = pending.tryCarryChild(family);
+    expect(carried?.previousState).toBe(child);
+    const accepted = pending.commit();
+    expect(accepted.state).toBe(ComputationCommitState.Committed);
+    expect(accepted.transition.children).toContainEqual(expect.objectContaining({
+      kind: ComputationChildTransitionKind.Carried, childId: child.childId, hadPreviousState: true,
+    }));
+    expect(store.read(handle)).toBe(file);
+    expect(carried?.previousState).toBe(child);
+    expect([aborted, superseded, pending].map(pinsPrevious)).toEqual([false, false, false]);
+  });
+
   test("carries exact singleton child outputs and rebases candidate dependencies into the new run", () => {
     const store = new KernelStore("computation-child-carry");
     const lifecycle = new ComputationLifecycleRegistry(store);

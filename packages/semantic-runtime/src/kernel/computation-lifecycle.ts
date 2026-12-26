@@ -1173,7 +1173,7 @@ export class ComputationRun implements KernelPublicationContext {
     readonly runSequence: number,
     /** Exact candidate position used by final admission; operational publication-view health remains separate. */
     readonly candidateCurrentnessWitness: GenerationCurrentnessWitness,
-    private readonly previousState: ComputationState | null,
+    private previousState: ComputationState | null,
     previousPublication: KernelPublicationManifest,
   ) {
     this.remainderChild = this.childFor(new ComputationRemainderLocus(locus), ComputationChildRole.Remainder);
@@ -1836,13 +1836,7 @@ export class ComputationRun implements KernelPublicationContext {
       committed = result.state === ComputationCommitState.Committed;
       return result;
     } finally {
-      try {
-        this.publications.finishCandidateBindings(committed);
-      } finally {
-        this.domainReadProjectionAuthority.finish(committed);
-        this.phase = ComputationRunPhase.Finished;
-        this.registry.finishRun(this);
-      }
+      this.finish(committed);
     }
   }
 
@@ -1850,11 +1844,19 @@ export class ComputationRun implements KernelPublicationContext {
   abort(): void {
     this.assertPreparing();
     this.requireNoActiveChildScope('abort');
+    this.finish(false);
+  }
+
+  private finish(committed: boolean): void {
     try {
-      this.publications.finishCandidateBindings(false);
+      this.publications.finishCandidateBindings(committed);
     } finally {
-      this.domainReadProjectionAuthority.finish(false);
+      this.domainReadProjectionAuthority.finish(committed);
       this.phase = ComputationRunPhase.Finished;
+      // Compiler products can outlive their creating run. Only preparation
+      // and the final child transition need the whole predecessor; leave
+      // the registry, overlapping candidates and explicit carries untouched.
+      this.previousState = null;
       this.registry.finishRun(this);
     }
   }
