@@ -217,7 +217,7 @@ export class FrameworkCapabilityDemandMaterializer {
       containerChainFacts,
       serviceRoots,
       serviceRootEnrichment,
-    ).map((site, index) => this.publishDemand(project, site, availability, index));
+    ).map(site => this.publishDemand(project, site, availability));
     const records = publications.flatMap((publication) => publication.records);
     this.publication.publish(new KernelPublicationPlan(
       new KernelStoreBatch(records, `framework-capability-demands:${project.projectKey}`),
@@ -236,9 +236,8 @@ export class FrameworkCapabilityDemandMaterializer {
     project: ProjectBootFrame,
     site: CapabilityDemandSite,
     availability: CapabilityAvailabilityEvidenceContext,
-    index: number,
   ): CapabilityDemandPublication {
-    const local = frameworkCapabilityDemandLocalKey(project.projectKey, site, index);
+    const local = frameworkCapabilityDemandLocalKey(project.projectKey, site);
     const evidenceHandle = this.store.handles.evidence(local);
     const provenanceHandle = this.store.handles.provenance(local);
     const productHandle = this.store.handles.product(local);
@@ -1551,14 +1550,7 @@ function uniqueDemandSites(
   const seen = new Set<string>();
   const result: CapabilityDemandSite[] = [];
   for (const site of sites) {
-    const key = [
-      site.resourceDefinitionProductHandle ?? site.resource?.compilation.definition.productHandle ?? site.localKeyParts?.join(':') ?? '',
-      site.analysisContextProductHandle ?? site.resource?.compilation.analysisContextProductHandle ?? '',
-      site.siteKind,
-      site.requiredCapability,
-      site.authoredName,
-      site.sourceAddressHandle ?? '',
-    ].join(':');
+    const key = capabilitySiteKey(site);
     if (seen.has(key)) {
       continue;
     }
@@ -1568,20 +1560,27 @@ function uniqueDemandSites(
   return result;
 }
 
+// Name the site, not its ordinal among unrelated demands. A narrower set
+// could otherwise give the second attribute the first attribute's handle.
+function capabilitySiteKey(site: CapabilityDemandSite): string {
+  return JSON.stringify([
+    site.resourceDefinitionProductHandle ?? site.resource?.compilation.definition.productHandle ?? site.localKeyParts,
+    site.analysisContextProductHandle ?? site.resource?.compilation.analysisContextProductHandle,
+    site.siteKind,
+    site.requiredCapability,
+    site.authoredName,
+    site.sourceAddressHandle,
+  ]);
+}
+
 function frameworkCapabilityDemandLocalKey(
   projectKey: string,
   site: CapabilityDemandSite,
-  index: number,
 ): string {
   return [
     'framework-capability-demand',
     projectKey,
-    ...(site.localKeyParts ?? [
-      localKeyPart(site.analysisContextProductHandle ?? site.resource?.compilation.analysisContextProductHandle ?? 'no-analysis-context'),
-      localKeyPart(site.resource?.compilation.localKey ?? 'unknown'),
-      index.toString(),
-      localKeyPart(site.authoredName),
-    ]),
+    ...(site.localKeyParts ?? [localKeyPart(capabilitySiteKey(site))]),
   ].join(':');
 }
 

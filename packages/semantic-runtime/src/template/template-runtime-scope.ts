@@ -1,0 +1,174 @@
+import path from 'node:path';
+import type { ProjectBootFrame } from '../boot/frames.js';
+import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
+import { SourceFileRole, SourceLanguage } from '../kernel/address.js';
+import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
+import type { ProductDetailReadView } from '../kernel/product-details.js';
+import type { KernelStoreReadView } from '../kernel/store.js';
+import { sourceFileAddressForAddress } from '../kernel/source-address.js';
+import type { CustomElementDefinition } from '../resources/custom-element-definition.js';
+import type { RouteConfigContextMaterializationProjectResult } from '../router/route-context-materialization.js';
+import { routeConfigContextsByComponentDefinition } from '../router/route-topology-index.js';
+import type { TypeSystemProject } from '../type-system/project.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
+import { HydrateElementInstruction } from './instruction-ir.js';
+import { isRuntimeAuComposeInstruction } from './runtime-composition-compiler-demand.js';
+import type {
+  TemplateCompilationFrontDoorEmission,
+  TemplateResourceCompilationEmission,
+} from './template-compilation-project-pass.js';
+
+type Family = IdentityHandle | ProductHandle;
+
+export interface TemplateRuntimeDemand {
+  readonly project: ProjectBootFrame;
+  readonly files: readonly string[];
+  readonly routeContexts: RouteConfigContextMaterializationProjectResult;
+}
+
+/** An intentionally partial runtime, never an abbreviated compiler or checker input set.
+ * Only files are requested; other occupants supply evidence, not extra authorizations. */
+export interface TemplateRuntimeScope {
+  readonly files: readonly string[];
+  /** Requested files represented in the supplemental standalone world. */
+  readonly authoringFiles: readonly string[];
+  readonly families: readonly Family[];
+  readonly contexts: readonly ProductHandle[];
+  readonly compilations: readonly string[];
+  /** Compact ownership still requires the complete app's first-match order. */
+  readonly ownershipDefinitions: readonly CustomElementDefinition[];
+}
+
+/**
+ * Use the actual scheduler's graph, not a second approximation by tag name.
+ * A family includes every recursive local template and every app-root cohort
+ * of that owner. Reverse reachability therefore includes complete cycles,
+ * unbound alternatives and writers from other templates or contexts.
+ */
+export class TemplateRuntimeClosure {
+  private readonly incoming = new Map<Family, Set<Family>>();
+
+  private depend(owner: Family, writer: Family): void {
+    if (owner === writer) return;
+    const writers = this.incoming.get(owner) ?? new Set<Family>();
+    writers.add(writer);
+    this.incoming.set(owner, writers);
+  }
+
+  observeCohort(
+    byKey: ReadonlyMap<string, TemplateResourceCompilationEmission>,
+    outgoing: ReadonlyMap<string, ReadonlySet<string>>,
+  ): void {
+    for (const [source, targets] of outgoing) {
+      const writer = byKey.get(source)!.familyOwnerHandle;
+      for (const target of targets) {
+        this.depend(byKey.get(target)!.familyOwnerHandle, writer);
+      }
+    }
+  }
+
+  /** A miss here widens to the ordinary full runtime, never an empty answer. */
+  select(
+    demand: TemplateRuntimeDemand,
+    publication: KernelStoreReadView & ProductDetailReadView,
+    frontDoor: TemplateCompilationFrontDoorEmission,
+    ordered: readonly TemplateResourceCompilationEmission[],
+    typeSystem: TypeSystemProject,
+  ): TemplateRuntimeScope | null {
+    const { project, files } = demand;
+    if (!files.length || project.sourceDiscovery?.truncated
+      || frontDoor.plan.cohortPlan.budgetOmittedTemplateSources.length
+      || ordered.length !== frontDoor.appCompilations.length) return null;
+    const requested = new Set<string>();
+    for (const file of files) {
+      if (!path.isAbsolute(file)) return null;
+      const resolved = project.sourceOwnership.resolveWorkspacePath(file);
+      if (resolved.kind !== 'resolved' || resolved.source.admission.role !== SourceFileRole.Template
+        || resolved.source.admission.language !== SourceLanguage.Html) return null;
+      requested.add(resolved.source.canonicalHostPath);
+    }
+
+    const remaining = new Set(requested);
+    const families = new Set<Family>();
+    const routed = routeConfigContextsByComponentDefinition(demand.routeContexts);
+    const standalone = new Set(frontDoor.authoringCompilations);
+    const standaloneFiles = new Map<Family, string>();
+    const owners = new Map<IdentityHandle, Family>();
+    const union = requested.size > 1;
+    // Keep every selected authoring row. The main app may have several mounted
+    // owners of the very same source, or several contexts for the same owner.
+    for (const compilation of [...ordered, ...frontDoor.authoringCompilations]) {
+      const source = sourceFileAddressForAddress(publication, compilation.unit.templateSource.sourceAddressHandle);
+      if (source == null) return null;
+      const file = canonicalTypeSystemPath(sourceFileAddressHostPath(project.workspaceRootDir, source));
+      if (standalone.has(compilation)) {
+        if (!requested.has(file)) return null;
+        const peer = standaloneFiles.get(compilation.familyOwnerHandle);
+        if (peer != null && peer !== file) return null;
+        standaloneFiles.set(compilation.familyOwnerHandle, file);
+      }
+      if (requested.has(file)) {
+        families.add(compilation.familyOwnerHandle);
+        remaining.delete(file);
+      }
+      const target = compilation.definition.target;
+      // Runtime hosting and routing also join by view-model identity, not
+      // just the compiler's definition product. Keep all aliases together.
+      if (target.identityHandle != null) {
+        const peer = owners.get(target.identityHandle);
+        if (peer != null) {
+          this.depend(compilation.familyOwnerHandle, peer);
+          this.depend(peer, compilation.familyOwnerHandle);
+        } else {
+          owners.set(target.identityHandle, compilation.familyOwnerHandle);
+        }
+      }
+      // Post-template route construction depends on the active tables and
+      // their viewport owners even when they don't write to the requested view.
+      if (target.identityHandle != null && routed.has(target.identityHandle)) {
+        families.add(compilation.familyOwnerHandle);
+      }
+      // A built-in composition host may introduce a second route placement
+      // without a direct edge to the selected component (including open
+      // bindings). Preserve the host and its own predecessor evidence.
+      if (compilation.compiledTemplate.instructions.some(instruction =>
+        instruction instanceof HydrateElementInstruction && isRuntimeAuComposeInstruction(publication, instruction))) {
+        families.add(compilation.familyOwnerHandle);
+      }
+      // A generated overlay is an external module importing its component.
+      // Do not remove a potential path by which the checker gains a source.
+      const declaration = sourceFileAddressForAddress(publication, target.declarationSourceAddressHandle);
+      if (!declaration || !typeSystem.readProgramSourceFileForAddress(declaration)) {
+        if (union && standalone.has(compilation)) return null;
+        families.add(compilation.familyOwnerHandle);
+      }
+    }
+    if (remaining.size) return null;
+    // Two dormant views in one standalone world can specialize each other.
+    // That would not be true for either ordinary single-file inquiry. The
+    // caller must discard an uncertified union before publishing it.
+    if (union) {
+      for (const [family, file] of standaloneFiles) {
+        for (const writer of this.incoming.get(family) ?? []) {
+          if (standaloneFiles.get(writer) !== file) return null;
+        }
+      }
+    }
+    // Set iteration visits newly added predecessors until a fixed point.
+    for (const family of families) {
+      for (const writer of this.incoming.get(family) ?? []) families.add(writer);
+    }
+    const selected = ordered.filter(row => families.has(row.familyOwnerHandle));
+    if (selected.length === ordered.length && !frontDoor.authoringCompilations.length) return null;
+    const all = [...selected, ...frontDoor.authoringCompilations];
+    const authoring = new Set(standaloneFiles.values());
+    return Object.freeze({
+      files: Object.freeze([...files]),
+      authoringFiles: Object.freeze(files.filter(file => authoring.has(canonicalTypeSystemPath(file)))),
+      families: Object.freeze([...families]),
+      contexts: Object.freeze([...new Set(all.map(row => row.analysisContextProductHandle))]),
+      compilations: Object.freeze(all.map(row => row.localKey)),
+      ownershipDefinitions: Object.freeze(ordered.map(row => row.definition)),
+    });
+  }
+}

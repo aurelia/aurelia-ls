@@ -257,6 +257,11 @@ export class AureliaAppWorldProjectComputationAttempt {
     return observeAppCommit(this.run, () => this.commitAndAccept());
   }
 
+  /** Decline an unproved wider authoring selection without publishing a prefix. */
+  discard(): void {
+    this.run.abort();
+  }
+
   private commitAndAccept(): AureliaAppWorldProjectComputationResult {
     const commit = this.run.commit();
     const committedGeneration = commit.state === ComputationCommitState.Committed

@@ -341,6 +341,8 @@ export interface AureliaAppWorldProjectProfile {
 }
 
 export interface AureliaAppWorldProjectOptions {
+  /** Exact, canonically selected document demand; never a source hint or a substitute for project admission. */
+  readonly runtimeTemplateFiles?: readonly string[];
   /** Private comparison runtime only; ordinary editing uses the exact project configuration. */
   readonly frameworkProfile?: SemanticFrameworkProfile;
   readonly analysisDepth?: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}`;
@@ -363,6 +365,8 @@ export interface AureliaAppWorldProjectOptions {
 export const enum AureliaAppAnalysisPhase {
   /** Project evaluation, TypeScript, resources, configuration, DI, and compiler-world planning. */
   PreTemplate = 'pre-template',
+  /** Request-specific standalone compiler world, never part of the app-only carry. */
+  AuthoringCompiler = 'authoring-compiler',
   /** Shared runtime/checker analysis over the complete recursive template-family front doors. */
   TemplateRuntime = 'template-runtime',
   /** Observation, state, capability, and router fan-in over the complete template runtime result. */
@@ -423,6 +427,7 @@ export class AureliaAppWorldPreTemplateEmission {
     readonly templatePlan: TemplateCompilationProjectPlan,
     readonly framework: SemanticFrameworkSelection,
     readonly frameworkKey: string,
+    readonly appTemplatePlan: TemplateCompilationProjectPlan = templatePlan,
   ) {}
 }
 
@@ -594,6 +599,7 @@ export class AureliaTemplateOwnershipEmission {
 /** Compose the current project-level Aurelia semantic passes over one booted project frame. */
 export class AureliaAppWorldProjectPass {
   private readonly started = performance.now();
+  private readonly runtimeTemplateFiles: readonly string[];
   private readonly analysisDepth: SemanticAppAnalysisDepth;
   private readonly templateAnalysisBreadth: SemanticTemplateAnalysisBreadth;
   private readonly includeAuthoringTemplates: boolean;
@@ -630,6 +636,7 @@ export class AureliaAppWorldProjectPass {
       options.templateAnalysisBreadth ?? DEFAULT_SEMANTIC_TEMPLATE_ANALYSIS_BREADTH,
     );
     this.includeAuthoringTemplates = options.includeAuthoringTemplates === true;
+    this.runtimeTemplateFiles = Object.freeze([...(options.runtimeTemplateFiles ?? [])]);
     this.includeCompilerOccurrencePrecedents = options.includeCompilerOccurrencePrecedents === true;
     this.authoringTemplateSourceFiles = options.authoringTemplateSourceFiles ?? [];
     this.authoringTemplateLimit = options.authoringTemplateLimit ?? null;
@@ -663,14 +670,17 @@ export class AureliaAppWorldProjectPass {
       this.project.projectKey,
       AureliaAppAnalysisPhase.PreTemplate,
     );
-    const previous = this.ownership?.preTemplate;
+    const previous = this.ownership?.preTemplate
+      ?? (this.incumbent?.templates.runtimeScope != null ? this.incumbent.preTemplate : null);
     if (previous != null
-      && this.ownership?.matchesProject(this.project)
+      && previous.project.inputGeneration === this.project.inputGeneration
+      && previous.project.observedRevision === this.project.observedRevision
+      && previous.nominatedEntry == null && this.nominatedEntry == null
       && previous.evaluationGeneration === this.evaluationGeneration
       && previous.conventionToolingEvaluationGeneration === this.conventionToolingEvaluation.generation
       && previous.typeSystemGeneration === this.typeSystemProject) {
-      const plan = templatePass.reuseOwnershipPlan(
-        previous.templatePlan, previous.resourceIndex,
+      const plan = templatePass.reuseAppPlan(
+        previous.appTemplatePlan,
         this.templateCompilationOptions(previous.evaluation, previous.stateBase, previous.computedObserverSources),
       );
       if (plan) {
@@ -687,6 +697,7 @@ export class AureliaAppWorldProjectPass {
           analysisDepth: this.analysisDepth,
           templateAnalysisBreadth: this.templateAnalysisBreadth,
           templatePlan: plan,
+          appTemplatePlan: plan,
         };
       }
     }
@@ -713,6 +724,28 @@ export class AureliaAppWorldProjectPass {
     return observeSemanticRuntimePhase('app-construction', () => this.constructApplication());
   }
 
+  private prepareAuthoring(
+    pass: TemplateCompilationProjectPass,
+    app: AureliaAppWorldPreTemplateEmission,
+  ): AureliaAppWorldPreTemplateEmission {
+    if (!this.includeAuthoringTemplates || !app.appTemplatePlan.cohortPlan.omittedAuthoringDefinitions) return app;
+    const locus = new AureliaAppAnalysisPhaseLocus(this.project.projectKey, AureliaAppAnalysisPhase.AuthoringCompiler);
+    const generation = this.project.inputGeneration;
+    const inputs = generation.createReadScope('aurelia-app-analysis:authoring-compiler');
+    const templatePlan = this.publication.withChild(locus, () => {
+      this.publication.observeChildResult(new AureliaAppAnalysisPhaseLocus(
+        this.project.projectKey, AureliaAppAnalysisPhase.PreTemplate,
+      ));
+      const plan = generation.withReadScope(inputs, () => pass.supplementAuthoring(
+        app.appTemplatePlan, app.typeSystem, app.resourceIndex, app.routeContexts,
+      ));
+      for (const read of this.upstreamReads) this.publication.observe(read);
+      for (const read of inputs.readRegisteredInputs()) this.publication.observe(read);
+      return plan;
+    });
+    return { ...app, templatePlan };
+  }
+
   private constructApplication(): AureliaAppWorldProjectEmission {
     const templateRuntimeLocus = new AureliaAppAnalysisPhaseLocus(
       this.project.projectKey,
@@ -723,7 +756,7 @@ export class AureliaAppWorldProjectPass {
       AureliaAppAnalysisPhase.PostTemplate,
     );
     const templatePass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
-    const preTemplate = this.prepareCompiler(templatePass);
+    const preTemplate = this.prepareAuthoring(templatePass, this.prepareCompiler(templatePass));
     const frontDoor = templatePass.compileFrontDoors(
       preTemplate.templatePlan,
       this.project,
@@ -832,7 +865,7 @@ export class AureliaAppWorldProjectPass {
       typeSystem,
       resourceIndex,
       routeContexts,
-      this.templateCompilationOptions(evaluation, stateBase, computedObserverSources),
+      { ...this.templateCompilationOptions(evaluation, stateBase, computedObserverSources), includeAuthoringTemplates: false },
     );
     return new AureliaAppWorldPreTemplateEmission(
       this.analysisDepth,
@@ -882,6 +915,7 @@ export class AureliaAppWorldProjectPass {
     const previous = this.incumbent;
     if (
       previous == null
+      || this.runtimeTemplateFiles.length > 0
       || preTemplate.frameworkKey !== previous.preTemplate.frameworkKey
       || preTemplate.analysisDepth !== previous.analysisDepth
       || preTemplate.templateAnalysisBreadth !== previous.templateAnalysisBreadth
@@ -922,6 +956,9 @@ export class AureliaAppWorldProjectPass {
             preTemplate.stateBase,
             preTemplate.computedObserverSources,
           ),
+          this.runtimeTemplateFiles.length
+            ? { project: this.project, files: this.runtimeTemplateFiles, routeContexts: preTemplate.routeContexts }
+            : undefined,
         )),
       );
       for (const read of this.upstreamReads) {
@@ -940,7 +977,7 @@ export class AureliaAppWorldProjectPass {
   ): AureliaAppWorldPostTemplateEmission | null {
     const previous = this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey
       ? this.incumbent.postTemplate : null;
-    if (previous == null) {
+    if (previous == null || templates.runtimeScope || previous.templates.runtimeScope) {
       return null;
     }
     const templateContainerChainFacts = preTemplate.appWorld.containerChainFacts.withContainers(

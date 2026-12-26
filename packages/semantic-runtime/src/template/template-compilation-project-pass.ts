@@ -21,6 +21,8 @@ import {
   type SemanticRuntimePhaseTiming,
 } from '../telemetry/phase.js';
 import type { RouteConfigContextMaterializationProjectResult } from '../router/route-context-materialization.js';
+import { TemplateRuntimeClosure, type TemplateRuntimeDemand, type TemplateRuntimeScope } from './template-runtime-scope.js';
+export type { TemplateRuntimeScope } from './template-runtime-scope.js';
 import type {
   AddressHandle,
   IdentityHandle,
@@ -155,7 +157,6 @@ import {
   encodeTemplateCompilationKeyParts,
 } from './template-compilation-cohort.js';
 import {
-  selectAuthoringTemplateDefinitions,
   TemplateCompilationCohortPlanner,
   TemplateCompilationCohortPlanningPhase,
   TemplateCompilationCohortPlanningRequest,
@@ -690,6 +691,11 @@ class TemplateCompilationPhaseRecorder {
   }
 }
 
+interface TemplateRuntimeSchedule {
+  readonly projectContext: TemplateRuntimeAnalysisProjectContext;
+  readonly groups: readonly (readonly TemplateResourceCompilationEmission[])[];
+}
+
 /** Template compilation-front-door result for one app-world composition. */
 export class TemplateCompilationProjectEmission {
   get appWorld(): AureliaAppWorldEmission {
@@ -727,6 +733,7 @@ export class TemplateCompilationProjectEmission {
     readonly expressionWorld: CheckerExpressionTypeWorld,
     /** Nested timing profile for template front-door and runtime-analysis pressure. */
     readonly profile: TemplateCompilationProjectProfile,
+    readonly runtimeScope: TemplateRuntimeScope | null = null,
   ) {}
 
   /** Attach canonical compiler definitions and a store-backed expression world after this generation commits. */
@@ -735,15 +742,18 @@ export class TemplateCompilationProjectEmission {
     // A retained definition may canonicalize to its incumbent object when the candidate commits. Reattach both
     // front-door membership and runtime analysis to one wrapper, rather than keeping two equivalent object graphs.
     const compilations = new Map<string, TemplateResourceCompilationEmission>();
+    const committedDefinition = (source: CustomElementDefinition): CustomElementDefinition => {
+      if (source.productHandle == null) return source;
+      const current = expressionWorld.projector.publication.readProductDetail(ResourceProductDetails.Definition, source.productHandle);
+      if (!(current instanceof CustomElementDefinition)) {
+        throw new Error(`Committed template '${source.name}' lost its custom-element definition.`);
+      }
+      return current;
+    };
     const committedCompilation = (compilation: TemplateResourceCompilationEmission): TemplateResourceCompilationEmission => {
       const existing = compilations.get(compilation.localKey);
       if (existing != null) return existing;
-      const definition = compilation.definition.productHandle == null
-        ? compilation.definition
-        : expressionWorld.projector.publication.readProductDetail(ResourceProductDetails.Definition, compilation.definition.productHandle);
-      if (!(definition instanceof CustomElementDefinition)) {
-        throw new Error(`Committed template '${compilation.localKey}' lost its custom-element definition.`);
-      }
+      const definition = committedDefinition(compilation.definition);
       const committed = definition === compilation.definition ? compilation : compilation.forGeneration(
         compilation.parentCompilerWorld,
         compilation.compilerWorld,
@@ -775,6 +785,10 @@ export class TemplateCompilationProjectEmission {
       this.authoringResources.map((resource) => resource.forGeneration(committedCompilation(resource.compilation), expressionWorld)),
       expressionWorld,
       this.profile,
+      this.runtimeScope == null ? null : Object.freeze({
+        ...this.runtimeScope,
+        ownershipDefinitions: Object.freeze(this.runtimeScope.ownershipDefinitions.map(committedDefinition)),
+      }),
     );
   }
 }
@@ -896,31 +910,42 @@ export class TemplateCompilationProjectPass {
     );
   }
 
-  /** Reuse the committed compiler worlds only if the new demand would admit
-   * exactly the same (app-only) families. A dormant or budgeted owner replans. */
-  reuseOwnershipPlan(
+  /** Reframe only the app compiler worlds. A request never inherits the
+   * prior author's selected standalone families or spent budget. */
+  reuseAppPlan(
     previous: TemplateCompilationProjectPlan,
-    definitions: ResourceDefinitionIndex,
     options: TemplateCompilationProjectOptions,
   ): TemplateCompilationProjectPlan | null {
     const cohorts = previous.cohortPlan;
     if (cohorts.authoringCompilerWorld || cohorts.budgetOmittedTemplateSources.length) return null;
     const files = normalizedAuthoringTemplateSourceFiles(options.authoringTemplateSourceFiles);
     const limit = normalizedAuthoringTemplateLimit(options.authoringTemplateLimit);
-    if (options.includeAuthoringTemplates && cohorts.omittedAuthoringDefinitions) {
-      const { selected, budgetOmittedTemplateSources } = selectAuthoringTemplateDefinitions(
-        this.store,
-        definitions.entries.map(row => row.definition),
-        new Set(cohorts.ownerPlans.map(owner => owner.ownerHandle)),
-        { includeAuthoringTemplates: true, authoringTemplateSourceFiles: files, authoringTemplateLimit: limit },
-      );
-      if (selected.length || budgetOmittedTemplateSources.length) return null;
-    }
     return new TemplateCompilationProjectPlan(
       previous.appWorld, cohorts, previous.stateStoreVisibility, files, limit,
       options.includeCompilerOccurrencePrecedents === true,
       normalizeSemanticRuntimeTelemetryOptions(options.telemetry, DEFAULT_SEMANTIC_RUNTIME_INQUIRY_PROFILE),
       templateCompilationProfile(performance.now(), []),
+    );
+  }
+
+  /** The standalone world owns a separate child publication. Its compiler
+   * settings and source selection always come from the current plan. */
+  supplementAuthoring(
+    app: TemplateCompilationProjectPlan,
+    typeSystem: TypeSystemProject,
+    definitions: ResourceDefinitionIndex,
+    contexts: RouteConfigContextMaterializationProjectResult,
+  ): TemplateCompilationProjectPlan {
+    const started = performance.now();
+    const phases = new TemplateCompilationPhaseRecorder(this.publication, app.telemetry);
+    const cohorts = this.cohortPlanner.supplementAuthoring(app.cohortPlan, new TemplateCompilationCohortPlanningRequest(
+      app.cohortPlan.projectKey, app.appWorld, typeSystem, definitions, contexts, true,
+      app.authoringTemplateSourceFiles, app.authoringTemplateLimit, phases,
+    ));
+    return new TemplateCompilationProjectPlan(
+      app.appWorld, cohorts, app.stateStoreVisibility, app.authoringTemplateSourceFiles, app.authoringTemplateLimit,
+      app.includeCompilerOccurrencePrecedents, app.telemetry,
+      mergeTemplateCompilationProfiles(app.profile, templateCompilationProfile(started, phases.phases)),
     );
   }
 
@@ -973,6 +998,7 @@ export class TemplateCompilationProjectPass {
     typeSystem: TypeSystemProject | null = null,
     resourceDefinitions: ResourceDefinitionIndex | null = null,
     options: TemplateCompilationProjectOptions = {},
+    demand?: TemplateRuntimeDemand,
   ): TemplateCompilationProjectEmission {
     const started = performance.now();
     const evaluation = options.evaluation?.forkSession() ?? null;
@@ -997,9 +1023,18 @@ export class TemplateCompilationProjectPass {
       undefined,
       stateStoreVisibility,
     );
+    const closure = demand && typeSystem && (frontDoor.appCompilations.length > 1 || frontDoor.authoringCompilations.length)
+      && runtimeAnalysisBreadth === 'resource-local' ? new TemplateRuntimeClosure() : null;
+    const app = this.schedules(frontDoor.appCompilations, frontDoor.plan, resourceDefinitions, closure);
+    const schedules = closure ? [...app] : null;
+    const authoring = this.schedules(frontDoor.authoringCompilations, frontDoor.plan, resourceDefinitions, closure);
+    const authoringSchedules = closure ? [...authoring] : null;
+    const scope = demand && closure && schedules && typeSystem ? closure.select(
+      demand, this.publication, frontDoor, schedules.flatMap(schedule => schedule.groups.flat()), typeSystem,
+    ) : null;
     const resources = this.analyzeCompiledResources(
-      frontDoor.appCompilations,
-      frontDoor.plan,
+      schedules ?? app,
+      scope,
       options.projectKey ?? null,
       evaluation,
       typeSystem,
@@ -1012,8 +1047,8 @@ export class TemplateCompilationProjectPass {
       phaseRecorder,
     );
     const authoringResources = this.analyzeCompiledResources(
-      frontDoor.authoringCompilations,
-      frontDoor.plan,
+      authoringSchedules ?? authoring,
+      null,
       options.projectKey ?? null,
       evaluation,
       typeSystem,
@@ -1035,6 +1070,7 @@ export class TemplateCompilationProjectPass {
         frontDoor.profile,
         templateCompilationProfile(started, phaseRecorder.phases),
       ),
+      scope,
     );
   }
 
@@ -1047,7 +1083,8 @@ export class TemplateCompilationProjectPass {
     const runtimeAnalysisDepth = options.runtimeAnalysisDepth ?? DEFAULT_SEMANTIC_APP_ANALYSIS_DEPTH;
     const runtimeAnalysisBreadth = options.runtimeAnalysisBreadth ?? DEFAULT_SEMANTIC_TEMPLATE_ANALYSIS_BREADTH;
     if (
-      !frontDoor.hasSameMembershipAs(previous.frontDoor)
+      previous.runtimeScope != null
+      || !frontDoor.hasSameMembershipAs(previous.frontDoor)
       || [...previous.resources, ...previous.authoringResources].some(
         (resource) => resource.runtimeAnalysis.analysisDepth !== runtimeAnalysisDepth,
       )
@@ -1281,15 +1318,27 @@ export class TemplateCompilationProjectPass {
     cohort: readonly TemplateResourceCompilationEmission[],
     plan: TemplateCompilationProjectPlan,
     definitions: ResourceDefinitionIndex | null,
-  ) {
+    closure: TemplateRuntimeClosure | null = null,
+  ): TemplateRuntimeSchedule {
     const projectContext = templateRuntimeAnalysisProjectContext(this.publication, cohort, plan, definitions);
     const current = cohort.map(compilation => projectContext.requireCompilation(compilation));
-    return { projectContext, groups: runtimeAnalysisScheduleGroups(current, definitions) };
+    return { projectContext, groups: runtimeAnalysisScheduleGroups(current, definitions, closure) };
+  }
+
+  private *schedules(
+    compilations: readonly TemplateResourceCompilationEmission[],
+    plan: TemplateCompilationProjectPlan,
+    definitions: ResourceDefinitionIndex | null,
+    closure: TemplateRuntimeClosure | null,
+  ): Iterable<TemplateRuntimeSchedule> {
+    for (const cohort of runtimeAnalysisCohorts(compilations)) {
+      yield this.scheduleCohort(cohort, plan, definitions, closure);
+    }
   }
 
   private analyzeCompiledResources(
-    compilations: readonly TemplateResourceCompilationEmission[],
-    plan: TemplateCompilationProjectPlan,
+    schedules: Iterable<TemplateRuntimeSchedule>,
+    scope: TemplateRuntimeScope | null,
     projectKey: string | null,
     evaluation: StaticProjectEvaluationResult | null,
     typeSystem: TypeSystemProject | null,
@@ -1302,10 +1351,11 @@ export class TemplateCompilationProjectPass {
     phases: TemplateCompilationPhaseRecorder,
   ): readonly TemplateResourceRuntimeAnalysisEmission[] {
     const resources: TemplateResourceRuntimeAnalysisEmission[] = [];
-    for (const cohort of runtimeAnalysisCohorts(compilations)) {
-      const { projectContext, groups } = this.scheduleCohort(cohort, plan, resourceDefinitions);
+    const families = scope ? new Set(scope.families) : null;
+    for (const { projectContext, groups } of schedules) {
       const cohortResources: TemplateResourceRuntimeAnalysisEmission[] = [];
       for (const group of groups) {
+        if (families && !families.has(group[0]!.familyOwnerHandle)) continue;
         const predecessorBoundControllerValues = runtimeBoundControllerValueTableForTemplateResources(
           cohortResources,
         );
@@ -2016,6 +2066,7 @@ function runtimeAnalysisCohorts(
 function runtimeAnalysisScheduleGroups(
   compilations: readonly TemplateResourceCompilationEmission[],
   resourceDefinitions: ResourceDefinitionIndex | null,
+  closure: TemplateRuntimeClosure | null,
 ): readonly (readonly TemplateResourceCompilationEmission[])[] {
   if (compilations.length < 2) {
     return compilations.map((compilation) => [compilation]);
@@ -2039,6 +2090,7 @@ function runtimeAnalysisScheduleGroups(
     byKey,
     keyByDefinitionProductHandle,
   );
+  closure?.observeCohort(byKey, outgoingByKey);
   const groupKeys = stronglyConnectedRuntimeAnalysisGroups(keys, outgoingByKey, originalIndexByKey);
   const scheduledGroupKeys = scheduleRuntimeAnalysisGroups(groupKeys, outgoingByKey, originalIndexByKey);
   return scheduledGroupKeys.map((group) =>

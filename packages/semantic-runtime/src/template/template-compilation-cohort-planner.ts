@@ -413,7 +413,7 @@ function appRootDefinitionProductHandleForCompilerWorld(
   return resourceDefinitions.lookupByTargetReference(appRoot?.component ?? null)?.productHandle ?? null;
 }
 
-export function selectAuthoringTemplateDefinitions(
+function selectAuthoringTemplateDefinitions(
   publication: KernelStoreReadView,
   definitions: readonly FullResourceDefinition[],
   appOwnerHandles: ReadonlySet<IdentityHandle | ProductHandle>,
