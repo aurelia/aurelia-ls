@@ -12,7 +12,7 @@ import { letAccessMayParticipate, letDeclarationRename, uncertainLetMembers } fr
 import { conditionalListenerReceiver, uncertainListenerMember } from './listener-authority.js';
 import { bindingUncertainty, uncertainBindingAtCursor } from './template-binding-uncertainty.js';
 import { uncertainLetAccess, uncertainLetTargets, type UncertainLetTarget } from '../template/let-target-authority.js';
-import { CheckerTypeShapeAccess, exclusivelyNumericKey } from '../type-system/checker-type-shape-access.js';
+import { CheckerTypeShapeAccess, exclusivelyNumericKey, readCheckerTypeShapeByProductHandle } from '../type-system/checker-type-shape-access.js';
 import ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { bindingContextSlotTargetTypeSourceMember } from '../configuration/binding-scope-slot-projector.js';
@@ -772,7 +772,7 @@ export class SemanticAppTemplateQueries {
       }
       const observed = watcherRenameEvidence(this.store, this.emission, method.family, source, callback, next);
       if (!observed.complete([])) return refuse(`The callback '${callback}' is itself watched outside its TypeScript references.`, true);
-      const related = this.referenceRowsForTarget(callback, source, [source], null, null, false, this.templateRuntimeExpressionAccessSites());
+      const related = this.referenceRowsForTarget(callback, source, [source], null, null, false, this.templateRuntimeExpressionAccessSites(), method);
       if (related.templateUsageRows.length || related.candidateRows.length) {
         return refuse(`The callback '${callback}' also participates in template expressions. Review those uses before renaming.`, true);
       }
@@ -812,7 +812,9 @@ export class SemanticAppTemplateQueries {
       reason: SemanticTemplateRenameUnavailableReason.IncompleteTemplateCoverage,
       summary: limitation, coverage: SemanticRuntimeAnswerCoverage.Truncated,
     };
-    if (blocker == null) {
+    // getRouteParameters can itself return a union with a dictionary.
+    // The route contract explains the refusal more precisely in that case.
+    if (blocker == null || blocker.reason === SemanticTemplateRenameUnavailableReason.SharedTemplateTargets) {
       const related = this.referenceFamily(context);
       if (related && routeParameterKey(this.emission, context.targetSource, related.family, context.selectedMemberName)) {
         return templateRenameUnavailable(
@@ -823,6 +825,8 @@ export class SemanticAppTemplateQueries {
             templateReferenceCount: context.templateUsageRows.length, typeScriptReferenceCount: relatedMemberReferenceCount(related) },
         );
       }
+    }
+    if (blocker == null) {
       if (!newName || newName === context.selectedMemberName) return null;
       if ('renameSurface' in context && !isBindablePropertyRenameSurface(context.renameSurface)) return null;
       const owns = (source: SemanticSourceReference | null) => 'observedTargetSources' in context
@@ -2011,10 +2015,20 @@ export class SemanticAppTemplateQueries {
     targetSourceAddressHandle: AddressHandle | null,
     handles: boolean,
     accessSites: readonly TemplateRuntimeExpressionAccessSite[],
+    family?: TypeSystemRelatedMemberFamilyRead,
   ): ReferenceRowsForTarget {
     const templateUsageRows: SemanticTemplateReferenceRow[] = [];
     const candidateRows: SemanticTemplateReferenceRow[] = [];
     let referenceBlocker: RenameBlocker | null = null;
+    const owns = (source: SemanticSourceReference | null) =>
+      observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target));
+    let renameSites: readonly SemanticSourceReference[] | undefined;
+    const covers = (source: SemanticSourceReference | null) => {
+      renameSites ??= (family ?? typeScriptRelatedMemberFamilyRead(this.emission, targetSource)).family?.rename.sites.map(
+        entry => sourceReferenceForProjectTypeScriptSpan(this.emission.project, entry.fileName, entry.start, entry.end, entry.sourceFileRole),
+      ) ?? [];
+      return renameSites.some(edit => sourceReferencesMatchExactSpan(source, edit));
+    };
     for (const site of accessSites) {
       const targetLink = matchingRuntimeBindingExpressionAccessTarget(
         this.store,
@@ -2023,6 +2037,20 @@ export class SemanticAppTemplateQueries {
         targetIdentityHandle,
         targetSourceAddressHandle,
       );
+      if (sharedMemberOutsideRename(this.store, this.emission.project, site.resolution, selectedMemberName, targetLink, owns, covers)) {
+        const row = templateReferenceRowForRuntimeExpressionAccess(
+          this.store, site, selectedMemberName, targetSource, null, handles, SemanticTemplateReferenceCandidateReason.TargetOpen,
+        );
+        referenceBlocker = {
+          reason: SemanticTemplateRenameUnavailableReason.SharedTemplateTargets,
+          summary: `The binding at ${row.source?.label ?? site.definitionName} can read '${selectedMemberName}' from more than one type. This rename would not cover every receiver.`,
+          coverage: SemanticRuntimeAnswerCoverage.Open,
+        };
+        if (targetLink == null) {
+          candidateRows.push(row);
+          continue;
+        }
+      }
       const risk = site.uncertainLet;
       const hidden = risk && !targetLink
         && letAccessMayParticipate(this.store, new CheckerTypeShapeAccess(this.store, this.emission.templates.expressionWorld.projector),
@@ -2080,7 +2108,6 @@ export class SemanticAppTemplateQueries {
         ));
       }
     }
-    const owns = (source: SemanticSourceReference | null) => observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target));
     for (const key of templateStructuralKeys(this.store, this.emission, selectedMemberName, accessSites, owns)) {
       if (key.kind === 'local') {
         referenceBlocker = { reason: SemanticTemplateRenameUnavailableReason.SourceNotEditable,
@@ -2294,6 +2321,7 @@ export class SemanticAppTemplateQueries {
       null,
       handles,
       accessSites ?? this.templateRuntimeExpressionAccessSites(newName),
+      relatedMemberRead,
     );
     const bindableEvidence = this.bindablePropertyReferenceEvidence(
       selectedMemberName,
@@ -4562,6 +4590,49 @@ function attributeSyntaxAuthoredTokenText(
   const start = tokenSource.start - nameSource.start;
   const end = tokenSource.end - nameSource.start;
   return syntax.rawName.slice(start, end) || null;
+}
+
+/** A common property on a union (e.g. repeat items from two different
+ * bindings) can have a precise value type but several declaration owners.
+ * The representative link supports navigation. Edits must also account for
+ * every other declaration, including when initiated on that other source. */
+function sharedMemberOutsideRename(
+  store: KernelStore,
+  project: ProjectBootFrame,
+  resolution: RuntimeBindingExpressionAccessResolution,
+  name: string,
+  representative: RuntimeExpressionAccessTargetLink | null,
+  owns: (source: SemanticSourceReference | null) => boolean,
+  covers: (source: SemanticSourceReference | null) => boolean,
+): boolean {
+  for (const link of resolution.targetLinks) {
+    if (link.targetTypeMemberHandle == null) continue;
+    const member = store.hotDetails.read(TypeSystemHotDetails.TypeMember, link.targetTypeMemberHandle);
+    if (!member || member.name !== name) continue;
+    const receiver = readCheckerTypeShapeByProductHandle(store, resolution.receiverTypeProductHandle)?.carrier;
+    const declarations = member.carrier?.declarations ?? [];
+    if (!receiver?.type.isUnion() && declarations.length < 2) continue;
+
+    // The union symbol alone omits branches served by an index signature
+    // or a mapped key. Neither supplies a declaration we can rewrite.
+    const targets = new Set(declarations);
+    let open = false;
+    if (receiver?.type.isUnion()) {
+      for (const type of receiver.type.types) {
+        if (type.flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Never)) continue;
+        const symbol = checkerPropertySymbol(receiver.checker, type, name);
+        if (!symbol?.declarations?.length) open = true;
+        else for (const declaration of symbol.declarations) targets.add(declaration);
+      }
+    }
+    if (!open && targets.size < 2) continue;
+    const sources = [...targets].map(declaration =>
+      semanticExactSourceReference(sourceReferenceForProjectTsNode(project, declarationNameNode(declaration) ?? declaration)));
+    if (link !== representative && !sources.some(owns)) continue;
+    // Accessors, overloads and overrides can belong to a single TS rename.
+    if (open || !sources.every(covers)) return true;
+  }
+  return false;
 }
 
 function matchingRuntimeBindingExpressionAccessTarget(
