@@ -2212,7 +2212,7 @@ describe("computation lifecycle", () => {
     withdrawal.abort();
   });
 
-  test("rejects a carried dependency when authoritative comparison changes after preview", () => {
+  test.each(["carried", "recomputed"])("checks a carried dependency against the final decision for a %s producer", (producer) => {
     const store = new KernelStore("computation-child-carry-preview-drift");
     const lifecycle = new ComputationLifecycleRegistry(store);
     const pre = childLocus("carry-preview-pre");
@@ -2249,12 +2249,26 @@ describe("computation lifecycle", () => {
     const replacementDetail = { value: 1 };
     const replacement = lifecycle.begin(locus("child-carry-preview-drift"));
     replacement.withChildPartition(() => {
-      replacement.withChild(pre, () => replacement.publish(new KernelPublicationPlan(
-        new KernelStoreBatch([new ProvenanceRecord(provenanceHandle), product()], "carry-preview:pre:replacement"),
-        [publishProductDetail(slot, productHandle, replacementDetail)],
-      )));
+      if (producer === "carried") {
+        expect(replacement.tryCarryChild(pre)).not.toBeNull();
+      } else {
+        replacement.withChild(pre, () => replacement.publish(new KernelPublicationPlan(
+          new KernelStoreBatch([new ProvenanceRecord(provenanceHandle), product()], "carry-preview:pre:replacement"),
+          [publishProductDetail(slot, productHandle, replacementDetail)],
+        )));
+      }
       expect(replacement.tryCarryChild(family)).not.toBeNull();
     });
+    if (producer === "carried") {
+      // The same detail is both a carried output and a carried dependency.
+      // All of its evidence must survive when the producer also stays live.
+      const retained = replacement.commit();
+      expect(retained.state).toBe(ComputationCommitState.Committed);
+      expect(retained.transition.children.filter(child => child.kind === ComputationChildTransitionKind.Carried))
+        .toHaveLength(2);
+      expect(store.productDetails.read(slot, productHandle)).toBe(initialDetail);
+      return;
+    }
     comparison = KernelPublicationDecisionKind.Replace;
 
     const result = replacement.commit();

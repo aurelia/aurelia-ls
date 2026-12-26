@@ -1905,17 +1905,22 @@ export class ComputationRun implements KernelPublicationContext {
     candidate: SealedKernelPublicationCandidate,
     decisions: readonly KernelPublicationDecision[],
   ): ComputationChildPreparation {
-    const decisionsByReadKey = new Map(decisions.map((decision) => [
-      computationOutputReadKey(decision.surface, decision.handle),
-      decision,
-    ]));
+    // Only carried outputs and their candidate reads need a decision lookup.
+    // A read can be another child's output; collected evidence must cover both.
+    const carry = new Map<string, { output?: ComputationOutput; decision?: KernelPublicationDecisionKind }>();
+    for (const child of this.childrenById.values()) {
+      if (child.carriedState == null) continue;
+      for (const output of child.carriedState.outputs) carry.set(output.readKey, { output });
+      for (const key of child.carriedCandidateReadKeys) {
+        if (!carry.has(key)) carry.set(key, {});
+      }
+    }
     const outputsByChild = new Map<ComputationChildId, ComputationOutput[]>();
     const outputOwnerByReadKey = new Map<string, ComputationChildId>();
-    const carriedOutputsByReadKey = new Map([...this.childrenById.values()].flatMap((child) =>
-      child.carriedState?.outputs.map((output) => [output.readKey, output] as const) ?? []
-    ));
     const outputs: ComputationOutput[] = [];
     for (const decision of decisions) {
+      const carried = carry.size > 0 ? carry.get(computationOutputReadKey(decision.surface, decision.handle)) : undefined;
+      if (carried) carried.decision = decision.decision;
       if (decision.decision === KernelPublicationDecisionKind.Withdraw) {
         continue;
       }
@@ -1923,7 +1928,7 @@ export class ComputationRun implements KernelPublicationContext {
       if (revision?.writerId == null || revision.actualKind !== decision.detailKind) {
         throw new Error(`Admitted output ${decision.handle} has no coherent staged writer revision.`);
       }
-      const carriedOutput = carriedOutputsByReadKey.get(computationOutputReadKey(decision.surface, decision.handle));
+      const carriedOutput = carried?.output;
       const output = carriedOutput?.surface === decision.surface
         && carriedOutput.handle === decision.handle
         && carriedOutput.detailKind === decision.detailKind
@@ -2025,25 +2030,25 @@ export class ComputationRun implements KernelPublicationContext {
       });
       if (child.carriedState != null) {
         for (const output of child.carriedState.outputs) {
-          const decision = decisionsByReadKey.get(output.readKey) ?? null;
-          if (decision?.decision !== KernelPublicationDecisionKind.Retain) {
+          const decision = carry.get(output.readKey)?.decision;
+          if (decision !== KernelPublicationDecisionKind.Retain) {
             invalidReads.push(new ComputationInvalidRead(
               output.readKey,
               'computation-child-carried-output',
               KernelPublicationDecisionKind.Retain,
-              decision?.decision ?? 'missing',
+              decision ?? 'missing',
               ['publication-decision'],
             ));
           }
         }
         for (const readKey of child.carriedCandidateReadKeys) {
-          const decision = decisionsByReadKey.get(readKey) ?? null;
-          if (decision?.decision !== KernelPublicationDecisionKind.Retain) {
+          const decision = carry.get(readKey)?.decision;
+          if (decision !== KernelPublicationDecisionKind.Retain) {
             invalidReads.push(new ComputationInvalidRead(
               readKey,
               'computation-child-carried-dependency',
               KernelPublicationDecisionKind.Retain,
-              decision?.decision ?? 'missing',
+              decision ?? 'missing',
               ['publication-decision'],
             ));
           }
