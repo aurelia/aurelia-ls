@@ -273,6 +273,8 @@ interface SemanticRuntimeLspDiagnosticCacheEntry {
   readonly resultId: string;
   readonly receipt: ManagedSemanticWorkspaceOperationReceipt;
   readonly publishOrdinal: number;
+  readonly requestEpoch: number;
+  readonly presentation?: WeakRef<object>;
 }
 
 type SemanticRuntimeLspDiagnosticOperationOutcome<TItem> =
@@ -756,6 +758,26 @@ export class SemanticRuntimeLspSession {
     const publishOrdinal = ++this.diagnosticPublishOrdinal;
     const documentKey = this.documentUris.key(normalizedRequest.uri);
     const cacheKey = diagnosticCacheKey(documentKey, normalizedRequest);
+    const cachedReport = this.diagnosticCache.get(cacheKey);
+    if (cachedReport && cachedReport.resultId === normalizedRequest.previousResultId
+      && cachedReport.requestEpoch === state.requestEpoch) {
+      // The completed report already includes the exact mapping reads. A
+      // matching presentation needs a fresh proof, not another composition
+      // followed by a second validation of the same proof at egress.
+      const identity = cachedReport.presentation?.deref();
+      const samePresentation = () => this.diagnosticIdentity(normalizedRequest.uri, cachedReport.presentationKey) === identity;
+      if (identity && samePresentation() && state.workspace.session.isCurrentForDelivery(cachedReport.receipt)
+        && samePresentation()) {
+        this.assertRequestStateActive(state);
+        if (this.diagnosticCache.get(cacheKey) === cachedReport
+          && this.publishDiagnosticCacheEntry(cacheKey, { ...cachedReport, publishOrdinal })) {
+          return { kind: "unchanged", resultId: cachedReport.resultId };
+        }
+      }
+      this.assertRequestStateActive(state);
+    }
+    let presentation: WeakRef<object> | undefined;
+
     const completed = await this.runOperationWithReceipt<
       SemanticRuntimeLspDiagnosticOperationOutcome<TItem>
     >(
@@ -767,6 +789,8 @@ export class SemanticRuntimeLspSession {
           normalizedRequest.uri,
           snapshot,
         );
+        const identity = snapshot?.version != null ? this.diagnosticIdentity(normalizedRequest.uri, presentationKey) : undefined;
+        if (identity) presentation = new WeakRef(identity);
         const cached = this.diagnosticCache.get(cacheKey);
         if (
           cached != null
@@ -817,6 +841,8 @@ export class SemanticRuntimeLspSession {
         resultId,
         receipt,
         publishOrdinal,
+        requestEpoch: state.requestEpoch,
+        presentation,
       });
       if (published) {
         receipt = null;
@@ -888,6 +914,22 @@ export class SemanticRuntimeLspSession {
     }
   }
 
+  /** Only a uniquely active, versioned template at the exact requested
+   * presentation is eligible. All other cases still use a managed snapshot. */
+  private diagnosticIdentity(uri: DocumentUri, presentationKey: string): object | undefined {
+    if (!this.activeTemplateIdentity) return;
+    try {
+      const file = this.documentUris.authoredHostPath(uri);
+      const metadata = this.openDocumentMetadata(uri);
+      if (file == null || metadata?.uri !== uri || this.linkedPresentationUri?.(file) !== undefined
+        || diagnosticPresentationKey(this.documentUris, uri, metadata) !== presentationKey) return;
+      const identity = this.activeTemplateIdentity(file);
+      return identity != null && typeof identity === "object" ? identity : undefined;
+    } catch {
+      return;
+    }
+  }
+
   private publishDiagnosticCacheEntry(
     cacheKey: string,
     entry: SemanticRuntimeLspDiagnosticCacheEntry,
@@ -898,7 +940,7 @@ export class SemanticRuntimeLspSession {
     }
     if (existing != null) {
       this.diagnosticCache.delete(cacheKey);
-      existing.receipt.dispose();
+      if (existing.receipt !== entry.receipt) existing.receipt.dispose();
     }
     this.diagnosticCache.set(cacheKey, Object.freeze(entry));
     while (this.diagnosticCache.size > MAX_DIAGNOSTIC_CACHE_ENTRIES) {
@@ -2069,7 +2111,7 @@ function diagnosticCacheKey(
 function diagnosticPresentationKey(
   documentUris: WorkspaceDocumentUris,
   requestedUri: DocumentUri,
-  snapshot: SemanticRuntimeLspDocumentSnapshot | null,
+  snapshot: Omit<SemanticRuntimeLspDocumentSnapshot, "text"> | null,
 ): string {
   return stableDigest({
     schema: "semantic-runtime-lsp-diagnostic-presentation/v1",
