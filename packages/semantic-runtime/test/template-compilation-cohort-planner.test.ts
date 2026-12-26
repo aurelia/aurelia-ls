@@ -210,11 +210,12 @@ describe('template compilation cohort planning', () => {
     for (const world of reorderedAppWorld.compilerWorlds) {
       compilerWorlds.publish(`test-replay:${world.world.productHandle}`, world);
     }
-    const reorderedPlan = new TemplateCompilationCohortPlanner(
+    const planner = new TemplateCompilationCohortPlanner(
       runtime.workspace.store,
       projection,
       runtime.frameworkSupport,
-    ).plan(new TemplateCompilationCohortPlanningRequest(
+    );
+    const request = new TemplateCompilationCohortPlanningRequest(
       app.project.projectKey,
       reorderedAppWorld,
       app.emission.typeSystem,
@@ -228,8 +229,21 @@ describe('template compilation cohort planning', () => {
           return read();
         },
       },
-    ));
+    );
+    const base = planner.plan({ ...request, includeAuthoringTemplates: false });
+    expect(base.ownerPlans.some(row => row.definition.name === 'duplicate-child')).toBe(false);
+    const capped = planner.supplementAuthoring(base, { ...request, authoringTemplateLimit: 0 });
+    expect(capped.authoringCompilerWorld).toBeNull();
+    expect(capped.budgetOmittedTemplateSources).toHaveLength(base.omittedAuthoringDefinitions);
+    expect(() => planner.supplementAuthoring(capped, request)).toThrow(/app-only/);
+    expect(() => planner.supplementAuthoring(base, { ...request, appWorld: app.emission.appWorld }))
+      .toThrow(/current compiler world/);
+    const reorderedPlan = planner.supplementAuthoring(base, request);
     expect(planOccurrenceKeys(reorderedPlan)).toEqual(planOccurrenceKeys(plan));
+    expect(owner(reorderedPlan, 'shared-child')).toBe(owner(base, 'shared-child'));
+    expect(reorderedPlan.omittedAuthoringDefinitions).toBe(0);
+    expect(() => planner.supplementAuthoring(reorderedPlan, request)).toThrow(/app-only/);
+    expect(base.ownerPlans.some(row => row.definition.name === 'duplicate-child')).toBe(false);
     expect(projection.hasStagedActivityFrom(projectionWriter)).toBe(true);
     expect(runtime.workspace.store.readAllRecords()).toHaveLength(committedRecordCount);
 

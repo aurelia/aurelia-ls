@@ -105,11 +105,33 @@ export class TemplateCompilationCohortPlanner {
         appendOwnerPlan(owners, owner);
       }
     }
+    return this.planAuthoring(request, owners);
+  }
 
+  /** After the app child has been prepared or carried, publish only the standalone
+   * supplement. Never append to an earlier selection: its world owns its own
+   * records, and it may already have spent part of this request's budget. */
+  supplementAuthoring(
+    appOnly: TemplateCompilationCohortProjectPlan,
+    request: TemplateCompilationCohortPlanningRequest,
+  ): TemplateCompilationCohortProjectPlan {
+    if (appOnly.projectKey !== request.projectKey || appOnly.appRootCompilerWorlds !== request.appWorld.compilerWorlds
+      || appOnly.authoringCompilerWorld != null || appOnly.budgetOmittedTemplateSources.length > 0) {
+      throw new Error('Authoring supplementation requires the app-only plan of the current compiler world.');
+    }
+    if (!request.includeAuthoringTemplates || appOnly.omittedAuthoringDefinitions === 0) return appOnly;
+    return this.planAuthoring(request, new Map(appOnly.ownerPlans.map(owner => [owner.ownerHandle, owner])));
+  }
+
+  private planAuthoring(
+    request: TemplateCompilationCohortPlanningRequest,
+    owners: Map<IdentityHandle | ProductHandle, TemplateCompilationOwnerPlan>,
+  ): TemplateCompilationCohortProjectPlan {
+    const definitions = request.resourceDefinitions?.entries.map((entry) => entry.definition) ?? [];
     const appOwnerHandles = new Set(owners.keys());
     const { selected: authoringDefinitions, omitted, budgetOmittedTemplateSources } = selectAuthoringTemplateDefinitions(
       this.publication,
-      request.resourceDefinitions?.entries.map((entry) => entry.definition) ?? [],
+      definitions,
       appOwnerHandles,
       request,
     );
@@ -118,7 +140,7 @@ export class TemplateCompilationCohortPlanner {
       : request.phases.measure(TemplateCompilationCohortPlanningPhase.AuthoringCompilerWorld, () =>
         this.authoringWorlds.construct({
           projectKey: request.projectKey,
-          resourceDefinitions: request.resourceDefinitions?.entries.map((entry) => entry.definition) ?? [],
+          resourceDefinitions: definitions,
           typeSystem: request.typeSystem,
           callableBindings: request.appWorld.resourceCallableBindings,
           frameworkRules: request.appWorld.framework?.project.rules,
