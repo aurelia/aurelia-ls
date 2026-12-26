@@ -14,11 +14,18 @@ import {
 import { ProjectModuleResolver } from '../project-analysis/project-module-resolution.js';
 import { readHtmlTemplateMetadata } from '../resources/html-template-metadata.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import type { SemanticAnswerTransaction } from './analysis-answer-transaction.js';
+import type { SemanticRuntimeAnalysisReceiptBuilder } from './analysis-receipt.js';
 import { readSemanticTemplateDocumentOwnership } from './app-topology.js';
 import type { SemanticSourceReference } from './source-reference.js';
 
 export type PeerRenameLimit = 'shared' | 'incomplete';
+
+export interface PeerTemplateMember {
+  readonly selectedMemberName: string;
+  readonly targetSource: SemanticSourceReference;
+  readonly observedTargetSources: readonly SemanticSourceReference[];
+  readonly newName: string | null;
+}
 
 /**
  * Authored membership answers who may edit a file, not who uses it. A sibling
@@ -29,7 +36,8 @@ export function peerRenameLimit(
   workspace: WorkspaceBootFrame,
   emission: AureliaAppWorldProjectEmission,
   sources: readonly (SemanticSourceReference | null)[],
-  transaction: SemanticAnswerTransaction,
+  receipt: SemanticRuntimeAnalysisReceiptBuilder,
+  inspect?: (projectKey: string) => PeerRenameLimit | null,
 ): PeerRenameLimit | null {
   const targets = new Set<string>();
   const add = (source: SemanticSourceReference | null) => {
@@ -54,15 +62,18 @@ export function peerRenameLimit(
       const limit = reachesRenameSource(project, scope, targets);
       if (!limit) continue;
       const { analysisKind } = project.inputGeneration.withReadScope(scope, () => readSemanticProjectShape(project));
-      if (analysisKind === SemanticProjectAnalysisKind.AppWorld
-        || analysisKind === SemanticProjectAnalysisKind.ResourceLibraryAuthoring) return limit;
+      if (analysisKind !== SemanticProjectAnalysisKind.AppWorld
+        && analysisKind !== SemanticProjectAnalysisKind.ResourceLibraryAuthoring) continue;
+      if (limit === 'incomplete' || !inspect) return limit;
+      const read = inspect(project.projectKey);
+      if (read) return read;
     } finally {
       // Both a negative import search and a positive overlap belong to this
-      // answer (and to any enclosing batch). Do not open or retain a peer app.
-      transaction.observeProjectInputReads(project.readRegisteredInputs().filter(
+      // answer (and to any enclosing batch). No peer app is retained.
+      receipt.observeProjectInputReads(project.readRegisteredInputs().filter(
         (read): read is SemanticRuntimeProjectInputRead => read instanceof SemanticRuntimeProjectInputRead,
       ));
-      transaction.observeProjectInputReads(scope.readRegisteredInputs());
+      receipt.observeProjectInputReads(scope.readRegisteredInputs());
     }
   }
   return null;

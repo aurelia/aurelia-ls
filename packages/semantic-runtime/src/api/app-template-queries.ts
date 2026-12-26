@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
-import type { PeerRenameLimit } from './template-rename-workspace.js';
+import type { PeerRenameLimit, PeerTemplateMember } from './template-rename-workspace.js';
 import { templateReceiverNeedsRenameCheck, templateRenameDestinationConflict } from './template-rename-destination.js';
 import { attributeRenameUseConflict, resourceRenameDestinationConflict } from './resource-rename-destination.js';
 import { incompleteExpressionReads } from './incomplete-expression-reads.js';
@@ -244,7 +244,9 @@ export class SemanticAppTemplateQueries {
     private readonly store: KernelStore,
     private readonly workspaceRootDir: string,
     private readonly projectRootDir: string,
-    private readonly peerRenameLimit?: (sources: readonly (SemanticSourceReference | null)[]) => PeerRenameLimit | null,
+    private readonly peerRenameLimit?: (
+      sources: readonly (SemanticSourceReference | null)[], member?: PeerTemplateMember,
+    ) => PeerRenameLimit | null,
   ) {
     this.sourceTextCache = new AuthoredSourceTextCache('', emission.project.inputGeneration.host);
   }
@@ -983,24 +985,44 @@ export class SemanticAppTemplateQueries {
   private workspaceRenameRefusal(
     context: TemplateReferenceContext | TypeScriptReferenceContext,
     activeSource: SemanticSourceReference | null,
+    member?: PeerTemplateMember,
   ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> | null {
     const limit = this.peerRenameLimit?.([
       context.targetSource,
       ...('observedTargetSources' in context ? context.observedTargetSources : []),
       ...context.templateUsageRows.map(row => row.source),
       ...context.bindableConventionCallbackTargetSources,
-    ]);
+    ], member);
     if (!limit) return null;
     return templateRenameUnavailable(
       limit === 'shared' ? SemanticTemplateRenameUnavailableReason.SharedTemplateTargets
         : SemanticTemplateRenameUnavailableReason.IncompleteTemplateCoverage,
       limit === 'shared'
         ? `Another Aurelia project imports a source involved in '${context.selectedMemberName}'. This project cannot verify all uses across both configurations.`
-        : `Rename cannot verify usage of '${context.selectedMemberName}' in an incompletely discovered or unreadable project.`,
+        : `Rename cannot verify all uses of '${context.selectedMemberName}' in another Aurelia project.`,
       context.selectedMemberName, context.targetSource, activeSource,
       SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
       { templateReferenceCount: context.templateUsageRows.length },
     );
+  }
+
+  /** Do not turn a source import or same-name spelling into a reference.
+   * A script-only member can still belong to an exact peer template read. */
+  peerMemberUse(member: PeerTemplateMember): PeerRenameLimit | null {
+    if (this.referenceCoverageLimit() || this.emission.project.projectConfiguration.unappliedSourceScope) return 'incomplete';
+    const file = semanticSourceReferenceHostPath(this.workspaceRootDir, member.targetSource);
+    if (!file || !this.emission.typeSystem.readProgramSourceFileByHostPath(file)) return 'incomplete';
+    const rows = this.referenceRowsForTarget(
+      member.selectedMemberName, member.targetSource, member.observedTargetSources, null, null, false,
+      this.templateRuntimeExpressionAccessSites(member.newName ?? undefined),
+    );
+    if (rows.templateUsageRows.length) return 'shared';
+    if (rows.referenceBlocker || rows.candidateRows.length) return 'incomplete';
+    if (member.newName && templateRenameDestinationConflict(
+      this.store, this.emission, member.selectedMemberName, member.newName, member.targetSource,
+      [], 'member', member.observedTargetSources,
+    )) return 'incomplete';
+    return null;
   }
 
   templateRenameFromTypeScript(
@@ -1061,10 +1083,15 @@ export class SemanticAppTemplateQueries {
     }
 
     const scriptOnly = context.templateUsageRows.length === 0 && callbackFamilyReads.length === 0 && !effects.participates;
-    if (!scriptOnly || context.bindable) {
-      const shared = this.workspaceRenameRefusal(context, context.activeSource);
-      if (shared) return shared;
-    }
+    const shared = this.workspaceRenameRefusal(
+      context, context.activeSource, scriptOnly && !context.bindable ? {
+        selectedMemberName: context.selectedMemberName,
+        targetSource: context.targetSource,
+        observedTargetSources: context.observedTargetSources,
+        newName,
+      } : undefined,
+    );
+    if (shared) return shared;
     const owns = (source: SemanticSourceReference | null) =>
       context.observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target));
     const retainReceiver = scriptOnly && query.retainDormantListeners && (

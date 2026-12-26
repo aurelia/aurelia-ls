@@ -548,7 +548,7 @@ import {
 } from './answer-helpers.js';
 import { SemanticAppRouteQueries } from './app-route-queries.js';
 import { SemanticAppTemplateQueries } from './app-template-queries.js';
-import { peerRenameLimit } from './template-rename-workspace.js';
+import { peerRenameLimit, type PeerRenameLimit } from './template-rename-workspace.js';
 import {
   readSemanticRouterOverview,
 } from './router-overview.js';
@@ -2861,11 +2861,24 @@ export class SemanticRuntime {
         conventionTransformAdmissionsIdentityKey,
         kernelMarker,
       },
+      this.inspectRenamePeer,
     );
     this.appsByCacheKey.set(appCacheKey(plan, committedEmission.templates.runtimeScope != null), app);
     this.lastProjectUse.set(app, ++this.projectUseOrdinal);
     return app;
   }
+
+  /** Only a positive sharing edge can require this second, isolated look.
+   * Import the peer's exact proof, never its app, handles or query claims. */
+  private readonly inspectRenamePeer: InspectRenamePeer = (projectKey, receipt, read) => {
+    const plan = this.planOpenApp({
+      projectKey, includeAuthoringTemplates: true, analysisDepth: SemanticAppAnalysisDepth.BindingObservation,
+      templateAnalysisBreadth: SemanticTemplateAnalysisBreadth.ResourceLocal,
+      applicationEntrypointPolicy: SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs,
+    });
+    receipt.observeProjectInputReads(plan.planningReads);
+    return this.withInspectionApp(plan, receipt, undefined, 'allow-exact', read);
+  };
 
   private replaceProject<T>(plan: SemanticAppOpenPlan, transactionToken: object | undefined, acquire: () => T): T {
     const { project, applicationEntrypointPolicy } = plan;
@@ -4184,7 +4197,12 @@ function semanticRuntimeAppWorldFreeProfileSummary(
 }
 
 /** One dynamic scope per app materialization. A nested call inherits all three values together. */
+type InspectRenamePeer = (
+  projectKey: string, receipt: SemanticRuntimeAnalysisReceiptBuilder, read: (app: SemanticApp) => PeerRenameLimit | null,
+) => PeerRenameLimit | null;
+
 interface ActiveAppQuery {
+  readonly receipt: SemanticRuntimeAnalysisReceiptBuilder;
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
   readonly pagePolicy: SemanticRuntimePagePolicy | null;
   readonly transaction: SemanticAnswerTransaction;
@@ -4209,6 +4227,7 @@ export class SemanticApp {
     private readonly appGeneration: AureliaAppWorldProjectGeneration,
     appEmission: AureliaAppWorldProjectEmission,
     private readonly cacheRequest: SemanticAppCacheRequest,
+    inspectRenamePeer: InspectRenamePeer,
   ) {
     this.committedEmission = appEmission;
     this.defaultQueryClaims = this.queryClaimsForProfile(appEmission.profile.inquiryProfile);
@@ -4219,9 +4238,11 @@ export class SemanticApp {
       runtime.workspace.store,
       runtime.workspace.rootDir,
       project.rootDir,
-      runtime.workspace.projects.length < 2 ? undefined : sources => {
+      runtime.workspace.projects.length < 2 ? undefined : (sources, member) => {
         if (!this.activeQuery) throw new Error('Workspace rename evidence requires an active query.');
-        return peerRenameLimit(runtime.workspace, appEmission, sources, this.activeQuery.transaction);
+        const { receipt } = this.activeQuery;
+        return peerRenameLimit(runtime.workspace, appEmission, sources, receipt,
+          member && (key => inspectRenamePeer(key, receipt, peer => peer.templateQueries.peerMemberUse(member))));
       },
     );
   }
@@ -4845,9 +4866,9 @@ export class SemanticApp {
         appOwner: this.answerLocalKernelOwner,
         retainNavigableHandles: query.detail === SemanticRuntimeDetail.Handles,
       },
-    }, transaction => {
+    }, (transaction, receipt) => {
       const parent = this.activeQuery;
-      this.activeQuery = { transaction, inquiryProfile, pagePolicy };
+      this.activeQuery = { transaction, receipt, inquiryProfile, pagePolicy };
       try {
         return materialize();
       } finally {

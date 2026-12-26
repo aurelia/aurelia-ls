@@ -177,3 +177,49 @@ test('a package link is consumer evidence; missing and unreadable imports are di
     expect(await runtime.answerAppQuery(request)).toMatchObject({ value: { status: 'available' } });
   } finally { runtime.retireWorkspaceIncarnation(); f.dispose(); }
 }, 60_000);
+
+test('a peer-only member read blocks native delegation without claiming an unrelated member of the same model', async () => {
+  const f = fixture();
+  const fields = model.replace('code: string', 'code: string; sku: string');
+  f.save('buyer/quote.ts', fields);
+  f.save('buyer/card.html', '<b>Preview</b>');
+  f.save('seller/app.ts', app.replace('@model/quote', '../buyer/quote').replace('active!:', "sku = 'sample'; active!:"));
+  f.save('seller/card.ts', card.replace('@model/quote', '../buyer/quote'));
+  f.save('seller/app.html', parent + '<span>${sku}</span>');
+  let cancel = false;
+  const stop = new Error('cancel during peer evidence validation');
+  const host = new NodeSemanticRuntimeProjectInputHost({
+    readFile(name) {
+      if (cancel && path.resolve(name) === path.join(f.root, 'seller', 'card.html')) throw stop;
+      return undefined;
+    },
+    fileExists: () => undefined,
+  });
+  const session = new ManagedSemanticWorkspaceSession({
+    workspaceRoot: f.root, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(host),
+  });
+  const request = (member: string) => f.query('quote.ts', fields, member, 'identifier');
+  const local = { value: { reason: 'no-aurelia-references', edits: [] } };
+  try {
+    const first = await session.runWithReceipt(({ runtime }) => runtime.answerAppQuery(request('code')));
+    const adjacent = await session.runWithReceipt(({ runtime }) => runtime.answerAppQuery(request('sku')));
+    try {
+      expect(first.value).toMatchObject(refused);
+      expect(adjacent.value).toMatchObject(local);
+      cancel = true;
+      await expect(session.run(context => context.tryAbsorbReceipt(adjacent.receipt))).rejects.toBe(stop);
+      cancel = false;
+      expect(await session.run(context => context.tryAbsorbReceipt(adjacent.receipt))).toBe(true);
+      f.save('seller/card.html', template.replace('code', 'sku'));
+      expect(await session.run(context => context.tryAbsorbReceipt(first.receipt))).toBe(false);
+      expect(await session.run(context => context.tryAbsorbReceipt(adjacent.receipt))).toBe(false);
+      expect(await session.run(({ runtime }) => runtime.answerAppQuery(request('sku')))).toMatchObject(refused);
+      expect(await session.run(({ runtime }) => runtime.answerAppQuery(request('code')))).toMatchObject(local);
+      f.save('seller/card.html', template);
+      expect(await session.run(({ runtime }) => runtime.answerAppQuery(request('code')))).toMatchObject(refused);
+      expect(await session.run(({ runtime }) => runtime.answerAppQuery(request('sku')))).toMatchObject(local);
+      expect(session.tryAnalysisCacheOverview({}, answer => answer.value)).toMatchObject({ cachedAppCount: 1, typeSystemProjectCount: 1 });
+    } finally { cancel = false; first.receipt.dispose(); adjacent.receipt.dispose(); }
+    expect(await session.run(context => context.tryAbsorbReceipt(adjacent.receipt))).toBe(false);
+  } finally { await session.dispose(); f.dispose(); }
+}, 90_000);
