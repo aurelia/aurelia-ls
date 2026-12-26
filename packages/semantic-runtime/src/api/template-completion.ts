@@ -894,7 +894,17 @@ export function semanticTemplateCursorDiagnosticPresentation(
     cursorOffset,
   );
   const compact = compactCursorDiagnostics(presented, withheld, admittedTemplateRows);
-  const winningPresented = [...presented].sort((left, right) => cursorDiagnosticCandidateOrder(
+  // A repeat/with/let consequence can admit a whole group as cursor evidence.
+  // Only a primary on the active token can own the displayed diagnostic.
+  const active = semanticExactSourceReference(activeSource);
+  const overlaps = (index: number) => {
+    const source = semanticExactSourceReference(admittedAppRows[index]?.source ?? null);
+    return active?.start != null && active.end != null && source?.start != null && source.end != null
+      && source.start < active.end && source.end > active.start
+      && semanticTemplateCursorSourcePathsMatchExactly(source, active);
+  };
+  const localGroups = presented.filter(({ group }) => overlaps(group.primary.rowIndex));
+  const winningPresented = localGroups.sort((left, right) => cursorDiagnosticCandidateOrder(
     admittedAppRows[left.group.primary.rowIndex] ?? null,
     left.presenterOrder,
     admittedAppRows[right.group.primary.rowIndex] ?? null,
@@ -911,7 +921,8 @@ export function semanticTemplateCursorDiagnosticPresentation(
       },
     };
   }
-  const winningWithheld = [...withheld].sort((left, right) => cursorDiagnosticCandidateOrder(
+  const localWithheld = withheld.filter(candidate => overlaps(candidate.withheld.rowIndex));
+  const winningWithheld = localWithheld.sort((left, right) => cursorDiagnosticCandidateOrder(
     admittedAppRows[left.withheld.rowIndex] ?? null,
     left.presenterOrder,
     admittedAppRows[right.withheld.rowIndex] ?? null,
@@ -934,7 +945,7 @@ export function semanticTemplateCursorDiagnosticPresentation(
       },
     };
   }
-  return { diagnostics: [], diagnosticPresentation: null };
+  return { diagnostics: compact.diagnostics, diagnosticPresentation: null };
 }
 
 function cursorInfoWithDiagnosticPresentation(

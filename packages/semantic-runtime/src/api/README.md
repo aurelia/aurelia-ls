@@ -954,6 +954,10 @@ authored on a known owner type but the owner does not project that member, curso
 successful completion list.
 Cursor-info answers also retain `displayText` for compact MCP/debug summaries. LSP hover consumes the structured selected
 facts, `diagnosticPresentation`, and typed uncertainty; it does not render raw `missingInputs`.
+When a repeat source is missing, a member of its local can explain the same Problem without owning it.
+Cursor `diagnostics` retain the related group for inspection, but `diagnosticPresentation` is null unless
+the primary or a withheld row overlaps the active token. A hover must not move the error from the source to the member.
+
 `TemplateReferences` and `TemplateRename` share one canonical binding-resolution target and authored-occurrence closure.
 The parse owns exact tokens, the rendered binding owns target interpretation, and a runtime access use is attached only
 when Aurelia actually has an operation that spends that resolution. This keeps a `fromView`-only attribute source

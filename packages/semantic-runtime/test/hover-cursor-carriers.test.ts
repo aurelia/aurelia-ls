@@ -24,6 +24,53 @@ import type { SemanticSourceReference } from '../src/api/source-reference.js';
 const packageRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 
 describe('hover cursor semantic carriers', () => {
+  test('a downstream fact keeps its producer as context but cannot move the primary onto the cursor', () => {
+    const active = source('src/card.html', 40, 45);
+    const identity = 'scope-producer' as IdentityHandle;
+    const cause = diagnostic('missing-expression-member', 'error', source('src/card.html', 9, 12), {
+      diagnosticIdentityHandle: identity,
+    });
+    const consequence = diagnostic('weak-expression-member-owner', 'warning', active, {
+      missingInputs: ['expression-member-owner-type:missing-slot-type'],
+      diagnosticRelations: [{
+        relationKind: SemanticDiagnosticRelationKind.DerivedConsequence,
+        relatedDiagnosticIdentityHandle: identity,
+      }],
+    });
+    const group = [cause, consequence];
+    const onProducer = semanticTemplateCursorDiagnosticPresentation(group, 'card', cause.source, 10);
+    expect(onProducer.diagnostics).toEqual(group);
+    expect(onProducer.diagnosticPresentation).toMatchObject({
+      kind: 'presented',
+      group: { primary: { rowIndex: 0 }, related: [{ rowIndex: 1, relation: 'derived-consequence' }] },
+    });
+    expect(semanticTemplateCursorDiagnosticPresentation(group, 'card', active, 42)).toEqual({
+      diagnostics: group, diagnosticPresentation: null,
+    });
+    // An independent local primary outranks even a shorter, stronger off-token cause.
+    const local = diagnostic('expression-parse-error', 'warning', source('src/card.html', 38, 46));
+    const withLocal = semanticTemplateCursorDiagnosticPresentation([...group, local], 'card', active, 42);
+    expect(withLocal.diagnostics).toEqual([...group, local]);
+    expect(withLocal.diagnosticPresentation).toMatchObject({
+      kind: 'presented', rawRowCount: 3, group: { primary: { rowIndex: 2 }, related: [] },
+    });
+  });
+
+  test('a cursor on a shared endpoint cannot move a primary or withheld row to the adjacent token', () => {
+    const active = source('src/card.html', 10, 15);
+    const before = source('src/card.html', 7, 10);
+    for (const row of [
+      diagnostic('expression-parse-error', 'error', before),
+      diagnostic('weak-expression-member-owner', 'warning', before, {
+        missingInputs: ['expression-member-owner-type:any'],
+      }),
+    ]) {
+      expect(semanticTemplateCursorDiagnosticPresentation([row], 'card', active, 10)).toEqual({
+        diagnostics: [row], diagnosticPresentation: null,
+      });
+    }
+  });
+
   test('admits the complete cursor set before selecting and conserves co-located outcomes', () => {
     const activeSource = source('src/app.html', 10, 12);
     const primaryIdentity = 'hover-primary' as IdentityHandle;
