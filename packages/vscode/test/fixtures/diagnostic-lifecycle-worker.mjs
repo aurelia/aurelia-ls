@@ -1,6 +1,6 @@
 import { setImmediate as nextTurn } from "node:timers/promises";
 import { parentPort } from "node:worker_threads";
-import { LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol/node";
+import { LSPErrorCodes, ResponseError, TextDocumentSyncKind } from "vscode-languageserver-protocol/node";
 import { createLanguageServerConnection } from "../../../language-server/out/transport.js";
 import { diagnosticRequestFailure } from "../../../language-server/out/diagnostic-failure.js";
 
@@ -13,9 +13,49 @@ connection.onInitialize(() => ({
   capabilities: {
     diagnosticProvider: { identifier: "aurelia", interFileDependencies: true, workspaceDiagnostics: false },
     hoverProvider: true,
+    textDocumentSync: TextDocumentSyncKind.Incremental,
+    completionProvider: {}, definitionProvider: true, referencesProvider: true,
+    documentHighlightProvider: true, inlayHintProvider: true,
   },
 }));
+
+// Capture the owner at request entry, allow a real incremental notification
+// to overtake the response, and answer from the original read.
+const ownerUri = "file:///app/summary.ts";
+let owner;
+connection.onDidOpenTextDocument(({ textDocument }) => {
+  if (textDocument.uri === ownerUri) owner = textDocument;
+});
+connection.onDidChangeTextDocument(({ textDocument, contentChanges }) => {
+  if (textDocument.uri !== ownerUri) return;
+  const [change] = contentChanges;
+  const text = owner.text.slice(0, change.range.start.character)
+    + change.text + owner.text.slice(change.range.end.character);
+  owner = { ...textDocument, text };
+  void connection.sendNotification("test/receipt", owner.version);
+});
+async function ownerRead(method) {
+  const { text, version } = owner;
+  const type = /count: (\w+)/.exec(text)?.[1];
+  const span = (line, character) => ({ start: { line, character }, end: { line, character: character + 5 } });
+  const range = span(0, text.indexOf("count:"));
+  await connection.sendRequest("test/ownerRead", version);
+  switch (method) {
+    case "hover": return { contents: { kind: "markdown", value: "count: " + type }, range: span(0, 5) };
+    case "completion": return [{ label: "count", detail: type }];
+    case "highlights": return type ? [{ range: span(0, 5) }, { range: span(1, 28) }] : null;
+    case "hints": return [{ position: { line: 1, character: 26 }, label: text.includes("twoWay") ? ": twoWay" : ": toView" }];
+    case "definition": return [{ targetUri: ownerUri, targetRange: range, targetSelectionRange: range }];
+    case "references": return [{ uri: ownerUri, range }];
+  }
+}
+connection.onCompletion(() => ownerRead("completion"));
+connection.onDefinition(() => ownerRead("definition"));
+connection.onReferences(() => ownerRead("references"));
+connection.onDocumentHighlight(() => ownerRead("highlights"));
+connection.languages.inlayHint.on(() => ownerRead("hints"));
 connection.onHover(async params => {
+  if (params.textDocument.uri.endsWith("/summary.html")) return ownerRead("hover");
   // Let the test supersede the editor input after this request arrives but
   // before the SDK has seen its response. No timers or direct hook into middleware.
   switch (await connection.sendRequest("test/hoverResult", params)) {

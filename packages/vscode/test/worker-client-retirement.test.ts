@@ -2,7 +2,7 @@ import Module, { createRequire } from "node:module";
 import path from "node:path";
 import { CancellationTokenSource, Emitter } from "vscode-jsonrpc/node";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { DocumentSelector, HoverProvider, Position, TextDocument } from "vscode";
+import type { DocumentSelector, HoverProvider, Position, Range, TextDocument, TextDocumentChangeEvent } from "vscode";
 import type { ClientContext } from "../out/core/context.js";
 import { createVscodeApi, stubExtensionContext } from "./helpers/vscode-stub.js";
 
@@ -16,8 +16,14 @@ const document = Object.assign(vscode.workspace.textDocuments[0], { version: 1, 
 const publish = vi.fn();
 const listen = () => new vscode.Disposable();
 const registerHoverProvider = vi.fn((_selector: DocumentSelector, _provider: HoverProvider) => listen());
-Object.assign(vscode.workspace, { notebookDocuments: [], getWorkspaceFolder: () => vscode.workspace.workspaceFolders[0] });
+const changes = new Emitter<TextDocumentChangeEvent>();
+Object.assign(vscode.workspace, {
+  notebookDocuments: [], getWorkspaceFolder: () => vscode.workspace.workspaceFolders[0],
+  onDidChangeTextDocument: changes.event,
+});
 Object.assign(vscode.languages, {
+  registerDefinitionProvider: listen, registerCompletionItemProvider: listen, registerReferenceProvider: listen,
+  registerDocumentHighlightProvider: listen, registerInlayHintsProvider: listen,
   registerRenameProvider: listen, registerHoverProvider, match: () => 10, getDiagnostics: () => [],
   createDiagnosticCollection: () => ({ set: publish, clear() {}, delete() {}, dispose() {} }),
 });
@@ -42,7 +48,12 @@ const host = {
     }
   },
   CodeAction: class {}, Diagnostic: class {}, CallHierarchyItem: class {}, CodeLens: class {},
-  CompletionItem: class {}, SymbolInformation: class {}, InlayHint: class {}, DocumentLink: class {}, TypeHierarchyItem: class {},
+  CompletionItem: class { constructor(readonly label: string) {} },
+  CompletionTriggerKind: { Invoke: 0, TriggerCharacter: 1, TriggerForIncompleteCompletions: 2 },
+  Location: class { constructor(readonly uri: unknown, readonly range: unknown) {} },
+  DocumentHighlight: class { constructor(readonly range: unknown) {} },
+  InlayHint: class { constructor(readonly position: unknown, readonly label: string) {} },
+  SymbolInformation: class {}, DocumentLink: class {}, TypeHierarchyItem: class {},
 };
 vi.mock("vscode", () => host);
 vi.mock("vscode-languageclient/node", () => {
@@ -233,5 +244,144 @@ test.each([
     script.dispose();
     token.dispose();
     recorded.fireDocumentClosed(open);
+  }
+});
+
+// The Worker takes a snapshot of the owner, holds its successful reply, and
+// acknowledges the SDK's incremental edit. We check the *provider* return,
+// not just whether a stale packet crossed the transport.
+test.each([
+  "hover", "definition", "references", "completion", "highlights", "inlay hints",
+  "hover during conversion", "hover after a second edit", "hover after cancellation", "hover after reopen",
+] as const)("the registered SDK provider rejects obsolete %s", async kind => {
+  const { client } = ctx.languageClient.sessions[0];
+  await client.sendNotification("test/finish", "healthy");
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce(), 10_000);
+  let target = {
+    uri: vscode.Uri.parse("file:///app/summary.html"), languageId: "html", version: 1, isClosed: false, isDirty: false,
+    text: '<p>${count}</p>\n<counter-input amount.bind="count"></counter-input>',
+    getText(this: { text: string }) { return this.text; },
+  };
+  const counter = (mode: string) => `class CounterInput { @bindable({ mode: BindingMode.${mode} }) amount = 0; }`;
+  const owner = {
+    ...target, uri: vscode.Uri.parse("file:///app/summary.ts"), languageId: "typescript",
+    text: "export class Summary { count: number = 2; } " + counter("twoWay"),
+  };
+  recorded.fireDocumentOpened(owner);
+  recorded.fireDocumentOpened(target);
+  const position = new vscode.Position(0, 7) as Position;
+  const seen: number[] = [];
+  const applied: number[] = [];
+  const receipt = client.onNotification("test/receipt", (version: number) => { applied.push(version); });
+  function editOwner() {
+    const length = owner.text.length;
+    owner.text = kind === "highlights"
+      ? "export class Summary { total: number = 2; } " + counter("twoWay")
+      : owner.version === 1
+        ? "export class Summary { active = true; count: string = '2'; } " + counter("toView")
+        : "export class Summary { count: boolean = true; } " + counter("toView");
+    owner.version++;
+    owner.isDirty = true;
+    changes.fire({
+      reason: undefined, document: owner as unknown as TextDocument,
+      contentChanges: [{
+        range: new vscode.Range(new vscode.Position(0, 0), new vscode.Position(0, length)) as Range,
+        rangeOffset: 0, rangeLength: length, text: owner.text,
+      }],
+    });
+  }
+  let race = false;
+  const token = new CancellationTokenSource();
+  const hold = client.onRequest("test/ownerRead", async (version: number) => {
+    seen.push(version);
+    if (!race || kind === "hover during conversion") return;
+    if (seen.length !== 2 && !(kind === "hover after a second edit" && seen.length === 3)) return;
+    if (kind === "hover after reopen") {
+      target.isClosed = true;
+      recorded.fireDocumentClosed(target);
+      target = { ...target, isClosed: false };
+      recorded.fireDocumentOpened(target);
+    } else if (kind === "hover after cancellation") {
+      token.cancel();
+    } else {
+      editOwner();
+      await vi.waitFor(() => expect(applied.at(-1)).toBe(owner.version), 10_000);
+    }
+  });
+  const converter = client.protocol2CodeConverter;
+  const convert = converter.asHover;
+  const conversion = kind !== "hover during conversion" ? null : vi.spyOn(converter, "asHover").mockImplementation(value => {
+    if (race && owner.version === 1) editOwner();
+    return convert(value);
+  });
+  function invoke() {
+    const doc = target as unknown as TextDocument;
+    switch (kind) {
+      case "definition":
+        return client.getFeature("textDocument/definition").getProvider(doc)!.provideDefinition(doc, position, token.token);
+      case "references":
+        return client.getFeature("textDocument/references").getProvider(doc)!.provideReferences(doc, position, { includeDeclaration: true }, token.token);
+      case "completion":
+        return client.getFeature("textDocument/completion").getProvider(doc)!.provideCompletionItems(doc, position, token.token,
+          { triggerKind: 0, triggerCharacter: undefined });
+      case "highlights":
+        return client.getFeature("textDocument/documentHighlight").getProvider(doc)!.provideDocumentHighlights(doc, position, token.token);
+      case "inlay hints":
+        return client.getFeature("textDocument/inlayHint").getProvider(doc)!.provider.provideInlayHints(doc,
+          new vscode.Range(new vscode.Position(0, 0), new vscode.Position(1, 50)) as Range, token.token);
+      default:
+        return client.getFeature("textDocument/hover").getProvider(doc)!.provideHover(doc, position, token.token);
+    }
+  }
+  function check(result: unknown, type: string) {
+    const start = owner.text.indexOf("count");
+    const cursor = { start: { line: 0, character: 5 }, end: { line: 0, character: 10 } };
+    const second = { start: { line: 1, character: 28 }, end: { line: 1, character: 33 } };
+    const field = { start: { line: 0, character: start }, end: { line: 0, character: start + 5 } };
+    switch (kind) {
+      case "definition":
+        expect(result).toMatchObject([{ targetUri: { path: owner.uri.path }, targetSelectionRange: field, targetRange: field }]);
+        break;
+      case "references":
+        expect(result).toMatchObject([{ uri: { path: owner.uri.path }, range: field }]);
+        break;
+      case "completion":
+        expect(result).toMatchObject([{ label: "count", detail: type }]);
+        break;
+      case "highlights":
+        if (type === "number") expect(result).toMatchObject([{ range: cursor }, { range: second }]);
+        else expect(result ?? null).toBeNull();
+        break;
+      case "inlay hints":
+        expect(result).toMatchObject([{ position: { line: 1, character: 26 }, label: type === "number" ? ": twoWay" : ": toView" }]);
+        break;
+      default:
+        expect(result).toMatchObject({ contents: [{ value: "count: " + type }], range: cursor });
+    }
+  }
+  try {
+    check(await invoke(), "number");
+    expect(seen).toEqual([1]);
+    race = true;
+    const result = await invoke();
+    race = false;
+    expect(target.version).toBe(1);
+    if (kind === "hover" || kind === "hover during conversion") check(result, "string");
+    else expect(result ?? null).toBeNull();
+    const retry = kind === "hover" || kind === "hover during conversion" || kind === "hover after a second edit";
+    const reads = retry ? [1, 1, 2] : [1, 1];
+    expect(seen).toEqual(reads);
+    if (kind !== "hover after cancellation") {
+      check(await invoke(), owner.version === 1 ? "number" : owner.version === 2 ? "string" : "boolean");
+      expect(seen).toEqual([...reads, owner.version]);
+    }
+    expect(applied).toEqual(owner.version === 1 ? [] : owner.version === 2 ? [2] : [2, 3]);
+  } finally {
+    hold.dispose();
+    receipt.dispose();
+    conversion?.mockRestore();
+    token.dispose();
+    recorded.fireDocumentClosed(target);
+    recorded.fireDocumentClosed(owner);
   }
 });
