@@ -10,7 +10,7 @@ import { createVscodeApi, stubExtensionContext } from "./helpers/vscode-stub.js"
 const { vscode, recorded } = createVscodeApi({
   configuration: { activationMode: "on" },
   workspaceFolders: [{ uri: "file:///app", name: "app" }],
-  openDocuments: [{ uri: "file:///app/app.ts", languageId: "typescript", text: "" }],
+  openDocuments: [{ uri: "file:///app/app.ts", languageId: "typescript", text: "count(); sentinel();" }],
 });
 const document = Object.assign(vscode.workspace.textDocuments[0], { version: 1, isClosed: false });
 const publish = vi.fn();
@@ -47,7 +47,9 @@ const host = {
       super(new vscode.Position(line, character), new vscode.Position(endLine, endCharacter));
     }
   },
-  CodeAction: class {}, Diagnostic: class {}, CallHierarchyItem: class {}, CodeLens: class {},
+  CodeAction: class {}, CallHierarchyItem: class {}, CodeLens: class {},
+  Diagnostic: class { constructor(readonly range: unknown, readonly message: string) {} },
+  DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
   CompletionItem: class { constructor(readonly label: string) {} },
   CompletionTriggerKind: { Invoke: 0, TriggerCharacter: 1, TriggerForIncompleteCompletions: 2 },
   Location: class { constructor(readonly uri: unknown, readonly range: unknown) {} },
@@ -487,5 +489,66 @@ test("the SDK can dispatch a hover without waiting for unrelated writes to stop"
     token.dispose();
     script.dispose();
     recorded.fireDocumentClosed(target);
+  }
+});
+
+test.each([
+  "repeated write", "real change", "dirty sibling", "missing impact", "SDK cancellation",
+] as const)("the SDK settles passive Problems with %s", async scenario => {
+  const { client } = ctx.languageClient.sessions[0];
+  const watcher = sessionWatcher();
+  const owner = vscode.Uri.parse("file:///app/summary.ts");
+  const dirty = {
+    ...templateDocument("draft.ts", "export const draft = true;"), languageId: "typescript", isDirty: true,
+  };
+  const saveOwner = async (version: string) => {
+    await client.sendNotification("test/save", version);
+    watcher.fireChange(owner);
+  };
+  const delivered = () => publish.mock.calls.map(([uri, items]) => ({
+    uri: uri.toString(),
+    rows: items.map(({ message, range }) => [
+      message, range.start.line, range.start.character, range.end.line, range.end.character,
+    ]),
+  }));
+  const baseline = { uri: document.uri.toString(), rows: [["count", 0, 0, 0, 5], ["sentinel", 0, 9, 0, 17]] };
+  const repaired = { uri: baseline.uri, rows: [baseline.rows[1]] };
+  const pulls: unknown[] = [];
+  let crossing = true;
+  const barrier = client.onRequest("test/diagnosticRead", (request: unknown) => {
+    pulls.push(request);
+    if (!crossing) return null;
+    // Keep an identical writer active on any rescheduled pulls, but bound
+    // the counterexample if the SDK gets caught in a cancellation loop.
+    crossing = scenario === "repeated write" && pulls.length < 4;
+    if (scenario === "dirty sibling") recorded.fireDocumentOpened(dirty);
+    watcher.fireChange(owner);
+    return {
+      value: scenario === "real change" ? "superseded" : "repair",
+      loseReceipt: scenario === "missing impact",
+      cancel: scenario === "SDK cancellation",
+    };
+  });
+  try {
+    await client.sendNotification("test/finish", "problems");
+    await vi.waitFor(() => expect(delivered()).toEqual([baseline]), 10_000);
+    await saveOwner("repair");
+    await vi.waitFor(() => expect(publish.mock.calls.length).toBeGreaterThan(1), 10_000);
+    crossing = false;
+    const changed = scenario === "real change";
+    const latest = changed ? "superseded" : "repair";
+    // The full result from a withdrawn pull must never become the SDK's
+    // previous result. No intermediate empty collection may erase the sentinel.
+    const expected = [{ snapshot: "repair", previousResultId: "missing" }];
+    if (scenario !== "repeated write") expected.push({ snapshot: latest, previousResultId: "missing" });
+    expect(pulls).toEqual(expected);
+    expect(delivered()).toEqual([baseline, changed ? baseline : repaired]);
+    await saveOwner("restore");
+    await vi.waitFor(() => expect(delivered()).toEqual([baseline, changed ? baseline : repaired, baseline]), 10_000);
+    expect(pulls).toEqual([...expected, { snapshot: "restore", previousResultId: latest }]);
+    expect(document.version).toBe(1);
+  } finally {
+    barrier.dispose();
+    if (scenario === "dirty sibling") recorded.fireDocumentClosed(dirty);
   }
 });

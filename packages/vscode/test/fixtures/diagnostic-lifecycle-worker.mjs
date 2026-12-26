@@ -57,24 +57,30 @@ connection.onDocumentHighlight(() => ownerRead("highlights"));
 connection.languages.inlayHint.on(() => ownerRead("hints"));
 
 // The watched owner never opens. Give the SDK a chance to send its actual
-// delayed watcher batch before the old hover is released. Process that
+// delayed watcher batch before the old result is released. Process that
 // batch, then put its impact *after* the earlier response on the wire.
 let saved = "number";
 let batch;
+let written;
+connection.onNotification("test/save", value => { written = value; });
 connection.onDidChangeWatchedFiles(event => {
   if (batch) return batch.resolve(event);
+  const changed = written !== undefined && saved !== written;
+  if (changed) saved = written;
+  written = undefined;
   const marker = event.aureliaWatchImpact;
-  if (marker) void connection.sendNotification("aurelia/watchImpact", { ...marker, changed: false });
+  if (marker) void connection.sendNotification("aurelia/watchImpact", { ...marker, changed });
+  if (changed) void connection.languages.diagnostics.refresh();
 });
-async function closedRead() {
-  const snapshot = saved;
+async function crossWatch(method, request) {
   batch = Promise.withResolvers();
-  const next = await connection.sendRequest("test/watchRead", snapshot);
+  const next = await connection.sendRequest(method, request);
   if (next != null) {
     const { changes, aureliaWatchImpact: marker } = await batch.promise;
     const updated = changes.some(change => change.uri === ownerUri) ? next.value : saved;
     const changed = updated !== saved;
     saved = updated;
+    if (next.cancel) await connection.languages.diagnostics.refresh();
     void nextTurn().then(async () => {
       await connection.sendNotification("test/watchBatch", { changes, marker, changed });
       if (marker && !next.loseReceipt) {
@@ -83,10 +89,25 @@ async function closedRead() {
     });
   }
   batch = undefined;
+}
+async function closedRead() {
+  const snapshot = saved;
+  await crossWatch("test/watchRead", snapshot);
   return {
     contents: { kind: "markdown", value: "count: " + snapshot },
     range: { start: { line: 0, character: 5 }, end: { line: 0, character: 10 } },
   };
+}
+
+async function passiveReport(previousResultId) {
+  const snapshot = saved;
+  if (previousResultId) await crossWatch("test/diagnosticRead", { snapshot, previousResultId });
+  const issue = (message, character) => ({
+    message, range: { start: { line: 0, character }, end: { line: 0, character: character + message.length } },
+  });
+  const items = snapshot === "repair" ? [] : [issue("count", 0)];
+  items.push(issue("sentinel", 9));
+  return { kind: "full", resultId: snapshot, items };
 }
 
 connection.onHover(async params => {
@@ -106,15 +127,20 @@ connection.onHover(async params => {
   }
 });
 connection.onRequest("test/entered", () => entered.promise);
-connection.onNotification("test/finish", outcome.resolve);
+connection.onNotification("test/finish", mode => {
+  if (mode === "problems") saved = "missing";
+  outcome.resolve(mode);
+});
 connection.onShutdown(async () => {
   // Let a real failure go on the wire after shutdown starts but before its acknowledgement.
   stopping.resolve();
   await nextTurn();
 });
-connection.onRequest("textDocument/diagnostic", async ({ textDocument }) => {
+connection.onRequest("textDocument/diagnostic", async ({ textDocument, previousResultId }) => {
   entered.resolve(textDocument.uri);
   switch (await outcome.promise) {
+    case "problems":
+      return passiveReport(previousResultId);
     case "healthy":
       return { kind: "full", resultId: "ok", items: [] };
     case "failure":
