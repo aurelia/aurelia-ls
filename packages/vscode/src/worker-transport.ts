@@ -242,7 +242,9 @@ class WorkerLifetime {
     if (this.#exitCode != null || !isAureliaWorkerProgressMessage(message)) return;
     const snapshot = readAureliaWorkerProgressSnapshot(message.snapshot);
     if (snapshot == null || snapshot.sequence <= (this.#lastProgress?.snapshot.sequence ?? 0)) return;
-    const progress = { workerInstance: this.#workerInstance, snapshot };
+    // Admission also consumes this sample. An observer must not change its
+    // classification or advance the transport's last-seen sequence.
+    const progress = Object.freeze({ workerInstance: this.#workerInstance, snapshot: Object.freeze(snapshot) });
     this.#lastProgress = progress;
     const id = message.requestId;
     if (typeof id === "number" && Number.isSafeInteger(id) && id >= 0) {

@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { pathToFileURL } from "node:url";
-import { Worker } from "node:worker_threads";
+import { MessageChannel, Worker } from "node:worker_threads";
+import { AURELIA_WORKER_PROGRESS_SCHEMA } from "@aurelia-ls/language-server/protocol";
 import {
   CancellationTokenSource,
   createMessageConnection,
@@ -24,6 +25,43 @@ const WORKER_FIXTURE = path.resolve(
 );
 
 describe("Worker transport", () => {
+  test("a timing observer cannot change admission progress or hide the next sample", () => {
+    const { port1, port2 } = new MessageChannel();
+    const delivered: string[] = [];
+    let observed = 0;
+    const tr = createWorkerMessageTransports("in-process", {
+      createWorker: () => port1 as unknown as Worker,
+      timing: {
+        posted() {}, observed() {},
+        sampled(_worker, _id, sample) {
+          observed++;
+          Object.assign(sample, { sequence: 1000, phase: "workspace-discovery" });
+          throw new Error("observer failed");
+        },
+      },
+      onEvent(event) {
+        if (event.type === "progress") delivered.push(event.progress.snapshot.phase);
+      },
+    });
+    try {
+      const publish = (sequence: number, phase: string, requestId?: number) => port1.emit("message", {
+        aureliaWorkerProgress: AURELIA_WORKER_PROGRESS_SCHEMA, requestId,
+        snapshot: { sequence, phase, status: "started", elapsedMilliseconds: 1,
+          heapUsedBytes: 1, heapTotalBytes: 2, heapLimitBytes: 3, externalBytes: 0, omittedEventCount: 0 },
+      });
+      publish(1, "app-commit", 0);
+      publish(2, "type-system");
+      expect(observed).toBe(1);
+      expect(delivered).toEqual(["app-commit", "type-system"]);
+    } finally {
+      port1.emit("exit", 0);
+      tr.reader.dispose();
+      tr.writer.dispose();
+      port1.close();
+      port2.close();
+    }
+  });
+
   test("negotiates progress with the real server while preserving plain Worker clients", async () => {
     const server = path.resolve(import.meta.dirname, "../../language-server/out/main.js");
     for (const enabled of [true, false]) {
