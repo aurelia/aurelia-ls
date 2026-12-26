@@ -897,13 +897,7 @@ export class TypeSystemProjectBuilder {
       () => overlaySourceFiles.length,
     );
 
-    const moduleResolver = new ProjectModuleResolver(
-      project.rootDir, options, inputReadScope.host,
-      fileName => {
-        const owner = overlaySourcesByPath.get(canonicalTypeSystemPath(fileName))?.compilerContextFile ?? fileName;
-        return project.compilerOptions.configurationForFile(owner)?.options ?? options;
-      },
-    );
+    const moduleResolver = createTypeSystemModuleResolver(project, options, inputReadScope, overlaySourcesByPath);
     const host = measureTypeSystemProjectPhase(
       phases,
       'compiler-host',
@@ -1565,6 +1559,22 @@ function isTypeSystemProgramRootAdmission(
   )
     && isStaticEvaluationSource(admission.language)
     && isTypeSystemProgramRootSourceFile(admission.path);
+}
+
+// The resolver lives as long as the new Program. Create its callback outside
+// buildConfigured: V8 can otherwise share its closure context with the timed
+// createProgram callback, retaining previousProgram and every earlier donor.
+function createTypeSystemModuleResolver(
+  project: ProjectBootFrame,
+  options: ts.CompilerOptions,
+  inputReadScope: SemanticRuntimeProjectInputReadScope,
+  overlaySourcesByPath: ReadonlyMap<string, TypeSystemOverlaySource>,
+): ProjectModuleResolver {
+  const { rootDir, compilerOptions } = project;
+  return new ProjectModuleResolver(rootDir, options, inputReadScope.host, fileName => {
+    const owner = overlaySourcesByPath.get(canonicalTypeSystemPath(fileName))?.compilerContextFile ?? fileName;
+    return compilerOptions.configurationForFile(owner)?.options ?? options;
+  });
 }
 
 function createTypeSystemCompilerHost(

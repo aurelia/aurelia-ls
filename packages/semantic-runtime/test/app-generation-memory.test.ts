@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
+import { routerReviewApp } from './support/router-review-app.js';
 
 const run = promisify(execFile);
 const runtimeUrl = new URL('../out/index.js', import.meta.url).href;
@@ -35,6 +36,47 @@ test('releases unused snapshot state while the generation pool remains alive', a
   });
   expect(JSON.parse(stdout.trim())).toEqual({ released: true, retainedPoolStatesCreated: 2 });
 }, 35_000);
+
+test('a live incremental checker does not keep a chain of previous Programs through its module resolver', async () => {
+  const fixture = routerReviewApp();
+  try {
+    const script = `
+      import assert from 'node:assert/strict';
+      import { writeFileSync, readFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      import { setImmediate } from 'node:timers/promises';
+      import { createSemanticRuntime } from ${JSON.stringify(runtimeUrl)};
+      const workspaceRoot = ${JSON.stringify(fixture.root)};
+      const file = join(workspaceRoot, 'app.ts');
+      const text = readFileSync(file, 'utf8');
+      const runtime = await createSemanticRuntime({ workspaceRoot });
+      const open = () => runtime.openApp({ analysisDepth: 'binding-observation', templateAnalysisBreadth: 'resource-local' });
+      const history = [];
+      for (let i = 0; i < 6; i++) {
+        const current = text.replace('class App {}', 'class App { count = ' + i + '; }');
+        writeFileSync(file, current);
+        const program = (await open()).emission.typeSystem.program;
+        assert.equal(program.getSourceFile(file).text, current);
+        history.push(new WeakRef(program));
+      }
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await setImmediate();
+        globalThis.gc();
+      }
+      // Check an early generation, not immediate eviction of every possible warm donor.
+      const released = history.slice(0, 3).every(ref => ref.deref() == null);
+      const latest = (await open()).emission.typeSystem.program;
+      assert.equal(latest, history.at(-1).deref());
+      console.log(JSON.stringify({ released }));
+    `;
+    const { stdout } = await run(process.execPath, ['--expose-gc', '--input-type=module', '-e', script], {
+      timeout: 90_000, maxBuffer: 1024 * 1024, windowsHide: true,
+    });
+    expect(JSON.parse(stdout.trim())).toEqual({ released: true });
+  } finally {
+    fixture.dispose();
+  }
+}, 95_000);
 
 test.each(['clear', 'dispose-app'] as const)(
   'releases the app object graph after %s without requiring another app lookup',
