@@ -576,6 +576,12 @@ interface SemanticAppOpenPlan {
   readonly exactAuthoringScope: boolean;
   readonly includeCompilerOccurrencePrecedents: boolean;
   readonly authoringTemplateSourceFiles: readonly string[];
+  /** Editor occupancy to prove, separate from the query's selected authoring and project scope. */
+  readonly documentDemand?: {
+    readonly subject: string;
+    readonly files: readonly string[];
+    readonly supplementalSource?: string;
+  };
   readonly authoringTemplateLimit: number | null;
   readonly telemetry: OpenSemanticAppOptions['telemetry'];
   readonly nominatedEntry: NormalizedSemanticAppNominatedEntry | null;
@@ -672,6 +678,7 @@ export class SemanticRuntime {
     projectKey: string; bytes: number; value: SemanticRouterMigrationEditResult;
   }>();
   private readonly appsByCacheKey = new Map<string, SemanticApp>();
+  private readonly lastDocumentByGeneration = new WeakMap<ComputationGenerationReference, string>();
   private readonly lastProjectUse = new WeakMap<SemanticApp | AureliaTemplateOwnershipGeneration, number>();
   private projectUseOrdinal = 0;
   private readonly projectShapesByGenerationKey = new Map<string, SemanticProjectShapeCacheEntry>();
@@ -687,6 +694,8 @@ export class SemanticRuntime {
   readonly frameworkSupport: FrameworkSupportAuthority;
   readonly projectEvaluations: StaticProjectEvaluationComputationService;
   readonly typeSystemProjects: TypeSystemProjectComputationService;
+  /** @internal Publication authority, not a way to acquire an app. Its current
+   * generation may cover only templates.runtimeScope. Use openApp for full access. */
   readonly appAnalysisComputations: AureliaAppWorldProjectComputationService;
 
   private constructor(
@@ -1916,11 +1925,11 @@ export class SemanticRuntime {
     request: SemanticRuntimeAppQueryRequest,
     catalogRow: SemanticAppQueryCatalogRow,
     inquiryProfile: SemanticRuntimeInquiryProfile,
-  ): SemanticAppCachePreflight {
+  ): SemanticAppCachePreflight & { readonly canonicalRequest: SemanticRuntimeAppQueryRequest } {
     // Planning capture and compatible-app lookup are one synchronous routed preflight. Share only this exact proof;
     // retained-query validation and every publication/managed-operation boundary still create fresh scopes.
     const cachePreflightValidationScope = new ComputationReadValidationScope();
-    const plan = this.planOpenApp({
+    const selected = this.planOpenApp({
       projectKey: request.projectKey,
       sourceFilePath: appQuerySourceFilePath(request),
       analysisDepth: request.analysisDepth ?? routedAppQueryAnalysisDepth(request, catalogRow.minimumAnalysisDepth),
@@ -1937,24 +1946,79 @@ export class SemanticRuntime {
         inquiryProfile,
       },
     }, cachePreflightValidationScope, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request));
+    const canonicalRequest = bindProjectQueryPage(
+      this.pageIncarnation,
+      selected.project,
+      canonicalizeRuntimeAppQueryRequest(selected.project, request),
+      request.pagePolicy,
+    ) as SemanticRuntimeAppQueryRequest;
+    const plan = this.documentRuntimePlan(selected, canonicalRequest, cachePreflightValidationScope);
     const compact = request.kind === SemanticAppQueryKind.TemplateDocumentOwnership
       && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact);
-    const app = this.readAppCachePreflight(plan, cachePreflightValidationScope, compact ? 'compact-ownership' : undefined);
-    if (!compact || app.cachedApp || inquiryProfile !== 'lsp-cursor' || request.appRetention !== 'retain-app'
-      || plan.analysisDepth !== SemanticAppAnalysisDepth.RuntimeTopology
-      || plan.applicationEntrypointPolicy !== SemanticApplicationEntrypointPolicy.RequireSingleGraph
-      || plan.templateAnalysisBreadth !== SemanticTemplateAnalysisBreadth.ResourceLocal
-      || plan.includeAuthoringTemplates || plan.includeCompilerOccurrencePrecedents
-      || plan.nominatedEntry != null || plan.conventionTransformAdmissions.length > 0
+    const editorOwnership = compact && inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
+      && plan.analysisDepth === SemanticAppAnalysisDepth.RuntimeTopology
+      && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
+      && plan.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
+      && !plan.includeAuthoringTemplates && !plan.includeCompilerOccurrencePrecedents
+      && plan.nominatedEntry == null && plan.conventionTransformAdmissions.length === 0;
+    const app = this.readAppCachePreflight(plan, cachePreflightValidationScope,
+      editorOwnership ? 'editor-ownership' : compact ? 'compact-ownership' : undefined);
+    if (!editorOwnership || app.cachedApp
       // Leave valid but incompatible shapes to normal app replacement.
       // A revoked incumbent after editing is *not* such an app.
       || [...this.appsByCacheKey.values()].some(candidate =>
-        candidate.project.projectKey === plan.project.projectKey && candidate.isCurrent(cachePreflightValidationScope))) return app;
+        candidate.project.projectKey === plan.project.projectKey && candidate.isCurrent(cachePreflightValidationScope))) {
+      return { ...app, canonicalRequest };
+    }
     const previous = this.appAnalysisComputations.authorityFor(plan.project.projectKey).ownership();
     const ownership = previous?.readCommittedEmission().matchesProject(plan.project)
       && previous.isCurrent(cachePreflightValidationScope) ? previous : null;
     if (ownership) this.lastProjectUse.set(ownership, ++this.projectUseOrdinal);
-    return { ...app, ownership };
+    return { ...app, canonicalRequest, ownership };
+  }
+
+  private documentRuntimePlan(
+    plan: SemanticAppOpenPlan,
+    query: SemanticRuntimeAppQueryRequest,
+    validation: ComputationReadValidationScope,
+  ): SemanticAppOpenPlan {
+    const file = editorTemplateSubject(plan, query);
+    if (file == null) return plan;
+
+    // Keep active siblings warm only across the same verified project inputs.
+    // These are demands to prove again, never previous analyzer rows.
+    const previous = this.appAnalysisComputations.authorityFor(plan.project.projectKey).committed();
+    const incumbent = previous?.readCommittedEmission();
+    const scope = incumbent?.templates.runtimeScope;
+    if (previous && incumbent && scope && (!scope.files.includes(file)
+      || !semanticAppAnalysisDepthSatisfies(incumbent.analysisDepth, plan.analysisDepth))
+      && incumbent.project.inputGeneration === plan.project.inputGeneration
+      && previous.isCurrent(validation)) {
+      // Unlike app families, standalone files supplement the compiler itself.
+      // Pair the new subject with at most one recent standalone, not the
+      // entire editing history. Never use a writer as an authorized subject.
+      const { authoringFiles } = scope;
+      const last = authoringFiles.length === 1 ? authoringFiles[0]
+        : this.lastDocumentByGeneration.get(previous.computationAuthority);
+      const keep = last && last !== file && authoringFiles.includes(last)
+        ? plan.project.sourceOwnership.resolveWorkspacePath(last) : null;
+      const files = new Set(scope.files.filter(prior => !authoringFiles.includes(prior)));
+      files.add(file);
+      if (keep?.kind === 'resolved') files.add(keep.source.hostPath);
+      return {
+        ...plan,
+        // Opening an embedded sibling can ask for tokens before diagnostics.
+        // Do not tear down the current binding depth just to upgrade it again.
+        analysisDepth: semanticAppAnalysisDepthSatisfies(incumbent.analysisDepth, plan.analysisDepth)
+          ? incumbent.analysisDepth : plan.analysisDepth,
+        documentDemand: {
+          subject: file,
+          files: [...files].sort(),
+          supplementalSource: keep?.kind === 'resolved' ? keep.source.workspacePath : undefined,
+        },
+      };
+    }
+    return { ...plan, documentDemand: { subject: file, files: [file] } };
   }
 
   private answerAppWorldQuery(
@@ -1973,12 +2037,7 @@ export class SemanticRuntime {
     const cachedBefore = cachePreflight.cachedApp;
     const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
       && (cachedBefore == null || request.appRetention === 'dispose-app');
-    const canonicalRequest = bindProjectQueryPage(
-      this.pageIncarnation,
-      plan.project,
-      canonicalizeRuntimeAppQueryRequest(plan.project, request),
-      request.pagePolicy,
-    ) as SemanticRuntimeAppQueryRequest;
+    const { canonicalRequest } = cachePreflight;
     const routedPreflightCompletedAt = routedAnswerStartedAt == null ? null : performance.now();
     let openedApp: SemanticApp | null = null;
     let compiler = cachePreflight.ownership;
@@ -2042,6 +2101,12 @@ export class SemanticRuntime {
         }, request.pagePolicy ?? null, transaction);
       },
     );
+    const app = openedApp ?? cachedBefore;
+    if (plan.documentDemand && app && result.result === SemanticRuntimeAnswerResult.Answered
+      && (result.selection === SemanticRuntimeAnswerSelection.Exact
+        || result.selection === SemanticRuntimeAnswerSelection.NotApplicable)) {
+      this.lastDocumentByGeneration.set(app.analysisGenerationReference, plan.documentDemand.subject);
+    }
     const profiled = routedAnswerStartedAt == null || routedPreflightCompletedAt == null
       ? result
       : withRoutedAnswerProfile(
@@ -2638,7 +2703,7 @@ export class SemanticRuntime {
     const transactionToken = transaction?.token;
     const {
       project, analysisDepth, applicationEntrypointPolicy, templateAnalysisBreadth, includeAuthoringTemplates,
-      includeCompilerOccurrencePrecedents, authoringTemplateSourceFiles, authoringTemplateLimit,
+      includeCompilerOccurrencePrecedents, authoringTemplateLimit,
       nominatedEntry, conventionTransformAdmissionsIdentityKey,
     } = plan;
     if (
@@ -2656,8 +2721,22 @@ export class SemanticRuntime {
     if (existing != null) {
       return existing;
     }
-    const result = this.replaceProject(plan, transactionToken,
-      () => this.appAnalysisComputations.prepare(project, plan).commit());
+    const result = this.replaceProject(plan, transactionToken, () => {
+      const demand = plan.documentDemand;
+      const attempt = this.appAnalysisComputations.prepare(project, demand ? {
+        ...plan,
+        runtimeTemplateFiles: demand.files,
+        authoringTemplateSourceFiles: demand.supplementalSource
+          ? [...plan.authoringTemplateSourceFiles, demand.supplementalSource].sort() : plan.authoringTemplateSourceFiles,
+      } : plan);
+      if (demand?.supplementalSource && !attempt.candidateEmission.templates.runtimeScope) {
+        // A standalone sibling can introduce a writer absent from the requested
+        // graph. Never publish its broadened selection without a scope proof.
+        attempt.discard();
+        return this.appAnalysisComputations.prepare(project, plan).commit();
+      }
+      return attempt.commit();
+    });
     if (result.commit.state !== ComputationCommitState.Committed || result.committedGeneration == null) {
       throw computationCommitCurrentnessError(
         result.commit,
@@ -2685,14 +2764,14 @@ export class SemanticRuntime {
         templateAnalysisBreadth,
         includeAuthoringTemplates,
         includeCompilerOccurrencePrecedents,
-        authoringTemplateSourceFileCount: authoringTemplateSourceFiles.length,
+        authoringTemplateSourceFileCount: committedEmission.templates.authoringTemplateSourceFiles.length,
         authoringTemplateLimit,
         nominatedEntryIdentityKey: nominatedEntry?.identityKey ?? null,
         conventionTransformAdmissionsIdentityKey,
         kernelMarker,
       },
     );
-    this.appsByCacheKey.set(appCacheKey(plan), app);
+    this.appsByCacheKey.set(appCacheKey(plan, committedEmission.templates.runtimeScope != null), app);
     this.lastProjectUse.set(app, ++this.projectUseOrdinal);
     return app;
   }
@@ -2735,7 +2814,7 @@ export class SemanticRuntime {
   private readAppCachePreflight(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
-    projection?: 'compact-ownership',
+    projection?: 'compact-ownership' | 'editor-ownership',
   ): SemanticAppCachePreflight {
     const cachedApp = this.readCachedApp(plan, validationScope, projection);
     return Object.freeze({
@@ -2747,7 +2826,7 @@ export class SemanticRuntime {
   private readCachedApp(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
-    projection?: 'compact-ownership',
+    projection?: 'compact-ownership' | 'editor-ownership',
   ): SemanticApp | null {
     const exactCacheKey = appCacheKey(plan);
     const exact = this.appsByCacheKey.get(exactCacheKey);
@@ -4117,9 +4196,12 @@ export class SemanticApp {
   isCurrentForCacheRequest(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
-    projection?: 'compact-ownership',
+    projection?: 'compact-ownership' | 'editor-ownership',
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
+    const scope = this.committedEmission.templates.runtimeScope;
+    if (scope && projection !== 'editor-ownership'
+      && !plan.documentDemand?.files.every(file => scope.files.includes(file))) return false;
     if (plan.exactAuthoringScope && (this.cacheRequest.includeAuthoringTemplates !== includeAuthoringTemplates
       || this.cacheRequest.authoringTemplateLimit !== authoringTemplateLimit
       || this.cacheRequest.authoringTemplateSourceFileCount !== authoringTemplateSourceFiles.length)) return false;
@@ -4145,7 +4227,7 @@ export class SemanticApp {
       // A standalone owner can stay warm across that read, but not across an
       // arbitrary opt-out: even inventory observes authoring compiler worlds.
       return !budgetOmitted
-        && (templates.frontDoor.authoringCompilations.length === 0 || projection === 'compact-ownership');
+        && (templates.frontDoor.authoringCompilations.length === 0 || projection != null);
     }
     if (plan.exactAuthoringScope || budgetOmitted) {
       // The cap is spent on ordered owners, not files. A narrower selection can free a slot for a
@@ -4234,6 +4316,9 @@ export class SemanticApp {
     return {
       projectKey: this.project.projectKey,
       ...this.analysisShape(),
+      ...(emission.templates.runtimeScope == null ? {} : {
+        runtimeTemplateFileCount: emission.templates.runtimeScope.files.length,
+      }),
       includeCompilerOccurrencePrecedents: this.cacheRequest.includeCompilerOccurrencePrecedents,
       profile: {
         inquiryProfile: emission.profile.inquiryProfile,
@@ -5486,7 +5571,11 @@ export class SemanticApp {
     if (claimed != null) {
       return claimed;
     }
-    const value = readSemanticTemplateDocumentOwnership(this.runtime.workspace.store, this.emission, includeHandles(detail));
+    const scope = this.emission.templates.runtimeScope;
+    if (scope && includeHandles(detail)) throw new Error('Template handles require the complete app generation.');
+    const value = scope == null
+      ? readSemanticTemplateDocumentOwnership(this.runtime.workspace.store, this.emission, includeHandles(detail))
+      : readComponentTemplateOwnership(this.runtime.workspace.store, this.emission, scope.ownershipDefinitions);
     return ownershipAnswer(value);
   }
 
@@ -6939,8 +7028,46 @@ function roundMilliseconds(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
-function appCacheKey(plan: SemanticAppOpenPlan): string {
+/** A selector, not a routing hint, determines which file's answer is demanded.
+ * The compiler must still prove the complete ownership and incoming writer closure. */
+function editorTemplateSubject(
+  plan: SemanticAppOpenPlan,
+  request: SemanticRuntimeAppQueryRequest,
+): string | null {
+  if (request.appRetention !== 'retain-app' || !plan.includeAuthoringTemplates
+    || request.authoringTemplateSourceFiles != null || request.authoringTemplateLimit != null
+    || plan.applicationEntrypointPolicy !== SemanticApplicationEntrypointPolicy.RequireSingleGraph
+    || plan.templateAnalysisBreadth !== SemanticTemplateAnalysisBreadth.ResourceLocal
+    || plan.nominatedEntry != null || plan.conventionTransformAdmissions.length > 0
+    || plan.includeCompilerOccurrencePrecedents || request.includeTypeSurfaces
+    || request.detail != null && request.detail !== SemanticRuntimeDetail.Compact
+    || request.routerComparison != null) return null;
+
+  const { kind } = request;
+  const cursor = kind === SemanticAppQueryKind.TemplateCursorInfo;
+  const diagnostic = kind === SemanticAppQueryKind.AppDiagnostics || kind === SemanticAppQueryKind.TemplateDiagnostics;
+  const decoration = kind === SemanticAppQueryKind.TemplateSemanticTokens
+    || kind === SemanticAppQueryKind.TemplateFoldingRanges || kind === SemanticAppQueryKind.TemplateInlayHints;
+  if (!cursor && !diagnostic && !decoration) return null;
+  if (request.inquiryProfile !== 'lsp-cursor'
+    && !(diagnostic && request.inquiryProfile === 'lsp-diagnostics')) return null;
+  if (!decoration && (request.diagnosticProjection !== 'type-projection'
+    || plan.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation)) return null;
+
+  const subject = cursor ? request.cursor?.filePath : request.sourceFile?.filePath;
+  if (subject == null || !subject.endsWith('.html')
+    || plan.authoringTemplateSourceFiles.length !== 1 || plan.authoringTemplateSourceFiles[0] !== subject
+    || appQuerySourceFilePaths(request).some(file => file !== subject)) return null;
+  const selected = plan.project.sourceOwnership.resolveWorkspacePath(subject);
+  return selected.kind === 'resolved' && selected.source.admission.role === SourceFileRole.Template
+    ? selected.source.hostPath : null;
+}
+
+function appCacheKey(plan: SemanticAppOpenPlan, scoped = false): string {
   return JSON.stringify([
+    // Direct lookups (including public openApp and framework comparison)
+    // can never select a partial emission. Selection goes through the scope predicate.
+    scoped,
     plan.project.projectKey,
     plan.project.inputGeneration.revision,
     plan.frameworkProfile ?? plan.project.projectConfiguration.frameworkProfile,
@@ -7014,6 +7141,10 @@ function routedAnswerReuseKey(
   queries: readonly SemanticAppQuery[],
 ): string {
   const key = semanticRuntimePagePolicyReuseKey(policy);
+  if (preflight.plan.documentDemand != null) {
+    const owner = preflight.cachedApp?.analysisGenerationReference;
+    return JSON.stringify([key, 'document', owner?.computationId, owner?.runSequence]);
+  }
   if (!preflight.usingWiderGraph && !queries.some(query => query.detail === SemanticRuntimeDetail.Handles
     || query.kind === SemanticAppQueryKind.AppOverview
     || semanticAppQueryCatalogRow(query.kind).supportsPaging)) {

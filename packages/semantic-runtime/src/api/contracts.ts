@@ -1639,6 +1639,8 @@ export interface SemanticRuntimeQueryClaimDisposeProfileSummary {
 
 export interface SemanticRuntimeCachedAppSummary {
   readonly projectKey: string;
+  /** Present only for a document-scoped runtime. Includes requested files, not incidental writer dependencies. */
+  readonly runtimeTemplateFileCount?: number;
   readonly analysisDepth: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}`;
   readonly applicationEntrypointPolicy:
     | SemanticApplicationEntrypointPolicy

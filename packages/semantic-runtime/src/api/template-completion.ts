@@ -1210,7 +1210,10 @@ function blockedTemplateStartup(
 ): SemanticDiagnosticTemplateScope['blockedStartup'] {
   const ownership = emission.project.sourceOwnership;
   const selected = sourceFile == null ? null : ownership.resolveWorkspacePath(sourceFile.filePath);
-  const authoringOnly = emission.templates.resources.length === 0 && (request === 'template-file'
+  // A standalone document may be the only *runtime* demand in a mounted
+  // app. Use the complete schedule, not the set of occupied runtime rows.
+  const active = emission.templates.runtimeScope?.ownershipDefinitions ?? emission.templates.resources;
+  const authoringOnly = active.length === 0 && (request === 'template-file'
     || selections.some(selection => selection.lane === 'authoring'));
   if (request === 'template-file' && !authoringOnly) return undefined;
   for (const source of emission.evaluation.sources) {
