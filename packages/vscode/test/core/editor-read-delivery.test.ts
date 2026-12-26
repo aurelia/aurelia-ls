@@ -45,6 +45,98 @@ function fixture() {
   };
 }
 
+describe("resource-scoped hover policy", () => {
+  const schema = "aurelia-hover-policy/1";
+  const target = "candidate-5e3888dfe6";
+  const answer = { contents: "current" };
+  const position = { line: 2, character: 4 };
+  const uri = (key: string) => ({ toString: () => key });
+  const app = "file:///app/view.html", peer = "file:///peer/view.html";
+  function setup() {
+    const docs = [app, peer].map(key => ({ uri: uri(key), version: 1, languageId: "html" }));
+    const policies = new Map<string, unknown>([[app, "off"], [peer, target]]);
+    const listeners = new Set<(event: unknown) => void>();
+    const change = (key: string) => {
+      for (const listener of listeners) listener({
+        affectsConfiguration: (section: string, scope: ReturnType<typeof uri>) =>
+          section === "aurelia.routerComparison" && scope.toString() === key,
+      });
+    };
+    const workspace = {
+      textDocuments: docs,
+      getConfiguration: (section: string, scope: ReturnType<typeof uri>) => ({
+        get: (name: string) => section === "aurelia" && name === "routerComparison"
+          ? policies.get(scope.toString()) : undefined,
+      }),
+      onDidChangeConfiguration(listener: (event: unknown) => void) {
+        listeners.add(listener);
+        return { dispose() { listeners.delete(listener); } };
+      },
+    };
+    const capabilities = { experimental: { aureliaHoverPolicy: { schema, routerComparisons: [target] } } };
+    const client = { initializeResult: { capabilities }, protocol2CodeConverter: { asUri: uri } };
+    const m = createMiddleware({ workspace } as never, {} as never, { client, currentIncarnation: () => 1 } as never);
+    const token = new CancellationTokenSource();
+    const sent: unknown[] = [];
+    function read(key: string, afterWire?: () => Promise<void>) {
+      const doc = docs.find(d => d.uri.toString() === key)!;
+      const params = Object.freeze({ textDocument: { uri: key }, position });
+      return m.provideHover!(doc as never, position as never, token.token, (async () => {
+        const reply = await m.sendRequest!("textDocument/hover", params, token.token, (_type, values) => {
+          sent.push(values);
+          return Promise.resolve(answer) as never;
+        });
+        await afterWire?.();
+        return reply;
+      }) as never);
+    }
+    return { change, read, policies, sent, listeners, token, capabilities, client };
+  }
+
+  test("two open resources cannot borrow policy or survive their own setting changing and changing back", async () => {
+    const h = setup(), tail = gate(), converted = gate();
+    const stale = h.read(peer, async () => { converted.release(); await tail.wait(); });
+    await converted.wait();
+    expect(await h.read(app)).toBe(answer);
+    expect(h.sent).toMatchObject([
+      { aureliaHoverPolicy: { schema, scopeUri: peer, routerComparison: target } },
+      { aureliaHoverPolicy: { schema, scopeUri: app, routerComparison: "off" } },
+    ]);
+    expect(h.listeners.size).toBe(1);
+    h.policies.set(peer, "off");
+    h.change(peer);
+    h.policies.set(peer, target);
+    h.change(peer);
+    tail.release();
+    expect(await stale).toBeNull();
+    expect(h.listeners.size).toBe(0);
+    expect(await h.read(peer, async () => h.change(app))).toBe(answer);
+    expect(await h.read(peer, async () => { h.policies.set(peer, "off"); })).toBeNull();
+    expect(await h.read(peer)).toBe(answer);
+    expect(h.sent.at(-1)).toMatchObject({ aureliaHoverPolicy: { scopeUri: peer, routerComparison: "off" } });
+    expect(await h.read(app, async () => h.token.cancel())).toBeNull();
+    expect(h.listeners.size).toBe(0);
+  });
+
+  test("absent or malformed values, unsupported clients and nonmatching resources keep the original pull", async () => {
+    const h = setup();
+    for (const invalid of [false, null, {}, "latest", undefined]) {
+      h.policies.set(app, invalid);
+      expect(await h.read(app)).toBe(answer);
+    }
+    h.capabilities.experimental.aureliaHoverPolicy.schema = "unsupported";
+    expect(await h.read(peer)).toBe(answer);
+    h.capabilities.experimental.aureliaHoverPolicy.schema = schema;
+    h.client.protocol2CodeConverter.asUri = () => uri(app);
+    expect(await h.read(peer)).toBe(answer);
+    h.client.protocol2CodeConverter.asUri = () => { throw new Error("not available"); };
+    expect(await h.read(peer)).toBe(answer);
+    expect(h.sent).toHaveLength(8);
+    for (const packet of h.sent) expect(packet).not.toHaveProperty("aureliaHoverPolicy");
+    expect(h.listeners.size).toBe(0);
+  });
+});
+
 describe("editor read delivery", () => {
   afterEach(() => vi.useRealTimers());
   const old = { contents: "count: number" };

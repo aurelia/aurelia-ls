@@ -22,6 +22,7 @@ import {
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
   SemanticRuntimeAnswerSelection,
+  SemanticRuntimePageCursorProblemKind,
   SemanticSourceWorldCurrentnessKind,
   semanticWorkspaceDescriptorForRuntimeOptions,
   type SemanticAnalysisLimitationsResult,
@@ -3528,6 +3529,29 @@ describe("drainSemanticRuntimePages", () => {
       rowsForValue: (value) => value.rows,
       mergeValue: (_terminalValue, rows) => ({ rows }),
     })).rejects.toThrow("repeated a test row page cursor");
+  });
+
+  test.each([
+    [SemanticRuntimePageCursorProblemKind.Stale, "page-2", true],
+    [SemanticRuntimePageCursorProblemKind.Stale, "unrelated", false],
+    [SemanticRuntimePageCursorProblemKind.Malformed, "page-2", false],
+    [SemanticRuntimePageCursorProblemKind.QueryMismatch, "page-2", false],
+  ] as const)("only a proved stale continuation is a retriggerable refusal (%s, %s)", async (kind, cursor, stale) => {
+    const first = rowPageAnswer([1], null, "page-2", false, [], standardOpenAxes);
+    const invalid = rowPageAnswer([], cursor, null, false, [], {
+      ...standardOpenAxes, result: SemanticRuntimeAnswerResult.Invalid,
+    });
+    const readPage = vi.fn(async (requested?: string | null) => requested == null ? first : {
+      ...invalid, page: { ...invalid.page!, cursorProblem: { kind, message: "Restart paging." } },
+    });
+    const mergeValue = vi.fn();
+    const result = drainSemanticRuntimePages({
+      label: "test row", assertActive() {}, readPage, rowsForValue: value => value.rows, mergeValue,
+    });
+    if (stale) await expect(result).rejects.toMatchObject({ name: "SemanticRuntimeLspRequestAbortedError", reason: "stale" });
+    else await expect(result).rejects.toThrow("changed test row result while paging");
+    expect(readPage.mock.calls).toEqual([[undefined], ["page-2"]]);
+    expect(mergeValue).not.toHaveBeenCalled();
   });
 
   test.each([

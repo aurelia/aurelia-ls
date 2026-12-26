@@ -32,29 +32,50 @@ import {
 const corrected = "redesign-2595-a46dfd2565";
 const freeze = "freeze-5ca34bb1f0";
 const candidate = "candidate-5e3888dfe6";
+const policySchema = "aurelia-hover-policy/1";
 
 test("Worker polls shared cancellation for migration and preserves independent router hover settings", async () => {
   const app = routerReviewApp();
-  const worker = new Worker(new URL("../../out/main.js", import.meta.url));
+  const entry = process.env.AURELIA_LS_TEST_SERVER;
+  const worker = new Worker(entry == null ? new URL("../../out/main.js", import.meta.url) : path.resolve(entry));
   const connection = createMessageConnection(new PortMessageReader(worker), new PortMessageWriter(worker), undefined, {
     cancellationStrategy: { sender: new SharedArraySenderStrategy(), receiver: CancellationReceiverStrategy.Message },
   });
   const uri = fileUri(app.root, "app.html");
   const token = new CancellationTokenSource();
   let setting = "redesign-2595";
-  connection.onRequest(ConfigurationRequest.type, ({ items }) => items.map(item =>
-    item.scopeUri === uri && item.section === "aurelia.routerComparison" ? setting : null));
+  let pulls = 0;
+  connection.onRequest(ConfigurationRequest.type, ({ items }) => items.map(item => {
+    if (item.scopeUri !== uri || item.section !== "aurelia.routerComparison") return null;
+    pulls++;
+    return setting;
+  }));
   connection.listen();
   try {
-    await connection.sendRequest("initialize", {
+    const initialized = await connection.sendRequest("initialize", {
       processId: process.pid, rootUri: pathToFileURL(app.root).href, capabilities: { workspace: { configuration: true } },
+      initializationOptions: { hoverPolicy: policySchema },
     });
+    expect(initialized).toMatchObject({ capabilities: { experimental: { aureliaHoverPolicy: {
+      schema: policySchema, routerComparisons: expect.arrayContaining([corrected, candidate]),
+    } } } });
     await connection.sendNotification("initialized", {});
     openDocument(connection, uri, "html", shell);
-    const hover = async () => decodeHover(await connection.sendRequest(HoverRequest.type, {
-      textDocument: { uri }, position: { line: 0, character: 10 },
+    const hover = async (policy?: unknown) => decodeHover(await connection.sendRequest(HoverRequest.method, {
+      textDocument: { uri }, position: { line: 0, character: 10 }, aureliaHoverPolicy: policy,
     }, token.token));
     expect(await hover()).toMatch(/#2595.*`Report` at `\/reports`/i);
+    const off = { scopeUri: uri, schema: policySchema, routerComparison: "off" };
+    const ordinary = await hover(off);
+    expect(ordinary).toContain("Active: RC.2");
+    expect(ordinary).not.toContain("#2595");
+    expect(await hover({ ...off, routerComparison: corrected })).toContain("a46dfd2565");
+    expect(pulls).toBe(1);
+    for (const invalid of [{ ...off, scopeUri: uri + ".other" }, { ...off, schema: "other" },
+      { ...off, routerComparison: false }, { ...off, routerComparison: "latest" }]) {
+      expect(await hover(invalid)).toMatch(/#2595.*`Report` at `\/reports`/i);
+    }
+    expect(pulls).toBe(5);
     setting = corrected;
     expect(await hover()).toContain("a46dfd2565");
     setting = "off";
@@ -117,6 +138,9 @@ test("router preview follows an unsaved route declaration and undo without chang
     openDocument(connection, html, "html", shell);
     openDocument(connection, script, "typescript", declarations);
     const ordinary = await hover(0);
+    expect(decodeHover(await connection.sendRequest(HoverRequest.method, {
+      ...cursor(0), aureliaHoverPolicy: { scopeUri: html, schema: policySchema, routerComparison: corrected },
+    }))).toBe(ordinary); // No negotiation: only the ordinary configuration pull applies.
     expect(ordinary).toContain("**Aurelia** · `reports` → `Archive` · Active: RC.2");
     expect(ordinary).toContain("Lookup starts in `App` · matched by ID");
     expect(ordinary).toContain("href `/reports` · Address if accepted: `/archive`");

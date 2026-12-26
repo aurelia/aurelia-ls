@@ -21,6 +21,7 @@ import {
   SemanticAppQueryKind,
   SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
+  SemanticRuntimePageCursorProblemKind,
   type SemanticAttributeInterpretationExplanationResult,
   type SemanticAnalysisLimitationsResult,
   type SemanticApplicationEntrypointPolicy,
@@ -191,6 +192,7 @@ export interface SemanticRuntimeLspSessionOptions {
   readonly projectInputCurrentnessPolicy?: SemanticRuntimeProjectInputCurrentnessPolicy | null;
   /** Presentation metadata only; operation text always comes from the managed exact-read authority. */
   readonly openDocumentMetadata: (uri: DocumentUri) => SemanticRuntimeLspOpenDocumentMetadata | null;
+  readonly activeTemplateIdentity?: (fileName: string) => object | null;
   /** A linked editor may provide semantic input without owning the requested document URI. */
   readonly linkedPresentationUri?: (fileName: string) => DocumentUri | null | undefined;
   /** Publish one typed effect after the managed operation has passed final egress validation. */
@@ -355,6 +357,12 @@ export async function drainSemanticRuntimePages<
     if (firstAnswer == null) {
       firstAnswer = answer;
     } else {
+      // Another request can widen the admitted app between pages without
+      // changing any buffer. Discard the whole read, not the later rows.
+      if (answer.result === SemanticRuntimeAnswerResult.Invalid && cursor != null && answer.page?.cursor === cursor
+        && answer.page.cursorProblem?.kind === SemanticRuntimePageCursorProblemKind.Stale) {
+        throw new SemanticRuntimeLspRequestAbortedError("stale");
+      }
       assertSemanticRuntimePageAxis(options.label, "result", firstAnswer.result, answer.result);
       assertSemanticRuntimePageAxis(options.label, "selection", firstAnswer.selection, answer.selection);
       assertSemanticRuntimePageAxis(options.label, "coverage", firstAnswer.coverage, answer.coverage);
@@ -506,6 +514,7 @@ export class SemanticRuntimeLspSession {
   private readonly synchronizedReads = new Set<string>();
   private readonly documentUris: WorkspaceDocumentUris;
   private readonly openDocumentMetadata: SemanticRuntimeLspSessionOptions["openDocumentMetadata"];
+  private readonly activeTemplateIdentity: SemanticRuntimeLspSessionOptions["activeTemplateIdentity"];
   private readonly linkedPresentationUri: SemanticRuntimeLspSessionOptions["linkedPresentationUri"];
   private readonly publishEffect: SemanticRuntimeLspSessionOptions["publishEffect"];
   private readonly retiringSessions = new Set<Promise<void>>();
@@ -525,6 +534,7 @@ export class SemanticRuntimeLspSession {
     this.documentUris = options.documentUris;
     this.isWorkerRetiring = options.isWorkerRetiring;
     this.openDocumentMetadata = options.openDocumentMetadata;
+    this.activeTemplateIdentity = options.activeTemplateIdentity;
     this.linkedPresentationUri = options.linkedPresentationUri;
     this.publishEffect = options.publishEffect;
     const boundary = semanticWorkspaceBoundary(options.documentUris, []);
@@ -929,7 +939,7 @@ export class SemanticRuntimeLspSession {
     });
     return Object.freeze({
       descriptorKey: boundary.key,
-      session: new ManagedSemanticWorkspaceSession(runtimeOptions),
+      session: new ManagedSemanticWorkspaceSession({ ...runtimeOptions, activeTemplateIdentity: this.activeTemplateIdentity }),
     });
   }
 

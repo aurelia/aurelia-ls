@@ -501,10 +501,19 @@ export type ProjectConfigurationParserDiagnosticsOwner = "semantic-runtime" | "c
 export type TypeScriptProgramDiagnosticsOwner = "semantic-runtime" | "client";
 export type RouterComparison = NonNullable<SemanticAppQuery["routerComparison"]>;
 
+/** A resource-scoped workspace/configuration answer for this hover only. */
+export const AURELIA_HOVER_POLICY_SCHEMA = "aurelia-hover-policy/1" as const;
+export interface HoverPolicy {
+  readonly schema: typeof AURELIA_HOVER_POLICY_SCHEMA;
+  readonly scopeUri: string;
+  readonly routerComparison: RouterComparison | "off";
+}
+
 /** Client-owned workspace topology supplied before the server admits documents or projects. */
 export interface AureliaInitializeOptions {
   /** Opt in to receipts for explicitly marked watched-file batches. */
   readonly watchImpact?: typeof AURELIA_WATCH_IMPACT_SCHEMA;
+  readonly hoverPolicy?: typeof AURELIA_HOVER_POLICY_SCHEMA;
   /** This host registers an extension-lifetime F2 provider and calls the standard rename requests itself. */
   readonly clientRegistersRename?: boolean;
   /** Explicit hover preview for clients without resource-scoped workspace/configuration. */

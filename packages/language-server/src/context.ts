@@ -61,6 +61,7 @@ export interface ServerContext {
 
 export interface ServerClientSupport {
   configurationPull: boolean;
+  hoverPolicy?: boolean;
   configurationChangeRegistration: boolean;
   inlayHintRefresh: boolean;
   semanticTokensRefresh: boolean;
@@ -99,6 +100,7 @@ export function createServerContext(init: ServerContextInit): ServerContext {
     projectInputHost: watchedValues,
     projectInputCurrentnessPolicy: sourceTextOverlay,
     openDocumentMetadata: (uri) => sourceTextOverlay.metadata(uri),
+    activeTemplateIdentity: (fileName) => sourceTextOverlay.activeTemplateIdentity(fileName),
     linkedPresentationUri: (fileName) => sourceTextOverlay.linkedPresentationUri(fileName),
     publishEffect: (effect) => {
       switch (effect.kind) {

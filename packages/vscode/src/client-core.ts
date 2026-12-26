@@ -24,7 +24,7 @@ import type {
   Uri,
   WorkspaceFolder,
 } from "vscode";
-import { AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
+import { AURELIA_HOVER_POLICY_SCHEMA, AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
 import type {
   AnalysisChangedPayload,
   AureliaInitializeOptions,
@@ -1568,6 +1568,7 @@ export class AureliaLanguageClient {
         // Keep the native handle on the extension's lifetime and issue the RPCs via our facade.
         clientRegistersRename: true,
         watchImpact: AURELIA_WATCH_IMPACT_SCHEMA,
+        hoverPolicy: AURELIA_HOVER_POLICY_SCHEMA,
       } satisfies AureliaInitializeOptions,
       synchronize: { fileEvents },
       // The server requests one standard pull refresh after its semantic source

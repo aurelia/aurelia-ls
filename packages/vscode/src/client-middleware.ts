@@ -5,10 +5,12 @@ import type * as LanguageClientProtocol from "vscode-languageclient/node";
 import { LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import {
   AureliaProtocolRequest,
+  AURELIA_HOVER_POLICY_SCHEMA,
   AURELIA_TEMPLATE_CODE_ACTION_RESOLVE_SCHEMA,
   templateCodeActionResolveRefusalFromData,
   type ActiveNavigationProjection,
   type ActiveFormProjection,
+  type HoverPolicy,
   type TemplateCodeActionResolveRefusalKind,
 } from "@aurelia-ls/language-server/protocol";
 import {
@@ -19,7 +21,7 @@ import {
 import { AureliaCommand } from "./product-contract.js";
 import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
-import { hasSynchronizedLanguage } from "./client-languages.js";
+import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import { EditorReadDelivery } from "./core/editor-read-delivery.js";
 import type { WatchImpact } from "./core/watch-impact.js";
 import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
@@ -38,11 +40,13 @@ import {
 } from "./workspace-edit-versions.js";
 
 type MiddlewareRawClient = {
+    readonly initializeResult?: { readonly capabilities: { readonly experimental?: unknown } };
     sendRequest<T>(method: string, params?: unknown, token?: CancellationToken): Promise<T>;
     code2ProtocolConverter: {
       asCodeActionSync(action: CodeAction): LanguageClientProtocol.CodeAction;
     };
     protocol2CodeConverter: {
+      asUri?(uri: string): Uri;
       asCodeAction(action: LanguageClientProtocol.CodeAction, token: CancellationToken): Promise<CodeAction | undefined>;
     };
 };
@@ -343,7 +347,17 @@ function contextualRequests(
     const { raw, incarnation, key } = target;
     if (!key) return next(type, params, token);
     const contextual = (value: unknown) => Array.isArray(value) ? value.some(marked) : marked(value);
-    const send = () => next(type, params, token);
+    const send = (attempt: { policy?: { current(): boolean; dispose(): void } }) => {
+      if (method === "textDocument/hover" && raw && !token?.isCancellationRequested && params && typeof params === "object"
+        && target.language && TEMPLATE_LANGUAGE_IDS.has(target.language) && !attempt.policy) {
+        const policy = hoverPolicy(vscode, raw, key);
+        if (policy) {
+          attempt.policy = policy;
+          return next(type, { ...params, aureliaHoverPolicy: policy.answer }, token);
+        }
+      }
+      return next(type, params, token);
+    };
     // Both protocol methods admit a null result, though the generic SDK
     // middleware signature can't narrow its result type by method.
     const guarded = delivery().request(method, { ...target, key }, token, send, contextual) as ReturnType<typeof send>;
@@ -361,6 +375,41 @@ function contextualRequests(
       return { ...result, contents: { kind: "plaintext", value: `${subject} unavailable. ${hidden}` } };
     });
   };
+}
+
+/** Mirror the SDK's workspace/configuration lookup on the exact protocol
+ * resource, not the active editor, workspace folder or language override.
+ * No setting is retained across sends, including a retry of the same hover. */
+function hoverPolicy(vscode: VscodeApi, client: MiddlewareRawClient, scopeUri: string) {
+  const offered = client.initializeResult?.capabilities.experimental;
+  if (!offered || typeof offered !== "object" || !("aureliaHoverPolicy" in offered)) return;
+  const policy = offered.aureliaHoverPolicy;
+  if (!policy || typeof policy !== "object" || !("schema" in policy) || policy.schema !== AURELIA_HOVER_POLICY_SCHEMA
+    || !("routerComparisons" in policy) || !Array.isArray(policy.routerComparisons)) return;
+  try {
+    const resource = client.protocol2CodeConverter.asUri?.(scopeUri);
+    if (!resource || resource.toString() !== scopeUri) return;
+    const read = () => vscode.workspace.getConfiguration("aurelia", resource).get("routerComparison");
+    const value = read();
+    if (typeof value !== "string" || (value !== "off" && !policy.routerComparisons.includes(value))) return;
+    const answer: HoverPolicy = {
+      schema: AURELIA_HOVER_POLICY_SCHEMA, scopeUri, routerComparison: value as HoverPolicy["routerComparison"],
+    };
+    let changed = false;
+    const subscription = vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("aurelia.routerComparison", resource)) changed = true;
+    });
+    return {
+      answer,
+      current() {
+        try { return !changed && read() === value; } catch { return false; }
+      },
+      dispose() { subscription.dispose(); },
+    };
+  } catch {
+    // Unknown or unavailable settings keep the original server pull.
+    return;
+  }
 }
 
 function providerMiddleware(

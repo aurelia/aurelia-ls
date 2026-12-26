@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
 import { CodeActionTriggerKind, type CodeAction, type Hover } from "vscode-languageserver/node";
 import {
@@ -157,6 +158,42 @@ test("the first card and a sibling's embedded validation retain only their deman
     }]);
     await card(first, "string");
     expect(await snapshot()).not.toHaveProperty("runtimeTemplateFileCount");
+  } finally {
+    await s.close();
+  }
+}, 60_000);
+
+test("the first refreshed Problem can serve a previously requested sibling but not an unrequested or reopened tab", async () => {
+  const s = session(application());
+  const { connection, uri, pullDiagnostics, snapshot } = s;
+  const script = uri("first.ts");
+  const original = fs.readFileSync(fileURLToPath(script), "utf8");
+  const repaired = original.replace("title: string", "typo = true; title: string");
+  const primary = uri("first.html"), sibling = uri("other.html");
+  try {
+    await s.start(first);
+    openDocument(connection, script, "typescript", original);
+    openDocument(connection, sibling, "html", other);
+    openDocument(connection, uri("spare.html"), "html", "<p>${name}</p>");
+    const initial = await pullDiagnostics(primary);
+    expect(initial).toMatchObject([{ code: "missing-expression-member" }]);
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
+    const rows = await pullDiagnostics(sibling);
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(2);
+    changeDocument(connection, script, repaired, 2);
+    expect(await pullDiagnostics(primary)).toEqual([]);
+    // Both earlier subjects must be re-proved in the fresh app before
+    // the second pull, not the entire set of documents that happen to be open.
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(2);
+    expect(await pullDiagnostics(sibling)).toEqual(rows);
+
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: sibling } });
+    openDocument(connection, sibling, "html", other);
+    changeDocument(connection, script, original, 3);
+    expect(await pullDiagnostics(primary)).toMatchObject([{ code: initial[0]!.code, range: initial[0]!.range }]);
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
+    expect(await pullDiagnostics(sibling)).toEqual(rows);
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(2);
   } finally {
     await s.close();
   }

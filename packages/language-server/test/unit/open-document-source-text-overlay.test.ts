@@ -81,6 +81,37 @@ afterEach(() => {
 });
 
 describe("OpenDocumentSourceTextOverlay", () => {
+  test("diagnostic demand belongs only to one still-open, unchanged template presentation", () => {
+    const root = path.resolve("workspace/open-document-overlay");
+    const file = path.join(root, "app.html");
+    const script = path.join(root, "app.ts");
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(root).href);
+    const documents = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(documents, uris);
+    const view = TextDocument.create(uris.uriForHostPath(file), "html", 1, "<p>initial</p>");
+    const identity = () => overlay.activeTemplateIdentity(file);
+    expect(identity()).toBeNull();
+    documents.add(view);
+    const initial = identity();
+    expect(initial).toEqual({});
+    documents.add(TextDocument.create(uris.uriForHostPath(script), "typescript", 1, "export class App {}"));
+    expect(identity()).toBe(initial);
+    expect(overlay.activeTemplateIdentity(script)).toBeNull();
+    documents.add(TextDocument.update(view, [{ text: "<p>updated</p>" }], 2));
+    const edited = identity();
+    expect(edited).not.toBe(initial);
+    expect(edited).not.toBeNull();
+    documents.remove(view.uri);
+    expect(identity()).toBeNull();
+    documents.add(view);
+    expect(identity()).not.toBe(edited);
+    expect(identity()).not.toBeNull();
+    const alias = view.uri.replace("app.html", "%61pp.html");
+    documents.add(TextDocument.create(alias, "html", 1, "<p>different</p>"));
+    expect(identity()).toBeNull();
+  });
+
   test("resolves a filesystem host path through the workspace URI projection", () => {
     const root = path.resolve("workspace/open-document-overlay");
     const fileName = path.join(root, "src/app.ts");

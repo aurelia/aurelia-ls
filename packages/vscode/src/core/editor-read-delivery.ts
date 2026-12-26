@@ -24,6 +24,7 @@ interface Attempt {
   readonly token?: CancellationToken;
   contextual: boolean;
   modified: boolean;
+  policy?: { current(): boolean; dispose(): void };
 }
 
 // The SDK calls sendRequest inside a provider, then converts its result.
@@ -90,12 +91,12 @@ export class EditorReadDelivery {
    * A direct protocol caller without a provider gets the same wire guard. */
   request<T>(
     method: string, target: Target, token: CancellationToken | undefined,
-    send: () => Promise<T>, contextual: (value: T) => boolean,
+    send: (attempt: Pick<Attempt, "policy">) => Promise<T>, contextual: (value: T) => boolean,
   ): Promise<T | null> {
     const attempt = invocation.getStore();
     const run = async (turn: Attempt) => {
       try {
-        const result = await send();
+        const result = await send(turn);
         turn.contextual = contextual(result);
         return result;
       } catch (error) {
@@ -148,13 +149,14 @@ export class EditorReadDelivery {
         if (!current()) throw error;
         continue;
       } finally {
+        turn.policy?.dispose();
         watches?.end();
       }
       if (turn.modified && hover && !attempt && current()) {
         await waitForHoverRetry(token);
         if (current()) continue;
       }
-      if (!current()) return withdraw();
+      if (!current() || (turn.policy && !turn.policy.current())) return withdraw();
       // Raw watcher noise doesn't establish that a closed input changed.
       // Closed-file proofs stay with the server; route/form projections
       // retain their stricter workspace-wide input guard.

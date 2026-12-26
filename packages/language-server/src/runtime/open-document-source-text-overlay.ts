@@ -11,7 +11,7 @@ import {
   type SemanticRuntimeSourceTextOverlay,
 } from "@aurelia-ls/semantic-runtime";
 import { isHostPathAtOrUnder, type WorkspaceDocumentUris } from "../utils/document-uri.js";
-import { isAnalyzedSourceDocumentUri } from "../utils/document-kind.js";
+import { isAnalyzedSourceDocumentUri, isTemplateDocument } from "../utils/document-kind.js";
 import type { SemanticRuntimeLspOpenDocumentMetadata } from "./semantic-runtime-session.js";
 
 export interface OpenTextDocumentStore {
@@ -28,6 +28,7 @@ export type OpenTextDocumentListener = (
 
 interface IndexedOpenDocument {
   readonly document: TextDocument;
+  readonly identity: object;
   readonly canonicalKey: string;
   readonly directLeaf: string | null;
   /** Pin the link at open: a later junction replacement must not move this buffer's edits. */
@@ -162,6 +163,15 @@ export class OpenDocumentSourceTextOverlay implements
     const document = this.openDocument(uri);
     if (!document) return null;
     return { uri: document.uri, languageId: document.languageId, version: document.version };
+  }
+
+  /** Filter only a previously requested diagnostic cohort. Pass no text or
+   * metadata to the runtime; even a same-version reopen has a new identity. */
+  activeTemplateIdentity(fileName: string): object | null {
+    const document = this.openDocumentForFileName(fileName);
+    if (!document || !isTemplateDocument(document) || this.retargeted(document)) return null;
+    const input = this.documentsByUri.get(document.uri);
+    return input && !this.isShared(input) ? input.identity : null;
   }
 
   inspect(uri: string): OpenPresentation | null {
@@ -374,6 +384,7 @@ export class OpenDocumentSourceTextOverlay implements
     const hostPath = fileName ?? this.documentUris.hostPath(document.uri);
     const indexed: IndexedOpenDocument = {
       document,
+      identity: {},
       canonicalKey,
       directLeaf: hostPath == null ? null : path.win32.basename(hostPath).toLowerCase(),
       physical,

@@ -71,6 +71,8 @@ import {
 import { mapBindingUncertaintyExplanationCodeAction } from "../mapping/binding-uncertainty-explanation.js";
 import { mapAttributeInterpretationExplanationCodeAction } from "../mapping/attribute-interpretation-explanation.js";
 import {
+  AURELIA_HOVER_POLICY_SCHEMA,
+  type HoverPolicy,
   templateCodeActionResolveRefusal,
   type RouterComparison,
   type RenameCandidateRefusalData,
@@ -180,14 +182,22 @@ function capturePresentation(ctx: ServerContext, uri: string): () => void {
   };
 }
 
-/** Pull per-resource presentation policy outside the managed semantic operation. */
+/** Resolve per-resource presentation policy outside the managed operation.
+ * The SDK may supply the exact answer with the request. Otherwise a later
+ * diagnostic can run an entire compilation before the Worker sees the reply. */
 async function hoverRouterComparison(
   ctx: ServerContext,
-  uri: string,
+  params: TextDocumentPositionParams & { readonly aureliaHoverPolicy?: HoverPolicy },
   token: CancellationToken,
 ): Promise<RouterComparison | undefined> {
   if (!ctx.clientSupport.configurationPull) return ctx.routerComparison;
+  const uri = params.textDocument.uri;
   if (!ctx.ownsDocument(uri) || !isTemplateDocument({ uri }) || token.isCancellationRequested) return;
+  const policy = params.aureliaHoverPolicy;
+  if (ctx.clientSupport.hoverPolicy && policy?.schema === AURELIA_HOVER_POLICY_SCHEMA && policy.scopeUri === uri) {
+    if (policy.routerComparison === "off") return;
+    if (isRouterMigrationTarget(policy.routerComparison)) return policy.routerComparison;
+  }
   const stop = observeWorkerConfiguration();
   try {
     // A Worker receives a poll-only SharedArrayBuffer token. Passing it to an
@@ -631,7 +641,7 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
     const assertCurrent = capturePresentation(ctx, uri);
     if (!token.isCancellationRequested && isScriptDocument(params.textDocument)
       && !ctx.presentations.mayBeNavigationTarget(uri, params.position)) return null;
-    const target = await hoverRouterComparison(ctx, uri, token);
+    const target = await hoverRouterComparison(ctx, params, token);
     return documentRequest(ctx, "hover", token, uri, () => null, async guard => {
       const hover = await handleHover(ctx, params, guard, target);
       assertCurrent();

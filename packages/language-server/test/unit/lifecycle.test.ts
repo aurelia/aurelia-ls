@@ -291,6 +291,7 @@ describe("initialization", () => {
     expect(harness.ctx.routerComparison).toBeUndefined();
     expect(harness.clientSupport).toEqual({
       configurationPull: true,
+      hoverPolicy: false,
       configurationChangeRegistration: true,
       diagnosticRefresh: true,
       inlayHintRefresh: true,

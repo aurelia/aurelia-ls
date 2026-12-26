@@ -22,7 +22,9 @@ import {
 } from "vscode-languageserver/node";
 import path from "node:path";
 import type { ServerContext } from "../context.js";
-import { AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolNotification, isWatchImpactMarker } from "../protocol.js";
+import {
+  AURELIA_HOVER_POLICY_SCHEMA, AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolNotification, isWatchImpactMarker,
+} from "../protocol.js";
 import type {
   AnalysisChangedPayload,
   AureliaInitializeOptions,
@@ -290,6 +292,7 @@ export function handleInitialize(ctx: ServerContext, params: InitializeParams): 
   ctx.routerComparison = options.routerComparison;
   lifecycleRefreshState(ctx).watchImpact = options.watchImpact === AURELIA_WATCH_IMPACT_SCHEMA;
   ctx.clientSupport.configurationPull = params.capabilities.workspace?.configuration === true;
+  ctx.clientSupport.hoverPolicy = ctx.clientSupport.configurationPull && options.hoverPolicy === AURELIA_HOVER_POLICY_SCHEMA;
   ctx.clientSupport.configurationChangeRegistration =
     params.capabilities.workspace?.didChangeConfiguration?.dynamicRegistration === true;
   ctx.clientSupport.inlayHintRefresh = params.capabilities.workspace?.inlayHint?.refreshSupport === true;
@@ -299,7 +302,12 @@ export function handleInitialize(ctx: ServerContext, params: InitializeParams): 
 
   return {
     capabilities: {
-      ...(options.watchImpact && { experimental: { aureliaWatchImpact: options.watchImpact } }),
+      ...(options.watchImpact || ctx.clientSupport.hoverPolicy ? { experimental: {
+        ...(options.watchImpact && { aureliaWatchImpact: options.watchImpact }),
+        ...(ctx.clientSupport.hoverPolicy && { aureliaHoverPolicy: {
+          schema: AURELIA_HOVER_POLICY_SCHEMA, routerComparisons: SEMANTIC_ROUTER_MIGRATION_TARGETS,
+        } }),
+      } } : {}),
       textDocumentSync: TextDocumentSyncKind.Incremental,
       completionProvider: { triggerCharacters: ["<", " ", ".", ":", "@", "$", "{"] },
       hoverProvider: true,
@@ -357,6 +365,7 @@ function initializeOptions(value: unknown): AureliaInitializeOptions {
     routerComparison,
     clientRegistersRename,
     watchImpact: options["watchImpact"] === AURELIA_WATCH_IMPACT_SCHEMA ? AURELIA_WATCH_IMPACT_SCHEMA : undefined,
+    hoverPolicy: options["hoverPolicy"] === AURELIA_HOVER_POLICY_SCHEMA ? AURELIA_HOVER_POLICY_SCHEMA : undefined,
     excludedWorkspaceRootUris: initializeUriArrayOption(options, "excludedWorkspaceRootUris"),
     projectRootHintUris: initializeUriArrayOption(options, "projectRootHintUris"),
     projectConfigurationParserDiagnostics: initializeProjectConfigurationParserDiagnosticsOption(options),
