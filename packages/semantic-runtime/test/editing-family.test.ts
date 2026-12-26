@@ -90,6 +90,10 @@ test('a closed owner edit and its reversal change the eligible family without le
   try {
     const alpha = await ask(a.root);
     const beta = await ask(b.root);
+    const betaReferences = await runtime.answerAppQuery({
+      ...request, kind: 'template-references', cursor: query(b.root).cursor,
+    });
+    expect(betaReferences).toMatchObject({ result: 'answered', coverage: 'complete' });
     const files = (answer: typeof alpha) => (answer.value as SemanticTemplateRenameResult)
       .edits.map(edit => path.resolve(runtime.workspace.rootDir, edit.source!.path!));
     for (const [result, root] of [[alpha, a.root], [beta, b.root]] as const) {
@@ -98,13 +102,37 @@ test('a closed owner edit and its reversal change the eligible family without le
     const owner = path.join(a.root, 'latent.ts');
     overlay.set(owner, dormant.replace('extends Base {}', "{ label = 'local'; }"));
     expect(receipt(alpha)!.isCurrent()).toBe(false);
-    expect(receipt(beta)!.isCurrent()).toBe(true);
+    // The local reference set does not read alpha. The edit also proves
+    // that alpha does not import beta's declaration, so recheck that proof.
+    expect(receipt(betaReferences)!.isCurrent()).toBe(true);
+    expect(receipt(beta)!.validate()).toMatchObject({
+      isCurrent: false, changedReadKeys: [runtime.workspace.projectInputAuthority.fileContentReadKey(owner)],
+    });
     const narrowed = await ask(a.root);
     expect(files(narrowed)).toEqual(['app.html', 'base.ts'].map(name => path.join(a.root, name)));
-    expect((await ask(b.root)).value).toEqual(beta.value);
+    const rechecked = await ask(b.root);
+    expect(rechecked.value).toEqual(beta.value);
+    expect(receipt(rechecked)!.isCurrent()).toBe(true);
     overlay.delete(owner);
     expect(receipt(narrowed)!.isCurrent()).toBe(false);
     expect((await ask(a.root)).value).toEqual(alpha.value);
+    const restored = await ask(b.root);
+    expect(restored.value).toEqual(beta.value);
+
+    // The very same closed file can instead become a real consumer of
+    // beta's member. Its template is outside beta's edit authority.
+    const peer = path.relative(a.root, path.join(b.root, 'base')).replaceAll('\\', '/');
+    overlay.set(owner, dormant.replace('./base', peer));
+    expect(receipt(restored)!.isCurrent()).toBe(false);
+    const shared = await ask(b.root);
+    expect(shared).toMatchObject({
+      coverage: 'open', value: { status: 'not-available', reason: 'shared-template-targets', edits: [] },
+    });
+    expect(receipt(betaReferences)!.isCurrent()).toBe(true);
+    overlay.delete(owner);
+    expect(receipt(shared)!.isCurrent()).toBe(false);
+    expect((await ask(b.root)).value).toEqual(beta.value);
+    expect(receipt(betaReferences)!.isCurrent()).toBe(true);
   } finally { runtime.retireWorkspaceIncarnation(); a.dispose(); b.dispose(); }
 }, 90_000);
 
