@@ -41,6 +41,8 @@ export interface TypeSystemOverlaySource {
   readonly diagnosticPolicy: TypeSystemOverlayDiagnosticPolicy;
   readonly originKey: string;
   readonly compilerContextFile?: string;
+  /** Every type import was generated from a declaration, not supplied by an author. */
+  readonly declarationImportsOnly?: true;
   readonly segments: readonly TypeSystemOverlaySourceSegment[];
 }
 

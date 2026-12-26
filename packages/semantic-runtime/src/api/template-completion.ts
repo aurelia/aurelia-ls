@@ -2092,7 +2092,7 @@ function buildTemplateOverlayChecker(
   const overlayTypeSystem = new TypeSystemProjectBuilder(emission.typeSystem.programSources).build(
     emission.project,
     emission.evaluation,
-    { overlaySources },
+    { overlaySources, templateImportBase: emission.typeSystem },
   );
   const selectionsByOriginKey = new Map<string, TemplateOverlayDiagnosticSelection>();
   for (const selection of overlaySelections) {

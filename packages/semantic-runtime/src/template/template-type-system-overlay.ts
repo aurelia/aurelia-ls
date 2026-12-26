@@ -406,7 +406,11 @@ export class TemplateTypeSystemOverlayBuilder {
     this.appendRootAliases(builder, resource.runtimeAnalysis.scopes.rootScope, overlayFileName);
     this.appendTemplateExpressionProbes(frame);
     this.appendFooter(builder);
-    return new TemplateTypeSystemOverlayEmission(builder.build(), frame.probes, frame.skipped);
+    return new TemplateTypeSystemOverlayEmission(
+      { ...builder.build(), declarationImportsOnly: true },
+      frame.probes,
+      frame.skipped,
+    );
   }
 
   private overlayBuildFrame(

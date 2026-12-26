@@ -87,10 +87,10 @@ export function moduleSpecifierForGeneratedTypeScriptSource(
   generatedFileName: string,
   targetFileName: string,
 ): string {
-  const relative = path.relative(path.dirname(generatedFileName), targetFileName)
-    .replace(/\\/g, '/')
-    .replace(/\.[cm]?[tj]sx?$/, '');
-  return relative.startsWith('.') ? relative : `./${relative}`;
+  // This is a type-only edge to a known declaration, not a request for
+  // extension substitution. Across volumes path.relative returns an absolute path.
+  const relative = path.relative(path.dirname(generatedFileName), targetFileName).replace(/\\/g, '/');
+  return path.isAbsolute(relative) || relative.startsWith('.') ? relative : `./${relative}`;
 }
 
 export function quotedTypeScriptStringLiteral(value: string): string {

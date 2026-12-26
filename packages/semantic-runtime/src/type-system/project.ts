@@ -37,6 +37,7 @@ import {
   canonicalTypeSystemPath,
   canonicalTypeSystemSourcePath,
   isDefaultLibrarySourceFile,
+  sameTypeSystemSourcePath,
 } from './source-file-path.js';
 import {
   createTypeSystemOverlaySourceFile,
@@ -175,6 +176,8 @@ export interface TypeSystemProjectBuildOptions {
    * controller, router, or plugin surfaces in TypeScript without growing a second checker setup path.
    */
   readonly overlaySources?: readonly TypeSystemOverlaySource[];
+  /** Template imports name declarations from this checker, never additional module-discovery roots. */
+  readonly templateImportBase?: TypeSystemProject;
   /** Prior checker project offered to TypeScript for supported structural Program reuse under a fresh input host. */
   readonly previousProject?: TypeSystemProject | null;
 }
@@ -898,6 +901,7 @@ export class TypeSystemProjectBuilder {
     );
 
     const moduleResolver = createTypeSystemModuleResolver(project, options, inputReadScope, overlaySourcesByPath);
+    const templateImports = templateImportFileNames(buildOptions.templateImportBase, config);
     const host = measureTypeSystemProjectPhase(
       phases,
       'compiler-host',
@@ -908,6 +912,7 @@ export class TypeSystemProjectBuilder {
         project.rootDir,
         inputReadScope,
         moduleResolver,
+        templateImports,
       ),
       () => sourceFiles.byPath.size,
     );
@@ -1065,6 +1070,8 @@ function sameTypeSystemOverlaySource(
     && left.scriptKind === right.scriptKind
     && left.diagnosticPolicy === right.diagnosticPolicy
     && left.originKey === right.originKey
+    && left.compilerContextFile === right.compilerContextFile
+    && left.declarationImportsOnly === right.declarationImportsOnly
     && left.segments.length === right.segments.length
     && left.segments.every((segment, index) => {
       const candidate = right.segments[index]!;
@@ -1577,6 +1584,40 @@ function createTypeSystemModuleResolver(
   });
 }
 
+// A sibling's generated import must not introduce a new declaration (and
+// possibly a global augmentation) into the selected template's Program.
+// Match the exact configured checker even when a rebind replaced its config
+// object. Retain only file names in the new host, not the previous Program.
+function templateImportFileNames(
+  base: TypeSystemProject | undefined,
+  config: ProjectCompilerConfiguration | null,
+): ReadonlyMap<string, string> | null {
+  if (base == null) return null;
+  const owner = config == null ? base : base.diagnosticPrograms().find(candidate =>
+    candidate.configFilePath != null && sameTypeSystemSourcePath(candidate.configFilePath, config.configFilePath));
+  const files = new Map<string, string>();
+  if (owner != null) {
+    for (const source of owner.program.getSourceFiles()) {
+      if (!owner.readOverlaySourceForProgramSourceFile(source)) {
+        files.set(canonicalTypeSystemPath(source.fileName), source.fileName);
+      }
+    }
+  }
+  return files;
+}
+
+function resolveTemplateImport(
+  files: ReadonlyMap<string, string>,
+  containingFile: string,
+  specifier: string,
+): ts.ResolvedModuleWithFailedLookupLocations {
+  const target = path.resolve(path.dirname(containingFile), specifier);
+  const resolvedFileName = files.get(canonicalTypeSystemPath(target));
+  if (resolvedFileName == null) return { resolvedModule: undefined };
+  const extension = /\.d\.[cm]?ts$/iu.exec(resolvedFileName)?.[0] ?? path.extname(resolvedFileName);
+  return { resolvedModule: { resolvedFileName, extension } };
+}
+
 function createTypeSystemCompilerHost(
   options: ts.CompilerOptions,
   byPath: ReadonlyMap<string, ts.SourceFile>,
@@ -1584,6 +1625,7 @@ function createTypeSystemCompilerHost(
   projectRootDir: string,
   inputReadScope: SemanticRuntimeProjectInputReadScope,
   moduleResolver: ProjectModuleResolver,
+  templateImports: ReadonlyMap<string, string> | null,
 ): ts.CompilerHost {
   const inputHost = inputReadScope.host;
   const compilerHost = ts.createCompilerHost(options, true);
@@ -1604,14 +1646,19 @@ function createTypeSystemCompilerHost(
     redirectedReference,
     _resolutionOptions,
     containingSourceFile,
-  ) => moduleLiterals.map((moduleLiteral) => moduleResolver.resolveModuleName(
-    moduleLiteral.text,
-    containingFile,
-    redirectedReference,
-    ts.getModeForUsageLocation(
-      containingSourceFile, moduleLiteral, redirectedReference?.commandLine.options ?? moduleResolver.optionsForFile(containingFile),
-    ),
-  ).typescript);
+  ) => {
+    if (templateImports && overlaySourcesByPath.get(canonicalTypeSystemPath(containingFile))?.declarationImportsOnly) {
+      return moduleLiterals.map(literal => resolveTemplateImport(templateImports, containingFile, literal.text));
+    }
+    return moduleLiterals.map((moduleLiteral) => moduleResolver.resolveModuleName(
+      moduleLiteral.text,
+      containingFile,
+      redirectedReference,
+      ts.getModeForUsageLocation(
+        containingSourceFile, moduleLiteral, redirectedReference?.commandLine.options ?? moduleResolver.optionsForFile(containingFile),
+      ),
+    ).typescript);
+  };
   compilerHost.getModuleResolutionCache = () => moduleResolver.getModuleResolutionCache();
   // A fresh resolver is scoped to the fresh input receipt. Never let Program reuse retain an edge from an older
   // receipt: a linked package may have been retargeted even when the containing source text is unchanged.
