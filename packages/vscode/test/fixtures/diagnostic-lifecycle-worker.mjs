@@ -16,6 +16,8 @@ connection.onInitialize(params => ({
     textDocumentSync: TextDocumentSyncKind.Incremental,
     completionProvider: {}, definitionProvider: true, referencesProvider: true,
     documentHighlightProvider: true, inlayHintProvider: true,
+    semanticTokensProvider: { legend: { tokenTypes: ["property"], tokenModifiers: ["readonly"] }, full: true },
+    foldingRangeProvider: true,
     experimental: { aureliaWatchImpact: params.initializationOptions?.watchImpact },
   },
 }));
@@ -24,8 +26,10 @@ connection.onInitialize(params => ({
 // to overtake the response, and answer from the original read.
 const ownerUri = "file:///app/summary.ts";
 let owner;
+let summary;
 connection.onDidOpenTextDocument(({ textDocument }) => {
   if (textDocument.uri === ownerUri) owner = textDocument;
+  if (textDocument.uri.endsWith("/summary.html")) summary = textDocument;
 });
 connection.onDidChangeTextDocument(({ textDocument, contentChanges }) => {
   if (textDocument.uri !== ownerUri) return;
@@ -55,6 +59,15 @@ connection.onDefinition(() => ownerRead("definition"));
 connection.onReferences(() => ownerRead("references"));
 connection.onDocumentHighlight(() => ownerRead("highlights"));
 connection.languages.inlayHint.on(() => ownerRead("hints"));
+
+// Visible differences on both re-open (a new leading line) and owner edit.
+connection.languages.semanticTokens.on(() => ({
+  data: [summary.text.startsWith("\n") ? 2 : 1, 4, 5, 0, owner.text.includes("readonly") ? 1 : 0],
+}));
+connection.onFoldingRanges(() => {
+  const startLine = summary.text.startsWith("\n") ? 1 : 0;
+  return [{ startLine, endLine: startLine + 2 }];
+});
 
 // The watched owner never opens. Give the SDK a chance to send its actual
 // delayed watcher batch before the old result is released. Process that

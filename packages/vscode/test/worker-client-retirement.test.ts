@@ -24,6 +24,7 @@ Object.assign(vscode.workspace, {
 Object.assign(vscode.languages, {
   registerDefinitionProvider: listen, registerCompletionItemProvider: listen, registerReferenceProvider: listen,
   registerDocumentHighlightProvider: listen, registerInlayHintsProvider: listen,
+  registerDocumentSemanticTokensProvider: listen, registerFoldingRangeProvider: listen,
   registerRenameProvider: listen, registerHoverProvider, match: () => 10, getDiagnostics: () => [],
   createDiagnosticCollection: () => ({ set: publish, clear() {}, delete() {}, dispose() {} }),
 });
@@ -55,6 +56,8 @@ const host = {
   Location: class { constructor(readonly uri: unknown, readonly range: unknown) {} },
   DocumentHighlight: class { constructor(readonly range: unknown) {} },
   InlayHint: class { constructor(readonly position: unknown, readonly label: string) {} },
+  SemanticTokens: class { constructor(readonly data: Uint32Array) {} },
+  FoldingRange: class { constructor(readonly start: number, readonly end: number) {} },
   SymbolInformation: class {}, DocumentLink: class {}, TypeHierarchyItem: class {},
 };
 vi.mock("vscode", () => host);
@@ -382,6 +385,84 @@ test.each([
     hold.dispose();
     receipt.dispose();
     conversion?.mockRestore();
+    token.dispose();
+    recorded.fireDocumentClosed(target);
+    recorded.fireDocumentClosed(owner);
+  }
+});
+
+// A successful wire reply isn't the last suspension point. Change the editor
+// input after the SDK has converted a real result, before the provider returns it.
+test.each([
+  ["tokens", "owner edit"], ["tokens", "dirty reopen"], ["tokens", "cancel"],
+  ["folding", "owner edit"], ["folding", "dirty reopen"], ["folding", "cancel"],
+] as const)("the registered SDK %s provider checks delivery after conversion: %s", async (kind, race) => {
+  const { client } = ctx.languageClient.sessions[0];
+  await client.sendNotification("test/finish", "healthy");
+  await vi.waitFor(() => expect(publish).toHaveBeenCalledOnce(), 10_000);
+  let target = templateDocument("summary.html", "<section>\n  ${count}\n</section>");
+  const owner = {
+    ...target, uri: vscode.Uri.parse("file:///app/summary.ts"), languageId: "typescript",
+    text: "export class Summary { count = 2; }",
+  };
+  recorded.fireDocumentOpened(owner);
+  recorded.fireDocumentOpened(target);
+  const token = new CancellationTokenSource();
+  const applied: number[] = [];
+  const receipt = client.onNotification("test/receipt", (version: number) => { applied.push(version); });
+  const converter = client.protocol2CodeConverter;
+  const asTokens = converter.asSemanticTokens;
+  const asRanges = converter.asFoldingRanges;
+  const conversion = kind === "tokens"
+    ? vi.spyOn(converter, "asSemanticTokens")
+    : vi.spyOn(converter, "asFoldingRanges");
+  function invoke() {
+    const doc = target as unknown as TextDocument;
+    return kind === "tokens"
+      ? client.getFeature("textDocument/semanticTokens").getProvider(doc)!.full!.provideDocumentSemanticTokens(doc, token.token)
+      : client.getFeature("textDocument/foldingRange").getProvider(doc)!.provider.provideFoldingRanges(doc, {}, token.token);
+  }
+  function check(result: unknown, start: number, modifiers: number) {
+    if (kind === "tokens") expect(result).toMatchObject({ data: new Uint32Array([start + 1, 4, 5, 0, modifiers]) });
+    else expect(result).toEqual([{ start, end: start + 2 }]);
+  }
+  let crossed: unknown;
+  async function cross<T>(converted: Promise<T>) {
+    const result = await converted;
+    if (race === "cancel") token.cancel();
+    else if (race === "dirty reopen") {
+      target.isClosed = true;
+      recorded.fireDocumentClosed(target);
+      target = { ...target, text: "\n" + target.text, isClosed: false, isDirty: true };
+      recorded.fireDocumentOpened(target);
+    } else {
+      const offset = owner.text.indexOf("count");
+      const at = new vscode.Position(0, offset);
+      owner.text = owner.text.replace("count", "readonly count");
+      owner.version++;
+      owner.isDirty = true;
+      changes.fire({
+        reason: undefined, document: owner as unknown as TextDocument,
+        contentChanges: [{ range: new vscode.Range(at, at) as Range, rangeOffset: offset, rangeLength: 0, text: "readonly " }],
+      });
+      await vi.waitFor(() => expect(applied).toEqual([2]), 10_000);
+    }
+    crossed = result;
+    return result;
+  }
+  try {
+    check(await invoke(), 0, 0);
+    if (kind === "tokens") vi.mocked(converter.asSemanticTokens).mockImplementationOnce((...args) => cross(asTokens(...args)));
+    else vi.mocked(converter.asFoldingRanges).mockImplementationOnce((...args) => cross(asRanges(...args)));
+    if (kind === "tokens" && race !== "cancel") await expect(invoke()).rejects.toBeInstanceOf(host.CancellationError);
+    else expect(await invoke() ?? null).toBeNull();
+    check(crossed, 0, 0);
+    expect(conversion).toHaveBeenCalledTimes(2);
+    expect(target.version).toBe(1);
+    if (race !== "cancel") check(await invoke(), race === "dirty reopen" ? 1 : 0, race === "owner edit" ? 1 : 0);
+  } finally {
+    receipt.dispose();
+    conversion.mockRestore();
     token.dispose();
     recorded.fireDocumentClosed(target);
     recorded.fireDocumentClosed(owner);
