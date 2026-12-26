@@ -862,6 +862,11 @@ function projectServerSnapshot(value: unknown): AureliaSupportSnapshotResponse |
   if (projected?.schemaVersion !== "aurelia-support-snapshot/1") return null;
   // Version evidence is meaningful only at its cached project. Never allow arbitrary version properties elsewhere.
   const cache = "analysisCache" in value ? value.analysisCache : null;
+  if (projected.analysisCache?.status === "available" && cache != null && typeof cache === "object"
+    && "compactOwnershipCount" in cache && typeof cache.compactOwnershipCount === "number"
+    && Number.isSafeInteger(cache.compactOwnershipCount) && cache.compactOwnershipCount >= 0) {
+    Object.assign(projected.analysisCache, { compactOwnershipCount: cache.compactOwnershipCount });
+  }
   if (projected.analysisCache?.status === "available" && Array.isArray(projected.analysisCache.cachedApps)
     && cache != null && typeof cache === "object" && "cachedApps" in cache && Array.isArray(cache.cachedApps)) {
     for (const [index, app] of projected.analysisCache.cachedApps.entries()) {

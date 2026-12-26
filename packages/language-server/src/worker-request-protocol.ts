@@ -16,6 +16,7 @@ export function isEditorReadMethod(value: unknown): value is EditorReadMethod {
 export const SEMANTIC_READ_PHASES = [
   "app-preflight", "app-construction", "app-commit", "child-preparation", "overlay-build",
   "overlay-diagnostics", "operation-validation", "type-system", "template-compilation", "workspace-discovery",
+  "compact-ownership", "ownership-sources",
 ] as const;
 export const WORKER_READ_PHASES = ["configuration", "handler", ...SEMANTIC_READ_PHASES] as const;
 export type WorkerReadPhase = typeof WORKER_READ_PHASES[number];

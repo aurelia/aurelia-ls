@@ -129,6 +129,7 @@ describe("language-server support snapshot", () => {
     expect(response.analysisCache).toMatchObject({
       status: "available",
       cachedAppCount: 1,
+      compactOwnershipCount: 0,
       typeSystemProjectCount: 1,
       cachedApps: [expect.objectContaining({
         projectId: expect.stringMatching(/^project:[a-f0-9]{20}$/),
@@ -196,6 +197,7 @@ function fakeAnalysisCacheOverview() {
   return {
     displayText: "PRIVATE SOURCE TEXT file:///C:/private/tenant/game",
     cachedAppCount: 1,
+    compactOwnershipCount: 0,
     typeSystemProjectCount: 1,
     cachedApps: [{
       projectKey: "private-project-key",

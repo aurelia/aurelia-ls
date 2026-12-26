@@ -189,7 +189,7 @@ test("blocked reads survive a flood of unissued providers; abandoned or retired 
 });
 
 test("timing data cannot promote unrelated work to startup progress, leak an error, or join another Worker's id", async () => {
-  for (const phase of ["operation-validation", "overlay-build", "app-commit", "other"] as const) {
+  for (const phase of ["operation-validation", "overlay-build", "app-commit", "compact-ownership", "ownership-sources", "other"] as const) {
     expect(isAdmissionProgress(phase)).toBe(false);
   }
   expect(isAdmissionProgress("workspace-discovery")).toBe(true);
@@ -226,7 +226,7 @@ test("timing data cannot promote unrelated work to startup progress, leak an err
   service.dispose();
 });
 
-test("measures a real Worker's cold commit and a concurrent hover before, during and after a held policy request", async () => {
+test.each(["cold", "after ownership"])("measures a real Worker's %s commit and a concurrent hover across a held policy request", async order => {
   const history = new EditorRequestTimings();
   const transports = createWorkerMessageTransports(
     path.resolve(import.meta.dirname, "../../language-server/out/main.js"), { timing: history },
@@ -253,18 +253,32 @@ test("measures a real Worker's cold commit and a concurrent hover before, during
     await ask("aurelia/workspaceStatus", { projectAnalysisScope: "first-aurelia" });
     const text = readFileSync(file, "utf8");
     await connection.sendNotification("textDocument/didOpen", { textDocument: { uri, version: 1, languageId: "html", text } });
+    const compactFirst = order === "after ownership";
+    if (compactFirst) {
+      expect(await ask("aurelia/sourceOwnership", { uri })).toMatchObject({ templateOwned: true });
+    }
     const before = text.slice(0, text.indexOf("heading") + 1).split("\n");
     const diagnostic = ask("textDocument/diagnostic", { textDocument: { uri }, identifier: "aurelia" });
     const card = ask(hover, { textDocument: { uri }, position: { line: before.length - 1, character: before.at(-1)!.length } });
     expect(await diagnostic).toMatchObject({ kind: "full" });
     expect(await card).toMatchObject({ contents: { value: expect.stringContaining("Aurelia IDE playground") } });
+    if (compactFirst) expect(await ask("aurelia/sourceOwnership", { uri })).toMatchObject({ templateOwned: true });
     await connection.sendRequest("shutdown");
     expect(pending).toEqual([expect.objectContaining({ outcome: "pending",
       attempts: [expect.objectContaining({ postToDispatchNoticeMs: expect.any(Number), workerMs: null })] })]);
-    const [status, pull, request] = rows(history).map(r => r.attempts[0]);
-    expect(status?.serverSequence).toBe(1);
-    expect(pull?.serverSequence).toBe(2);
-    expect(request?.serverSequence).toBe(3);
+    const attempts = rows(history).map(r => r.attempts[0]!);
+    expect(attempts.map(a => a.serverSequence)).toEqual(compactFirst ? [1, 2, 3, 4, 5] : [1, 2, 3]);
+    if (compactFirst) {
+      const first = attempts[1]!.phasesMs!;
+      expect(first["compact-ownership"]).toEqual(expect.any(Number));
+      expect(first["app-construction"]).toBeUndefined();
+      expect(first["template-compilation"]).toBeUndefined();
+      const warm = attempts[4]!.phasesMs!;
+      expect(warm["operation-validation"]).toEqual(expect.any(Number));
+      expect(warm["compact-ownership"]).toBeUndefined();
+      expect(warm["app-construction"]).toBeUndefined();
+    }
+    const [pull, request] = attempts.slice(compactFirst ? 2 : 1);
     const phases = pull!.phasesMs!;
     for (const phase of ["app-preflight", "app-construction", "app-commit", "child-preparation", "overlay-build",
       "overlay-diagnostics", "operation-validation", "template-compilation"] as const) {

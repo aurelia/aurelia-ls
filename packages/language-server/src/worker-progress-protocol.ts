@@ -8,6 +8,7 @@ const ADMISSION_PROGRESS = [
 export const AURELIA_WORKER_PROGRESS_PHASES = [
   ...ADMISSION_PROGRESS, "worker-startup", "other",
   "app-construction", "app-commit", "overlay-build", "overlay-diagnostics", "operation-validation",
+  "compact-ownership", "ownership-sources",
 ] as const;
 /** Adding a timing label must not extend a startup deadline. */
 export function isAdmissionProgress(phase: AureliaWorkerProgressPhase): boolean {

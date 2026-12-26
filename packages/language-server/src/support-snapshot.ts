@@ -432,6 +432,7 @@ function readSafeAnalysisCache(
   return {
     status: "available",
     cachedAppCount: nonNegativeInteger(cache.cachedAppCount),
+    compactOwnershipCount: nonNegativeInteger(cache.compactOwnershipCount),
     typeSystemProjectCount: nonNegativeInteger(cache.typeSystemProjectCount),
     cachedApps,
     omittedCachedAppCount: Math.max(0, cache.cachedAppCount - cachedApps.length),

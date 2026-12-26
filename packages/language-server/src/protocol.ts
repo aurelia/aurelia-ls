@@ -409,6 +409,8 @@ export type AureliaSupportAnalysisCacheSnapshot =
   | {
       readonly status: "available";
       readonly cachedAppCount: number;
+      /** Compiler-only ownership generations. Absent on older servers. */
+      readonly compactOwnershipCount?: number;
       readonly typeSystemProjectCount: number;
       readonly cachedApps: readonly AureliaSupportCachedAppSnapshot[];
       readonly omittedCachedAppCount: number;
