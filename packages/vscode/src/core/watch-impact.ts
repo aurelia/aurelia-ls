@@ -25,6 +25,8 @@ interface Activation {
   event: FileEvent;
   unmatched: number;
   deliveredBeforeNext?: () => boolean;
+  admissionDeadline?: () => number | undefined;
+  approved?: boolean;
 }
 
 /** One watcher stream per client. Only active readers need impact receipts.
@@ -75,7 +77,10 @@ export class WatchImpact {
   /** Package and native config events have a separate, global sender.
    * Re-admission can prove it is safe to ask again, never that the old
    * answer was unchanged. Keep at most one overlapping handoff alive. */
-  activation(event: FileEvent, admitted: Promise<boolean>, deliveredBeforeNext?: () => boolean): void {
+  activation(
+    event: FileEvent, admitted: Promise<boolean>, deliveredBeforeNext?: () => boolean,
+    admissionDeadline?: () => number | undefined,
+  ): void {
     if (!this.#readers && !this.#waiters.size) return;
     const previous = this.#activation;
     // One rewrite can fire twice during preflight. Only transfer the wait
@@ -85,10 +90,11 @@ export class WatchImpact {
       && previous.unmatched < MAX_PENDING_RECEIPTS && previous.deliveredBeforeNext?.();
     if (previous && !repeated) this.#unknown = this.#id;
     const id = ++this.#id;
-    this.#activation = { id, event, deliveredBeforeNext, unmatched: repeated ? previous.unmatched + 1 : 1 };
-    if (previous && !repeated) this.#notify();
+    this.#activation = { id, event, deliveredBeforeNext, admissionDeadline, unmatched: repeated ? previous.unmatched + 1 : 1 };
+    if (previous) this.#notify();
     const finish = (ok: boolean) => {
       if (this.#activation?.id !== id) return;
+      this.#activation.approved = ok;
       this.#activation = undefined;
       if (ok) this.#changed = Math.max(this.#changed, id);
       else this.#unknown = Math.max(this.#unknown, id);
@@ -123,6 +129,7 @@ export class WatchImpact {
       const id = ++this.#id;
       this.#sending.add(id);
       this.#changed = id;
+      this.#notify();
       return this.#post(id, fallback);
     }
     if (!this.#queue) {
@@ -137,6 +144,7 @@ export class WatchImpact {
       if (this.#waiters.size) queueMicrotask(flush);
     }
     this.#queue.changes.push(event);
+    this.#notify();
     return this.#queue.promise;
   }
 
@@ -215,6 +223,37 @@ export class WatchImpact {
 
   uncertain(since: number): boolean {
     return this.#unknown > since;
+  }
+
+  /** After the ordinary watch wait, an unresolved batch is never a reason
+   * to keep waiting. Only a specific, already notified workspace status can
+   * authorize a new hover. A later notice cannot inherit this reservation. */
+  reserveHover(since: number) {
+    const active = this.#activation;
+    if (!active || active.id <= since || this.uncertain(since) || this.#sending.size) return;
+    for (const id of this.#pending) if (id > since) return;
+    const until = active.admissionDeadline?.();
+    if (until == null || !Number.isFinite(until) || until <= performance.now()) return;
+    const last = this.#id;
+    let confirmed = false;
+    const current = () => confirmed && this.#id === last && !this.uncertain(since)
+      && active.admissionDeadline?.() === until && performance.now() < until;
+    let cancel!: () => void;
+    const ready = new Promise<void>(resolve => {
+      const finish = () => {
+        if (!this.#waiters.delete(check)) return;
+        confirmed = active.approved === true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const check = () => {
+        if (this.#id !== last || this.#activation !== active || this.uncertain(since)) finish();
+      };
+      const timer = setTimeout(finish, until - performance.now());
+      this.#waiters.add(check);
+      cancel = finish;
+    });
+    return { ready, current, cancel };
   }
 
   async settle(since: number | null, token?: CancellationToken): Promise<boolean> {

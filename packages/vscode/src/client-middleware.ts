@@ -55,6 +55,7 @@ type MiddlewareRawClient = {
 type MiddlewareLanguageClient = {
   readonly client: MiddlewareRawClient | undefined;
   readonly watches?: WatchImpact;
+  hoverInterest?(document: TextDocument): CancellationToken | undefined;
   readonly initialConfirmation?: Promise<boolean> | undefined;
   /** Exact active server-process incarnation for this client and optional source URI. */
   currentIncarnation(client: MiddlewareRawClient, uri?: string): number | null;
@@ -102,7 +103,10 @@ export function createMiddleware(
     // token list. Folding providers can signal non-participation with null.
     const onStale = method === "textDocument/semanticTokens/full"
       ? () => { throw new vscode.CancellationError(); } : undefined;
-    const capture = () => ({ ...captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document), onStale });
+    const hoverInterest = method === "textDocument/hover" ? client.hoverInterest?.(document) : undefined;
+    const capture = () => ({
+      ...captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document), onStale, hoverInterest,
+    });
     const target = capture();
     const pending = client.initialConfirmation;
     const confirm = target.incarnation == null && pending ? async () => {

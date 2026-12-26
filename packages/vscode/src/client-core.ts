@@ -15,6 +15,7 @@ import {
 } from "vscode-languageserver-protocol";
 import type {
   CancellationToken,
+  CancellationTokenSource,
   Disposable,
   Event,
   EventEmitter,
@@ -346,7 +347,10 @@ export class AureliaLanguageClient {
   readonly #recordedClientFailures = new WeakSet<LanguageClient>();
   #lifecycleIntent = createLifecycleIntent(0);
   #pendingTopologyChanges = new Map<string, PendingTopologyChange>();
-  readonly #lastConfirmedAdmission = new WeakMap<LanguageClient, LifecycleIntent>();
+  readonly #admissions = new WeakMap<LanguageClient, {
+    intent: LifecycleIntent; until: number; confirmed: boolean;
+  }>();
+  #hoverInterest?: CancellationTokenSource;
   // A global request dominates later topology-only requests until one current
   // pass completes, so watcher churn cannot narrow away a workspace/policy change.
   #pendingGlobalReconciliation = false;
@@ -745,6 +749,21 @@ export class AureliaLanguageClient {
   }
 
   #installLifecycleListeners(lifecycle: Disposable[]): void {
+    // A provider can outlive an editor switch, even when the user comes
+    // back to the same buffer. Revoke only the option to wait for admission.
+    const revokeHover = () => {
+      const previous = this.#hoverInterest;
+      this.#hoverInterest = undefined;
+      previous?.cancel();
+      previous?.dispose();
+    };
+    lifecycle.push({ dispose: revokeHover });
+    lifecycle.push(this.#vscode.window.onDidChangeActiveTextEditor(revokeHover));
+    lifecycle.push(this.#vscode.workspace.onDidChangeConfiguration(event => {
+      const uri = this.#vscode.window.activeTextEditor?.document.uri;
+      if (this.#hoverInterest && uri && (event.affectsConfiguration("aurelia.routerComparison", uri)
+        || event.affectsConfiguration("aurelia.activationMode", uri))) revokeHover();
+    }));
     if (this.#vscode.languages?.onDidChangeDiagnostics) {
       lifecycle.push(this.#vscode.languages.onDidChangeDiagnostics(event => {
         const clients = new Set<LanguageClient>();
@@ -829,12 +848,15 @@ export class AureliaLanguageClient {
       return change.notified.has(session.client)
         && current?.client === session.client && current.incarnation === session.incarnation;
     };
+    const admission = () => {
+      const check = this.#admissions.get(session.client);
+      return check?.intent === intent && this.#isCurrentLifecycle(intent) && deliveredHere() ? check : undefined;
+    };
     this.#clientRestartControls.get(session.client)?.watches.activation(
       { uri: uri.toString(), type: changeType },
-      transition.then(() => this.#isCurrentLifecycle(intent) && deliveredHere()
-        && !this.#pendingTopologyChanges.has(uri.toString())
-        && this.#lastConfirmedAdmission.get(session.client) === intent, () => false),
+      transition.then(() => admission()?.confirmed === true && !this.#pendingTopologyChanges.has(uri.toString()), () => false),
       () => this.#lifecycleIntent.generation === intent.generation + 1 && deliveredHere(),
+      () => admission()?.until,
     );
   }
 
@@ -1289,6 +1311,10 @@ export class AureliaLanguageClient {
           };
         }
       } else if (reconfirmExisting && admission.mode === AureliaActivationMode.Auto) {
+        // A live hover can borrow the remaining first status window, not
+        // restart it or inherit the longer deadline used by a busy server.
+        const check = { intent, until: performance.now() + WORKSPACE_STATUS_TIMEOUT_MS, confirmed: false };
+        this.#admissions.set(session.client, check);
         const statusResult = await this.#readWorkspaceStatus(
           intent, key, reason, session.client, admission.nativeProjectConfigurationUris,
         );
@@ -1315,7 +1341,7 @@ export class AureliaLanguageClient {
           this.#pendingAdmissionKeys.delete(key);
           continue;
         }
-        if (status != null) this.#lastConfirmedAdmission.set(session.client, intent);
+        check.confirmed = status != null;
         if (status != null && status !== session.status) {
           session = { ...session, status };
         }
@@ -1542,6 +1568,10 @@ export class AureliaLanguageClient {
     const isRetiring = () => restartControl.retiring;
     const middlewareClient = {
       watches: restartControl.watches,
+      hoverInterest: (document: TextDocument) => {
+        if (!this.#acceptingLifecycleRequests || this.#vscode.window.activeTextEditor?.document !== document) return;
+        return (this.#hoverInterest ??= new this.#vscode.CancellationTokenSource()).token;
+      },
       get initialConfirmation() {
         return restartControl.settleInitialPulls ? admissionReady : undefined;
       },

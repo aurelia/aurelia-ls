@@ -2190,6 +2190,105 @@ describe("AureliaLanguageClient workspace ownership", () => {
     },
   );
 
+  test.each([
+    "same", "repeat", "type", "draft", "denied", "unconfirmed", "cancel", "reopen", "switch", "policy", "handoff", "retry-edit",
+  ] as const)(
+    "only a live active hover may ask again after a slow confirmed admission: %s", async outcome => {
+      const { vscode, recorded } = twoWorkspaceApi();
+      const root = "file:///work/a";
+      const uri = root + "/card.html";
+      const manifest = root + "/package.json";
+      const document = { uri: vscode.Uri.parse(uri), languageId: "html", version: 1, text: "<p>${total}</p>" };
+      vscode.workspace.textDocuments.push(document as never);
+      const selected = { document };
+      recorded.fireActiveTextEditorChanged(selected);
+      const checking = deferred<void>(), release = deferred<void>();
+      const harness = createClientHarness(new Map(), {
+        workspaceStatus: async (_uri, index) => {
+          if (index >= 2) {
+            checking.resolve();
+            await release.promise;
+            if (outcome === "denied") return workspaceStatus("outside-aurelia");
+            if (outcome === "unconfirmed") return null;
+          }
+          return workspaceStatus("app-world");
+        },
+      });
+      const manager = createManager(vscode, harness);
+      await manager.start(stubExtensionContext(vscode));
+      vi.useFakeTimers();
+      try {
+        const cancel = testCancellationToken();
+        const m = harness.clients[0]!.options.middleware!;
+        const watcher = recorded.fileWatchers.find(event => event.globPattern === "**/package.json")!;
+        const notify = async (target: string) => m.workspace!.didChangeWatchedFile!({ uri: target, type: 2 }, async () => {});
+        if (outcome === "repeat") {
+          // A single rewrite can issue two notices before a busy status
+          // runs. Only the second retained admission can release the hover.
+          const find = vscode.workspace.findFiles;
+          vscode.workspace.findFiles = async (...args) => {
+            vscode.workspace.findFiles = find;
+            watcher.fireChange(vscode.Uri.parse(manifest));
+            await notify(manifest);
+            return find(...args);
+          };
+        }
+        const crossing = outcome === "type" || outcome === "draft";
+        const old = { contents: "total: number" };
+        const fresh = { contents: crossing ? "total: string" : "total: number" };
+        const next = vi.fn(async () => {
+          if (next.mock.calls.length > 1) {
+            if (outcome === "retry-edit") await notify(root + "/card.ts");
+            return fresh;
+          }
+          watcher.fireChange(vscode.Uri.parse(manifest));
+          await notify(manifest);
+          if (outcome === "type") await notify(root + "/card.ts");
+          if (outcome === "draft") {
+            const text = "export class Card { total = 'one'; }";
+            await m.didChange!({
+              document: { uri: vscode.Uri.parse(root + "/card.ts"), version: 2, languageId: "typescript" },
+              contentChanges: [{ text }],
+            } as never, async () => {});
+          }
+          return old;
+        });
+        const read = Promise.resolve(m.provideHover!(document as never, {} as never, cancel.token as never, next as never));
+        const finished = vi.fn();
+        void read.then(finished);
+        await checking.promise;
+        await vi.advanceTimersByTimeAsync(1_650);
+        expect(finished).not.toHaveBeenCalled();
+        expect(next).toHaveBeenCalledOnce();
+        if (outcome === "cancel") cancel.cancel();
+        if (outcome === "switch") {
+          recorded.fireActiveTextEditorChanged(undefined);
+          recorded.fireActiveTextEditorChanged(selected);
+        }
+        if (outcome === "reopen") {
+          await m.didClose!(document as never, async () => {});
+          await m.didOpen!(document as never, async () => {});
+        }
+        if (outcome === "policy") recorded.fireConfigurationChanged("aurelia.routerComparison", root);
+        if (outcome === "handoff") await notify(root + "/other.ts");
+        if (["cancel", "switch", "reopen", "policy", "handoff"].includes(outcome)) {
+          // Neither cancellation nor supersession waits for the busy Worker.
+          await vi.advanceTimersByTimeAsync(0);
+          expect(finished).toHaveBeenCalledWith(null);
+        }
+        release.resolve();
+        await vi.advanceTimersByTimeAsync(0);
+        const recovered = crossing || outcome === "same" || outcome === "repeat";
+        expect(await read).toBe(recovered ? fresh : null);
+        expect(next).toHaveBeenCalledTimes(recovered || outcome === "retry-edit" ? 2 : 1);
+      } finally {
+        release.resolve();
+        await manager.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   test("preserves a package topology change when a newer reconciliation supersedes its request", async () => {
     const { vscode, recorded } = createVscodeApi({
       workspaceFolders: [{ name: "app", uri: "file:///work/app" }],

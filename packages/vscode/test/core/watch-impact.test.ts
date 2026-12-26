@@ -49,6 +49,115 @@ describe("activation-file handoff", () => {
   afterEach(() => vi.useRealTimers());
   const config = { uri: "file:///app/aurelia.project.json", type: 2 as const };
 
+  test.each(["approved", "reset", "teardown", "caller", "registration"] as const)(
+    "late ownership releases both listeners and its alarm on %s", async outcome => {
+      const h = fixture(), approval = held();
+      const delivery = new EditorReadDelivery(() => 0, h.watches);
+      const until = performance.now() + 30_000;
+      const caller = new Set<() => void>(), interest = new Set<() => void>();
+      const token = (listeners: Set<() => void>) => ({
+        isCancellationRequested: false,
+        onCancellationRequested(listener: (event: unknown) => void) {
+          if (outcome === "registration" && listeners === interest) throw new Error("could not subscribe");
+          const fire = () => listener(undefined);
+          listeners.add(fire);
+          return { dispose() { listeners.delete(fire); } };
+        },
+      });
+      const request = token(caller);
+      const serve = vi.fn().mockImplementationOnce(async () => {
+        h.watches.activation(config, approval.wait().then(() => true), undefined, () => until);
+        return "prior";
+      }).mockResolvedValue("fresh");
+      const pending = delivery.read("textDocument/hover", {
+        key: "file:///app/view.html", language: "html", current: () => true, hoverInterest: token(interest),
+      }, request, serve);
+      const result = outcome === "registration" ? expect(pending).rejects.toThrow("could not subscribe")
+        : expect(pending).resolves.toBe(outcome === "approved" ? "fresh" : null);
+      await vi.advanceTimersByTimeAsync(1_100);
+      if (outcome !== "registration") {
+        expect([caller.size, interest.size, vi.getTimerCount()]).toEqual([1, 1, 1]);
+        if (outcome === "reset") h.watches.reset();
+        if (outcome === "teardown") h.watches.dispose();
+        if (outcome === "caller") {
+          request.isCancellationRequested = true;
+          for (const listener of caller) listener();
+        }
+      }
+      approval.open();
+      await result;
+      expect([caller.size, interest.size, vi.getTimerCount()]).toEqual([0, 0, 0]);
+      expect(serve).toHaveBeenCalledTimes(outcome === "approved" ? 2 : 1);
+    },
+  );
+
+  test.each(["confirmed", "expired"] as const)(
+    "late recovery borrows only the original admission window: %s", async outcome => {
+      const h = fixture(), answer = held(), approval = held();
+      const delivery = new EditorReadDelivery(() => 0, h.watches);
+      const until = performance.now() + 30_000;
+      const serve = vi.fn().mockImplementationOnce(async () => {
+        h.watches.activation(config, approval.wait().then(() => true), undefined, () => until);
+        await answer.wait();
+        return "prior";
+      }).mockResolvedValue("fresh");
+      const candidate = delivery.read("textDocument/hover", {
+        key: "file:///app/view.html", language: "html", current: () => true,
+        hoverInterest: new CancellationTokenSource().token,
+      }, h.token.token, serve);
+      const done = vi.fn();
+      void candidate.then(done);
+      await vi.advanceTimersByTimeAsync(25_000);
+      answer.open();
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(done).not.toHaveBeenCalled();
+      if (outcome === "confirmed") approval.open();
+      await vi.advanceTimersByTimeAsync(1);
+      if (outcome === "expired") {
+        expect(done).toHaveBeenCalledWith(null);
+        approval.open();
+      }
+      expect(await candidate).toBe(outcome === "confirmed" ? "fresh" : null);
+      expect(serve).toHaveBeenCalledTimes(outcome === "confirmed" ? 2 : 1);
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  test.each(["missing-ack", "no-status", "no-interest", "definition", "contextual", "reset", "new-notice"] as const)(
+    "a slow admission cannot substitute for %s", async why => {
+      const h = fixture(), approval = held();
+      const delivery = new EditorReadDelivery(() => 0, h.watches);
+      const until = performance.now() + 30_000;
+      const method = why === "definition" ? "textDocument/definition" : "textDocument/hover";
+      const target = {
+        key: "file:///app/view.html", language: "html", current: () => true,
+        hoverInterest: why === "no-interest" ? undefined : new CancellationTokenSource().token,
+      };
+      const serve = vi.fn(async () => {
+        h.watches.activation(config, approval.wait().then(() => true), () => true,
+          () => why === "no-status" ? undefined : until);
+        if (why === "missing-ack") void h.change();
+        return "prior";
+      });
+      const pending = delivery.read(method, target, h.token.token, () =>
+        delivery.request(method, target, h.token.token, serve, () => why === "contextual"));
+      const finished = vi.fn();
+      void pending.then(finished);
+      await vi.advanceTimersByTimeAsync(1_000);
+      if (why === "reset" || why === "new-notice") {
+        expect(finished).not.toHaveBeenCalled();
+        if (why === "reset") h.watches.reset();
+        else h.watches.activation(config, Promise.resolve(true));
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      expect(finished).toHaveBeenCalledWith(null);
+      approval.open();
+      expect(await pending).toBeNull();
+      expect(serve).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
   test("a matching handoff permits a fresh hover, not re-use of the first or a second retry", async () => {
     const h = fixture();
     const serve = vi.fn(async () => {

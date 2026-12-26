@@ -16,6 +16,7 @@ interface Target {
   readonly language?: string;
   readonly current: () => boolean;
   readonly retired?: () => boolean;
+  readonly hoverInterest?: CancellationToken;
   readonly onStale?: () => never;
   readonly onAccepted?: (current: () => boolean) => void;
 }
@@ -44,16 +45,19 @@ export class EditorReadDelivery {
   readonly #connection = Symbol();
   readonly #inputs = new Map<string, { pending: number; settled: number; failed: boolean }>();
   readonly #waiters = new Set<() => void>();
+  readonly #admissions = new Set<() => void>();
   #pending = 0;
 
   constructor(private readonly contextualRevision: () => number, private readonly watches?: WatchImpact) {}
 
   invalidate(): void {
     this.#uncertain++;
+    for (const cancel of this.#admissions) cancel();
   }
 
   async forward(key: string, incremental: boolean, send: () => Promise<void>): Promise<void> {
     const revision = ++this.#revision;
+    for (const cancel of this.#admissions) cancel();
     const input = this.#inputs.get(key) ?? { pending: 0, settled: 0, failed: false };
     this.#inputs.set(key, input);
     this.#pending++;
@@ -69,6 +73,29 @@ export class EditorReadDelivery {
       input.settled = Math.max(input.settled, revision);
       if (--input.pending === 0 && !input.failed) this.#inputs.delete(key);
       if (--this.#pending === 0) for (const release of this.#waiters) release();
+    }
+  }
+
+  async #awaitAdmission(
+    admission: { ready: Promise<void>; cancel: () => void },
+    caller: CancellationToken, interest: CancellationToken,
+  ): Promise<void> {
+    const stop = beginReadWait("admission");
+    const { cancel } = admission;
+    this.#admissions.add(cancel);
+    let callerChanged: { dispose(): void } | undefined;
+    let editorChanged: { dispose(): void } | undefined;
+    try {
+      callerChanged = caller.onCancellationRequested(cancel);
+      editorChanged = interest.onCancellationRequested(cancel);
+      if (caller.isCancellationRequested || interest.isCancellationRequested) cancel();
+      await admission.ready;
+    } finally {
+      this.#admissions.delete(cancel);
+      cancel(); // Also release the admission if listener setup threw.
+      callerChanged?.dispose();
+      editorChanged?.dispose();
+      stop?.();
     }
   }
 
@@ -129,7 +156,9 @@ export class EditorReadDelivery {
       if (!active?.current()) return superseded();
       target = active;
     }
-    const current = () => !token?.isCancellationRequested && target.current();
+    let recovering = false;
+    const current = () => !token?.isCancellationRequested && target.current()
+      && (!recovering || !target.hoverInterest?.isCancellationRequested);
     const hover = method === "textDocument/hover" && target.language != null && TEMPLATE_LANGUAGE_IDS.has(target.language);
     for (let attempt = 0; ; attempt++) {
       if (this.#pending) {
@@ -149,12 +178,32 @@ export class EditorReadDelivery {
       const since = watches?.begin();
       const context = this.contextualRevision();
       const turn: Attempt = { connection: this.#connection, method, key: target.key, token, modified: false, contextual: false };
-      let value: T;
+      let value: T | null;
       try {
         value = await invocation.run(turn, () => next(turn));
         if (value != null && current() && since != null && watches?.waiting(since)) {
           const settled = await watches.settle(since, token);
           if (!current()) return superseded();
+          // A real confirmation can be behind synchronous analysis. Give
+          // only a still-live ordinary provider its existing one retry.
+          // Never hold or release the old projection as a valid answer.
+          const interest = target.hoverInterest;
+          if (!settled && hover && !attempt && !turn.contextual && !turn.modified && token && interest
+            && !interest.isCancellationRequested && uncertain === this.#uncertain && !this.#inputs.size) {
+            const admission = watches.reserveHover(since);
+            if (admission) {
+              recovering = true;
+              value = null;
+              const inputs = this.#revision;
+              markReadWithdrawal("watch-pending");
+              await this.#awaitAdmission(admission, token, interest);
+              if (!current()) return superseded();
+              if (turn.policy && !turn.policy.current()) return withdraw("policy");
+              if (inputs !== this.#revision || uncertain !== this.#uncertain) return withdraw("input-changed");
+              if (!admission.current()) return withdraw(watches.uncertain(since) ? "watch-uncertain" : "watch-pending");
+              continue;
+            }
+          }
           if (!settled || watches.waiting(since)) return withdraw(watches.uncertain(since) ? "watch-uncertain" : "watch-pending");
         }
       } catch (error) {
