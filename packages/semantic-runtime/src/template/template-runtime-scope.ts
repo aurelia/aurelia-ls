@@ -23,6 +23,7 @@ type Family = IdentityHandle | ProductHandle;
 export interface TemplateRuntimeDemand {
   readonly project: ProjectBootFrame;
   readonly files: readonly string[];
+  readonly previousDiagnostics?: readonly string[];
   readonly routeContexts: RouteConfigContextMaterializationProjectResult;
 }
 
@@ -89,6 +90,21 @@ export class TemplateRuntimeClosure {
     }
 
     const remaining = new Set(requested);
+    const occupants = new Set(files);
+    const prior = new Map<string, string>();
+    // Only the fresh app schedule may admit a still-open prior diagnostic.
+    // A deleted or no-longer-mounted source imposes no requirement, and a
+    // standalone template never joins a different compiler selection here.
+    if (!frontDoor.authoringCompilations.length && demand.previousDiagnostics) {
+      for (const file of demand.previousDiagnostics) {
+        const resolved = project.sourceOwnership.resolveWorkspacePath(file);
+        if (resolved.kind === 'resolved' && resolved.source.hostPath === file
+          && resolved.source.admission.role === SourceFileRole.Template
+          && resolved.source.admission.language === SourceLanguage.Html) {
+          prior.set(resolved.source.canonicalHostPath, file);
+        }
+      }
+    }
     const families = new Set<Family>();
     const routed = routeConfigContextsByComponentDefinition(demand.routeContexts);
     const standalone = new Set(frontDoor.authoringCompilations);
@@ -107,7 +123,9 @@ export class TemplateRuntimeClosure {
         if (peer != null && peer !== file) return null;
         standaloneFiles.set(compilation.familyOwnerHandle, file);
       }
-      if (requested.has(file)) {
+      const refresh = prior.get(file);
+      if (refresh != null) occupants.add(refresh);
+      if (requested.has(file) || refresh != null) {
         families.add(compilation.familyOwnerHandle);
         remaining.delete(file);
       }
@@ -163,7 +181,7 @@ export class TemplateRuntimeClosure {
     const all = [...selected, ...frontDoor.authoringCompilations];
     const authoring = new Set(standaloneFiles.values());
     return Object.freeze({
-      files: Object.freeze([...files]),
+      files: Object.freeze([...occupants].sort()),
       authoringFiles: Object.freeze(files.filter(file => authoring.has(canonicalTypeSystemPath(file)))),
       families: Object.freeze([...families]),
       contexts: Object.freeze([...new Set(all.map(row => row.analysisContextProductHandle))]),

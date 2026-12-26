@@ -581,6 +581,7 @@ interface SemanticAppOpenPlan {
     readonly subject: string;
     readonly files: readonly string[];
     readonly supplementalSource?: string;
+    readonly previousDiagnostics?: readonly string[];
   };
   readonly authoringTemplateLimit: number | null;
   readonly telemetry: OpenSemanticAppOptions['telemetry'];
@@ -597,6 +598,8 @@ interface SemanticAppCachePreflight {
   /** Presence selects the standalone compact compiler product, even on a miss. */
   readonly ownership?: AureliaTemplateOwnershipGeneration | null;
 }
+
+type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references';
 
 interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
@@ -679,6 +682,12 @@ export class SemanticRuntime {
   }>();
   private readonly appsByCacheKey = new Map<string, SemanticApp>();
   private readonly lastDocumentByGeneration = new WeakMap<ComputationGenerationReference, string>();
+  // Only previously answered diagnostics, not the set of open editors.
+  // Neither the old inputs nor any document or app is kept alive here.
+  private readonly diagnosticDemand = new Map<string, {
+    readonly input: WeakRef<SemanticRuntimeProjectInputGeneration>;
+    readonly files: Map<string, WeakRef<object>>;
+  }>();
   private readonly lastProjectUse = new WeakMap<SemanticApp | AureliaTemplateOwnershipGeneration, number>();
   private projectUseOrdinal = 0;
   private readonly projectShapesByGenerationKey = new Map<string, SemanticProjectShapeCacheEntry>();
@@ -700,6 +709,7 @@ export class SemanticRuntime {
 
   private constructor(
     workspace: WorkspaceBootFrame,
+    private readonly activeTemplateIdentity?: (absolutePath: string) => object | null,
   ) {
     this.workspaceFrame = workspace;
     this.computationLifecycle = new ComputationLifecycleRegistry(workspace.store);
@@ -766,6 +776,7 @@ export class SemanticRuntime {
   static async openResolvedSourceWorld(
     sourceWorld: ResolvedSemanticSourceWorld,
     storeKey?: string,
+    activeTemplateIdentity?: (absolutePath: string) => object | null,
   ): Promise<SemanticRuntime> {
     const { descriptor, projectInputAuthority } = sourceWorld;
     if (!safeIsDirectory(projectInputAuthority.host, descriptor.workspaceRoot)) {
@@ -780,7 +791,7 @@ export class SemanticRuntime {
         );
       }
     }
-    return new SemanticRuntime(bootWorkspaceFromSourceWorld(sourceWorld, storeKey));
+    return new SemanticRuntime(bootWorkspaceFromSourceWorld(sourceWorld, storeKey), activeTemplateIdentity);
   }
 
   /** Refresh boot-static frames after an equivalent source-world observation without replacing the warm store. */
@@ -792,6 +803,7 @@ export class SemanticRuntime {
 
   /** @internal Permanently revoke executable answer receipts before this runtime incarnation is retired. */
   retireWorkspaceIncarnation(): void {
+    this.diagnosticDemand.clear();
     this.migrationCache.clear();
     this.migrationEditCache.clear();
     this.analysisLifetime.close();
@@ -1671,6 +1683,7 @@ export class SemanticRuntime {
     // Detached receipt capabilities may carry process-local handles into app/query/type-system state reclaimed below.
     // Advance before the first mutation; a partial clear must not leave a pre-clear capability looking usable.
     this.analysisLifetime.advance();
+    this.diagnosticDemand.clear();
     this.migrationCache.clear();
     this.migrationEditCache.clear();
     const kernelBefore = this.workspace.store.readTelemetrySnapshot({ includeBreakdowns: false });
@@ -1961,8 +1974,15 @@ export class SemanticRuntime {
       && plan.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
       && !plan.includeAuthoringTemplates && !plan.includeCompilerOccurrencePrecedents
       && plan.nominatedEntry == null && plan.conventionTransformAdmissions.length === 0;
+    const projectReferences = request.kind === SemanticAppQueryKind.TemplateReferences
+      && inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
+      && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
+      && plan.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
+      && request.authoringTemplateSourceFiles == null && request.authoringTemplateLimit == null
+      && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact);
     const app = this.readAppCachePreflight(plan, cachePreflightValidationScope,
-      editorOwnership ? 'editor-ownership' : compact ? 'compact-ownership' : undefined);
+      editorOwnership ? 'editor-ownership' : compact ? 'compact-ownership'
+        : projectReferences ? 'project-references' : undefined);
     if (!editorOwnership || app.cachedApp
       // Leave valid but incompatible shapes to normal app replacement.
       // A revoked incumbent after editing is *not* such an app.
@@ -2018,7 +2038,55 @@ export class SemanticRuntime {
         },
       };
     }
-    return { ...plan, documentDemand: { subject: file, files: [file] } };
+    const previousDiagnostics = query.kind === SemanticAppQueryKind.AppDiagnostics && query.inquiryProfile === 'lsp-diagnostics'
+      && query.page?.cursor == null
+      ? this.diagnosticsForRefresh(plan.project, file) : undefined;
+    return { ...plan, documentDemand: { subject: file, files: [file], previousDiagnostics } };
+  }
+
+  /** Repeated template pulls following an owner change may share one new
+   * publication. Never require prior files to exist or admit standalone work
+   * for them. The current compiler schedule has the last word. */
+  private diagnosticsForRefresh(project: ProjectBootFrame, subject: string): readonly string[] | undefined {
+    const prior = this.diagnosticDemand.get(project.projectKey);
+    if (!prior || prior.files.size < 2 || prior.input.deref() === project.inputGeneration) return;
+    const current = (file: string) => {
+      const observed = prior.files.get(file)?.deref();
+      return observed != null && this.templatePresentation(file) === observed;
+    };
+    if (!current(subject)) return;
+    return [...prior.files.keys()].filter(file => file !== subject && current(file));
+  }
+
+  private templatePresentation(file: string): object | null {
+    try {
+      return this.activeTemplateIdentity?.(file) ?? null;
+    } catch {
+      // An unavailable host observation cannot authorize batching, nor
+      // veto the actual diagnostic the caller is still asking for.
+      return null;
+    }
+  }
+
+  private rememberDiagnostic(project: ProjectBootFrame, subject: string, app: SemanticApp): void {
+    const token = this.templatePresentation(subject);
+    if (token == null) return;
+    let demands = this.diagnosticDemand.get(project.projectKey);
+    if (demands?.input.deref() === project.inputGeneration && demands.files.get(subject)?.deref() === token) return;
+    const generation = this.appAnalysisComputations.authorityFor(project.projectKey).committed();
+    if (generation?.computationAuthority !== app.analysisGenerationReference) return;
+    const emission = generation.readCommittedEmission();
+    const scope = emission.templates.runtimeScope;
+    if (scope ? scope.authoringFiles.includes(subject) : !authoredTemplateSourceFileRequestSatisfiedByCompilations(
+      this.workspace.store, emission.templates.frontDoor.appCompilations,
+      emission.resourceIndex.entries.map(entry => entry.definition),
+      [workspaceSourcePathForHostPath(project.workspaceRootDir, subject)],
+    )) return;
+    if (demands?.input.deref() !== project.inputGeneration) {
+      demands = { input: new WeakRef(project.inputGeneration), files: new Map() };
+      this.diagnosticDemand.set(project.projectKey, demands);
+    }
+    demands.files.set(subject, new WeakRef(token));
   }
 
   private answerAppWorldQuery(
@@ -2106,6 +2174,9 @@ export class SemanticRuntime {
       && (result.selection === SemanticRuntimeAnswerSelection.Exact
         || result.selection === SemanticRuntimeAnswerSelection.NotApplicable)) {
       this.lastDocumentByGeneration.set(app.analysisGenerationReference, plan.documentDemand.subject);
+      if (canonicalRequest.kind === SemanticAppQueryKind.AppDiagnostics && inquiryProfile === 'lsp-diagnostics') {
+        this.rememberDiagnostic(plan.project, plan.documentDemand.subject, app);
+      }
     }
     const profiled = routedAnswerStartedAt == null || routedPreflightCompletedAt == null
       ? result
@@ -2726,6 +2797,7 @@ export class SemanticRuntime {
       const attempt = this.appAnalysisComputations.prepare(project, demand ? {
         ...plan,
         runtimeTemplateFiles: demand.files,
+        previousTemplateDiagnostics: demand.previousDiagnostics,
         authoringTemplateSourceFiles: demand.supplementalSource
           ? [...plan.authoringTemplateSourceFiles, demand.supplementalSource].sort() : plan.authoringTemplateSourceFiles,
       } : plan);
@@ -2817,7 +2889,7 @@ export class SemanticRuntime {
   private readAppCachePreflight(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
-    projection?: 'compact-ownership' | 'editor-ownership',
+    projection?: CacheProjection,
   ): SemanticAppCachePreflight {
     const cachedApp = this.readCachedApp(plan, validationScope, projection);
     return Object.freeze({
@@ -2829,7 +2901,7 @@ export class SemanticRuntime {
   private readCachedApp(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
-    projection?: 'compact-ownership' | 'editor-ownership',
+    projection?: CacheProjection,
   ): SemanticApp | null {
     const exactCacheKey = appCacheKey(plan);
     const exact = this.appsByCacheKey.get(exactCacheKey);
@@ -4199,7 +4271,7 @@ export class SemanticApp {
   isCurrentForCacheRequest(
     plan: SemanticAppOpenPlan,
     validationScope?: ComputationReadValidationScope,
-    projection?: 'compact-ownership' | 'editor-ownership',
+    projection?: CacheProjection,
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     const scope = this.committedEmission.templates.runtimeScope;
@@ -4230,7 +4302,8 @@ export class SemanticApp {
       // A standalone owner can stay warm across that read, but not across an
       // arbitrary opt-out: even inventory observes authoring compiler worlds.
       return !budgetOmitted
-        && (templates.frontDoor.authoringCompilations.length === 0 || projection != null);
+        && (templates.frontDoor.authoringCompilations.length === 0
+          || projection === 'compact-ownership' || projection === 'editor-ownership');
     }
     if (plan.exactAuthoringScope || budgetOmitted) {
       // The cap is spent on ordered owners, not files. A narrower selection can free a slot for a
@@ -4240,6 +4313,12 @@ export class SemanticApp {
         && authoringTemplateSourceFiles.every((file, i) => file === templates.authoringTemplateSourceFiles[i])
         && authoringTemplateLimitSatisfied(templates.authoringTemplateLimit, authoringTemplateLimit);
     }
+    // A prior file diagnostic may have run the complete compiler and runtime.
+    // A narrower authoring selector is immaterial only when *nothing* was
+    // omitted. Never apply this to partial scopes, edits or public app opens.
+    if (projection === 'project-references' && authoringTemplateSourceFiles.length === 0
+      && this.cacheRequest.includeAuthoringTemplates && this.cacheRequest.authoringTemplateLimit == null
+      && templates.cohortPlan.omittedAuthoringDefinitions === 0) return true;
     const appCompilationsSatisfyRequest = authoredTemplateSourceFileRequestSatisfiedByCompilations(
       this.runtime.workspace.store,
       emission.templates.frontDoor.appCompilations,

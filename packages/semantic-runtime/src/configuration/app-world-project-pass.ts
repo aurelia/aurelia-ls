@@ -343,6 +343,8 @@ export interface AureliaAppWorldProjectProfile {
 export interface AureliaAppWorldProjectOptions {
   /** Exact, canonically selected document demand; never a source hint or a substitute for project admission. */
   readonly runtimeTemplateFiles?: readonly string[];
+  /** Non-authoritative, active-only template pulls from the last diagnostic wave. */
+  readonly previousTemplateDiagnostics?: readonly string[];
   /** Private comparison runtime only; ordinary editing uses the exact project configuration. */
   readonly frameworkProfile?: SemanticFrameworkProfile;
   readonly analysisDepth?: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}`;
@@ -600,6 +602,7 @@ export class AureliaTemplateOwnershipEmission {
 export class AureliaAppWorldProjectPass {
   private readonly started = performance.now();
   private readonly runtimeTemplateFiles: readonly string[];
+  private readonly previousTemplateDiagnostics?: readonly string[];
   private readonly analysisDepth: SemanticAppAnalysisDepth;
   private readonly templateAnalysisBreadth: SemanticTemplateAnalysisBreadth;
   private readonly includeAuthoringTemplates: boolean;
@@ -637,6 +640,7 @@ export class AureliaAppWorldProjectPass {
     );
     this.includeAuthoringTemplates = options.includeAuthoringTemplates === true;
     this.runtimeTemplateFiles = Object.freeze([...(options.runtimeTemplateFiles ?? [])]);
+    this.previousTemplateDiagnostics = options.previousTemplateDiagnostics;
     this.includeCompilerOccurrencePrecedents = options.includeCompilerOccurrencePrecedents === true;
     this.authoringTemplateSourceFiles = options.authoringTemplateSourceFiles ?? [];
     this.authoringTemplateLimit = options.authoringTemplateLimit ?? null;
@@ -957,7 +961,10 @@ export class AureliaAppWorldProjectPass {
             preTemplate.computedObserverSources,
           ),
           this.runtimeTemplateFiles.length
-            ? { project: this.project, files: this.runtimeTemplateFiles, routeContexts: preTemplate.routeContexts }
+            ? {
+                project: this.project, files: this.runtimeTemplateFiles, routeContexts: preTemplate.routeContexts,
+                previousDiagnostics: this.previousTemplateDiagnostics,
+              }
             : undefined,
         )),
       );

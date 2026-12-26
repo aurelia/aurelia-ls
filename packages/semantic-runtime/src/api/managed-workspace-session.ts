@@ -42,7 +42,10 @@ import {
 } from '../kernel/analysis-currentness.js';
 
 /** Runtime options whose store namespace is owned privately by the managed session. */
-export type ManagedSemanticWorkspaceSessionOptions = Omit<SemanticRuntimeOptions, 'storeKey'>;
+export type ManagedSemanticWorkspaceSessionOptions = Omit<SemanticRuntimeOptions, 'storeKey'> & {
+  /** @internal A live editor may veto repeating prior diagnostic work. Never a source or ownership authority. */
+  readonly activeTemplateIdentity?: (absolutePath: string) => object | null;
+};
 
 /** Explicit transport-facing runtime answer surface borrowed for one managed operation. */
 export type ManagedSemanticWorkspaceRuntimeReadFacade = Pick<
@@ -249,6 +252,7 @@ export class ManagedSemanticWorkspaceReentrantOperationError extends Error {
  * runtime.
  */
 export class ManagedSemanticWorkspaceSession {
+  private readonly activeTemplateIdentity: ManagedSemanticWorkspaceSessionOptions['activeTemplateIdentity'];
   private readonly descriptor: SemanticWorkspaceDescriptor;
   private readonly inputs: ReturnType<typeof SemanticRuntimeProjectInputAuthority.forManagedSession>;
   private readonly sessionSequence = allocateManagedSessionSequence();
@@ -264,6 +268,7 @@ export class ManagedSemanticWorkspaceSession {
     if ((options as SemanticRuntimeOptions).storeKey !== undefined) {
       throw new Error('Managed semantic workspace sessions own their private store namespace; do not supply storeKey.');
     }
+    this.activeTemplateIdentity = options.activeTemplateIdentity;
     this.descriptor = semanticWorkspaceDescriptorForRuntimeOptions(options);
     this.inputs = SemanticRuntimeProjectInputAuthority.forManagedSession(options.projectInputAuthority);
   }
@@ -576,7 +581,7 @@ export class ManagedSemanticWorkspaceSession {
         return;
       }
 
-      const runtime = await SemanticRuntime.openResolvedSourceWorld(candidate, this.allocateStoreKey());
+      const runtime = await SemanticRuntime.openResolvedSourceWorld(candidate, this.allocateStoreKey(), this.activeTemplateIdentity);
       // The unpublished runtime is ours until the handoff. Final validation
       // and equivalent-world rebinding can both fail after construction.
       try {
