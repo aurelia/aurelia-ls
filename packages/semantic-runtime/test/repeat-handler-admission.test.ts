@@ -100,11 +100,11 @@ describe('repeat-handler admission', () => {
     runtime.retireWorkspaceIncarnation();
   });
 
-  test('shares the source verdict with iteration flows without claiming an open custom contract', () => {
+  test('distinguishes built-ins, blocked sources and handler-dependent iteration flows', () => {
     expect(assignments.get('tasks')).toBe(true);
     expect(assignments.get('notIterable')).toBe(false);
     expect(assignments.get('customTaskWindow')).toBeNull();
-    expect(assignments.get('taskWindow')).toBe(true);
+    expect(assignments.get('taskWindow')).toBeNull();
   });
 
   test('joins framework and app handlers through the canonical interface key', () => {
@@ -124,7 +124,7 @@ describe('repeat-handler admission', () => {
   });
 });
 
-test('a root handler widens only supported repeat sources and withdrawal restores the rejection', async () => {
+test('a root handler removes a false rejection without proving activation, and withdrawal restores the rejection', async () => {
   const root = path.resolve(import.meta.dirname, '../fixtures/pressure/app-pattern-minimal-app');
   const main = path.join(root, 'src/main.ts');
   const overlay = new MutableProjectSourceOverlay();
@@ -172,9 +172,20 @@ test('a root handler widens only supported repeat sources and withdrawal restore
       expect(rejected.sort((a, b) => a - b)).toEqual(expected);
       // Same source and target name, but a different runtime binding and value channel.
       expect(warnings.sort((a, b) => a - b)).toEqual([...expected, template.lastIndexOf('rows')]);
-      expect(verdict('rows')).toBe(registered);
-      if (registered) expect(rows.some(r => r.diagnosticKind === 'missing-expression-member'
-        && r.source?.start === template.indexOf('titel'))).toBe(true);
+      if (registered) {
+        expect(rows.some(r => r.diagnosticKind === 'missing-expression-member'
+          && r.source?.start === template.indexOf('titel'))).toBe(true);
+        const answer = app.bindingUncertaintyExplanation({
+          kind: 'binding-uncertainty-explanation',
+          cursor: { filePath: 'src/app.html', line: 0, character: template.indexOf('rows') + 1 },
+        });
+        expect(answer.value.explanation).toMatchObject({
+          subject: { targetProperties: ['items'] },
+          conclusion: { kind: 'flow-partially-proved' },
+          uncertainty: { state: 'open', reasons: expect.arrayContaining(['source-to-target-assignability-open']) },
+        });
+      }
+      expect(verdict('rows')).toBe(registered ? null : false);
     }
   } finally {
     runtime.retireWorkspaceIncarnation();

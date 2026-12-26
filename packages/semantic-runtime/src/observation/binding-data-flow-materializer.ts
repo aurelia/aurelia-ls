@@ -1413,10 +1413,14 @@ class BindingDataFlowTypeAccess implements BindingDataFlowAssignabilityTypeAcces
 
   isRepeatSourceRuntimeAccepted(reference: CheckerTypeReference | null, binding: ProductHandle | null): boolean | null {
     const admission = binding == null ? null : this.scopes.repeatSourceAdmissions?.get(binding);
-    if (admission && admission.sourceTypeHandle === reference?.productHandle) return admission.accepted;
+    const scoped = admission?.sourceTypeHandle === reference?.productHandle ? admission : null;
+    if (scoped && scoped.accepted !== true) return scoped.accepted;
     const carrier = this.readTypeShape(reference)?.carrier ?? null;
-    return carrier == null ? null
-      : checkerRepeatSourceAcceptance(checkerRepeatableElementTypeInfo(carrier.checker, carrier.type));
+    if (carrier == null) return null;
+    const builtIn = checkerRepeatSourceAcceptance(checkerRepeatableElementTypeInfo(carrier.checker, carrier.type));
+    // The singleton resolver captures its first requestor's handlers. A root
+    // slot rules out a definite rejection, but only built-ins bypass that list.
+    return scoped && builtIn !== true ? null : builtIn;
   }
 
   isCallableBooleanFunction(reference: CheckerTypeReference | null, runtimeArgumentCount: number = 0): boolean | null {
