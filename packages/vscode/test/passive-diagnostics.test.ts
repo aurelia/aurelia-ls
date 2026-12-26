@@ -1,12 +1,15 @@
+import { once } from "node:events";
 import { createRequire } from "node:module";
+import { Worker } from "node:worker_threads";
 import { describe, expect, test } from "vitest";
 
 type Event = Record<string, unknown>;
-const { diagnosticRows, expectedRows, passiveSettlement } = createRequire(import.meta.url)(
+const { diagnosticRows, expectedRows, observeWorker, passiveSettlement } = createRequire(import.meta.url)(
   "./extension-host/suite/passive-diagnostics.cjs",
 ) as {
   diagnosticRows(this: void, document: unknown, diagnostics: Event[]): Event[];
   expectedRows(this: void, source: string, ...names: string[]): Event[];
+  observeWorker(this: void, vscode: unknown, uri: string, events: Event[]): () => void;
   passiveSettlement(this: void, events: Event[], phase: Event): Event | null;
 };
 
@@ -38,7 +41,117 @@ function delivery(rows = sentinel, projects = owners): Event[] {
   ];
 }
 
+// A pending refresh pulls the already-repaired owner before the SDK flushes
+// the corresponding file change. The targeted refresh then reuses that ID.
+function overlappingRepair(): Event[] {
+  const [watch, analysis, refresh, ownership, owned, provider, send, reply, response, published] = delivery();
+  return [
+    { ...analysis, sources: [] }, refresh,
+    { ...provider, inputRevision: 3, previousResultIdPresent: true },
+    { ...send, previousToken: 1 },
+    watch,
+    { ...reply, request: 3, resultToken: 2 },
+    response, published,
+    ownership, { ...owned, request: 8 },
+    analysis, refresh,
+    { ...provider, inputRevision: 3, observationId: "confirm", previousResultIdPresent: true },
+    { ...send, id: 3, previousToken: 2 },
+    { ...reply, request: 13, kind: "unchanged", count: undefined, resultToken: 2 },
+    { ...response, observationId: "confirm", reportKind: "unChanged", itemCount: null },
+    { ...ownership, id: 4 }, { ...owned, request: 16 },
+  ];
+}
+
 describe("passive Worker delivery evidence", () => {
+  test("observes opaque ID equality on the target Worker without logging result IDs", async () => {
+    const worker = new Worker(`
+      const { parentPort } = require("node:worker_threads");
+      parentPort.on("message", ({ id, params }) => parentPort.postMessage({
+        jsonrpc: "2.0", id, result: params.previousResultId
+          ? { kind: "unchanged", resultId: params.previousResultId }
+          : { kind: "full", items: [], resultId: "private-first" },
+      }));
+    `, { eval: true });
+    const events: Event[] = [];
+    const stop = observeWorker({ Uri: { parse: (value: string) => value } }, uri, events);
+    try {
+      for (const [id, previousResultId] of [undefined, "private-first", "private-next"].entries()) {
+        worker.postMessage({ method: "textDocument/diagnostic", id, params: { textDocument: { uri }, previousResultId } });
+        // A transport-local event with a matching ID is not a JSON-RPC response.
+        worker.emit("message", { id, state: "dispatched" });
+        await once(worker, "message");
+      }
+    } finally {
+      stop();
+      await worker.terminate();
+    }
+    expect(events.filter(event => event.phase === "sent").map(event => event.previousToken)).toEqual([null, 1, 2]);
+    expect(events.filter(event => event.phase === "reply").map(event => event.resultToken)).toEqual([1, 1, 2]);
+    expect(JSON.stringify(events)).not.toContain("private-");
+  });
+
+  test("accepts a published repair revalidated after its refresh, not the earlier ownership", () => {
+    const events = overlappingRepair();
+    const options = { ...phase, retained: sentinel[0] };
+    for (let end = 0; end < events.length; end++) {
+      expect(passiveSettlement(events.slice(0, end), options)).toBeNull();
+    }
+    expect(passiveSettlement(events, options)).toMatchObject({
+      observationId: "current", confirmedBy: "confirm", lastResponse: "confirm", published: 7, owners,
+    });
+    const wrongOwner = overlappingRepair();
+    wrongOwner[17]!.request = 13;
+    expect(passiveSettlement(wrongOwner, options)).toBeNull();
+    const lateWatch = overlappingRepair();
+    const [watch] = lateWatch.splice(4, 1);
+    lateWatch.splice(7, 0, watch);
+    expect(passiveSettlement(lateWatch, options)).toMatchObject({ published: 6, confirmedBy: "confirm" });
+    expect(passiveSettlement(lateWatch, { ...options, input: "file:///app/src/peer/card.ts" })).toBeNull();
+    // Never import a prior phase's delivery or apply the exception to a topology check.
+    expect(() => passiveSettlement(events, { ...options, start: 3 })).toThrow(/required current full/);
+    expect(() => passiveSettlement(events, phase)).toThrow(/required current full/);
+  });
+
+  test("neither ID presence nor a plausible collection authenticates overlapping refreshes", () => {
+    const options = { ...phase, retained: sentinel[0] };
+    for (const [index, edit] of [
+      [2, { inputRevision: undefined }], [3, { previousToken: 2 }],
+      [5, { request: 1 }], [5, { kind: "unchanged" }],
+      [5, { resultToken: null }], [5, { resultToken: 3 }], [7, { phase: "missing" }],
+      [12, { inputRevision: 4 }], [13, { previousToken: null }], [13, { previousToken: 3 }],
+      [14, { resultToken: null }], [14, { resultToken: 3 }], [14, { request: 3 }],
+      [14, { kind: "full" }], [14, { count: 1 }], [14, { error: -32800 }],
+    ] as const) {
+      const events = overlappingRepair();
+      events[index] = { ...events[index], ...edit };
+      expect(() => passiveSettlement(events, options), JSON.stringify({ index, edit })).toThrow(/required current full/);
+    }
+    const events = overlappingRepair();
+    const rejected = events.map((event, index) => index === 15 ? { ...event, cancellationRequested: true } : event);
+    expect(() => passiveSettlement(rejected, options)).toThrow(/after client cancellation/);
+    const wrongVersion = events.map((event, index) => index === 12 || index === 15 ? { ...event, documentVersion: 2 } : event);
+    expect(passiveSettlement(wrongVersion, options)).toBeNull();
+    const differentWorker = [...events, { phase: "invalid", reason: "target Worker replaced" }];
+    expect(() => passiveSettlement(differentWorker, options)).toThrow(/Worker replaced/);
+    expect(() => passiveSettlement([...events, { phase: "collection", rows: [] }], options)).toThrow(/unrelated marker/);
+    expect(() => passiveSettlement([...events, { phase: "collection", rows: [...sentinel, ...sentinel] }], options))
+      .toThrow(/regressed/);
+  });
+
+  test("a second unchanged pull cannot break the repair's result-ID chain", () => {
+    const options = { ...phase, retained: sentinel[0] };
+    const events = overlappingRepair();
+    events.push(
+      { ...events[12], observationId: "again" }, { ...events[13], id: 5 },
+      { ...events[14], request: 19 }, { ...events[15], observationId: "again" },
+    );
+    expect(passiveSettlement(events, options)).toMatchObject({
+      observationId: "current", confirmedBy: "confirm", lastResponse: "again",
+    });
+    events[20]!.resultToken = 3;
+    expect(() => passiveSettlement(events, options)).toThrow(/required current full/);
+  });
+
   test("distinguishes a surviving owner on repair from proven exclusion", () => {
     expect(passiveSettlement(delivery(), phase)).toMatchObject({ version: 1, owners });
     const config = "file:///app/aurelia.project.json";

@@ -31,6 +31,14 @@ function observeWorker(vscode, target, events) {
   const observation = "aurelia-ls:extension-host-observation";
   const post = Worker.prototype.postMessage;
   const pending = new Map();
+  // Keep the equality relation local to this one URI and Worker. Never log
+  // server-issued IDs, or use a digest that could alias two distinct values.
+  const resultTokens = new Map();
+  function token(id) {
+    if (typeof id !== "string" || !id.length) return null;
+    if (!resultTokens.has(id)) resultTokens.set(id, resultTokens.size + 1);
+    return resultTokens.get(id);
+  }
   const same = uri => typeof uri === "string" && vscode.Uri.parse(uri).toString() === target;
   let worker;
   const retired = () => events.push({ phase: "invalid", reason: "target Worker exited" });
@@ -49,7 +57,8 @@ function observeWorker(vscode, target, events) {
       });
     } else if (message?.method === "workspace/diagnostic/refresh") {
       events.push({ phase: "refresh" });
-    } else if (message?.method == null && pending.has(message?.id)) {
+    } else if (message?.jsonrpc === "2.0" && message.method == null && pending.has(message.id)
+      && ("result" in message || "error" in message)) {
       const { phase, request } = pending.get(message.id);
       pending.delete(message.id);
       const result = message.result;
@@ -65,6 +74,7 @@ function observeWorker(vscode, target, events) {
         events.push({
           phase, request, kind: result?.kind, count: result?.items?.length, error: message.error?.code,
           identified: typeof result?.resultId === "string" && result.resultId.length > 0,
+          resultToken: token(result?.resultId),
         });
       }
     }
@@ -83,7 +93,7 @@ function observeWorker(vscode, target, events) {
       if (worker !== this) events.push({ phase: "invalid", reason: "target Worker replaced" });
       pending.set(message.id, {
         phase: method === "aurelia/sourceOwnership" ? "ownership" : "reply",
-        request: events.push({ phase: "sent", method, id: message.id }) - 1,
+        request: events.push({ phase: "sent", method, id: message.id, previousToken: token(params.previousResultId) }) - 1,
       });
     }
     if (this === worker && method === "workspace/didChangeWatchedFiles") {
@@ -101,6 +111,68 @@ function observeWorker(vscode, target, events) {
     worker?.off("exit", retired);
     process.off(observation, provider);
   };
+}
+
+// observeWorker records only this target. Bind a serialized provider attempt
+// to exactly one wire request and its indexed reply before SDK conversion.
+function diagnosticPull(events, request) {
+  if (request < 0) return null;
+  const end = events.findIndex((event, index) => index > request
+    && event.phase === "response" && event.observationId === events[request].observationId);
+  if (end < 0) return null;
+  let sent = -1;
+  let reply = -1;
+  for (let i = request + 1; i < end; i++) {
+    const event = events[i];
+    if (event.phase === "sent" && event.method === "textDocument/diagnostic") {
+      if (sent !== -1) return null;
+      sent = i;
+    } else if (event.phase === "reply" && sent >= 0 && event.request === sent) {
+      if (reply !== -1 || !event.identified || event.error != null) return null;
+      reply = i;
+    }
+  }
+  return reply < 0 ? null : { sent: events[sent], reply: events[reply], response: events[end], end };
+}
+
+// Only a closed owner edit can use this ordering. Another refresh has
+// already pulled the new bytes *after the write* but before the matching
+// watch wave's refresh. Which side of the watch the full reply arrived
+// on is immaterial. The SDK publishes full, then revalidates exactly
+// that result and leaves the collection alone. Missing evidence retains
+// the normal post-refresh full-report requirement.
+function confirmedRepair(events, start, barrier, uri, version, expected) {
+  const provider = event => event.phase === "request" && event.source === "language-client-provider"
+    && event.operation === "diagnostics" && event.uri === uri;
+  const previous = events.findLastIndex((event, i) => i >= start && i < barrier && provider(event));
+  if (previous < 0 || events[previous].documentVersion !== version) return null;
+  const { inputRevision } = events[previous];
+  if (!Number.isSafeInteger(inputRevision) || inputRevision < 0) return null;
+  const full = diagnosticPull(events, previous);
+  if (!full || full.response.reportKind !== "full" || full.reply.kind !== "full"
+    || full.reply.count !== expected.length || full.response.itemCount !== full.reply.count) return null;
+  const id = full.reply.resultToken;
+  if (!Number.isSafeInteger(id) || id <= 0 || id === full.sent.previousToken) return null;
+  const published = events.findIndex((event, i) =>
+    i > full.end && event.phase === "collection" && isDeepStrictEqual(event.rows, expected));
+  if (published < 0) return null;
+
+  // The shared parser still validates every cancellation, version and
+  // provider terminal. A later full report supersedes this ID entirely.
+  let confirmedBy;
+  for (let i = barrier; i < events.length; i++) {
+    const request = events[i];
+    if (!provider(request)) continue;
+    const response = events.find(event => event.phase === "response" && event.observationId === request.observationId);
+    if (!response) continue;
+    if (response.reportKind === "full") break;
+    const reuse = diagnosticPull(events, i);
+    if (i <= published || request.documentVersion !== version || request.inputRevision !== inputRevision
+      || !reuse || response.reportKind !== "unChanged" || reuse.reply.kind !== "unchanged"
+      || reuse.reply.count !== undefined || reuse.sent.previousToken !== id || reuse.reply.resultToken !== id) return null;
+    confirmedBy ??= response.observationId;
+  }
+  return confirmedBy == null ? null : { previous, confirmedBy };
 }
 
 // A phase with no new result stays pending, even if the collection already
@@ -128,6 +200,7 @@ function passiveSettlement(events, { start, input, uri, version, owners, expecte
   }
   let wave = start;
   let barrier = start;
+  let overlap = null;
   if (input != null) {
     const watch = find(start, "watch", event => event.uri === input);
     if (watch < 0) return null;
@@ -140,25 +213,31 @@ function passiveSettlement(events, { start, input, uri, version, owners, expecte
     if (wave < 0) return null;
     barrier = find(wave, "refresh");
     if (barrier < 0) return null;
+    if (retained) overlap = confirmedRepair(events, start, barrier, uri, version, expected);
   }
-  const parsed = parseDiagnosticProviderSettlement(events, uri, version, barrier);
+  const cursor = overlap?.previous ?? barrier;
+  const parsed = parseDiagnosticProviderSettlement(events, uri, version, cursor);
   if (parsed.error) throw new Error(parsed.error);
   const full = parsed.settlement;
   if (!full || full.itemCount !== expected.length || parsed.trace.at(-1).phase !== "response") return null;
-  const request = find(barrier, "request", event => event.observationId === full.observationId);
-  const response = find(request, "response", event => event.observationId === full.observationId);
-  const reply = find(request, "reply", event => event.request > request && event.kind === "full"
-    && event.identified && event.count === full.itemCount);
-  if (reply < 0 || reply >= response) return null;
+  const request = find(cursor, "request", event => event.observationId === full.observationId);
+  const pull = diagnosticPull(events, request);
+  if (!pull || pull.reply.kind !== "full" || pull.reply.count !== full.itemCount) return null;
   const owner = events.findLast(event => event.phase === "ownership" && event.request >= wave);
   if (owner?.owned !== (owners.length > 0) || !isDeepStrictEqual(owner.owners, owners)) return null;
-  const published = find(response, "collection", event => isDeepStrictEqual(event.rows, expected));
+  const sent = events[owner.request];
+  if (sent?.phase !== "sent" || sent.method !== "aurelia/sourceOwnership" || owner.request >= events.indexOf(owner)) return null;
+  const published = find(pull.end, "collection", event => isDeepStrictEqual(event.rows, expected));
   if (published < 0) return null;
   const firstMatch = find(start, "collection", event => isDeepStrictEqual(event.rows, expected));
   for (const event of events.slice(firstMatch)) {
     if (event.phase === "collection") assert.deepEqual(event.rows, expected, "A settled collection regressed");
   }
-  return { observationId: full.observationId, version, owners, published };
+  return {
+    observationId: full.observationId, version, owners, published,
+    confirmedBy: request < barrier ? overlap.confirmedBy : undefined,
+    lastResponse: parsed.trace.at(-1).observationId,
+  };
 }
 
 module.exports = { diagnosticRows, expectedRows, observeWorker, passiveSettlement };

@@ -103,6 +103,15 @@ Guidelines:
   Cancellation counts are descriptive: a valid journey does not invent or
   require a scheduler-dependent cancellation, and host-observed server
   retrigger remains distinct from the deterministic request-guard contract.
+- In the passive Problems test, an earlier refresh can pull a closed owner's
+  repair **after the disk write**, before the targeted refresh. In that case
+  VS Code must publish the exact rows of that new full report before the
+  next pull. The file watch and matching analysis wave are still required.
+  The post-refresh pull must use and return that same result ID at the same
+  document and input revisions. The trace uses local tokens, not raw IDs.
+  Fresh ownership after the wave, the unrelated marker and 600 ms of stable
+  delivery are still required. An unchanged response alone cannot establish
+  a repair.
 - Host-inclusive tail measurement is a separate opt-in product/support lane,
   never another acceptance shard or required CI job. Run
   `pnpm -w build` and `pnpm --filter aurelia-2 bundle` once, then run

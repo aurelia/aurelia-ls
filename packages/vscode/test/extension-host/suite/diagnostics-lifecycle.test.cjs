@@ -279,19 +279,21 @@ async function passiveDiskChanges(root, config, admitted, target, peer) {
       const retained = file === target.model ? sentinel[0] : null;
       const options = { start, input, uri, version: document.version, owners, expected, retained, undoFrom };
       const deadline = Date.now() + 60_000;
-      let stableSince;
+      let stable;
       while (Date.now() < deadline) {
         const proof = passiveSettlement(events, options);
         const current = rows(document);
         if (proof && isDeepStrictEqual(current, expected)) {
-          stableSince ??= Date.now();
-          if (Date.now() - stableSince >= 600) {
+          // A pull can start and finish between observations, without
+          // changing the collection. Wait out the latest receipt too.
+          if (!stable || !isDeepStrictEqual(stable.proof, proof)) stable = { proof, since: Date.now() };
+          if (Date.now() - stable.since >= 600) {
             assert.strictEqual(document.version, proof.version);
             console.log("[aurelia-passive]", JSON.stringify({ label, uri, first, proof, current, events: events.slice(start) }));
             return;
           }
         } else {
-          stableSince = undefined;
+          stable = undefined;
         }
         await waitForDiagnosticChangeOrDelay(target.uri, 100);
       }
