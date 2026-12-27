@@ -135,6 +135,7 @@ function createDiagnosticHarness(programDocument: TextDocument | null = document
 describe("document diagnostics handler", () => {
   test("pulls the semantic-runtime diagnostic product for the current document generation", async () => {
     const harness = createDiagnosticHarness();
+    const capture = vi.spyOn(harness.ctx.presentations, "capture");
 
     const report = await harness.request();
 
@@ -156,6 +157,7 @@ describe("document diagnostics handler", () => {
         projectionKey: "lsp-document-diagnostics/v3",
       }),
       expect.any(Function),
+      capture.mock.results[0]!.value.isCurrent,
     );
   });
 

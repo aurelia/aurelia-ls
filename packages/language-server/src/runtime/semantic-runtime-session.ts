@@ -748,13 +748,20 @@ export class SemanticRuntimeLspSession {
     isCancellationRequested: (() => boolean) | null,
     request: SemanticRuntimeLspDiagnosticRequest,
     render: SemanticRuntimeLspDiagnosticRenderer<TItem>,
+    isPresentationCurrent?: () => boolean,
   ): Promise<SemanticRuntimeLspDiagnosticReport<TItem>> {
     if (typeof render !== "function") {
       throw new TypeError("Semantic-runtime LSP diagnostic renderer must be a function.");
     }
     const normalizedRequest = normalizeSemanticRuntimeLspDiagnosticRequest(request);
     const state = this.captureRequestState(isCancellationRequested);
-    this.assertRequestStateActive(state);
+    // A replacement editor can have the same text and semantic epoch. A
+    // response guard alone is too late to stop mapper effects or cache writes.
+    const requireCurrent = () => {
+      this.assertRequestStateActive(state);
+      if (isPresentationCurrent?.() === false) throw new SemanticRuntimeLspRequestAbortedError("stale");
+    };
+    requireCurrent();
     const publishOrdinal = ++this.diagnosticPublishOrdinal;
     const documentKey = this.documentUris.key(normalizedRequest.uri);
     const cacheKey = diagnosticCacheKey(documentKey, normalizedRequest);
@@ -768,13 +775,13 @@ export class SemanticRuntimeLspSession {
       const samePresentation = () => this.diagnosticIdentity(normalizedRequest.uri, cachedReport.presentationKey) === identity;
       if (identity && samePresentation() && state.workspace.session.isCurrentForDelivery(cachedReport.receipt)
         && samePresentation()) {
-        this.assertRequestStateActive(state);
+        requireCurrent();
         if (this.diagnosticCache.get(cacheKey) === cachedReport
           && this.publishDiagnosticCacheEntry(cacheKey, { ...cachedReport, publishOrdinal })) {
           return { kind: "unchanged", resultId: cachedReport.resultId };
         }
       }
-      this.assertRequestStateActive(state);
+      requireCurrent();
     }
     let presentation: WeakRef<object> | undefined;
 
@@ -814,17 +821,15 @@ export class SemanticRuntimeLspSession {
 
     let receipt: ManagedSemanticWorkspaceOperationReceipt | null = completed.receipt;
     try {
-      this.assertRequestStateActive(state);
       try {
         for (const effect of completed.value.effects) {
-          this.assertRequestStateActive(state);
+          requireCurrent();
           await this.publishEffect(effect);
-          this.assertRequestStateActive(state);
         }
       } catch (error) {
         this.throwRequestFailure(state, error);
       }
-      this.assertRequestStateActive(state);
+      requireCurrent();
       const outcome = completed.value.value;
       const resultId = outcome.kind === "unchanged"
         ? outcome.resultId

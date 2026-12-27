@@ -178,6 +178,7 @@ export async function runSemanticRuntimeDiagnosticRequest<TItem>(
           stage = "session";
           return result;
         },
+        isCurrent,
       ));
     // A clean close/reopen can keep the semantic receipt valid without
     // preserving the editor that started the pull. This includes cache hits.

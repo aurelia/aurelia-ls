@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, test, vi } from "vitest";
+import { CancellationToken, LSPErrorCodes } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import {
   ManagedSemanticWorkspaceOperationReceipt,
@@ -10,8 +11,10 @@ import {
   observeSemanticRuntimePhases,
 } from "@aurelia-ls/semantic-runtime";
 import { routerReviewApp } from "../../../semantic-runtime/test/support/router-review-app.js";
+import { runSemanticRuntimeDiagnosticRequest } from "../../src/handlers/request-guard.js";
 import { OpenDocumentSourceTextOverlay } from "../../src/runtime/open-document-source-text-overlay.js";
 import { SemanticRuntimeLspSession, type SemanticRuntimeLspOperation } from "../../src/runtime/semantic-runtime-session.js";
+import { LanguageServerSupportLedger } from "../../src/support-snapshot.js";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 
 function fixture() {
@@ -58,6 +61,58 @@ function fixture() {
   };
   return { session, app, host, overlay, maps, file, uri, note, view, request, render, publishEffect, pull, close };
 }
+
+test.each(["before delivery", "between effects"] as const)(
+  "a replacement editor %s stops remaining diagnostic effects and cache publication",
+  async when => {
+    const f = fixture();
+    const supportLedger = new LanguageServerSupportLedger();
+    const ctx = {
+      presentations: f.overlay, semanticRuntime: f.session, supportLedger,
+      logger: { log: vi.fn(), error: vi.fn() },
+    };
+    const pull = () => runSemanticRuntimeDiagnosticRequest(ctx as never, CancellationToken.None, f.request(null), op => {
+      op.deferEffect({ kind: "log", level: "warn", message: "mapping warning" });
+      return f.render(op);
+    });
+    let replaced = false;
+    const replace = () => {
+      // A new document version need not change the text or the semantic epoch.
+      f.maps.set(f.uri, TextDocument.create(f.uri, "html", 2, f.view));
+      f.overlay.reindexOpenDocuments();
+      replaced = true;
+    };
+    let stop = () => {};
+    try {
+      await f.pull(null, "unrelated");
+      f.publishEffect.mockClear();
+      if (when === "before delivery") {
+        stop = observeSemanticRuntimePhases((phase, step) => {
+          if (!replaced && phase === "operation-validation" && step === "completed") replace();
+        });
+      } else {
+        f.publishEffect.mockImplementationOnce(async () => {
+          await Promise.resolve();
+          replace();
+        });
+      }
+
+      await expect(pull()).rejects.toMatchObject({
+        code: LSPErrorCodes.ServerCancelled, data: { retriggerRequest: true },
+      });
+      expect(replaced).toBe(true);
+      expect(f.publishEffect.mock.calls.map(([effect]) => effect.message))
+        .toEqual(when === "before delivery" ? [] : ["mapping warning"]);
+      expect(f.session.supportState().diagnosticCacheEntries).toBe(1);
+      expect(supportLedger.snapshot(new Uint8Array(32)).firstDiagnosticFailure).toBeNull();
+
+      f.publishEffect.mockClear();
+      await expect(pull()).resolves.toMatchObject({ kind: "full", items: [{ message: "before" }] });
+      expect(f.publishEffect.mock.calls.map(([effect]) => effect.message)).toEqual(["mapping warning", "mapped"]);
+      expect(f.session.supportState().diagnosticCacheEntries).toBe(2);
+    } finally { stop(); await f.close(); }
+  },
+);
 
 test("an unchanged open template spends one fresh check, including the mapping inputs, and keeps one receipt", async () => {
   const f = fixture();
