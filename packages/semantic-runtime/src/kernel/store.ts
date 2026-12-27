@@ -71,6 +71,7 @@ import {
 import {
   assertKernelPublicationDecisionPreviewCandidate,
   consumeSealedKernelPublicationCandidate,
+  enrolledAnswerOwner,
   KernelDetailAdmission,
   KernelPublicationDecision,
   type KernelPublicationDecisionPreviewCandidate,
@@ -257,7 +258,7 @@ export interface KernelStoreSidecarIndexRow {
 /** Store-owned computation state that must reconcile when lifetime disposal removes its publications. */
 export interface KernelStoreComputationLifecycle {
   /** Add every positive committed input still needed by an active computation generation. */
-  retainActiveDependencies(retention: KernelStoreRetentionCollector): void;
+  retainActiveDependencies(retention: KernelStoreRetentionCollector, replacing?: KernelPublicationManifest): void;
   dispose(context: KernelStoreDisposalContext): void;
 }
 
@@ -270,6 +271,8 @@ export interface KernelStoreRetentionCollector {
 
 /** Fallible owner-specific checks that must run before a prepared publication mutates the store. */
 export interface KernelPublicationReplacementPreflight {
+  /** Positive reads of the candidate, not yet visible to the committed reader index. */
+  retainDependencies?(retention: KernelStoreRetentionCollector): void;
   /** Validate inputs and prepared ownership decisions at the end of the fallible preparation barrier. */
   validate(decisions: readonly KernelPublicationDecision[]): void;
   /** Run callbackful owner currentness checks before the store revalidates candidate metadata and closures. */
@@ -481,6 +484,7 @@ export class KernelStore {
   private readonly answerLocalRecordOwnership = createKernelAnswerLocalOwnership<KernelRecordHandle>();
   private readonly answerLocalProductDetailOwnership = createKernelAnswerLocalOwnership<ProductHandle>();
   private readonly answerLocalHotDetailOwnership = createKernelAnswerLocalOwnership<HotDetailHandle>();
+  private readonly retiredAnswers = new WeakMap<object, KernelStoreExactDisposalHandles>();
   private computationLifecycle: KernelStoreComputationLifecycle | null = null;
   private handleCharacterCount = 0;
   private nextLifetimeOrdinal = 0;
@@ -798,25 +802,33 @@ export class KernelStore {
         dependencyLifetimeOrdinal,
         decisions,
       } = prepared;
+      const retiringOwner = enrolledAnswerOwner(previous);
+      const retirement = retiringOwner && this.planAnswerRetirement(previous, retiringOwner, prepared, preflight);
+      const retiringRecords = retirement?.recordHandles;
+      const retiringProducts = retirement?.productDetailHandles;
+      const retiringHot = retirement?.hotDetailHandles;
+      const oldRecords = includingRetired(previousRecordHandles, retiringRecords);
+      const oldProducts = includingRetired(previousProductDetailHandles, retiringProducts);
+      const oldHot = includingRetired(previousHotDetailHandles, retiringHot);
       this.validateSurvivingReferences(
-        withdrawnRecordHandles,
-        unavailableProductDetailHandles,
-        unavailableHotDetailHandles,
-        previousRecordHandles,
-        previousProductDetailHandles,
-        previousHotDetailHandles,
+        includingRetired(withdrawnRecordHandles, retiringRecords),
+        includingRetired(unavailableProductDetailHandles, retiringProducts),
+        includingRetired(unavailableHotDetailHandles, retiringHot),
+        oldRecords,
+        oldProducts,
+        oldHot,
         label,
       );
 
       this.validateNoForeignDetailRemoval(
-        recordsToRemove,
-        previousProductDetailHandles,
-        previousHotDetailHandles,
+        includingRetired(recordsToRemove, retiringRecords),
+        oldProducts,
+        oldHot,
         label,
       );
-      this.validateNoSidecarReplacement(productDetailPlan.remove, label);
+      this.validateNoSidecarReplacement(includingRetired(productDetailPlan.remove, retiringProducts), label);
       for (const product of prepared.retypedProducts) {
-        this.validateSurvivingProductClaims(product, previousRecordHandles, label);
+        this.validateSurvivingProductClaims(product, oldRecords, label);
       }
       const ownedProductDetails = productDetailPlan.ownedHandles.map((handle) => {
         const publication = productDetailsByHandle.get(handle);
@@ -868,6 +880,7 @@ export class KernelStore {
           label,
         );
         requireGenerationCurrentness(preflight.finalAuthority);
+        if (retirement && retiringOwner) this.checkAnswerRetirement(retiringOwner, retirement);
       } catch (error) {
         const rollbackErrors: unknown[] = [];
         for (const entry of [...provisionalDetailBindings].reverse()) {
@@ -911,6 +924,15 @@ export class KernelStore {
         );
 
       this.mutationPhase = KernelStoreMutationPhase.ApplyingPublication;
+
+      if (retirement && retiringOwner) {
+        for (const handle of retirement.productDetailHandles) this.productDetails.remove(handle);
+        for (const handle of retirement.hotDetailHandles) this.hotDetails.remove(handle);
+        for (const handle of retirement.recordHandles) this.removeRecord(handle);
+        // Deliver the exact notice only at the app's normal answer disposal,
+        // after the registry and its new generation have also committed.
+        this.retiredAnswers.set(retiringOwner, retirement);
+      }
 
       for (const handle of productDetailPlan.remove) {
         this.productDetails.remove(handle);
@@ -2344,6 +2366,107 @@ export class KernelStore {
     transferKernelAnswerLocalOwner(this.answerLocalHotDetailOwnership, from, to);
   }
 
+  /**
+   * A navigable answer may have published its own checker products pointing
+   * into the incumbent. They cannot survive a withdrawal of their anchors,
+   * but releasing them before admission would break a rejected replacement.
+   * Compute the ordinary orphan closure as if only this owner had let go.
+   * Keep the proposed publication and its incoming reads alive as well.
+   */
+  private planAnswerRetirement(
+    previous: KernelPublicationManifest,
+    owner: object,
+    next: PreparedKernelPublicationDecisions,
+    preflight: KernelPublicationReplacementPreflight,
+  ): KernelStoreExactDisposalHandles | null {
+    if (!next.recordsToRemove.size && !next.unavailableProductDetailHandles.size && !next.unavailableHotDetailHandles.size) return null;
+    // A prior owner may already have released a direct projection kept alive
+    // solely by the generation we're now replacing.
+    const mayRelease = <T extends string>(o: KernelAnswerLocalOwnership<T>) =>
+      o.handlesByOwner.has(owner) || o.everOwnedHandles.size > o.ownersByHandle.size;
+    if (!mayRelease(this.answerLocalRecordOwnership) && !mayRelease(this.answerLocalProductDetailOwnership)
+      && !mayRelease(this.answerLocalHotDetailOwnership)) return null;
+    const records = ownerlessKernelAnswerLocalHandles(this.answerLocalRecordOwnership, owner);
+    const products = ownerlessKernelAnswerLocalHandles(this.answerLocalProductDetailOwnership, owner);
+    const hot = ownerlessKernelAnswerLocalHandles(this.answerLocalHotDetailOwnership, owner);
+    this.excludeRetainedAnswers(records, products, hot, previous, next, (retained, retainReference) => {
+      preflight.retainDependencies?.(retained);
+      for (const record of next.recordsByHandle.values()) {
+        retained.retainRecord(record.handle);
+        for (const handle of referencedKernelRecordHandles(record)) retained.retainRecord(handle);
+      }
+      for (const publication of next.productDetailsByHandle.values()) {
+        retained.retainProductDetail(publication.productHandle);
+        for (const reference of publication.references) retainReference(reference);
+      }
+      for (const publication of next.hotDetailsByHandle.values()) {
+        retained.retainHotDetail(publication.handle);
+        retained.retainRecord(publication.ownerProductHandle);
+        for (const reference of publication.references) retainReference(reference);
+      }
+    });
+    if (!records.size && !products.size && !hot.size) return null;
+    return {
+      recordHandles: [...this.records.keys()].reverse().filter(handle => records.has(handle)),
+      productDetailHandles: [...products],
+      hotDetailHandles: [...hot],
+    };
+  }
+
+  /** A callback can borrow an existing handle without adding a record. */
+  private checkAnswerRetirement(owner: object, removal: KernelStoreExactDisposalHandles): void {
+    function check<T extends string>(ownership: KernelAnswerLocalOwnership<T>, handles: readonly T[]): void {
+      for (const handle of handles) {
+        const owners = ownership.ownersByHandle.get(handle);
+        if (owners && (owners.size !== 1 || !owners.has(owner))) {
+          throw new Error(`Cannot retire answer handle ${handle} borrowed during publication.`);
+        }
+      }
+    }
+    check(this.answerLocalRecordOwnership, removal.recordHandles);
+    check(this.answerLocalProductDetailOwnership, removal.productDetailHandles);
+    check(this.answerLocalHotDetailOwnership, removal.hotDetailHandles);
+  }
+
+  private excludeRetainedAnswers(
+    candidateRecordHandles: Set<KernelRecordHandle>,
+    candidateProductDetailHandles: Set<ProductHandle>,
+    candidateHotDetailHandles: Set<HotDetailHandle>,
+    previous?: KernelPublicationManifest,
+    next?: PreparedKernelPublicationDecisions,
+    retainNext?: (collector: KernelStoreRetentionCollector, reference: (ref: KernelDetailReference) => void) => void,
+  ): void {
+    const retainedRecordHandles = new Set<KernelRecordHandle>();
+    const retainedProductDetailHandles = new Set<ProductHandle>();
+    const retainedHotDetailHandles = new Set<HotDetailHandle>();
+    const collector = this.retainActiveKernelClosure(
+      retainedRecordHandles,
+      retainedProductDetailHandles,
+      retainedHotDetailHandles,
+      previous,
+    );
+    retainNext?.(collector, ref => {
+      switch (ref.surface) {
+        case KernelPublicationSurface.Record: return collector.retainRecord(ref.handle);
+        case KernelPublicationSurface.ProductDetail: return collector.retainProductDetail(ref.handle);
+        case KernelPublicationSurface.HotDetail: return collector.retainHotDetail(ref.handle);
+      }
+    });
+    for (const handle of this.records.keys()) {
+      if (!candidateRecordHandles.has(handle)) retainedRecordHandles.add(handle);
+    }
+    for (const entry of this.productDetails.readEntries()) {
+      if (!candidateProductDetailHandles.has(entry.productHandle)) retainedProductDetailHandles.add(entry.productHandle);
+    }
+    for (const entry of this.hotDetails.readEntries()) {
+      if (!candidateHotDetailHandles.has(entry.handle)) retainedHotDetailHandles.add(entry.handle);
+    }
+    this.expandRetainedKernelClosure(retainedRecordHandles, retainedProductDetailHandles, retainedHotDetailHandles, next);
+    for (const handle of candidateRecordHandles) if (retainedRecordHandles.has(handle)) candidateRecordHandles.delete(handle);
+    for (const handle of candidateProductDetailHandles) if (retainedProductDetailHandles.has(handle)) candidateProductDetailHandles.delete(handle);
+    for (const handle of candidateHotDetailHandles) if (retainedHotDetailHandles.has(handle)) candidateHotDetailHandles.delete(handle);
+  }
+
   /** Reclaim only orphaned direct publications associated with one answer-local app owner. */
   disposeAnswerLocalOwner(owner: object): KernelStoreDisposalSummary {
     this.assertStoreMutationAllowed('dispose an answer-local kernel owner');
@@ -2353,6 +2476,7 @@ export class KernelStore {
       owner,
     );
     const releasedHotDetails = releaseKernelAnswerLocalOwner(this.answerLocalHotDetailOwnership, owner);
+    const retired = this.retiredAnswers.get(owner);
     const candidateRecordHandles = ownerlessKernelAnswerLocalHandles(this.answerLocalRecordOwnership);
     const candidateProductDetailHandles = ownerlessKernelAnswerLocalHandles(
       this.answerLocalProductDetailOwnership,
@@ -2360,6 +2484,7 @@ export class KernelStore {
     const candidateHotDetailHandles = ownerlessKernelAnswerLocalHandles(this.answerLocalHotDetailOwnership);
     if (
       !releasedRecords
+      && !retired
       && !releasedProductDetails
       && !releasedHotDetails
       && candidateRecordHandles.size === 0
@@ -2368,58 +2493,31 @@ export class KernelStore {
     ) {
       return emptyKernelStoreDisposalSummary();
     }
-    const retainedRecordHandles = new Set<KernelRecordHandle>();
-    const retainedProductDetailHandles = new Set<ProductHandle>();
-    const retainedHotDetailHandles = new Set<HotDetailHandle>();
-    this.retainActiveKernelClosure(
-      retainedRecordHandles,
-      retainedProductDetailHandles,
-      retainedHotDetailHandles,
-    );
-
-    for (const handle of this.records.keys()) {
-      if (!candidateRecordHandles.has(handle)) {
-        retainedRecordHandles.add(handle);
-      }
+    if (candidateRecordHandles.size || candidateProductDetailHandles.size || candidateHotDetailHandles.size) {
+      this.excludeRetainedAnswers(candidateRecordHandles, candidateProductDetailHandles, candidateHotDetailHandles);
     }
-    for (const entry of this.productDetails.readEntries()) {
-      if (!candidateProductDetailHandles.has(entry.productHandle)) {
-        retainedProductDetailHandles.add(entry.productHandle);
-      }
-    }
-    for (const entry of this.hotDetails.readEntries()) {
-      if (!candidateHotDetailHandles.has(entry.handle)) {
-        retainedHotDetailHandles.add(entry.handle);
-      }
-    }
-    this.expandRetainedKernelClosure(
-      retainedRecordHandles,
-      retainedProductDetailHandles,
-      retainedHotDetailHandles,
-    );
-
-    const removedProductDetailHandles: ProductHandle[] = [];
+    // The application may have published the same handle anew between
+    // retirement and releasing its claims. Never clear a live mirror.
+    const removedProductDetailHandles = retired?.productDetailHandles.filter(h => !this.productDetails.readEntry(h)) ?? [];
     for (const handle of candidateProductDetailHandles) {
-      if (!retainedProductDetailHandles.has(handle) && this.productDetails.remove(handle) != null) {
+      if (this.productDetails.remove(handle) != null) {
         removedProductDetailHandles.push(handle);
       }
     }
-    const removedHotDetailHandles: HotDetailHandle[] = [];
+    const removedHotDetailHandles = retired?.hotDetailHandles.filter(h => !this.hotDetails.readEntry(h)) ?? [];
     for (const handle of candidateHotDetailHandles) {
-      if (!retainedHotDetailHandles.has(handle) && this.hotDetails.remove(handle) != null) {
+      if (this.hotDetails.remove(handle) != null) {
         removedHotDetailHandles.push(handle);
       }
     }
-    const removedRecordHandles: KernelRecordHandle[] = [];
-    const { records, handleCharacters } = this.disposeRecords(
-      handle => candidateRecordHandles.has(handle) && !retainedRecordHandles.has(handle),
-      removedRecordHandles,
-    );
+    const removedRecordHandles = retired?.recordHandles.filter(h => !this.records.has(h)) ?? [];
+    if (candidateRecordHandles.size) this.disposeRecords(handle => candidateRecordHandles.has(handle), removedRecordHandles);
+    if (retired) this.retiredAnswers.delete(owner);
     const summary = {
-      records,
+      records: removedRecordHandles.length,
       productDetails: removedProductDetailHandles.length,
       hotDetails: removedHotDetailHandles.length,
-      handleCharacters,
+      handleCharacters: removedRecordHandles.reduce((sum, handle) => sum + handle.length, 0),
     };
     this.notifySidecarIndexes({
       kind: 'exact-handles',
@@ -2517,8 +2615,10 @@ export class KernelStore {
     retainedRecordHandles: Set<KernelRecordHandle>,
     retainedProductDetailHandles: Set<ProductHandle>,
     retainedHotDetailHandles: Set<HotDetailHandle>,
-  ): void {
+    replacing?: KernelPublicationManifest,
+  ): KernelStoreRetentionCollector {
     for (const manifest of this.activePublicationOwners.keys()) {
+      if (manifest === replacing) continue;
       for (const handle of manifest.recordHandles) {
         retainedRecordHandles.add(handle);
       }
@@ -2534,7 +2634,7 @@ export class KernelStore {
         }
       }
     }
-    this.computationLifecycle?.retainActiveDependencies({
+    const collector: KernelStoreRetentionCollector = {
       retainRecord: (handle) => retainedRecordHandles.add(handle),
       retainProductDetail: (handle) => {
         retainedProductDetailHandles.add(handle);
@@ -2547,7 +2647,9 @@ export class KernelStore {
           retainedRecordHandles.add(ownerProductHandle);
         }
       },
-    });
+    };
+    this.computationLifecycle?.retainActiveDependencies(collector, replacing);
+    return collector;
   }
 
   /** Keep the transitive three-surface closure required by active publications and exact reads. */
@@ -2555,6 +2657,7 @@ export class KernelStore {
     retainedRecordHandles: Set<KernelRecordHandle>,
     retainedProductDetailHandles: Set<ProductHandle>,
     retainedHotDetailHandles: Set<HotDetailHandle>,
+    replacing?: PreparedKernelPublicationDecisions,
   ): void {
     const pendingRecords = [...retainedRecordHandles];
     const pendingProductDetails = [...retainedProductDetailHandles];
@@ -2601,7 +2704,11 @@ export class KernelStore {
       || hotDetailIndex < pendingHotDetails.length
     ) {
       if (recordIndex < pendingRecords.length) {
-        const record = this.records.get(pendingRecords[recordIndex++]!) ?? null;
+        // The retiring publication's outgoing edges no longer keep direct
+        // rows alive. The replacement's actual edges were seeded instead.
+        const handle = pendingRecords[recordIndex++]!;
+        if (replacing?.previousRecordHandles.has(handle)) continue;
+        const record = this.records.get(handle) ?? null;
         if (record != null) {
           for (const reference of referencedKernelRecordHandles(record)) {
             retainRecord(reference);
@@ -2610,7 +2717,9 @@ export class KernelStore {
         continue;
       }
       if (productDetailIndex < pendingProductDetails.length) {
-        const entry = this.productDetails.readEntry(pendingProductDetails[productDetailIndex++]!) ?? null;
+        const handle = pendingProductDetails[productDetailIndex++]!;
+        if (replacing?.previousProductDetailHandles.has(handle)) continue;
+        const entry = this.productDetails.readEntry(handle) ?? null;
         if (entry != null) {
           retainRecord(entry.productHandle);
           for (const reference of entry.references) {
@@ -2619,7 +2728,9 @@ export class KernelStore {
         }
         continue;
       }
-      const entry = this.hotDetails.readEntry(pendingHotDetails[hotDetailIndex++]!) ?? null;
+      const handle = pendingHotDetails[hotDetailIndex++]!;
+      if (replacing?.previousHotDetailHandles.has(handle)) continue;
+      const entry = this.hotDetails.readEntry(handle) ?? null;
       if (entry != null) {
         retainRecord(entry.ownerProductHandle);
         for (const reference of entry.references) {
@@ -3205,10 +3316,16 @@ function transferKernelAnswerLocalOwner<THandle extends string>(
 
 function ownerlessKernelAnswerLocalHandles<THandle extends string>(
   ownership: KernelAnswerLocalOwnership<THandle>,
-): ReadonlySet<THandle> {
-  return new Set(
-    [...ownership.everOwnedHandles].filter((handle) => !ownership.ownersByHandle.has(handle)),
-  );
+  retiring?: object,
+): Set<THandle> {
+  return new Set([...ownership.everOwnedHandles].filter(handle => {
+    const owners = ownership.ownersByHandle.get(handle);
+    return !owners || (retiring != null && owners.size === 1 && owners.has(retiring));
+  }));
+}
+
+function includingRetired<T>(handles: ReadonlySet<T>, retired?: readonly T[]): ReadonlySet<T> {
+  return retired?.length ? new Set([...handles, ...retired]) : handles;
 }
 
 function emptyKernelStoreDisposalSummary(): KernelStoreDisposalSummary {

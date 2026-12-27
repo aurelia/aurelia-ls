@@ -4404,7 +4404,7 @@ interface ActiveAppQuery {
 
 /** Open app facade. It owns one project-level semantic app-world emission and compact query entrypoints. */
 export class SemanticApp {
-  private readonly answerLocalKernelOwner = {};
+  private readonly answerLocalKernelOwner: object;
   private readonly routeQueries: SemanticAppRouteQueries;
   private readonly defaultQueryClaims: QueryClaimGraph;
   private readonly queryClaimsByProfile = new Map<SemanticRuntimeInquiryProfile, QueryClaimGraph>();
@@ -4439,6 +4439,7 @@ export class SemanticApp {
           member && (key => inspectRenamePeer(key, receipt, peer => peer.templateQueries.peerMemberUse(member))));
       },
     );
+    this.answerLocalKernelOwner = appGeneration.computationAuthority.claimAnswerLifetime();
   }
 
   get kernelMarker(): KernelStoreLifetimeMarker {

@@ -11,6 +11,7 @@ import {
   KernelPublicationDecision,
   KernelPublicationDecisionKind,
   KernelPublicationManifest,
+  publicationAnswerScope,
   KernelPublicationPlan,
   type KernelPublicationContext,
   type KernelPublicationEntryDescriptor,
@@ -1137,17 +1138,28 @@ class ComputationChildPreparationFailure extends Error {
 /** Revocable capability for one successfully committed computation generation. */
 export interface ComputationGenerationAuthority extends GenerationAuthority, ComputationGenerationReference {
   readonly key: string;
+  /** Enroll this domain in atomic answer withdrawal. The owner must be
+   * disposed after the domain has reconciled its replacement. */
+  claimAnswerLifetime(): object;
 }
 
 class LifecycleComputationGenerationAuthority implements ComputationGenerationAuthority {
   readonly key: string;
+  readonly #answers: () => object;
+
+  claimAnswerLifetime(): object {
+    this.requireCurrent();
+    return this.#answers();
+  }
 
   constructor(
     private readonly owner: object,
     readonly computationId: ComputationId,
     readonly runSequence: number,
     readonly currentnessWitness: GenerationCurrentnessWitness,
+    publication: KernelPublicationManifest,
   ) {
+    this.#answers = publicationAnswerScope(publication);
     this.key = `${computationId}@${runSequence}`;
   }
 
@@ -2686,6 +2698,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       computationId,
       runSequence,
       entry.state.currentnessWitness,
+      entry.state.publication,
     );
   }
 
@@ -2806,22 +2819,26 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     return this.entriesById.get(computationId)?.latestTransition ?? null;
   }
 
-  retainActiveDependencies(retention: KernelStoreRetentionCollector): void {
+  retainActiveDependencies(retention: KernelStoreRetentionCollector, replacing?: KernelPublicationManifest): void {
     for (const entry of this.entriesById.values()) {
       const state = entry.state;
-      if (state == null) {
+      if (state == null || state.publication === replacing) {
         continue;
       }
-      for (const read of state.reads) {
-        if (read instanceof SealedComputationRead) {
-          read.retainKernelInput(retention);
-        }
-      }
-      for (const openRead of state.openReads) {
-        for (const handle of openRead.positiveRecordHandles) {
-          retention.retainRecord(handle);
-        }
-      }
+      this.retainDependencies(retention, state.reads, state.openReads);
+    }
+  }
+
+  private retainDependencies(
+    retention: KernelStoreRetentionCollector,
+    reads: readonly ComputationRead[],
+    openReads: readonly ComputationChildOpenRead[],
+  ): void {
+    for (const read of reads) {
+      if (read instanceof SealedComputationRead) read.retainKernelInput(retention);
+    }
+    for (const openRead of openReads) {
+      for (const handle of openRead.positiveRecordHandles) retention.retainRecord(handle);
     }
   }
 
@@ -2899,6 +2916,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
         candidate,
         this.publicationOwner,
         {
+          retainDependencies: retention => this.retainDependencies(retention, reads, openReads),
           validate: (decisions) => {
             this.requireLatestRunForCommit(entry, run);
             requireCurrentnessGuards(currentnessGuards);

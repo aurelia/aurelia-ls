@@ -486,6 +486,21 @@ export class KernelPublicationManifest {
   }
 }
 
+// A domain can explicitly take responsibility for releasing answers with
+// this exact publication. Keep the token, never the manifest's handle arrays,
+// alive through a retained generation. Ordinary writers have no such owner.
+const answerScopes = new WeakMap<KernelPublicationManifest, { owner?: object }>();
+
+export function publicationAnswerScope(manifest: KernelPublicationManifest): () => object {
+  const scope = answerScopes.get(manifest) ?? {};
+  answerScopes.set(manifest, scope);
+  return () => scope.owner ??= {};
+}
+
+export function enrolledAnswerOwner(manifest: KernelPublicationManifest): object | undefined {
+  return answerScopes.get(manifest)?.owner;
+}
+
 /** One retain/refresh/replace/withdraw decision in an admitted publication. */
 export class KernelPublicationDecision {
   constructor(
