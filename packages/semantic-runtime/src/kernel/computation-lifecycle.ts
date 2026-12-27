@@ -2475,9 +2475,8 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
   private readonly entriesByLocus = new Map<string, MutableComputationEntry>();
   private readonly entriesById = new Map<ComputationId, MutableComputationEntry>();
   private readonly readersByKey = new Map<string, Set<ComputationId>>();
-  private readonly producerByKey = new Map<string, ComputationId>();
+  private readonly producerByKey = new Map<string, ComputationProducer>();
   private readonly childReadersByKey = new Map<string, Set<ComputationChildId>>();
-  private readonly childProducerByKey = new Map<string, ComputationChildId>();
   private nextComputationOrdinal = 1;
   private readonly publicationOwner = {};
   private readonly generationAuthorityOwner = {};
@@ -2695,12 +2694,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       this.publicationOwner,
       {
         validate: () => {
-          this.validateProducerReplacement(
-            outputMembers(state),
-            [],
-            computationId,
-          );
-          this.validateChildReplacement(state.children, []);
+          this.validateProducerReplacement(state, null, computationId);
         },
         validateCurrent: () => {
           if (entry.state !== state) {
@@ -2712,8 +2706,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     );
     this.store.retirePublicationManifest(replacement.manifest, this.publicationOwner);
     this.replaceReadIndex(state.reads, [], computationId);
-    this.commitProducerReplacement(outputMembers(state), [], computationId);
-    this.commitChildReplacement(state.children, []);
+    this.commitProducerReplacement(state, null);
     entry.committedCurrentness.advance();
     entry.state = null;
     entry.admittedGenerationDomains.clear();
@@ -2782,7 +2775,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
   }
 
   producerFor(readKey: string): ComputationId | null {
-    return this.producerByKey.get(readKey) ?? null;
+    return this.producerByKey.get(readKey)?.computationId ?? null;
   }
 
   childReadersFor(readKey: string): readonly ComputationChildId[] {
@@ -2791,7 +2784,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
   }
 
   childProducerFor(readKey: string): ComputationChildId | null {
-    return this.childProducerByKey.get(readKey) ?? null;
+    return this.producerByKey.get(readKey)?.childId ?? null;
   }
 
   /** Read the latest commit attempt without turning the kernel into an unbounded transition journal. */
@@ -2837,8 +2830,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
         continue;
       }
       this.replaceReadIndex(state.reads, [], entry.computationId);
-      this.commitProducerReplacement(outputMembers(state), [], entry.computationId);
-      this.commitChildReplacement(state.children, []);
+      this.commitProducerReplacement(state, null);
       this.store.retirePublicationManifest(state.publication, this.publicationOwner);
       entry.committedCurrentness.advance();
       entry.state = null;
@@ -2890,6 +2882,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
 
     const previousState = entry.state;
     let childPreparation = new ComputationChildPreparation([], [], [], []);
+    let committedReads: readonly ComputationRead[] = [];
     let replacement: KernelPublicationReplacement;
     try {
       replacement = this.store.replaceOwnedPublicationCandidate(
@@ -2927,12 +2920,8 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
               }
               return prepared;
             });
-            this.validateProducerReplacement(
-              outputMembers(previousState),
-              outputMembers(childPreparation),
-              entry.computationId,
-            );
-            this.validateChildReplacement(previousState?.children ?? [], childPreparation.states);
+            const keys = this.validateProducerReplacement(previousState, childPreparation, entry.computationId);
+            committedReads = reads.filter(read => !keys.has(read.readKey));
             requireCurrentnessGuards(currentnessGuards);
             this.requireLatestRunForCommit(entry, run);
           },
@@ -2984,8 +2973,6 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       throw error;
     }
     const outputs = outputMembers(childPreparation);
-    const outputKeys = new Set(outputs.map((output) => output.readKey));
-    const committedReads = reads.filter((read) => !outputKeys.has(read.readKey));
     const changedReads = compareReadSets(previousState?.reads ?? [], committedReads);
     entry.committedCurrentness.advance();
     const nextState = new ComputationState(
@@ -3001,8 +2988,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     );
     this.replaceReadIndex(previousState?.reads ?? [], committedReads, entry.computationId);
     const installed = candidate.installedRecordRevisions.size ? candidate.installedRecordRevisions : null;
-    this.commitProducerReplacement(outputMembers(previousState), outputs, entry.computationId, installed);
-    this.commitChildReplacement(previousState?.children ?? [], childPreparation.states, installed);
+    this.commitProducerReplacement(previousState, nextState, installed);
     entry.state = nextState;
     entry.admittedGenerationDomains.clear();
     const transition = new ComputationTransition(
@@ -3074,121 +3060,118 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     }
   }
 
+  /** Validate one producer partition per output; its key set also removes self-reads. */
   private validateProducerReplacement(
-    previous: readonly ComputationOutput[],
-    next: readonly ComputationOutput[],
+    previous: ComputationState | null,
+    next: ComputationChildPreparation | null,
     computationId: ComputationId,
-  ): void {
-    for (const output of previous) {
-      if (this.producerByKey.get(output.readKey) !== computationId) {
-        throw new Error(`Computation output ${output.readKey} lost producer ownership before replacement.`);
-      }
-    }
-    for (const output of next) {
-      const existing = this.producerByKey.get(output.readKey);
-      if (existing != null && existing !== computationId) {
-        throw new Error(`Computation output ${output.readKey} is already owned by ${existing}.`);
-      }
-    }
-  }
-
-  /** Apply the producer index after the store has admitted the preflighted replacement. */
-  private commitProducerReplacement(
-    previous: readonly ComputationOutput[],
-    next: readonly ComputationOutput[],
-    computationId: ComputationId,
-    installed: ReadonlyMap<KernelRecordHandle, number> | null = null,
-  ): void {
-    for (const output of previous) {
-      if (isInstalled(output, installed)) continue;
-      if (this.producerByKey.get(output.readKey) === computationId) {
-        this.producerByKey.delete(output.readKey);
-      }
-    }
-    for (const output of next) {
-      if (isInstalled(output, installed)) continue;
-      this.producerByKey.set(output.readKey, computationId);
-    }
-  }
-
-  private validateChildReplacement(
-    previous: readonly ComputationChildState[],
-    next: readonly ComputationChildState[],
-  ): void {
-    const previousChildIds = new Set(previous.map((child) => child.childId));
-    for (const child of previous) {
-      const resultReadKey = computationChildResultReadKey(child.childId);
-      if (this.childProducerByKey.get(resultReadKey) !== child.childId) {
-        throw new Error(`Child result ${resultReadKey} lost producer ownership before replacement.`);
-      }
-      for (const output of outputMembers(child)) {
-        if (this.childProducerByKey.get(output.readKey) !== child.childId) {
-          throw new Error(`Child output ${output.readKey} lost producer ownership before replacement.`);
+  ): ReadonlySet<string> {
+    const previousChildren = new Set(previous?.children.map(child => child.childId));
+    visitOutputPartitions(previous, (child, outputs) => {
+      if (child != null) {
+        const key = computationChildResultReadKey(child.childId);
+        if (this.producerByKey.get(key)?.childId !== child.childId) {
+          throw new Error(`Child result ${key} lost producer ownership before replacement.`);
         }
       }
-    }
-    const nextOutputKeys = new Set<string>();
-    for (const child of next) {
-      const resultReadKey = computationChildResultReadKey(child.childId);
-      const existingResultOwner = this.childProducerByKey.get(resultReadKey);
-      if (existingResultOwner != null && !previousChildIds.has(existingResultOwner)) {
-        throw new Error(`Child result ${resultReadKey} is already owned by ${existingResultOwner}.`);
+      const childId = child?.childId ?? null;
+      for (const output of outputs) {
+        const owner = this.producerByKey.get(output.readKey);
+        if (owner?.computationId !== computationId || owner.childId !== childId) {
+          throw new Error(`Computation output ${output.readKey} lost producer ownership before replacement.`);
+        }
       }
-      for (const output of outputMembers(child)) {
-        if (nextOutputKeys.has(output.readKey)) {
+    });
+    const keys = new Set<string>();
+    visitOutputPartitions(next, (child, outputs) => {
+      if (child != null) {
+        const key = computationChildResultReadKey(child.childId);
+        const existing = this.producerByKey.get(key)?.childId;
+        if (existing != null && !previousChildren.has(existing)) {
+          throw new Error(`Child result ${key} is already owned by ${existing}.`);
+        }
+      }
+      for (const output of outputs) {
+        if (keys.has(output.readKey)) {
           throw new Error(`Child output ${output.readKey} has multiple final owners.`);
         }
-        nextOutputKeys.add(output.readKey);
-        const existing = this.childProducerByKey.get(output.readKey);
-        if (existing != null && !previousChildIds.has(existing)) {
-          throw new Error(`Child output ${output.readKey} is already owned by ${existing}.`);
+        keys.add(output.readKey);
+        const existing = this.producerByKey.get(output.readKey);
+        if (existing != null && existing.computationId !== computationId) {
+          throw new Error(`Computation output ${output.readKey} is already owned by ${existing.computationId}.`);
+        }
+        if (existing?.childId != null && !previousChildren.has(existing.childId)) {
+          throw new Error(`Child output ${output.readKey} is already owned by ${existing.childId}.`);
         }
       }
+    });
+    if (next != null && keys.size !== outputMembers(next).length) {
+      throw new Error('Producer partitions do not cover the complete output manifest.');
     }
+    return keys;
   }
 
-  /** Apply child read/producer indexes after their outer store publication commits. */
-  private commitChildReplacement(
-    previous: readonly ComputationChildState[],
-    next: readonly ComputationChildState[],
+  /** Replace the producer and child-reader indexes only after the store admits the replacement. */
+  private commitProducerReplacement(
+    previous: ComputationState | null,
+    next: ComputationState | null,
     installed: ReadonlyMap<KernelRecordHandle, number> | null = null,
   ): void {
-    for (const child of previous) {
-      for (const readKey of computationChildReadKeys(child)) {
-        const readers = this.childReadersByKey.get(readKey);
-        readers?.delete(child.childId);
-        if (readers?.size === 0) {
-          this.childReadersByKey.delete(readKey);
+    if (previous != null) visitOutputPartitions(previous, (child, outputs) => {
+      if (child != null) {
+        for (const key of computationChildReadKeys(child)) {
+          const readers = this.childReadersByKey.get(key);
+          readers?.delete(child.childId);
+          if (readers?.size === 0) this.childReadersByKey.delete(key);
         }
+        const key = computationChildResultReadKey(child.childId);
+        if (this.producerByKey.get(key)?.childId === child.childId) this.producerByKey.delete(key);
       }
-      for (const output of outputMembers(child)) {
+      for (const output of outputs) {
         if (isInstalled(output, installed)) continue;
-        if (this.childProducerByKey.get(output.readKey) === child.childId) {
-          this.childProducerByKey.delete(output.readKey);
+        if (this.producerByKey.get(output.readKey)?.computationId === previous.computationId) {
+          this.producerByKey.delete(output.readKey);
         }
       }
-      const resultReadKey = computationChildResultReadKey(child.childId);
-      if (this.childProducerByKey.get(resultReadKey) === child.childId) {
-        this.childProducerByKey.delete(resultReadKey);
-      }
-    }
-    for (const child of next) {
-      for (const readKey of computationChildReadKeys(child)) {
-        let readers = this.childReadersByKey.get(readKey);
-        if (readers == null) {
-          readers = new Set();
-          this.childReadersByKey.set(readKey, readers);
+    });
+    if (next != null) visitOutputPartitions(next, (child, outputs) => {
+      if (child != null) {
+        for (const key of computationChildReadKeys(child)) {
+          let readers = this.childReadersByKey.get(key);
+          if (readers == null) {
+            readers = new Set();
+            this.childReadersByKey.set(key, readers);
+          }
+          readers.add(child.childId);
         }
-        readers.add(child.childId);
+        this.producerByKey.set(computationChildResultReadKey(child.childId), {
+          computationId: null, childId: child.childId,
+        });
       }
-      for (const output of outputMembers(child)) {
-        if (isInstalled(output, installed)) continue;
-        this.childProducerByKey.set(output.readKey, child.childId);
+      // Share just the two IDs. No output retains a child state or generation.
+      const owner = { computationId: next.computationId, childId: child?.childId ?? null };
+      for (const output of outputs) {
+        if (!isInstalled(output, installed)) this.producerByKey.set(output.readKey, owner);
       }
-      this.childProducerByKey.set(computationChildResultReadKey(child.childId), child.childId);
-    }
+    });
   }
+}
 
+/** Every output belongs to the outer computation, and also to one child when
+ * partitioned. A child result is a separate activation key, not a kernel output. */
+interface ComputationProducer {
+  readonly computationId: ComputationId | null;
+  readonly childId: ComputationChildId | null;
+}
+
+function visitOutputPartitions(
+  owner: ComputationState | ComputationChildPreparation | null,
+  visit: (child: ComputationChildState | null, outputs: readonly ComputationOutput[]) => void,
+): void {
+  if (owner == null) return;
+  const children = owner instanceof ComputationChildPreparation ? owner.states : owner.children;
+  if (children.length === 0) visit(null, outputMembers(owner));
+  else for (const child of children) visit(child, outputMembers(child));
 }
 
 // Producer identities for installed rows have already been checked on both sides

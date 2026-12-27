@@ -1,7 +1,8 @@
 import { expect, test, vi } from "vitest";
 import { SourceFileAddress, SourceLanguage, SourceSpanAddress } from "../src/kernel/address.js";
 import {
-  ComputationCommitState, ComputationLifecycleRegistry, ComputationRecordRead, computationRecordReadKey,
+  ComputationCommitState, ComputationLifecycleRegistry, ComputationRecordRead, computationChildResultReadKey,
+  computationRecordReadKey,
   type ComputationLocus, type ComputationRead, type ComputationRun,
 } from "../src/kernel/computation-lifecycle.js";
 import { defineHotDetailDescriptor, defineProductDetailDescriptor } from "../src/kernel/detail-descriptors.js";
@@ -303,6 +304,36 @@ function history(install: boolean) {
 
 test("installed children skip physical record decisions, not provenance, order, lifetime lifts or disposal", () => {
   expect(history(true)).toEqual(history(false));
+});
+
+test("keeps the outer producer when a record moves into, between and out of child partitions", () => {
+  const { source, use, registry, begin } = world();
+  const sourceKey = computationRecordReadKey(source);
+  const useKey = computationRecordReadKey(use);
+  const results = new Set<string>();
+  for (const owner of [null, pre, compiler, null]) {
+    const run = begin();
+    const publish = () => put(run, file(source, "source.html"));
+    if (owner) run.withChild(owner, publish);
+    else publish();
+    put(run, file(use, "other.html"));
+    commit(run);
+    const state = registry.readState(run.computationId)!;
+    const sourceWriter = state.children.find(c => c.locus.reconciliationKey === owner?.reconciliationKey);
+    const otherWriter = state.children.find(c => c.role === "remainder");
+    expect(!!sourceWriter).toBe(!!owner);
+    expect(!!otherWriter).toBe(!!owner);
+    expect(registry.producerFor(sourceKey)).toBe(run.computationId);
+    expect(registry.producerFor(useKey)).toBe(run.computationId);
+    expect(registry.childProducerFor(sourceKey)).toBe(sourceWriter?.childId ?? null);
+    expect(registry.childProducerFor(useKey)).toBe(otherWriter?.childId ?? null);
+    for (const child of state.children) results.add(computationChildResultReadKey(child.childId));
+    for (const key of results) {
+      const current = state.children.find(c => computationChildResultReadKey(c.childId) === key);
+      expect(registry.producerFor(key)).toBeNull();
+      expect(registry.childProducerFor(key)).toBe(current?.childId ?? null);
+    }
+  }
 });
 
 test.each(["ordinary order", "collation ties"])("indexes outputs without sorting; preserves %s through installation", order => {

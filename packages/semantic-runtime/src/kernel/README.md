@@ -331,8 +331,9 @@ only the latest attempt at a stable computation locus; consumers that need histo
 log rather than turning the kernel into an unbounded journal. Child preparation constructs each admitted output
 descriptor once. The complete outer closure and retained child manifests share those immutable descriptors, while an
 unpartitioned run still retains its complete outer closure without inventing a public child state. Snapshot each
-partition in decision order. Producer indexing and retirement only need membership; inspection and child carry get
-the same frozen, stable read-key order on demand, including ties. Retirement consumes
+partition in decision order. Each kernel output has one producer-index entry with the computation and optional child
+IDs. A child result key names only the child. Producer indexing and retirement only need membership; inspection and
+child carry get the same frozen, stable read-key order on demand, including ties. Retirement consumes
 the authoritative withdrawal decisions synchronously and retains no causal event journal; a future independent
 scheduler must own an explicit bounded delivery contract rather than polling kernel history. After every external
 validation and currentness
