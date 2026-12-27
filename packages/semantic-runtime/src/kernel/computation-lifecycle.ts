@@ -3148,7 +3148,8 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
         keys.add(output.readKey);
         const existing = this.producerByKey.get(output.readKey);
         if (existing != null && existing.computationId !== computationId) {
-          throw new Error(`Computation output ${output.readKey} is already owned by ${existing.computationId}.`);
+          const owner = existing.computationId ?? 'a child result';
+          throw new Error(`Computation output ${output.readKey} is already owned by ${owner}.`);
         }
         if (existing?.childId != null && !previousChildren.has(existing.childId)) {
           throw new Error(`Child output ${output.readKey} is already owned by ${existing.childId}.`);
