@@ -357,7 +357,7 @@ export class SupportReportService implements Disposable {
     const workspace = this.#workspaceState(identities);
     // Capture before the snapshot RPC: an unresponsive Worker may recover
     // or the active document change while that request is in flight.
-    const editorRequests = this.requestTimings.snapshot(uri => identities.id("workspace", uri));
+    const finishEditorRequests = this.requestTimings.beginReport(uri => identities.id("workspace", uri));
     const first = this.#firstDiagnosticFailure;
     const startup = this.#firstWorkspaceStartupFailure;
     const explorer = this.#readResourceExplorerState(failures);
@@ -387,7 +387,7 @@ export class SupportReportService implements Disposable {
       product: this.#productState(),
       workspace,
       client,
-      editorRequests,
+      editorRequests: finishEditorRequests(),
       firstWorkspaceStartupFailure: startup == null ? null : {
         workspaceId: identities.id("workspace", startup.workspaceUri),
         recordedAt: startup.recordedAt,

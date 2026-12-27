@@ -934,6 +934,15 @@ can include waits before the server sees the request and more than one
 attempt. Compare it with each attempt’s `workerMs`, when available.
 Don’t add those times together.
 
+Even if the server snapshot times out, check `atCollectionEnd` for
+requests that were still pending when you ran the command. It shows a
+second observation of the same request, or `null` if it dropped out of the
+history. On a pending attempt, `lastWorkerProgress.receivedAgoMs` tells
+you how long ago the editor received a sample, not how long that phase
+took or whether it’s still running. A null sample means the editor has
+no matching progress to report. Check `handlerOutcome` on each finished
+attempt. Even a cancelled attempt can have taken time in the Worker.
+
 ### VS Code says `Request textDocument/diagnostic failed`
 
 Look in `firstDiagnosticFailure` for the error code and, if present,

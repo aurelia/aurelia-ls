@@ -245,49 +245,73 @@ export class EditorRequestTimings {
     }
   }
 
-  snapshot(identifyWorkspace: (workspace: string) => string) {
-    const at = now();
-    const recent = this.#rows.map(read => {
-      const last = read.attempts.at(-1);
-      const end = read.end ?? at;
-      return {
-        logicalRequest: read.ordinal, workspaceId: identifyWorkspace(read.workspace), method: read.method, origin: read.origin,
-        outcome: read.end == null ? "pending" : read.outcome,
-        ...(read.servedBy != null && read.outcome === "returned" && !read.attempts.length && { servedBy: read.servedBy }),
-        ...(read.outcome === "withdrawn" && { withdrawal: read.withdrawal }),
-        issuedAgoMs: ms(at - read.start), elapsedMs: ms(end - read.start),
-        waiting: read.waiting ? { reason: read.waiting.reason, elapsedMs: ms(end - read.waiting.since) } : null,
-        waitsMs: { ...read.waits },
-        // Includes SDK conversion AND any final client-side guard, not UI painting.
-        providerTailMs: read.origin === "provider" && last?.settled != null ? ms(end - last.settled) : null,
-        omittedAttempts: read.omitted,
-        attempts: read.attempts.map((a, index) => ({
-          attempt: index + read.omitted + 1,
-          ...(a.withdrawnBeforeRetry && { withdrawnBeforeRetry: a.withdrawnBeforeRetry }),
-          middlewareOffsetMs: ms(a.admitted - read.start),
-          dispatchOffsetMs: ms(a.sent - read.start),
-          rpcMs: ms((a.settled ?? at) - a.sent), rpcOutcome: a.settled == null ? "pending" : a.failed ? "rejected" : "resolved",
-          replyToSdkMs: a.sdkResult != null && a.settled != null ? ms(a.sdkResult - a.settled) : null,
-          workerInstance: a.wire?.worker ?? null,
-          postOffsetMs: a.wire ? ms(a.wire.posted - read.start) : null,
-          // A round trip to a dispatch notification, not one-way queue time.
-          postToDispatchNoticeMs: a.wire && a.dispatched ? ms(a.dispatched.noticed - a.wire.posted) : null,
-          receiptToDispatchMs: a.dispatched?.queuedMs ?? null,
-          // A sample seen by the host, not a phase duration or proof that
-          // the Worker is still in that phase. No extra snapshot RPC.
-          ...(a.progress && !a.server && a.settled == null && read.end == null && {
-            lastWorkerProgress: {
-              sequence: a.progress.sequence, phase: a.progress.phase, status: a.progress.status,
-              receivedAgoMs: ms(at - a.progress.received),
-            },
-          }),
-          workerMs: a.server?.elapsedMs ?? null,
-          ...(a.server?.inputCheckpoints != null && { inputCheckpoints: a.server.inputCheckpoints }),
-          serverSequence: a.server?.sequence ?? null,
-          phasesMs: a.server ? { ...a.server.phases } : null,
-        })),
-      };
-    });
+  /** Keep what was knowable when the report was requested. During the
+   * bounded snapshot wait an outstanding read can advance, retry or finish.
+   * Revisit only that logical request; no new RPC or pinned history. */
+  beginReport(identifyWorkspace: (workspace: string) => string) {
+    const start = now();
+    const initial = this.snapshot(identifyWorkspace, start);
+    return () => {
+      const end = now();
+      const recent = initial.recent.map(row => {
+        if (row.outcome !== "pending" && !row.attempts.some(a => a.workerInstance != null && a.workerMs == null)) return row;
+        // An evicted read is unknown. A successor with the same method,
+        // workspace or even RPC id cannot stand in for the original.
+        const read = this.#rows.find(r => r.ordinal === row.logicalRequest);
+        return { ...row, atCollectionEnd: read ? projectRead(read, end) : null };
+      });
+      return { ...initial, collectionElapsedMs: ms(end - start), recent };
+    };
+  }
+
+  snapshot(identifyWorkspace: (workspace: string) => string, at = now()) {
+    const recent = this.#rows.map(read => ({
+      logicalRequest: read.ordinal, workspaceId: identifyWorkspace(read.workspace), method: read.method, origin: read.origin,
+      ...projectRead(read, at),
+    }));
     return { maximumReads: MAX_READS, omittedReads: this.#ordinal - recent.length, recent };
   }
+}
+
+function projectRead(read: Read, at: number) {
+  const last = read.attempts.at(-1);
+  const end = read.end ?? at;
+  return {
+    outcome: read.end == null ? "pending" : read.outcome,
+    ...(read.servedBy != null && read.outcome === "returned" && !read.attempts.length && { servedBy: read.servedBy }),
+    ...(read.outcome === "withdrawn" && { withdrawal: read.withdrawal }),
+    issuedAgoMs: ms(at - read.start), elapsedMs: ms(end - read.start),
+    waiting: read.waiting ? { reason: read.waiting.reason, elapsedMs: ms(end - read.waiting.since) } : null,
+    waitsMs: { ...read.waits },
+    // Includes SDK conversion AND any final client-side guard, not UI painting.
+    providerTailMs: read.origin === "provider" && last?.settled != null ? ms(end - last.settled) : null,
+    omittedAttempts: read.omitted,
+    attempts: read.attempts.map((a, index) => ({
+      attempt: index + read.omitted + 1,
+      ...(a.withdrawnBeforeRetry && { withdrawnBeforeRetry: a.withdrawnBeforeRetry }),
+      middlewareOffsetMs: ms(a.admitted - read.start),
+      dispatchOffsetMs: ms(a.sent - read.start),
+      rpcMs: ms((a.settled ?? at) - a.sent), rpcOutcome: a.settled == null ? "pending" : a.failed ? "rejected" : "resolved",
+      replyToSdkMs: a.sdkResult != null && a.settled != null ? ms(a.sdkResult - a.settled) : null,
+      workerInstance: a.wire?.worker ?? null,
+      postOffsetMs: a.wire ? ms(a.wire.posted - read.start) : null,
+      // A round trip to a dispatch notification, not one-way queue time.
+      postToDispatchNoticeMs: a.wire && a.dispatched ? ms(a.dispatched.noticed - a.wire.posted) : null,
+      receiptToDispatchMs: a.dispatched?.queuedMs ?? null,
+      // A sample seen by the host, not a phase duration or proof that
+      // the Worker is still in that phase. No extra snapshot RPC.
+      ...(!a.server && a.settled == null && read.end == null && {
+        dispatchNoticeAgoMs: a.dispatched ? ms(at - a.dispatched.noticed) : null,
+        lastWorkerProgress: a.progress ? {
+          sequence: a.progress.sequence, phase: a.progress.phase, status: a.progress.status,
+          receivedAgoMs: ms(at - a.progress.received),
+        } : null,
+      }),
+      workerMs: a.server?.elapsedMs ?? null,
+      ...(a.server?.inputCheckpoints != null && { inputCheckpoints: a.server.inputCheckpoints }),
+      serverSequence: a.server?.sequence ?? null,
+      handlerOutcome: a.server?.handlerOutcome ?? null,
+      phasesMs: a.server ? { ...a.server.phases } : null,
+    })),
+  };
 }

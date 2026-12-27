@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { MessagePort } from "node:worker_threads";
 import type { Message, MessageStrategy } from "vscode-jsonrpc/node";
 import { observeSemanticRuntimePhases } from "@aurelia-ls/semantic-runtime";
+import type { AureliaSupportRequestOutcome } from "./protocol.js";
 import {
   isEditorReadMethod, SEMANTIC_READ_PHASES, WORKER_REQUEST_SCHEMA,
   type WorkerPhaseTimes, type WorkerReadPhase, type WorkerRequestTiming,
@@ -15,6 +16,7 @@ class TimedRequest {
   readonly phases: WorkerPhaseTimes = {};
   readonly #open = new Map<WorkerReadPhase, { depth: number; started: number }>();
   sequence: number | null = null;
+  handlerOutcome?: AureliaSupportRequestOutcome;
   inputCheckpoints = 0;
   done = false;
 
@@ -59,11 +61,15 @@ export function observeWorkerInputCheckpoint(): void {
 }
 
 /** Link to the existing server ledger without changing where its duration starts. */
-export function observeWorkerHandler(sequence: number): (() => void) | undefined {
+export function observeWorkerHandler(sequence: number): ((outcome: AureliaSupportRequestOutcome) => void) | undefined {
   const request = current.getStore();
   if (!request || request.done || request.sequence !== null) return;
   request.sequence = sequence;
-  return request.measure("handler");
+  const stop = request.measure("handler");
+  return outcome => {
+    stop();
+    request.handlerOutcome = outcome;
+  };
 }
 
 export function observeWorkerConfiguration(): (() => void) | undefined {
@@ -109,6 +115,7 @@ export function installWorkerRequestTiming(port: MessagePort): MessageStrategy {
           }
           publish({ ...key, state: "finished", elapsedMs: milliseconds(performance.now() - start),
             sequence: request.sequence, phases: request.phases,
+            ...(request.handlerOutcome && { handlerOutcome: request.handlerOutcome }),
             ...(request.sequence != null && { inputCheckpoints: request.inputCheckpoints }) });
         }
       });

@@ -139,7 +139,7 @@ export class LanguageServerSupportLedger {
       finish: (facts: LanguageServerRequestTerminalFacts): void => {
         if (finished) return;
         finished = true;
-        stopTiming?.();
+        stopTiming?.(facts.outcome);
         const finishedAt = this.#monotonicNow();
         if (tracked) {
           this.#inFlight.delete(sequence);

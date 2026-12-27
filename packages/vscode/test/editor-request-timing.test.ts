@@ -347,16 +347,22 @@ test("timing data cannot promote unrelated work to startup progress, leak an err
   }
   const clean = readWorkerRequestTiming(packet)!;
   expect(clean).not.toHaveProperty("inputCheckpoints");
+  expect(clean).not.toHaveProperty("handlerOutcome");
+  for (const invalid of [secret, 1, {}, ["succeeded"], null]) {
+    expect(readWorkerRequestTiming({ ...packet, handlerOutcome: invalid })).toEqual(clean);
+  }
+  expect(readWorkerRequestTiming({ ...packet, handlerOutcome: "failed", sequence: null })).not.toHaveProperty("handlerOutcome");
   for (const invalid of [-1, 0.1, secret, {}, Infinity, null]) {
     expect(readWorkerRequestTiming({ ...packet, inputCheckpoints: invalid })).toEqual(clean);
   }
   h.observed(6, clean);
   expect(rows(h)[0]?.attempts[0]?.workerMs).toBeNull();
-  h.observed(5, readWorkerRequestTiming({ ...packet, inputCheckpoints: 328 })!);
+  h.observed(5, readWorkerRequestTiming({ ...packet, handlerOutcome: "stale", inputCheckpoints: 328 })!);
   const report = await service.createReport();
   expect(report.editorRequests).toMatchObject({ recent: [{
     outcome: "rejected", workspaceId: expect.stringMatching(/^workspace:[0-9a-f]{20}$/u),
-    attempts: [{ workerInstance: 5, workerMs: 74, phasesMs: { handler: 64 }, serverSequence: 14, inputCheckpoints: 328 }],
+    attempts: [{ workerInstance: 5, workerMs: 74, phasesMs: { handler: 64 }, serverSequence: 14,
+      handlerOutcome: "stale", inputCheckpoints: 328 }],
   }] });
   expect(JSON.stringify(report)).not.toMatch(/SecretMember|ConfidentialWorkspace|arbitrary|78901234/);
   service.dispose();
@@ -399,7 +405,7 @@ test("a missing server snapshot still identifies which pending read produced pro
       { outcome: "pending", attempts: [{ workerInstance: 4, workerMs: null, phasesMs: null,
         lastWorkerProgress: { phase: "app-commit", status: "started", sequence: 43, receivedAgoMs: expect.any(Number) } }] },
     ] });
-    expect(rows(h)[0]!.attempts[0]).not.toHaveProperty("lastWorkerProgress");
+    expect(rows(h)[0]!.attempts[0]).toMatchObject({ lastWorkerProgress: null, handlerOutcome: null });
     expect(JSON.stringify(report)).not.toMatch(/SecretMember|ConfidentialWorkspace|78901234/);
     release();
     await Promise.all(pending);
@@ -409,6 +415,93 @@ test("a missing server snapshot still identifies which pending read produced pro
     release();
     service.dispose();
   }
+});
+
+test("a timeout retains both a cancelled compact handler and its successful retry without revising the initial sample", async () => {
+  const { vscode } = createVscodeApi();
+  const service = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+    transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    serverSnapshotDeadlineMilliseconds: 10,
+  });
+  let time = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => time);
+  const h = service.requestTimings;
+  const method = "aurelia/sourceOwnership";
+  const wrapped = h.wrap(secret, passthrough);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const snapshot = vi.fn(() => new Promise<never>(() => {}));
+  service.attachLanguageClient({
+    sessions: [{ workspace: { key: secret, uri: secret }, incarnation: 4, client: { sendRequest: snapshot } }],
+    supportState: () => ({ status: "available", lifecycle: {}, sessionCount: 1, sessions: [] }),
+  } as never);
+  const first = { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, requestId: 0 } as const;
+  const owner = h.facade(secret, method, token, async () => {
+    await wrapped.sendRequest!(method, { uri: secret }, token, async () => {
+      h.posted(3, 0, method);
+      time = 20;
+      h.observed(3, { ...first, state: "dispatched", queuedMs: 8 });
+      time = 50;
+      h.sampled(3, 0, { sequence: 12, phase: "compact-ownership", status: "started", elapsedMilliseconds: 500,
+        heapUsedBytes: 150, heapTotalBytes: 160, heapLimitBytes: 192, externalBytes: 1, omittedEventCount: 0 });
+      await gate;
+      h.observed(3, { ...first, state: "finished", elapsedMs: 1200, phases: { "compact-ownership": 1080 },
+        sequence: 22, handlerOutcome: "client-cancelled", inputCheckpoints: 750 });
+      throw new Error(secret);
+    }).catch(() => markReadWithdrawal("authoring"));
+    return wrapped.sendRequest!(method, {}, token, async () => {
+      h.posted(3, 1, method);
+      time += 25;
+      h.observed(3, { ...first, requestId: 1, state: "finished", elapsedMs: 12, phases: { handler: 10 },
+        sequence: 24, handlerOutcome: "succeeded" });
+      return true as never;
+    });
+  });
+  try {
+    time = 500;
+    const report = service.createReport();
+    time = 1230;
+    release();
+    expect(await owner).toBe(true);
+    const captured = await report;
+    expect(snapshot).toHaveBeenCalledTimes(1);
+    expect(captured.collection).toMatchObject({ complete: false,
+      failures: [{ section: "servers[0]", reason: "Error (SUPPORT_SNAPSHOT_TIMEOUT)" }] });
+    expect(captured.editorRequests).toMatchObject({ collectionElapsedMs: 755, recent: [{
+      outcome: "pending", elapsedMs: 500,
+      attempts: [{ attempt: 1, dispatchNoticeAgoMs: 480, handlerOutcome: null, workerMs: null,
+        lastWorkerProgress: { phase: "compact-ownership", sequence: 12, receivedAgoMs: 450 } }],
+      atCollectionEnd: { outcome: "returned", elapsedMs: 1255, attempts: [
+        { attempt: 1, rpcOutcome: "rejected", handlerOutcome: "client-cancelled", serverSequence: 22,
+          phasesMs: { "compact-ownership": 1080 }, workerMs: 1200, inputCheckpoints: 750, withdrawnBeforeRetry: "authoring" },
+        { attempt: 2, rpcOutcome: "resolved", handlerOutcome: "succeeded", serverSequence: 24, workerMs: 12 },
+      ] },
+    }] });
+    expect(JSON.stringify(captured)).not.toContain("SecretMember");
+  } finally { release(); service.dispose(); }
+});
+
+test("collection follows the same pending read, not a new wait with a reused id or a dropped row", async () => {
+  const h = new EditorRequestTimings();
+  const wrapped = h.wrap(secret, passthrough);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const pending = wrapped.sendRequest!(hover, {}, token, async () => {
+    h.posted(3, 0, hover);
+    await gate;
+    return null as never;
+  });
+  const finish = h.beginReport(() => "redacted");
+  const overlap = h.beginReport(() => "redacted");
+  h.observed(4, { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, state: "dispatched", requestId: 0, queuedMs: 9 });
+  const report = overlap();
+  release();
+  await pending;
+  for (let i = 0; i < 60; i++) h.facade(secret, hover, token, () => null);
+  expect(finish().recent).toMatchObject([{ logicalRequest: 1, outcome: "pending", atCollectionEnd: null }]);
+  expect(report.recent).toMatchObject([{ logicalRequest: 1, outcome: "pending", atCollectionEnd: {
+    outcome: "pending", attempts: [{ workerInstance: 3, dispatchNoticeAgoMs: null, lastWorkerProgress: null }],
+  } }]);
 });
 
 test.each(["cold", "after ownership"])("measures a real Worker's %s commit and a concurrent hover across a held policy request", async order => {
@@ -463,6 +556,7 @@ test.each(["cold", "after ownership"])("measures a real Worker's %s commit and a
       attempts: [expect.objectContaining({ postToDispatchNoticeMs: expect.any(Number), workerMs: null })] })]);
     const attempts = rows(history).map(r => r.attempts[0]!);
     expect(attempts.map(a => a.serverSequence)).toEqual(compactFirst ? [1, 2, 3, 4, 5] : [1, 2, 3]);
+    expect(attempts.map(a => a.handlerOutcome)).toEqual(attempts.map(() => "succeeded"));
     if (compactFirst) {
       const first = attempts[1]!.phasesMs!;
       expect(first["compact-ownership"]).toEqual(expect.any(Number));

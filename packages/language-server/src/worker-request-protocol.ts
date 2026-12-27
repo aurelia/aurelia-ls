@@ -1,3 +1,5 @@
+import type { AureliaSupportRequestOutcome } from "./protocol.js";
+
 /** Negotiated Worker-only observations. Never add anything to JSON-RPC requests or results. */
 export const WORKER_REQUEST_SCHEMA = "aurelia-worker-request/1" as const;
 
@@ -29,6 +31,8 @@ export type WorkerRequestTiming = {
 } & (
   | { readonly state: "dispatched"; readonly queuedMs: number }
   | { readonly state: "finished"; readonly elapsedMs: number; readonly sequence: number | null;
+      /** The ledger's classification for this handler, not the SDK or provider outcome. */
+      readonly handlerOutcome?: AureliaSupportRequestOutcome;
       /** Live project-host checkpoints within the handler, not OS calls or distinct files. */
       readonly inputCheckpoints?: number;
       readonly phases: WorkerPhaseTimes }
@@ -61,8 +65,11 @@ export function readWorkerRequestTiming(value: unknown): WorkerRequestTiming | n
     if (!counter(ms)) return null;
     phases[phase] = ms;
   }
+  const outcome = row.handlerOutcome;
   return {
     ...key, state: row.state, elapsedMs: row.elapsedMs, sequence: row.sequence, phases,
+    ...(row.sequence !== null && (outcome === "succeeded" || outcome === "client-cancelled"
+      || outcome === "stale" || outcome === "failed") && { handlerOutcome: outcome }),
     ...(row.sequence !== null && counter(row.inputCheckpoints) && { inputCheckpoints: row.inputCheckpoints }),
   };
 }

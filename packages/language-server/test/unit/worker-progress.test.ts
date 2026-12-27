@@ -2,6 +2,7 @@ import { MessageChannel } from "node:worker_threads";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { observeSemanticRuntimePhase } from "@aurelia-ls/semantic-runtime";
 import { installWorkerProgress } from "../../out/worker-progress.js";
+import { LanguageServerSupportLedger } from "../../out/support-snapshot.js";
 import { installWorkerRequestTiming, observeWorkerHandler, observeWorkerInputCheckpoint } from "../../out/worker-request-timing.js";
 import {
   type AureliaWorkerProgressMessage, readAureliaWorkerProgressSnapshot, readWorkerRequestTiming,
@@ -11,9 +12,10 @@ import {
 afterEach(() => { vi.useRealTimers(); });
 
 describe("Worker progress", () => {
-  test("input checks belong to the active handler, even when two reads share a turn", async () => {
+  test("input checks and ledger outcomes belong to the active handler, even when two reads share a turn", async () => {
     const { port1, port2 } = new MessageChannel();
     const strategy = installWorkerRequestTiming(port1);
+    const ledger = new LanguageServerSupportLedger();
     const done: WorkerRequestTiming[] = [];
     const received = new Promise<void>(resolve => {
       port2.on("message", value => {
@@ -29,24 +31,26 @@ describe("Worker progress", () => {
     try {
       await issue(0, async () => {
         observeWorkerInputCheckpoint(); // not yet in a handler
-        const stop = observeWorkerHandler(1)!;
+        const outer = ledger.beginRequest("hover");
         observeWorkerInputCheckpoint();
         await issue(1, async () => {
-          observeWorkerHandler(2)!();
+          ledger.beginRequest("hover").finish({ outcome: "succeeded" });
           observeWorkerInputCheckpoint(); // already finished
         });
         observeWorkerInputCheckpoint();
-        stop();
+        outer.finish({ outcome: "client-cancelled", clientCancellationRequested: true });
+        outer.finish({ outcome: "failed" }); // cannot overwrite the original terminal
         observeWorkerInputCheckpoint();
       });
       await issue(2, async () => { observeWorkerInputCheckpoint(); });
       await received;
       expect(done).toMatchObject([
-        { requestId: 1, sequence: 2, inputCheckpoints: 0 },
-        { requestId: 0, sequence: 1, inputCheckpoints: 2 },
+        { requestId: 1, sequence: 2, handlerOutcome: "succeeded", inputCheckpoints: 0 },
+        { requestId: 0, sequence: 1, handlerOutcome: "client-cancelled", inputCheckpoints: 2 },
         { requestId: 2, sequence: null },
       ]);
       expect(done[2]).not.toHaveProperty("inputCheckpoints");
+      expect(done[2]).not.toHaveProperty("handlerOutcome");
     } finally {
       port1.close();
       port2.close();
@@ -70,19 +74,19 @@ describe("Worker progress", () => {
         const end = observeWorkerHandler(1)!;
         phase();
         phase(); // schedules the flush in request 41
-        end();
+        end("succeeded");
       });
       expect(messages.map(m => m.requestId)).toEqual([undefined, 41, 41]);
       await issue(42, () => {
         const end = observeWorkerHandler(2)!;
         phase(); // replaces the pending sample
-        end();
+        end("succeeded");
       });
       vi.advanceTimersByTime(250);
       expect(messages.at(-1)).toMatchObject({ requestId: 42, snapshot: { phase: "app-construction" } });
       expect(messages.at(-1)!.snapshot).not.toHaveProperty("requestId");
       await issue(43, () => {
-        observeWorkerHandler(3)!();
+        observeWorkerHandler(3)!("succeeded");
         phase(); // the request context still exists but its handler is done
       });
       vi.advanceTimersByTime(250);
