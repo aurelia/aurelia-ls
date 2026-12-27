@@ -1,4 +1,4 @@
-import { MessageType, type Position } from "vscode-languageserver/node";
+import { LSPErrorCodes, MessageType, ResponseError, type Position } from "vscode-languageserver/node";
 import type { TextDocument } from "vscode-languageserver-textdocument";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -498,6 +498,13 @@ export function isSemanticRuntimeLspRequestAborted(
   return error instanceof SemanticRuntimeLspRequestAbortedError;
 }
 
+// A refusal containing semantic evidence is still an answer. Don't infer
+// this from the wire error code: a real handler failure can use it too.
+const semanticRefusal = Symbol("semantic-refusal");
+export function semanticRequestRefusal<T>(message: string, data: T): ResponseError<T> {
+  return Object.assign(new ResponseError<T>(LSPErrorCodes.RequestFailed, message, data), { [semanticRefusal]: true });
+}
+
 /** Raised before an operation callback can mutate or dispose its own outer LSP session. */
 export class SemanticRuntimeLspReentrantLifecycleError extends Error {
   readonly code = "SEMANTIC_RUNTIME_LSP_REENTRANT_LIFECYCLE" as const;
@@ -679,16 +686,22 @@ export class SemanticRuntimeLspSession {
     }
     const state = this.captureRequestState(isCancellationRequested);
     this.assertRequestStateActive(state);
-    let completed: SemanticRuntimeLspOperationCompletion<TResult>;
+    let completed: SemanticRuntimeLspOperationCompletion<TResult> | ResponseError<unknown>;
     try {
       // Admission and reconciliation are shared by every waiter. Only the consumer callback below enters the exact
       // request scope, so one cancelled waiter cannot abort workspace progress owned by the session.
       completed = await state.workspace.session.run((context) =>
-        this.runOperationCallback(state, context, (operation) => callback(operation)));
+        this.runOperationCallback(state, context, (operation) => callback(operation)).catch((error: unknown) => {
+          // Return the refusal through normal receipt validation, without
+          // committing any effects from the failed callback.
+          if (error instanceof ResponseError && semanticRefusal in error) return error;
+          throw error;
+        }));
     } catch (error) {
       this.throwRequestFailure(state, error);
     }
     this.assertRequestStateActive(state);
+    if (completed instanceof ResponseError) throw completed;
     try {
       for (const effect of completed.effects) {
         this.assertRequestStateActive(state);

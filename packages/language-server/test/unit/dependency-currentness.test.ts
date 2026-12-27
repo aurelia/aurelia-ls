@@ -7,6 +7,7 @@ import {
   DocumentDiagnosticReportKind,
   FileChangeType,
   LSPErrorCodes,
+  ResponseError,
   type DidChangeWatchedFilesParams,
   type CancellationToken,
   type DocumentDiagnosticParams,
@@ -17,7 +18,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createServerContext } from "../../src/context.js";
 import { registerDiagnosticHandlers } from "../../src/handlers/diagnostics.js";
-import { handleHover } from "../../src/handlers/features.js";
+import { handleHover, handlePrepareRename, handleRename } from "../../src/handlers/features.js";
 import { readLifecycleSupportSnapshot, registerLifecycleHandlers, shutdownLifecycle } from "../../src/handlers/lifecycle.js";
 import { runSemanticRuntimeDocumentRequest } from "../../src/handlers/request-guard.js";
 import type { SemanticRuntimeLspOperation } from "../../src/runtime/semantic-runtime-session.js";
@@ -55,10 +56,64 @@ function foregroundHover(root: string) {
     return card(op);
   });
   const pull = () => diagnostics({ textDocument: { uri } }, token);
-  return { ctx, logger, card, read, project, pull };
+  return { ctx, logger, card, read, project, pull, uri, position };
 }
 
 describe("language-server dependency currentness", () => {
+  test("a rename refusal cannot point at a dependency superseded after mapping", async () => {
+    const output = fs.mkdtempSync(path.join(tmpdir(), "generated-state-"));
+    temporaryRoots.push(output);
+    const preferred = path.join(output, "generated-state.ts");
+    const root = fs.realpathSync.native(createWorkspace(preferred));
+    const model = "export interface AppState { required: string; }";
+    writeWorkspaceFile(root, "shared/app-state.ts", model);
+    const { ctx, logger, uri, position } = foregroundHover(root);
+    const params = { textDocument: { uri }, position };
+    const refusal = {
+      code: LSPErrorCodes.RequestFailed,
+      data: { reason: "typescript-related-source-not-editable", selectedMemberName: "required" },
+    };
+    const request = (prepare: boolean, after: () => void, isCancelled = () => false) =>
+      runSemanticRuntimeDocumentRequest(ctx, prepare ? "prepareRename" : "rename",
+        { ...token, get isCancellationRequested() { return isCancelled(); } }, uri, () => null, async op => {
+          op.deferEffect({ kind: "log", level: "info", message: "do not publish" });
+          try {
+            return prepare
+              ? await handlePrepareRename(ctx, params, op)
+              : await handleRename(ctx, { ...params, newName: "expected" }, op);
+          } catch (error) {
+            expect(error).toMatchObject(refusal);
+            after();
+            throw error;
+          }
+        });
+    try {
+      for (const prepare of [true, false]) {
+        await expect(request(prepare, () => {})).rejects.toMatchObject({
+          ...refusal, message: expect.stringContaining("app-state.ts"),
+        });
+        const generate = vi.fn(() => fs.writeFileSync(preferred, model));
+        await expect(request(prepare, generate)).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
+        expect(generate).toHaveBeenCalledOnce();
+        await expect(request(prepare, () => {})).rejects.toMatchObject({
+          ...refusal, message: expect.stringContaining("generated-state.ts"),
+        });
+        fs.unlinkSync(preferred);
+      }
+      let cancelled = false;
+      await expect(request(false, () => { cancelled = true; }, () => cancelled))
+        .rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+      // The same disk change cannot relabel a real failure with the same wire code.
+      const failure = new ResponseError(LSPErrorCodes.RequestFailed, "ordinary failure");
+      await expect(request(false, () => {
+        fs.writeFileSync(preferred, model);
+        throw failure;
+      })).rejects.toBe(failure);
+      expect(logger.info).not.toHaveBeenCalled();
+      expect(logger.error).not.toHaveBeenCalled();
+    } finally { await ctx.semanticRuntime.dispose(); }
+  }, 30_000);
+
   test("a changed dependency cannot split a foreground projection or replay the reader's effects", async () => {
     const root = fs.realpathSync.native(createWorkspace());
     const source = path.join(root, "shared/app-state.ts");

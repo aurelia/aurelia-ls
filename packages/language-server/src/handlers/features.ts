@@ -84,7 +84,7 @@ import {
   runSemanticRuntimeRequest,
   type SemanticRuntimeDocumentAdmissionFailure,
 } from "./request-guard.js";
-import { SemanticRuntimeLspRequestAbortedError, type SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
+import { semanticRequestRefusal, SemanticRuntimeLspRequestAbortedError, type SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
 import { isScriptDocument, isTemplateDocument } from "../utils/document-kind.js";
 import { navigationHover } from "../mapping/navigation-hover.js";
 import { parentRouteDefinition } from "./navigation-context.js";
@@ -435,10 +435,7 @@ function renameCandidateResponseError(
     candidates: mapping.value,
     mappingFailures: mapping.failures,
   };
-  return Object.assign(
-    new ResponseError<RenameCandidateRefusalData>(LSPErrorCodes.RequestFailed, message),
-    { data },
-  );
+  return semanticRequestRefusal(message, data);
 }
 
 function referenceCoverageMessage(
