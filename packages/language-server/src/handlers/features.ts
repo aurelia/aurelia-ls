@@ -781,6 +781,7 @@ function documentRequest<T>(
     },
     {
       requireExactProjectOwner: true,
+      assertCurrent,
       preflight: preflight && (async operation => {
         assertCurrent?.();
         return ctx.presentations.inspect(uri)?.issue ? undefined : preflight(operation);

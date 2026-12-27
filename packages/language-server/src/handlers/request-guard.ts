@@ -101,6 +101,8 @@ export async function runSemanticRuntimeDocumentRequest<T>(
   request: (operation: SemanticRuntimeLspOperation) => T | Promise<T>,
   options: {
     readonly requireExactProjectOwner?: boolean;
+    /** A clean close or same-text version change can outlive the mapper's presentation check. */
+    readonly assertCurrent?: () => void;
     /** An optional independent read. Undefined requires fresh admission
      * for the normal request; no receipt or authority crosses this boundary. */
     readonly preflight?: (operation: SemanticRuntimeLspOperation) => Promise<T | undefined>;
@@ -136,6 +138,7 @@ export async function runSemanticRuntimeDocumentRequest<T>(
         return early === undefined ? admitted(request) : early;
       });
     });
+    options.assertCurrent?.();
     observation.finish({ outcome: "succeeded" });
     return result;
   } catch (error) {

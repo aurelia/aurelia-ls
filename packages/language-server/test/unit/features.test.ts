@@ -2347,6 +2347,35 @@ describe("handleHover", () => {
     });
   });
 
+  test("a presentation replaced after hover mapping cannot inherit the card at delivery", async () => {
+    const data = createMockHoverContext();
+    const { ctx, semanticRuntime } = createInlayRegistrationHarness({
+      documents: { ensureProgramDocument: data.ensureProgramDocument },
+      templateHover: data.semanticRuntime.templateHover,
+    });
+    ctx.clientSupport.configurationPull = false;
+    let revision = 1;
+    vi.spyOn(ctx.presentations, "capture").mockImplementation(() => {
+      const version = revision;
+      return { version, isCurrent: () => version === revision };
+    });
+    const run = semanticRuntime.runRequest.getMockImplementation()!;
+    semanticRuntime.runRequest.mockImplementationOnce(async (cancel, read) => {
+      const card = await run(cancel, read);
+      revision++;
+      return card;
+    });
+    const hover = ctx.connection.onHover.mock.calls[0]![0];
+    await expect(hover(params, { isCancellationRequested: false })).rejects.toMatchObject({
+      code: LSPErrorCodes.ContentModified,
+    });
+    expect(data.semanticRuntime.templateHover).toHaveBeenCalledOnce();
+    await expect(hover(params, { isCancellationRequested: false })).resolves.toMatchObject({
+      contents: { value: expect.stringContaining("message: string") },
+    });
+    expect(ctx.logger.error).not.toHaveBeenCalled();
+  });
+
   test("does not disguise a non-answer as an absent hover", async () => {
     const ctx = createMockHoverContext();
     ctx.semanticRuntime.templateHover.mockResolvedValue({
