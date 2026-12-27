@@ -225,7 +225,10 @@ export class AureliaAppWorldComposer {
       configuredResources,
       configuredRenderers,
       frameworkServiceCustomizations,
-      currentResourceCallableBindings,
+      // Each compiler world binds its merged set to this same authority. Merge
+      // the original candidate slots, not the guarded copy for later callers:
+      // copying that copy would pull the entire evaluator afresh per app root.
+      resourceCallableBindings,
       evaluationAuthority,
       resources,
       typeSystem,

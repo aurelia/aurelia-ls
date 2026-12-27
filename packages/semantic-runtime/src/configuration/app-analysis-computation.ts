@@ -479,7 +479,7 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
       resourceConventionToolingEvaluationProfile,
       validationScope,
     );
-    const typeSystemProjectAccess = this.typeSystemProjects.acquire(
+    const typeSystemProjectAccess = this.typeSystemProjects.acquireForAppCandidate(
       project,
       appEvaluationAccess.generation,
       validationScope,
@@ -515,13 +515,13 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
         appEvaluationAccess.generation,
         nominatedEvaluation ?? appEvaluationAccess.forkSession(),
         typeSystemProjectAccess.generation,
-        typeSystemProjectAccess.readProject(),
+        typeSystemProjectAccess.typeSystem,
         conventionToolingEvaluationAccess,
         [
           appEvaluationProfile,
           conventionToolingEvaluationProfile,
         ],
-        typeSystemProjectAccess.readProfile(),
+        typeSystemProjectAccess.profile,
         [
           appEvaluationAccess.generation,
           conventionToolingEvaluationAccess.generation,

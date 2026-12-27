@@ -526,6 +526,9 @@ contract. Stable compiler-host rebasing remains a separate value-recapture opera
 new project-input generation through that generation's shared captured host and cannot be replaced by a memoized
 currentness result. Evaluator and checker acquisitions may share one synchronous proof while retaining independent
 consumer manifests; final app commit independently revalidates the resulting generation through a fresh proof.
+During synchronous app preparation a newly committed checker goes directly to the unpublished candidate. This
+avoids pulling its entire manifest again between checker commit and app construction. Reused checker access still
+requires the acquisition proof, and neither handoff licenses a public read or replaces the app's commit checks.
 `checker-type-assignability.ts` owns the small shared question "is this projected checker reference assignable to that
 one?". Binding data-flow and runtime composition both use it because the CPU/memory trade-off and checker-epoch
 fallback policy should not be reimplemented at every feature boundary. It only answers when the retained carriers share

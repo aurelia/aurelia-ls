@@ -53,16 +53,16 @@ export class TypeSystemProjectAccess {
   ) {}
 
   readProfile(): TypeSystemProjectAcquisitionProfile {
-    return new TypeSystemProjectAcquisitionProfile(
-      this.kind,
-      this.milliseconds,
-      this.readProject().profile.totalMilliseconds,
-    );
+    return acquisitionProfile(this, this.readProject());
   }
 
   readProject(): TypeSystemProject {
     return this.generation.readProject(this.validationScope);
   }
+}
+
+function acquisitionProfile(access: TypeSystemProjectAccess, project: TypeSystemProject) {
+  return new TypeSystemProjectAcquisitionProfile(access.kind, access.milliseconds, project.profile.totalMilliseconds);
 }
 
 /** Stable replacement locus for the base Program/checker generation of one logical project. */
@@ -217,7 +217,7 @@ export class TypeSystemProjectGeneration implements ComputationRead {
     return this.typeSystem;
   }
 
-  /** Private structural-reuse input retained while this generation is invalid but not yet replaced. */
+  /** Private handoff for fresh publication or structural reuse. Does not prove live inputs. */
   readCommittedProject(): TypeSystemProject {
     this.computationAuthority.requireCurrent();
     return this.typeSystem;
@@ -309,6 +309,24 @@ export class TypeSystemProjectComputationService implements KernelStoreSidecarIn
 
   hasProductDetail(_productHandle: ProductHandle): boolean {
     return false;
+  }
+
+  /**
+   * Hand a new checker straight from its validating commit to an unpublished app candidate.
+   * The app observes the generation, not this handoff, and must prove it again at its own commit,
+   * including any lazy inputs added by construction. A reusable Program has no such adjacent
+   * commit: always finish the ordinary acquisition proof, even for an equivalent rebase.
+   */
+  acquireForAppCandidate(
+    project: ProjectBootFrame,
+    evaluation: StaticProjectEvaluationGeneration<null>,
+    validationScope: ComputationReadValidationScope,
+  ) {
+    const access = this.acquire(project, evaluation, validationScope);
+    const typeSystem = access.kind === TypeSystemProjectAcquisitionKind.Computed
+      ? access.generation.readCommittedProject()
+      : access.readProject();
+    return { generation: access.generation, typeSystem, profile: acquisitionProfile(access, typeSystem) };
   }
 
   acquire(
