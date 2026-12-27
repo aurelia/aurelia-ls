@@ -649,10 +649,10 @@ export class ProjectModuleResolver {
         physicalPackageRoot,
       );
     }
-    if (
-      this.inputHost.fileExists(selectedTarget.logicalPath)
-      || this.inputHost.fileExists(selectedTarget.physicalPath)
-    ) {
+    // Synthetic resolution is evidence of a missing build only when both
+    // declaration locators are vacant, not when an output is the wrong kind.
+    if (hostPathExists(this.inputHost, selectedTarget.logicalPath)
+      || hostPathExists(this.inputHost, selectedTarget.physicalPath)) {
       return unresolvedProjectModuleResolution(
         ordinary,
         ProjectModuleResolutionOpeningKind.AdvertisedDeclarationPresent,

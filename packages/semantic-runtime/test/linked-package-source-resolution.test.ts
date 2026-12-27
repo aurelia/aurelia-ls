@@ -178,6 +178,20 @@ describe('ProjectModuleResolver linked-package source resolution', () => {
     expect(resolver.readSourceLinks()).toEqual([]);
   });
 
+  test('a directory at the declaration output revokes a missing-output source link', () => {
+    const fixture = linkedPackageFixture();
+    const before = capturedResolver(fixture.appRoot, 'missing-output');
+    expect(before.resolver.resolveModuleName(PACKAGE_NAME, fixture.containingFile).kind)
+      .toBe(ProjectModuleResolutionKind.LinkedSource);
+    mkdirSync(fixture.physicalDeclaration, { recursive: true });
+    expect(before.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+    const { resolver } = capturedResolver(fixture.appRoot, 'occupied-output');
+    const result = resolver.resolveModuleName(PACKAGE_NAME, fixture.containingFile);
+    expect(result.kind).toBe(ProjectModuleResolutionKind.Unresolved);
+    expect(result.opening?.openingKind).toBe(ProjectModuleResolutionOpeningKind.AdvertisedDeclarationPresent);
+    expect(result.sourceLink).toBeNull();
+  });
+
   test('lets an authored paths mapping win over linked-source fallback', () => {
     const fixture = linkedPackageFixture();
     const authoredTarget = path.join(fixture.appRoot, 'src', 'authored-toolkit.ts');
