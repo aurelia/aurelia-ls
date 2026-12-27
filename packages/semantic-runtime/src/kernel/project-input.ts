@@ -527,6 +527,7 @@ export class SemanticRuntimeInputReadScope {
   tryRebaseCurrent(generation: SemanticRuntimeInputGeneration): boolean {
     if (this.lifetime === 'operation') return false;
     if (generation === this.generation) {
+      inputProbes.get(generation)?.reject();
       const validationScope = new ComputationReadValidationScope();
       return generation.validate(validationScope).isCurrent
         && this.readRegisteredInputs().every((read) => validationScope.validate(read).isCurrent);
@@ -541,6 +542,7 @@ export class SemanticRuntimeInputReadScope {
     validationScope: ComputationReadValidationScope,
   ): boolean {
     if (this.lifetime === 'operation') return false;
+    inputProbes.get(generation)?.reject();
     generation.requireCompatibleReadScopeOwner(this.generation);
     this.generation.requireReadScopeInactive(this);
     generation.requireCurrent();
@@ -572,6 +574,59 @@ export class SemanticRuntimeInputReadScope {
 
 /** Project-owned exact-read scope retained for source compatibility with existing materializers. */
 export class SemanticRuntimeProjectInputReadScope extends SemanticRuntimeInputReadScope {}
+
+/** @internal Transfer every borrowed observation to an answer that will still validate it. */
+export interface ExistingProjectInputProbe {
+  requireCoveredBy(reads: readonly SemanticRuntimeProjectInputRead[]): void;
+}
+
+// Only synchronous, internal materialization participates. A nested ordinary
+// acquisition takes precedence: detaching the probe also prevents its handoff.
+const inputProbes = new WeakMap<SemanticRuntimeInputGeneration, ExistingInputBarrier>();
+
+class ExistingInputBarrier implements ExistingProjectInputProbe {
+  readonly borrowed = new Set<SemanticRuntimeProjectInputRead>();
+  private miss: Error | undefined;
+  private transferred = false;
+
+  constructor(private readonly generation: SemanticRuntimeProjectInputGeneration) {}
+
+  reject(): never {
+    // A materializer might catch a failed host lookup. Poison the whole probe,
+    // even if the absence of that observation never appears in its receipt.
+    this.miss ??= new Error('Project input requires ordinary acquisition.');
+    throw this.miss;
+  }
+
+  requireCoveredBy(reads: readonly SemanticRuntimeProjectInputRead[]): void {
+    if (this.transferred) throw new Error('Existing project inputs have already been handed off.');
+    // Key/revision equality alone cannot substitute a foreign witness. A
+    // successful transfer is about coverage, NOT the truth of any value.
+    for (const read of reads) this.borrowed.delete(read);
+    if (
+      this.miss != null || this.borrowed.size !== 0
+      || inputProbes.get(this.generation) !== this || !this.generation.isCurrent()
+    ) this.reject();
+    inputProbes.delete(this.generation);
+    this.transferred = true;
+  }
+
+  run<T>(read: (probe: ExistingProjectInputProbe) => T): { readonly value: T } | null {
+    inputProbes.set(this.generation, this);
+    try {
+      const value = read(this);
+      if (value != null && typeof (value as { readonly then?: unknown }).then === 'function') {
+        throw new Error('Existing project inputs cannot cross an asynchronous boundary.');
+      }
+      return this.transferred ? { value } : null;
+    } catch (error) {
+      if (!this.transferred && this.miss != null && error === this.miss) return null;
+      throw error;
+    } finally {
+      if (inputProbes.get(this.generation) === this) inputProbes.delete(this.generation);
+    }
+  }
+}
 
 /** Immutable, memoized host view for one candidate project generation. */
 class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectInputHost {
@@ -659,6 +714,10 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
     return this.readsByKey.has(readKey) || this.pendingFiles.includes(readKey);
   }
 
+  owns(read: SemanticRuntimeProjectInputRead): boolean {
+    return this.readsByKey.get(read.readKey) === read;
+  }
+
   validatePullValidatedInScope(validationScope: ComputationReadValidationScope): readonly ComputationReadValidation[] {
     return [...this.pullValidatedReadsByKey.values()]
       .sort((left, right) => left.readKey.localeCompare(right.readKey))
@@ -667,6 +726,7 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
 
   /** Reuse one generation-owned host sample across every consumer scope rebasing the same logical read. */
   tryRebaseRead(read: SemanticRuntimeProjectInputRead): SemanticRuntimeProjectInputRead | null {
+    inputProbes.get(this.generation)?.reject();
     // A linked dependency can be outside every authored root. A callback during
     // the first sample must be able to invalidate this consumer before publication.
     if (read.kind !== SemanticRuntimeProjectInputReadKind.FileContent || this.readsByKey.has(read.readKey)) {
@@ -724,6 +784,7 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
     // extra review probes out of subsequent project-wide pull validation.
     let read = this.operationReads?.get(readKey) ?? this.readsByKey.get(readKey);
     if (read == null) {
+      inputProbes.get(this.generation)?.reject();
       // Rebased reads retain this callback. Capture the long-lived authority and immutable descriptor, never this
       // generation-owned host or caller-owned match arrays.
       const readCurrent = projectInputValueReader(this.authority, descriptor);
@@ -750,6 +811,9 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
       } finally {
         if (file) this.pendingFiles.pop();
       }
+    } else if (descriptorPath(descriptor) !== descriptorPath(read.descriptor)) {
+      // Event keys can fold case. An alternate spelling still needs ordinary admission.
+      inputProbes.get(this.generation)?.reject();
     }
     this.generation.observeScopedRead(read);
     this.observeRead?.(read);
@@ -906,6 +970,11 @@ abstract class SemanticRuntimeInputGeneration implements GenerationAuthority {
     }
   }
 
+  /** Do not fan unproven observations out to an enclosing consumer. */
+  protected hasActiveReadScope(): boolean {
+    return this.activeReadScopes.length !== 0;
+  }
+
   /** Capture every host read made synchronously by one enclosing analysis owner. */
   withReadScope<TValue>(scope: SemanticRuntimeInputReadScope, read: () => TValue): TValue {
     this.requireCurrent();
@@ -929,6 +998,13 @@ abstract class SemanticRuntimeInputGeneration implements GenerationAuthority {
 
   /** Internal host callback that fans one memoized read into every active owner scope. */
   observeScopedRead(read: SemanticRuntimeProjectInputRead): void {
+    const probe = inputProbes.get(this);
+    if (probe != null) {
+      // Include checker/overlay hits reported without a captured host call;
+      // exclude pending, operation-only and other generations' observations.
+      if (!this.capturedHost.owns(read)) probe.reject();
+      probe.borrowed.add(read);
+    }
     for (const scope of this.activeReadScopes) {
       scope.observe(read);
     }
@@ -965,6 +1041,17 @@ export class SemanticRuntimeProjectInputGeneration extends SemanticRuntimeInputG
 
   protected currentAuthorityRevision(): string {
     return this.authority.currentRevision(this.projectKey);
+  }
+
+  /**
+   * @internal Try synchronous, effect-free materialization without growing this
+   * generation. Return null on a miss before handoff. The caller must transfer
+   * to the answer receipt before its ordinary live proof and before any effects;
+   * neither success here nor the generation witness proves input values.
+   */
+  tryReadExisting<T>(read: (probe: ExistingProjectInputProbe) => T): { readonly value: T } | null {
+    if (inputProbes.delete(this) || this.hasActiveReadScope() || this.authority.admittedProject(this) !== this) return null;
+    return new ExistingInputBarrier(this).run(read);
   }
 }
 
@@ -1218,10 +1305,19 @@ export class SemanticRuntimeProjectInputAuthority {
     );
   }
 
+  /** @internal Nominal selection only. Never use as a currentness proof or to grow a generation. */
+  admittedProject(scope: SemanticRuntimeProjectInputScope): SemanticRuntimeProjectInputGeneration | null {
+    const generation = this.projects.get(scope.projectKey)?.generation;
+    return generation?.rootDir === resolveProjectInputPath(scope.rootDir) && generation.isCurrent()
+      ? generation : null;
+  }
+
   capture(
     scope: SemanticRuntimeProjectInputScope,
     validationScope: ComputationReadValidationScope = new ComputationReadValidationScope(),
   ): SemanticRuntimeProjectInputGeneration {
+    const current = this.projects.get(scope.projectKey)?.generation;
+    if (current != null) inputProbes.delete(current);
     return this.acquire(this.projects, scope.projectKey, scope.rootDir, 'project',
       generation => generation.validate(validationScope).isCurrent, SemanticRuntimeProjectInputGeneration);
   }
@@ -1322,6 +1418,12 @@ export function semanticRuntimeProjectInputFileReadKey(
   fileName: string,
 ): string {
   return projectInputReadKey(projectInputFileDescriptor(kind, fileName));
+}
+
+function descriptorPath(descriptor: SemanticRuntimeProjectInputReadDescriptor): string {
+  if ('fileName' in descriptor) return descriptor.fileName;
+  if ('directoryName' in descriptor) return descriptor.directoryName;
+  return descriptor.rootDir;
 }
 
 function projectInputReadKey(descriptor: SemanticRuntimeProjectInputReadDescriptor): string {
