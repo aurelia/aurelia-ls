@@ -1,14 +1,16 @@
 import type { AureliaAppWorldPreTemplateEmission } from '../configuration/app-world-project-pass.js';
 import { registrationHidingOpenSeamsForContainer, registrationOpenSeamCanHideResource } from '../di/registration-open-pressure.js';
+import { elementResourceCapabilityCandidate } from '../framework/capability-demand-materializer.js';
 import { TemplateCompletionSiteKind } from '../inquiry/template-completion.js';
 import type { AddressHandle } from '../kernel/handles.js';
+import { sourceSpanAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStore } from '../kernel/store.js';
 import { CustomElementDefinition } from '../resources/custom-element-definition.js';
 import { ResourceProductDetails } from '../resources/product-details.js';
 import { TemplateCompilerHookMembershipState } from '../template/compiler-hook-world.js';
 import { readBuiltInVisibleTemplateResource } from '../template/compiler-resource-lookup.js';
 import { TemplateResourceVisibilityKind } from '../template/compiler-world-reference.js';
-import { HtmlElement, HtmlNamespaceKind } from '../template/html-ir.js';
+import { HtmlElement, htmlElementAttributeOwnersByElementProduct, HtmlNamespaceKind } from '../template/html-ir.js';
 import { HydrateElementInstruction } from '../template/instruction-ir.js';
 import { runtimeAttributeName, runtimeElementResourceName } from '../template/runtime-dom-name.js';
 import { isTemplateSpecialAttributeName } from '../template/special-attribute-source.js';
@@ -82,10 +84,37 @@ export function mountedHoverSelection(
       const definition = view.readProductDetail(ResourceProductDetails.Definition, instruction.definitionProductHandle);
       if (!(definition instanceof CustomElementDefinition) || definition.processContent || definition.processContentSlot
         || !definition.target.localName || !definition.target.addressHandle) return null;
+      if (enclosingElementNeedsRuntime(view, compilation, node, offset)) return null;
       return { node, definition, source, matchedName, authored, closing };
     }
   }
   return null;
+}
+
+/** Element capability and renderer errors cover the entire host, not just
+ * its name. A descendant can therefore have the right alias and still
+ * need the ordinary cursor's warning. Sibling hosts do not own this site. */
+function enclosingElementNeedsRuntime(
+  store: KernelStore,
+  compilation: TemplateResourceCompilationEmission,
+  selected: HtmlElement,
+  offset: number,
+): boolean {
+  const { html, compiledTemplate } = compilation;
+  const hosts = html.nodes.filter((node): node is HtmlElement => {
+    if (!(node instanceof HtmlElement) || node === selected) return false;
+    const span = sourceSpanAddressForAddress(store, node.sourceAddressHandle);
+    return span != null && span.start <= offset && offset <= span.end;
+  });
+  if (!hosts.length) return false;
+  const owners = htmlElementAttributeOwnersByElementProduct(hosts, html.attributes);
+  for (const owner of owners.values()) {
+    if (elementResourceCapabilityCandidate(store, compilation, owner)) return true;
+  }
+  return compiledTemplate.instructions.some(row =>
+    row instanceof HydrateElementInstruction && row.node.productHandle != null && owners.has(row.node.productHandle)
+    && (row.definitionProductHandle == null
+      || !(store.readProductDetail(ResourceProductDetails.Definition, row.definitionProductHandle) instanceof CustomElementDefinition)));
 }
 
 export function readMountedHover(

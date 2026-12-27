@@ -29,6 +29,7 @@ import type {
   ProductHandle,
 } from '../kernel/handles.js';
 import type { OpenSeam } from '../kernel/open-seam.js';
+import type { ProductDetailReadView } from '../kernel/product-details.js';
 import { FrameworkIdentity } from '../kernel/identity.js';
 import { localKeyPart } from '../kernel/local-key.js';
 import {
@@ -118,6 +119,7 @@ import {
 } from '../template/html-ir.js';
 import type {
   TemplateCompilationProjectEmission,
+  TemplateResourceCompilationEmission,
   TemplateResourceRuntimeAnalysisEmission,
 } from '../template/template-compilation-project-pass.js';
 import {
@@ -1119,26 +1121,34 @@ function elementResourceCapabilityDemandSites(
     if (!compilerReachableNodes.has(owner.element.productHandle)) {
       return [];
     }
-    const lookupName = htmlElementLookupName(owner.element, owner);
-    const selected = resource.compilation.compilerWorld.resourceResolver.el(lookupName);
-    const builtIn = selected == null
-      ? builtInResourceFor(ResourceDefinitionKind.CustomElement, lookupName)
-      : readBuiltInVisibleTemplateResource(publication, selected);
-    if (builtIn == null) {
-      return [];
-    }
-    const demand = capabilityForBuiltInResource(builtIn);
-    if (demand == null) {
-      return [];
-    }
+    const candidate = elementResourceCapabilityCandidate(publication, resource.compilation, owner);
+    if (!candidate) return [];
+    const { lookupName, builtIn, demand, visible } = candidate;
     return [siteForElementResource(
       resource,
       owner.element,
       lookupName,
       demand,
-      admissionContext.forResource(resource, builtIn, demand, selected != null),
+      admissionContext.forResource(resource, builtIn, demand, visible),
     )];
   });
+}
+
+/** A compiler can identify a possible element demand before runtime
+ * admission. A user definition that wins the same name is not a built-in. */
+export function elementResourceCapabilityCandidate(
+  view: ProductDetailReadView,
+  compilation: TemplateResourceCompilationEmission,
+  owner: HtmlElementAttributeOwner,
+) {
+  const lookupName = htmlElementLookupName(owner.element, owner);
+  const selected = compilation.compilerWorld.resourceResolver.el(lookupName);
+  const builtIn = selected == null
+    ? builtInResourceFor(ResourceDefinitionKind.CustomElement, lookupName)
+    : readBuiltInVisibleTemplateResource(view, selected);
+  if (builtIn == null) return null;
+  const demand = capabilityForBuiltInResource(builtIn);
+  return demand == null ? null : { lookupName, builtIn, demand, visible: selected != null };
 }
 
 function attributeResourceCapabilityDemandSites(

@@ -126,3 +126,48 @@ test('a compiler override cannot be explained by spelling alone', async () => {
     expect(hover.value).toEqual((await session.run(({ runtime }) => runtime.answerAppQuery(at('aside')))).value);
   } finally { await close(); }
 }, 60_000);
+
+test.each([
+  ['au-viewport', 'fare-card', 'router.default-resources'],
+  ['div as-element="au-viewport"', '/fare-card', 'router.default-resources'],
+  ['validation-container', '/fare-card', 'validation-html.default-resources'],
+])('hovering a nested alias also explains its unregistered enclosing %s', async (host, token, missing) => {
+  const markup = `<${host}><section><fare-card></fare-card></section></${host.split(' ')[0]!}>`;
+  const { session, at, inventory, occupancy, close } = fixture(markup);
+  try {
+    await inventory();
+    expect(occupancy()).toEqual([1, 0]);
+    const hover = await session.run(({ runtime }) => runtime.templateHover(at(token)));
+    expect(hover).toMatchObject({
+      coverage: 'open',
+      value: {
+        activeSource: { path: 'app.html', start: markup.indexOf(token) + (token.startsWith('/') ? 1 : 0) },
+        selectedDefinition: { name: 'rail-rate', authoredMatchedName: 'fare-card' },
+        uncertainty: { category: 'resource-availability-incomplete' },
+        diagnosticPresentation: { kind: 'presented' },
+        diagnostics: [{
+          diagnosticKind: 'framework-capability-not-registered', missingInput: missing,
+          source: { path: 'app.html', start: 0, end: markup.length },
+        }],
+      },
+    });
+    expect(hover.value).toEqual((await session.run(({ runtime }) => runtime.answerAppQuery(at(token)))).value);
+  } finally { await close(); }
+}, 60_000);
+
+test('a missing capability on a sibling leaves an ordinary nested alias on the mounted path', async () => {
+  const { session, at, inventory, occupancy, close } = fixture(
+    '<au-viewport></au-viewport><main><section><fare-card></fare-card></section></main>',
+  );
+  try {
+    await inventory();
+    const hover = await session.run(({ runtime }) => runtime.templateHover(at('fare-card')));
+    expect(hover).toMatchObject({
+      coverage: 'complete',
+      value: { kind: 'mounted-resource', selectedDefinition: { name: 'rail-rate' }, uncertainty: null },
+    });
+    expect(occupancy()).toEqual([1, 0]);
+    const full = await session.run(({ runtime }) => runtime.answerAppQuery(at('fare-card')));
+    expect(full.value).toMatchObject({ diagnostics: [], uncertainty: null });
+  } finally { await close(); }
+}, 60_000);
