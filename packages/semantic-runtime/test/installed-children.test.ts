@@ -305,6 +305,63 @@ test("installed children skip physical record decisions, not provenance, order, 
   expect(history(true)).toEqual(history(false));
 });
 
+test.each(["ordinary order", "collation ties"])("indexes outputs without sorting; preserves %s through installation", order => {
+  const { h, registry, begin } = world();
+  const rows = ["z", "m", "b", "a"].map(name => file(h.address(name), name + ".html"));
+  const keys = rows.map(row => computationRecordReadKey(row.handle));
+  const expected = order === "collation ties" ? keys : [...keys].sort((a, b) => a.localeCompare(b));
+  const compare = String.prototype.localeCompare;
+  let comparisons = 0;
+  const probe = vi.spyOn(String.prototype, "localeCompare").mockImplementation(function (this: string, other, ...args) {
+    if (keys.includes(this) && keys.includes(other)) {
+      comparisons++;
+      if (order === "collation ties") return 0;
+    }
+    return compare.call(this, other, ...args);
+  });
+  try {
+    const first = begin();
+    first.withChildPartition(() => rows.forEach((row, i) => {
+      first.withChild(i % 2 ? compiler : pre, () => put(first, row));
+    }));
+    commit(first);
+    for (const key of keys) {
+      expect(registry.producerFor(key)).toBe(first.computationId);
+      expect(registry.childProducerFor(key)).not.toBeNull();
+    }
+    expect(comparisons).toBe(0);
+    const next = begin();
+    next.withChildPartition(() => {
+      expect(next.tryInstallChild(compiler)).not.toBeNull();
+      expect(next.tryInstallChild(pre)).not.toBeNull();
+    });
+    const before = comparisons;
+    expect(commit(next).installedRecordCount).toBe(4);
+    const state = registry.readState(next.computationId)!;
+    expect(registry.retireCommittedGeneration(next.computationId, next.runSequence)).toBe(true);
+    for (const key of keys) {
+      expect(registry.producerFor(key)).toBeNull();
+      expect(registry.childProducerFor(key)).toBeNull();
+    }
+    expect(comparisons).toBe(before);
+    const outputs = state.outputs;
+    expect(comparisons).toBeGreaterThan(before);
+    const sorted = comparisons;
+    expect(Object.isFrozen(outputs)).toBe(true);
+    expect(outputs.map(row => row.readKey)).toEqual(expected);
+    expect(state.outputs).toBe(outputs);
+    expect(comparisons).toBe(sorted);
+    for (const [i, locus] of [pre, compiler].entries()) {
+      const child = state.children.find(c => c.locus.reconciliationKey === locus.reconciliationKey)!;
+      const own = keys.filter((_, n) => n % 2 === i);
+      expect(child.outputs.map(row => row.readKey)).toEqual(expected.filter(key => own.includes(key)));
+      expect(child.outputs.every(row => outputs.includes(row))).toBe(true);
+    }
+  } finally {
+    probe.mockRestore();
+  }
+});
+
 test.each(["product", "hot"] as const)("a late %s reference change cannot outlive the final validation fence", surface => {
   const { store, source, use, optional, detail, lookup, prior, load, bindings, state, begin } = catalogue();
   store.commit(new KernelStoreBatch([file(optional, "fallback.html")], "other target"));

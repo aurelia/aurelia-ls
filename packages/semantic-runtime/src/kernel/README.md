@@ -330,7 +330,9 @@ result was obtained without retaining domain payloads. The commit result carries
 only the latest attempt at a stable computation locus; consumers that need history own an explicitly bounded telemetry
 log rather than turning the kernel into an unbounded journal. Child preparation constructs each admitted output
 descriptor once. The complete outer closure and retained child manifests share those immutable descriptors, while an
-unpartitioned run still retains its complete outer closure without inventing a public child state. Retirement consumes
+unpartitioned run still retains its complete outer closure without inventing a public child state. Snapshot each
+partition in decision order. Producer indexing and retirement only need membership; inspection and child carry get
+the same frozen, stable read-key order on demand, including ties. Retirement consumes
 the authoritative withdrawal decisions synchronously and retains no causal event journal; a future independent
 scheduler must own an explicit bounded delivery contract rather than polling kernel history. After every external
 validation and currentness

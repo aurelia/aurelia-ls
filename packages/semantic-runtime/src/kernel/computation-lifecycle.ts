@@ -888,6 +888,36 @@ export function computationReadCurrentnessError(
   });
 }
 
+type OutputOwner = ComputationState | ComputationChildState | ComputationChildPreparation;
+
+/** Producer indexes and retirement only need membership. Snapshot it now, but
+ * don't collate an entire generation for an inspection or carry that may never
+ * occur. The weak entry lasts at most as long as the owner or its first read. */
+const unorderedOutputs = new WeakMap<OutputOwner, readonly ComputationOutput[]>();
+
+function sealOutputs(owner: OutputOwner, outputs: readonly ComputationOutput[]): void {
+  let snapshot = Object.freeze([...outputs]);
+  if (snapshot.length < 2) {
+    Object.defineProperty(owner, 'outputs', { enumerable: true, value: snapshot });
+    return;
+  }
+  unorderedOutputs.set(owner, snapshot);
+  Object.defineProperty(owner, 'outputs', {
+    enumerable: true,
+    get: () => {
+      if (unorderedOutputs.has(owner)) {
+        snapshot = Object.freeze([...snapshot].sort((a, b) => a.readKey.localeCompare(b.readKey)));
+        unorderedOutputs.delete(owner);
+      }
+      return snapshot;
+    },
+  });
+}
+
+function outputMembers(owner: OutputOwner | null): readonly ComputationOutput[] {
+  return owner == null ? [] : unorderedOutputs.get(owner) ?? owner.outputs;
+}
+
 /** Current complete read/output closure for one logical computation. */
 export class ComputationState {
   readonly computationId: ComputationId;
@@ -895,7 +925,7 @@ export class ComputationState {
   readonly committedRunSequence: number;
   readonly reads: readonly ComputationRead[];
   readonly openReads: readonly ComputationChildOpenRead[];
-  readonly outputs: readonly ComputationOutput[];
+  readonly outputs!: readonly ComputationOutput[];
   readonly children: readonly ComputationChildState[];
   readonly publication: KernelPublicationManifest;
   readonly currentnessWitness: GenerationCurrentnessWitness;
@@ -916,7 +946,7 @@ export class ComputationState {
     this.committedRunSequence = committedRunSequence;
     this.reads = Object.freeze([...reads]);
     this.openReads = Object.freeze([...openReads]);
-    this.outputs = Object.freeze([...outputs]);
+    sealOutputs(this, outputs);
     this.children = Object.freeze([...children]);
     this.publication = publication;
     this.currentnessWitness = currentnessWitness;
@@ -975,7 +1005,7 @@ export class ComputationChildState {
   readonly structuralDependencies: readonly ComputationStructuralDependency[];
   readonly resultDependencies: readonly ComputationChildResultDependency[];
   readonly openReads: readonly ComputationChildOpenRead[];
-  readonly outputs: readonly ComputationOutput[];
+  readonly outputs!: readonly ComputationOutput[];
 
   constructor(
     childId: ComputationChildId,
@@ -996,7 +1026,7 @@ export class ComputationChildState {
     this.structuralDependencies = Object.freeze([...structuralDependencies]);
     this.resultDependencies = Object.freeze([...resultDependencies]);
     this.openReads = Object.freeze([...openReads]);
-    this.outputs = Object.freeze([...outputs]);
+    sealOutputs(this, outputs);
     Object.freeze(this);
   }
 
@@ -1084,7 +1114,7 @@ export class ComputationChildPreparation {
   readonly states: readonly ComputationChildState[];
   readonly transitions: readonly ComputationChildTransition[];
   readonly invalidReads: readonly ComputationInvalidRead[];
-  readonly outputs: readonly ComputationOutput[];
+  readonly outputs!: readonly ComputationOutput[];
 
   constructor(
     states: readonly ComputationChildState[],
@@ -1096,7 +1126,7 @@ export class ComputationChildPreparation {
     this.states = Object.freeze([...states]);
     this.transitions = Object.freeze([...transitions]);
     this.invalidReads = Object.freeze([...invalidReads]);
-    this.outputs = Object.freeze([...outputs]);
+    sealOutputs(this, outputs);
     Object.freeze(this);
   }
 }
@@ -1627,7 +1657,7 @@ export class ComputationRun implements KernelPublicationContext {
     ) {
       throw new Error(`Computation child ${child.childId} cannot be carried after candidate work has started.`);
     }
-    if (!this.outputsAreUnclaimed(previous.outputs)) return null;
+    if (!this.outputsAreUnclaimed(outputMembers(previous))) return null;
     if (install && !this.hasClosedWriters(previous)) return null;
     const rebasedStructuralReferences = this.rebaseStructuralDependencies(previous.structuralDependencies);
     if (rebasedStructuralReferences == null) return null;
@@ -1661,7 +1691,7 @@ export class ComputationRun implements KernelPublicationContext {
     ) {
       throw new Error(`Computation child ${child.childId} changed while its carry reads were being rebased.`);
     }
-    if (!this.outputsAreUnclaimed(previous.outputs)) return null;
+    if (!this.outputsAreUnclaimed(outputMembers(previous))) return null;
 
     const rebasedCandidateReads: KernelStagedEntryRevision[] = [];
     const retainedDependencyReadKeys = new Set<string>();
@@ -2064,9 +2094,8 @@ export class ComputationRun implements KernelPublicationContext {
       outputOwnerByReadKey.set(output.readKey, child.childId);
     }
 
-    // Partition the sorted global manifest. Each child then sees exactly its stable
-    // subsequence, without sorting the same potentially large handle sets a second time.
-    outputs.sort((left, right) => left.readKey.localeCompare(right.readKey));
+    // Partition in decision order so that a stable sort of any child retains
+    // exactly its subsequence of the outer order, including collation ties.
     for (const output of outputs) {
       const owner = outputOwnerByReadKey.get(output.readKey)!;
       const childOutputs = outputsByChild.get(owner) ?? [];
@@ -2667,7 +2696,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       {
         validate: () => {
           this.validateProducerReplacement(
-            state.outputs,
+            outputMembers(state),
             [],
             computationId,
           );
@@ -2683,7 +2712,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     );
     this.store.retirePublicationManifest(replacement.manifest, this.publicationOwner);
     this.replaceReadIndex(state.reads, [], computationId);
-    this.commitProducerReplacement(state.outputs, [], computationId);
+    this.commitProducerReplacement(outputMembers(state), [], computationId);
     this.commitChildReplacement(state.children, []);
     entry.committedCurrentness.advance();
     entry.state = null;
@@ -2808,7 +2837,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
         continue;
       }
       this.replaceReadIndex(state.reads, [], entry.computationId);
-      this.commitProducerReplacement(state.outputs, [], entry.computationId);
+      this.commitProducerReplacement(outputMembers(state), [], entry.computationId);
       this.commitChildReplacement(state.children, []);
       this.store.retirePublicationManifest(state.publication, this.publicationOwner);
       entry.committedCurrentness.advance();
@@ -2899,8 +2928,8 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
               return prepared;
             });
             this.validateProducerReplacement(
-              previousState?.outputs ?? [],
-              childPreparation.outputs,
+              outputMembers(previousState),
+              outputMembers(childPreparation),
               entry.computationId,
             );
             this.validateChildReplacement(previousState?.children ?? [], childPreparation.states);
@@ -2954,7 +2983,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       }
       throw error;
     }
-    const outputs = childPreparation.outputs;
+    const outputs = outputMembers(childPreparation);
     const outputKeys = new Set(outputs.map((output) => output.readKey));
     const committedReads = reads.filter((read) => !outputKeys.has(read.readKey));
     const changedReads = compareReadSets(previousState?.reads ?? [], committedReads);
@@ -2972,7 +3001,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     );
     this.replaceReadIndex(previousState?.reads ?? [], committedReads, entry.computationId);
     const installed = candidate.installedRecordRevisions.size ? candidate.installedRecordRevisions : null;
-    this.commitProducerReplacement(previousState?.outputs ?? [], outputs, entry.computationId, installed);
+    this.commitProducerReplacement(outputMembers(previousState), outputs, entry.computationId, installed);
     this.commitChildReplacement(previousState?.children ?? [], childPreparation.states, installed);
     entry.state = nextState;
     entry.admittedGenerationDomains.clear();
@@ -3092,7 +3121,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       if (this.childProducerByKey.get(resultReadKey) !== child.childId) {
         throw new Error(`Child result ${resultReadKey} lost producer ownership before replacement.`);
       }
-      for (const output of child.outputs) {
+      for (const output of outputMembers(child)) {
         if (this.childProducerByKey.get(output.readKey) !== child.childId) {
           throw new Error(`Child output ${output.readKey} lost producer ownership before replacement.`);
         }
@@ -3105,7 +3134,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
       if (existingResultOwner != null && !previousChildIds.has(existingResultOwner)) {
         throw new Error(`Child result ${resultReadKey} is already owned by ${existingResultOwner}.`);
       }
-      for (const output of child.outputs) {
+      for (const output of outputMembers(child)) {
         if (nextOutputKeys.has(output.readKey)) {
           throw new Error(`Child output ${output.readKey} has multiple final owners.`);
         }
@@ -3132,7 +3161,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
           this.childReadersByKey.delete(readKey);
         }
       }
-      for (const output of child.outputs) {
+      for (const output of outputMembers(child)) {
         if (isInstalled(output, installed)) continue;
         if (this.childProducerByKey.get(output.readKey) === child.childId) {
           this.childProducerByKey.delete(output.readKey);
@@ -3152,7 +3181,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
         }
         readers.add(child.childId);
       }
-      for (const output of child.outputs) {
+      for (const output of outputMembers(child)) {
         if (isInstalled(output, installed)) continue;
         this.childProducerByKey.set(output.readKey, child.childId);
       }
