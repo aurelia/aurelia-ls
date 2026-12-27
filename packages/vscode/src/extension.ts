@@ -21,6 +21,7 @@ import {
 } from "./worker-transport.js";
 import { createWorkerRestartHostControl } from "./worker-restart-host-control.js";
 import { SupportReportService } from "./support-report.js";
+import { registerStartupHover } from "./core/startup-hover.js";
 
 let app: ClientApp | undefined;
 let workerRestartHostControl: vscode.Disposable | undefined;
@@ -67,6 +68,12 @@ export async function deactivate(): Promise<void> {
   supportReport = undefined;
 }
 
+class PackagedLanguageClient extends LanguageClient {
+  override registerFeature(feature: Parameters<LanguageClient["registerFeature"]>[0]): void {
+    super.registerFeature(registerStartupHover(this, feature));
+  }
+}
+
 const createLanguageClient = (
   logger: ClientLogger,
   support: SupportReportService,
@@ -74,9 +81,10 @@ const createLanguageClient = (
   id, name, serverModule, clientOptions, lifecycle,
 ): LanguageClient => {
   const transportLogger = logger.child("client", { id, name });
+  const Client = process.env.AURELIA_LS_SERVER_PATH ? LanguageClient : PackagedLanguageClient;
   if (shouldUseWorkerTransport()) {
     let activeTransport: ReturnType<typeof createWorkerMessageTransports> | null = null;
-    const client = new LanguageClient(
+    const client = new Client(
       id,
       name,
       () => {
@@ -160,5 +168,5 @@ const createLanguageClient = (
       options: { execArgv: ["--inspect=0"] },
     },
   };
-  return new LanguageClient(id, name, serverOptions, clientOptions);
+  return new Client(id, name, serverOptions, clientOptions);
 };

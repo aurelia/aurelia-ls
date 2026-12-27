@@ -34,6 +34,8 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { AureliaWorkspaceIdentity } from "./types.js";
 import { createMiddleware } from "./client-middleware.js";
+import { retireStartupHover } from "./core/startup-hover.js";
+import { startTemplateStatus } from "./template-startup-status.js";
 import { WatchImpact } from "./core/watch-impact.js";
 import {
   emitExtensionHostObservation,
@@ -1339,6 +1341,7 @@ export class AureliaLanguageClient {
       }
       if (session == null) {
         let recoveryStartFailed = false;
+        const status = startTemplateStatus(this.#vscode, admission.folder, excludedFolders);
         try {
           session = await this.#createStartedSession(
             admission,
@@ -1378,6 +1381,8 @@ export class AureliaLanguageClient {
             }
           }
           this.#logger.warn(`[client] failed to start ${key}: ${errorMessage(error)}`);
+        } finally {
+          status.dispose();
         }
         if (session != null) {
           createdSession = true;
@@ -1665,12 +1670,18 @@ export class AureliaLanguageClient {
     const nativeOwnership = new NativeTypeScriptProblemOwnership(uri => this.#vscode.languages.getDiagnostics(uri));
     const restartControl = createClientRestartControl(() =>
       this.#workspaceMayUseAutomaticRestart(key));
-    const admissionReady = admission.mode === AureliaActivationMode.Auto
-      ? initialWorkspaceConfirmation(restartControl)
-      : undefined;
+    const published = initialWorkspaceConfirmation(restartControl);
+    const admissionReady = admission.mode === AureliaActivationMode.Auto ? published : undefined;
     const isRetiring = () => restartControl.retiring;
     const middlewareClient = {
       watches: restartControl.watches,
+      startingHover: (document: TextDocument) => {
+        if (!restartControl.settleInitialPulls || !this.#isCurrentLifecycle(intent)
+          || !workspaceFolderContainsUri(admission.folder, document.uri)
+          || excludedFolders.some(folder => workspaceFolderContainsUri(folder, document.uri))
+          || this.#isDisabledUri(document.uri)) return;
+        return published;
+      },
       hoverInterest: (document: TextDocument) => {
         if (!this.#acceptingLifecycleRequests || this.#vscode.window.activeTextEditor?.document !== document) return;
         return (this.#hoverInterest ??= new this.#vscode.CancellationTokenSource()).token;
@@ -2331,6 +2342,7 @@ export class AureliaLanguageClient {
   }
 
   #markClientRetiring(client: LanguageClient): void {
+    retireStartupHover(client);
     const control = this.#clientRestartControls.get(client);
     if (control != null) {
       control.retiring = true;

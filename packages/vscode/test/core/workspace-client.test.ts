@@ -1140,6 +1140,35 @@ describe("AureliaLanguageClient workspace ownership", () => {
     } finally { await manager.stop(); vi.useRealTimers(); }
   });
 
+  test.each(["confirmed", "rejected", "stop"] as const)(
+    "starting feedback ends with the actual candidate check: %s", async outcome => {
+      const root = "file:///work/project";
+      const { vscode, recorded } = createVscodeApi({
+        workspaceFolders: [{ name: "app", uri: root }],
+        files: { [root + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+        openDocuments: [{ uri: root + "/view.html", languageId: "html", text: "<page/>" }],
+      });
+      recorded.fireActiveTextEditorChanged({ document: vscode.workspace.textDocuments[0] });
+      const status = deferred<WorkspaceStatusResponse>();
+      const harness = createClientHarness(new Map(), { workspaceStatus: () => status.promise });
+      const manager = createManager(vscode, harness);
+      try {
+        const opening = manager.start(stubExtensionContext(vscode));
+        await vi.waitFor(() => expect(harness.clients[0]?.sendRequest).toHaveBeenCalledOnce());
+        expect(manager.sessions).toHaveLength(0);
+        expect(recorded.statusItems).toMatchObject([{ visible: true, text: expect.stringContaining("Starting Aurelia") }]);
+        if (outcome === "stop") await manager.stop();
+        status.resolve(workspaceStatus(outcome === "rejected" ? "outside-aurelia" : "app-world"));
+        await opening;
+        expect(manager.sessions).toHaveLength(outcome === "confirmed" ? 1 : 0);
+        expect(recorded.statusItems).toMatchObject([{ disposed: true }]);
+      } finally {
+        status.resolve(workspaceStatus("app-world"));
+        await manager.stop();
+      }
+    },
+  );
+
   test.each(["activation-preflight", "project-root-hints"])("bounds a stalled %s without claiming it or stranding the sibling", async phase => {
     vi.useFakeTimers();
     const { vscode } = twoWorkspaceApi();

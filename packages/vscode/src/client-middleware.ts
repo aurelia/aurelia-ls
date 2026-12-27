@@ -25,6 +25,7 @@ import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import { EditorReadDelivery } from "./core/editor-read-delivery.js";
 import { activeOwnershipRead } from "./core/active-template-ownership.js";
+import { startupHoverRegistration, watchStartupGesture } from "./core/startup-hover.js";
 import { RelatedSourceHandoff } from "./core/related-source-handoff.js";
 import type { WatchImpact } from "./core/watch-impact.js";
 import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
@@ -59,6 +60,7 @@ type MiddlewareLanguageClient = {
   readonly watches?: WatchImpact;
   hoverInterest?(document: TextDocument): CancellationToken | undefined;
   readonly initialConfirmation?: Promise<boolean> | undefined;
+  startingHover?(document: TextDocument): Promise<boolean> | undefined;
   /** Exact active server-process incarnation for this client and optional source URI. */
   currentIncarnation(client: MiddlewareRawClient, uri?: string): number | null;
 };
@@ -110,12 +112,22 @@ export function createMiddleware(
       ...captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document), onStale, hoverInterest,
     });
     const target = capture();
-    const pending = client.initialConfirmation;
+    const registration = method === "textDocument/hover" && target.raw && target.incarnation == null
+      ? startupHoverRegistration(target.raw) : undefined;
+    const early = registration && TEMPLATE_LANGUAGE_IDS.has(document.languageId) ? registration : undefined;
+    // Only the candidate's templates may wait before initialization. Don't
+    // hold an unrelated script provider behind a starting Aurelia server.
+    const pending = early ? client.startingHover?.(document)
+      : registration?.starting ? undefined : client.initialConfirmation;
+    const gesture = pending && early ? watchStartupGesture(vscode, early, document, token, hoverInterest) : undefined;
     const confirm = target.incarnation == null && pending ? async () => {
       const stop = beginReadWait("confirmation");
       try {
-        return await untilContextCancellation(pending, token).catch(() => false) && target.sameBuffer()
-          ? { ...capture(), key } : null;
+        if (early && !gesture) return null;
+        const accepted = await untilContextCancellation(pending, gesture?.token ?? token).catch(() => false);
+        if (!accepted || !target.sameBuffer()) return null;
+        const live = capture();
+        return { ...live, key, current: () => live.current() && (!gesture || gesture.current()) };
       } finally {
         stop?.();
       }
@@ -125,7 +137,9 @@ export function createMiddleware(
       if (onStale && !token?.isCancellationRequested) return Promise.reject(new vscode.CancellationError());
       return Promise.resolve(null);
     }
-    return currentDelivery().read(method, { ...target, key }, token, read, confirm);
+    const result = currentDelivery().read(method, { ...target, key }, token, read, confirm);
+    if (gesture) void result.then(gesture.dispose, gesture.dispose);
+    return result;
   }
   return {
     ...providers,
