@@ -191,15 +191,19 @@ describe('Existing project-input handoff', () => {
       expect(generation.tryReadExisting(() => generation.host.readFile(file))).toBeNull();
     });
     expect(enclosing.readRegisteredInputs()).toHaveLength(0);
+    const completed = vi.fn();
     const observed = generation.observedHost(() => {
       const ordinary = authority.capture(project);
       expect(ordinary).toBe(generation);
       expect(ordinary.host.readFile(missing)).toBeUndefined();
+      completed();
     });
     expect(generation.tryReadExisting(probe => {
       observed.readFile(file);
       probe.requireCoveredBy(before);
     })).toBeNull();
+    // An inner read aborted by the outer probe would also yield null.
+    expect(completed).toHaveBeenCalledOnce();
     const nested = vi.fn();
     expect(generation.tryReadExisting(probe => {
       expect(generation.tryReadExisting(nested)).toBeNull();
@@ -214,17 +218,25 @@ describe('Existing project-input handoff', () => {
   });
 
   test('handoff ends the barrier before validation callbacks and cannot be replayed or abandoned as success', () => {
-    const { authority, generation } = fixture();
+    const { authority, generation, host } = fixture();
     generation.host.readFile(file);
     const before = generation.readRegisteredInputs();
     let escaped!: ExistingProjectInputProbe;
     expect(generation.tryReadExisting(probe => { escaped = probe; })).toBeNull();
     expect(() => escaped.requireCoveredBy(before)).toThrow();
     expect(() => generation.tryReadExisting(() => Promise.resolve())).toThrow(/asynchronous/);
+    const readFile = host.readFile;
+    vi.spyOn(host, 'readFile').mockImplementationOnce(name => {
+      // Re-enter the existing generation directly. A fresh capture would
+      // remove even a mistakenly lingering barrier and hide the bug.
+      expect(generation.host.fileExists(missing)).toBe(false);
+      return readFile(name);
+    });
     const actual = generation.tryReadExisting(probe => {
       generation.host.readFile(file);
       probe.requireCoveredBy(before);
       expect(() => probe.requireCoveredBy(before)).toThrow();
+      expect(before[0]!.validateObservedValue().isCurrent).toBe(true);
       expect(authority.capture(project).host.readFile(missing)).toBeUndefined();
       return null;
     });
