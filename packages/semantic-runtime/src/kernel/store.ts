@@ -137,6 +137,7 @@ interface PreparedKernelPublicationDecisions {
   readonly unavailableHotDetailHandles: ReadonlySet<HotDetailHandle>;
   readonly recordsToRemove: ReadonlySet<KernelRecordHandle>;
   readonly recordsToAdd: readonly KernelStoreRecord[];
+  readonly retypedProducts: readonly MaterializedProduct[];
   readonly dependencyLifetimeOrdinal: number | null;
   readonly decisions: readonly KernelPublicationDecision[];
 }
@@ -811,6 +812,9 @@ export class KernelStore {
         label,
       );
       this.validateNoSidecarReplacement(productDetailPlan.remove, label);
+      for (const product of prepared.retypedProducts) {
+        this.validateSurvivingProductClaims(product, previousRecordHandles, label);
+      }
       const ownedProductDetails = productDetailPlan.ownedHandles.map((handle) => {
         const publication = productDetailsByHandle.get(handle);
         if (publication == null) {
@@ -1054,8 +1058,13 @@ export class KernelStore {
       KernelPublicationDecisionKind.Replace,
     ]);
     const recordsToRemove = new Set([...withdrawnRecordHandles, ...replacedRecordHandles]);
+    const retypedProducts: MaterializedProduct[] = [];
     const recordsToAdd = next.batch.records.filter((record) => {
       const decision = recordDecisions.get(record.handle);
+      if (decision === KernelPublicationDecisionKind.Replace && record.kind === 'materialized-product'
+        && this.products.get(record.handle)?.productKindKey !== record.productKindKey) {
+        retypedProducts.push(record);
+      }
       return decision === KernelPublicationDecisionKind.Publish
         || decision === KernelPublicationDecisionKind.RefreshWitness
         || decision === KernelPublicationDecisionKind.Replace;
@@ -1085,6 +1094,7 @@ export class KernelStore {
       unavailableHotDetailHandles,
       recordsToRemove,
       recordsToAdd,
+      retypedProducts,
       dependencyLifetimeOrdinal,
       decisions,
     };
@@ -2101,6 +2111,24 @@ export class KernelStore {
     }
   }
 
+  /** A surviving endpoint may still exist but no longer satisfy its predicate. */
+  private validateSurvivingProductClaims(
+    product: MaterializedProduct,
+    previousRecordHandles: ReadonlySet<KernelRecordHandle>,
+    label: string,
+  ): void {
+    for (const side of ['subject', 'object'] as const) {
+      const index = side === 'subject' ? this.claimsBySubject : this.claimsByObject;
+      for (const handle of index.get(product.handle) ?? []) {
+        // The replacing writer's own claims were withdrawn or checked against the new batch.
+        if (previousRecordHandles.has(handle)) continue;
+        const claim = this.claims.get(handle)!;
+        const signature = this.claimSignature(claim, label);
+        this.validateClaimEndpoint(claim, side, () => product, signature[side], label);
+      }
+    }
+  }
+
   private validateNoForeignDetailRemoval(
     removedRecordHandles: ReadonlySet<KernelRecordHandle>,
     ownedProductDetailHandles: ReadonlySet<ProductHandle>,
@@ -2917,6 +2945,12 @@ export class KernelStore {
   }
 
   private validateClaim(claim: SemanticClaim, read: ReadKernelRecord, batchLabel: string): void {
+    const signature = this.claimSignature(claim, batchLabel);
+    this.validateClaimEndpoint(claim, 'subject', read, signature.subject, batchLabel);
+    this.validateClaimEndpoint(claim, 'object', read, signature.object, batchLabel);
+  }
+
+  private claimSignature(claim: SemanticClaim, batchLabel: string) {
     const definition = readClaimPredicateDefinition(claim.predicateKey);
     const signature = definition?.claimSignature;
     if (signature == null) {
@@ -2925,8 +2959,7 @@ export class KernelStore {
       );
     }
 
-    this.validateClaimEndpoint(claim, 'subject', read, signature.subject, batchLabel);
-    this.validateClaimEndpoint(claim, 'object', read, signature.object, batchLabel);
+    return signature;
   }
 
   private validateClaimEndpoint(
