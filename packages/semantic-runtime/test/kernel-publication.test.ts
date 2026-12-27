@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import { SourceFileAddress, SourceLanguage } from '../src/kernel/address.js';
 import { SemanticClaim } from '../src/kernel/claim.js';
+import { ComputationLifecycleRegistry } from '../src/kernel/computation-lifecycle.js';
 import { EvidenceKind, EvidenceRecord, EvidenceRole } from '../src/kernel/evidence.js';
 import { FrameworkIdentity } from '../src/kernel/identity.js';
 import { MaterializationRecord, MaterializedProduct } from '../src/kernel/materialization.js';
@@ -114,4 +115,78 @@ test('a proposed replacement cannot borrow withdrawn endpoints or the old produc
   expect(store.readProjectionRevision().equals(before)).toBe(true);
   expect(store.readProduct(header.handle)).toBe(header);
   expect(store.readClaimsForSubject(header.handle)).toEqual([claim.handle]);
+});
+
+test.each(['publication', 'computation'])('a %s must preserve both endpoints of another compiler’s live claim', writer => {
+  const store = new KernelStore('surviving-claim');
+  const registry = new ComputationLifecycleRegistry(store);
+  const h = store.handles;
+  const why = new ProvenanceRecord(h.provenance('origin'));
+  const header = new MaterializedProduct(h.product('header'), KernelVocabulary.Resource.DefinitionHeader.key, null, null, why.handle);
+  const definition = new MaterializedProduct(h.product('definition'), KernelVocabulary.Resource.Definition.key, null, null, why.handle);
+  let manifest = KernelPublicationManifest.empty;
+  const replace = (...endpoints: MaterializedProduct[]) => {
+    const plan = new KernelPublicationPlan(new KernelStoreBatch([why, ...endpoints]));
+    if (writer === 'publication') {
+      manifest = store.replacePublication(manifest, plan).manifest;
+    } else {
+      const run = registry.begin({ kind: 'catalog', reconciliationKey: 'catalog', summary: 'catalog' });
+      run.publish(plan);
+      expect(run.commit().state).toBe('committed');
+    }
+  };
+  replace(header, definition);
+  const claim = new SemanticClaim(h.claim('projection'), header.handle, KernelVocabulary.Resource.ConvergesToDefinition.key,
+    definition.handle, why.handle);
+  const app = { kind: 'app', reconciliationKey: 'app', summary: 'app' };
+  const compiler = { kind: 'compiler', reconciliationKey: 'compiler', summary: 'compiler' };
+  const initial = registry.begin(app);
+  initial.withChildPartition(() => initial.withChild(compiler, () =>
+    initial.publish(new KernelPublicationPlan(new KernelStoreBatch([claim])))));
+  expect(initial.commit().state).toBe('committed');
+
+  // The writer must refuse immediately, not leave an invalid claim for the
+  // next compiler commit to discover. Both proposed products are legal alone.
+  const source = (previous: MaterializedProduct) =>
+    new MaterializedProduct(previous.handle, KernelVocabulary.Template.Source.key, null, null, why.handle);
+  const before = store.readProjectionRevision();
+  const next = registry.begin(app);
+  next.withChildPartition(() => expect(next.tryInstallChild(compiler)).not.toBeNull());
+  expect(() => replace(source(header), definition)).toThrow(/Invalid subject product kind/);
+  expect(() => replace(header, source(definition))).toThrow(/Invalid object product kind/);
+  expect(store.readProjectionRevision().equals(before)).toBe(true);
+  expect(store.readProduct(header.handle)).toBe(header);
+  expect(store.readProduct(definition.handle)).toBe(definition);
+  expect(store.readClaimsForSubject(header.handle)).toEqual([claim.handle]);
+  expect(store.readClaimsForObject(definition.handle)).toEqual([claim.handle]);
+  expect(next.commit().state).toBe('committed');
+  expect(store.readClaim(claim.handle)).toBe(claim);
+
+  expect(registry.begin(app).commit().state).toBe('committed');
+  replace(source(header), source(definition));
+  expect(store.readClaimsForSubject(header.handle)).toEqual([]);
+  expect(store.readClaimsForObject(definition.handle)).toEqual([]);
+});
+
+test('a changed product kind need satisfy only the claims that survive the replacement', () => {
+  const store = new KernelStore('registration-value');
+  const h = store.handles;
+  const why = new ProvenanceRecord(h.provenance('origin'));
+  const key = new FrameworkIdentity(h.identity('key'), KernelVocabulary.Di.Resolver.key, null);
+  const operation = new MaterializedProduct(h.product('operation'), KernelVocabulary.Di.ContainerRegistration.key, null, null, why.handle);
+  const value = h.product('value');
+  const provider = new SemanticClaim(h.claim('provider'), value, KernelVocabulary.Di.ProvidesKey.key, key.handle, why.handle);
+  const use = new SemanticClaim(h.claim('use'), operation.handle, KernelVocabulary.Di.UsesRegistrationValue.key, value, why.handle);
+  store.commit(new KernelStoreBatch([why, key, operation]));
+  const first = store.replacePublication(KernelPublicationManifest.empty, new KernelPublicationPlan(new KernelStoreBatch([
+    new MaterializedProduct(value, KernelVocabulary.Di.Resolver.key, null, null, why.handle), provider,
+  ])));
+  store.commit(new KernelStoreBatch([use]));
+  // A registry can be used as a registration value, but cannot provide the
+  // old key directly. That claim belongs to the writer and is being retired.
+  const registry = new MaterializedProduct(value, KernelVocabulary.Di.Registry.key, null, null, why.handle);
+  store.replacePublication(first.manifest, new KernelPublicationPlan(new KernelStoreBatch([registry])));
+  expect(store.readProduct(value)).toBe(registry);
+  expect(store.readClaimsForSubject(value)).toEqual([]);
+  expect(store.readClaimsForObject(value)).toEqual([use.handle]);
 });
