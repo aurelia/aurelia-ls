@@ -455,14 +455,20 @@ test("a missing server snapshot still identifies which pending read produced pro
     const sample = { sequence: 43, elapsedMilliseconds: 122, phase: "app-commit" as const, status: "started" as const,
       heapUsedBytes: 150, heapTotalBytes: 160, heapLimitBytes: 192, externalBytes: 1, omittedEventCount: 0, extra: secret };
     h.sampled(4, 78901234, sample);
+    const collecting = service.createReport();
     sample.sequence++;
-    const report = await service.createReport();
+    h.sampled(4, 78901234, { ...sample, status: "failed" });
+    const report = await collecting;
     expect(report.collection).toMatchObject({ complete: false,
       failures: [{ section: "servers[0]", reason: "Error (SUPPORT_SNAPSHOT_TIMEOUT)" }] });
     expect(report.editorRequests).toMatchObject({ recent: [
-      { outcome: "pending", attempts: [{ workerInstance: 3 }] },
+      { outcome: "pending", attempts: [{ workerInstance: 3, lastWorkerProgress: null }],
+        atCollectionEnd: { attempts: [{ workerInstance: 3, lastWorkerProgress: null }] } },
       { outcome: "pending", attempts: [{ workerInstance: 4, workerMs: null, phasesMs: null,
-        lastWorkerProgress: { phase: "app-commit", status: "started", sequence: 43, receivedAgoMs: expect.any(Number) } }] },
+        lastWorkerProgress: { phase: "app-commit", status: "started", sequence: 43, receivedAgoMs: expect.any(Number) } }],
+        // Even a failed phase is not a terminal request classification.
+        atCollectionEnd: { outcome: "pending", attempts: [{ workerInstance: 4, handlerOutcome: null,
+          lastWorkerProgress: { phase: "app-commit", status: "failed", sequence: 44, receivedAgoMs: expect.any(Number) } }] } },
     ] });
     expect(rows(h)[0]!.attempts[0]).toMatchObject({ lastWorkerProgress: null, handlerOutcome: null });
     expect(JSON.stringify(report)).not.toMatch(/SecretMember|ConfidentialWorkspace|78901234/);
@@ -470,6 +476,9 @@ test("a missing server snapshot still identifies which pending read produced pro
     await Promise.all(pending);
     h.sampled(4, 78901234, sample);
     expect(rows(h)[1]!.attempts[0]).not.toHaveProperty("lastWorkerProgress");
+    expect(report.editorRequests).toMatchObject({ recent: [
+      { outcome: "pending" }, { atCollectionEnd: { outcome: "pending" } },
+    ] });
   } finally {
     release();
     service.dispose();
@@ -561,6 +570,33 @@ test("collection follows the same pending read, not a new wait with a reused id 
   expect(report.recent).toMatchObject([{ logicalRequest: 1, outcome: "pending", atCollectionEnd: {
     outcome: "pending", attempts: [{ workerInstance: 3, dispatchNoticeAgoMs: null, lastWorkerProgress: null }],
   } }]);
+});
+
+test("losing the Worker after a sample cannot turn RPC rejection into a handler verdict", async () => {
+  const h = new EditorRequestTimings();
+  const wrapped = h.wrap(secret, passthrough);
+  const pending = wrapped.sendRequest!(hover, {}, token, async () => {
+    h.posted(3, 0, hover);
+    h.observed(3, { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, state: "dispatched", requestId: 0, queuedMs: 8 });
+    h.sampled(3, 0, { sequence: 12, phase: "type-system", status: "completed", elapsedMilliseconds: 500,
+      heapUsedBytes: 150, heapTotalBytes: 160, heapLimitBytes: 192, externalBytes: 1, omittedEventCount: 0 });
+    throw new Error(secret);
+  });
+  const finish = h.beginReport(() => "redacted");
+  await expect(pending).rejects.toThrow(secret);
+  // Replacement Worker, same request id and method.
+  await wrapped.sendRequest!(hover, {}, token, async () => {
+    h.posted(4, 0, hover);
+    h.observed(4, { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, state: "finished", requestId: 0,
+      sequence: 1, handlerOutcome: "succeeded", elapsedMs: 15, phases: { handler: 12 } });
+    return true as never;
+  });
+  expect(finish().recent).toMatchObject([{
+    outcome: "pending", attempts: [{ lastWorkerProgress: { phase: "type-system", status: "completed" } }],
+    atCollectionEnd: { outcome: "rejected", attempts: [{ workerInstance: 3, rpcOutcome: "rejected",
+      handlerOutcome: null, workerMs: null, phasesMs: null, serverSequence: null }] },
+  }]);
+  expect(rows(h)[1]).toMatchObject({ outcome: "returned", attempts: [{ workerInstance: 4, handlerOutcome: "succeeded" }] });
 });
 
 test.each(["cold", "after ownership"])("measures a real Worker's %s commit and a concurrent hover across a held policy request", async order => {
