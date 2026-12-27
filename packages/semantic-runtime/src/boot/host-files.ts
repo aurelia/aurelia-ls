@@ -14,6 +14,15 @@ export interface BootPackageManifest {
   readonly optionalDependencies?: unknown;
 }
 
+/** Unlike a module lookup, an occupied locator can block a fallback even
+ * when it is a directory rather than the expected file. */
+export function hostPathExists(
+  host: Pick<SemanticRuntimeProjectInputHost, 'fileExists' | 'directoryExists'>,
+  fileName: string,
+): boolean {
+  return host.fileExists(fileName) || host.directoryExists(fileName);
+}
+
 export function readPackageManifest(
   host: Pick<SemanticRuntimeProjectInputHost, 'fileExists' | 'readFile'>,
   packageRoot: string,

@@ -1,7 +1,7 @@
 import path from 'node:path';
 import ts from 'typescript';
 import type { ProjectBootFrame, WorkspaceBootFrame } from '../boot/frames.js';
-import { isHostPathWithin } from '../boot/host-files.js';
+import { hostPathExists, isHostPathWithin } from '../boot/host-files.js';
 import { readSemanticProjectShape, SemanticProjectAnalysisKind } from '../boot/project-shape.js';
 import { semanticSourceReferenceHostPath } from '../boot/source-ownership.js';
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
@@ -111,7 +111,7 @@ function reachesRenameSource(
       || !/\.(?:[cm]?[jt]sx?|html)$/i.test(file)) continue;
     const input = scope.readFileWithRevision(file);
     if (input == null) {
-      if (host.fileExists(file)) return 'incomplete';
+      if (hostPathExists(host, file)) return 'incomplete';
       continue;
     }
     for (const { specifier, mode, relative } of imports(project, modules, file, input)) {

@@ -1,6 +1,16 @@
-import { existsSync, accessSync, constants, opendirSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
+import { accessSync, constants, opendirSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import path from "node:path";
 import type { SemanticRuntimeProjectInputHost, SemanticRuntimeSourceTextOverlay } from "./project-input.js";
+
+/** Match TypeScript's file lookup, including following links. A directory
+ * named like a module must not hide a later resolution candidate. */
+export function diskFileExists(file: string): boolean {
+  try {
+    return statSync(file, { throwIfNoEntry: false })?.isFile() === true;
+  } catch {
+    return false;
+  }
+}
 
 /** Evidence for one synchronous validation only. A listing is not a
  * source-membership decision. Keep links, non-ordinary names and uncertain
@@ -172,7 +182,7 @@ export function directoryInputView(
     const evidence = eligible && overlays.every(value => value === undefined)
       ? DirectoryEvidence.siblings(directory, files.length) : undefined;
     return files.map((file, i) => observeExistence(
-      file, overlays[i] ?? evidence?.fileExists(file) ?? existsSync(file),
+      file, overlays[i] ?? evidence?.fileExists(file) ?? diskFileExists(file),
     ));
   };
   return view;

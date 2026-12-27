@@ -2,6 +2,7 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js';
+import { hostPathExists } from '../boot/host-files.js';
 
 const requireFromThisModule = createRequire(import.meta.url);
 
@@ -102,7 +103,7 @@ function findAncestorPackageJson(
   let current = path.resolve(rootDir);
   while (true) {
     const candidate = path.join(current, relativePackageJsonPath);
-    if (host.fileExists(candidate)) {
+    if (hostPathExists(host, candidate)) {
       return candidate;
     }
     const parent = path.dirname(current);

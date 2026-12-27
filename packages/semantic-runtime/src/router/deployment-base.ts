@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { ProjectBootFrame } from '../boot/frames.js';
+import { hostPathExists } from '../boot/host-files.js';
 import { HtmlNamespaceKind } from '../template/html-ir.js';
 import { parseHtmlDocumentDraft, type ParsedHtmlNodeDraft } from '../template/html-parse-materializer.js';
 import { TemplateRecoveryPolicy } from '../template/parse-context.js';
@@ -46,7 +47,7 @@ export function routerDeployment(project: ProjectBootFrame, configured: string |
   if (configured != null) return pathname(configured, 'configured');
   const shell = path.join(project.rootDir, 'index.html');
   const host = project.inputGeneration.host;
-  if (!host.fileExists(shell)) return assumed;
+  if (!hostPathExists(host, shell)) return assumed;
   const text = host.readFile(shell);
   if (text == null) return open;
   if (!/<base\b/iu.test(text)) return assumed;

@@ -3,6 +3,7 @@ import path from 'node:path';
 import ts from 'typescript';
 
 import {
+  hostPathExists,
   isHostPathWithin,
   readPackageManifest,
   sameHostPath,
@@ -191,7 +192,9 @@ export class ProjectModuleResolver {
     private readonly sourceOptions?: (fileName: string) => ts.CompilerOptions,
   ) {
     this.moduleResolutionHost = projectModuleResolutionHost(rootDir, inputHost);
-    this.packageLocator = new ProjectPackageLocator(inputHost);
+    // An unreadable manifest can rule out a package, never authorize
+    // borrowing an ancestor's identity at the same specifier.
+    this.packageLocator = new ProjectPackageLocator({ fileExists: file => hostPathExists(inputHost, file) });
   }
 
   getModuleResolutionCache(options = this.compilerOptions): ts.ModuleResolutionCache {
@@ -452,7 +455,7 @@ export class ProjectModuleResolver {
     }
     let root = path.dirname(path.resolve(fileName));
     while (true) {
-      if (this.inputHost.fileExists(path.join(root, 'package.json'))) return root;
+      if (hostPathExists(this.inputHost, path.join(root, 'package.json'))) return root;
       const parent = path.dirname(root);
       if (parent === root || projectModuleHostPathKey(root) === projectModuleHostPathKey(this.rootDir)) return null;
       root = parent;

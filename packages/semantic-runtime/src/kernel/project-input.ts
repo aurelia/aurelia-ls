@@ -1,5 +1,4 @@
 import {
-  existsSync,
   readFileSync,
   readdirSync,
   realpathSync,
@@ -20,7 +19,7 @@ import {
   type GenerationAuthority,
   type GenerationCurrentnessWitness,
 } from './generation-authority.js';
-import { directoryInputView } from './directory-evidence.js';
+import { directoryInputView, diskFileExists } from './directory-evidence.js';
 import { decodeSourceText, sourceTextContentRevision } from './source-text.js';
 
 /** Optional non-filesystem source values layered over the host filesystem, such as open editor documents. */
@@ -55,6 +54,7 @@ export interface SemanticRuntimeProjectInputHost {
    * walk. Never return an earlier validation or another walk's view. */
   createDiscoveryView?(): SemanticRuntimeProjectInputHost;
   readFile(fileName: string): string | undefined;
+  /** Effective file after overlays. A directory is not a module candidate. */
   fileExists(fileName: string): boolean;
   readDirectory(directoryName: string): readonly string[];
   directoryExists(directoryName: string): boolean;
@@ -108,7 +108,7 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
   fileExists(fileName: string): boolean {
     this.beforeHostOperation?.();
     const overlayExists = this.sourceTextOverlay?.fileExists(fileName);
-    return overlayExists ?? existsSync(fileName);
+    return overlayExists ?? diskFileExists(fileName);
   }
 
   readDirectory(directoryName: string): readonly string[] {

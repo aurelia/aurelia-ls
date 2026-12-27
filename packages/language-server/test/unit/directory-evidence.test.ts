@@ -168,7 +168,9 @@ test("one live listing proves child misses and ordinary non-directories, never t
   // The name list alone cannot detect a file becoming a directory.
   fs.unlinkSync(source);
   fs.mkdirSync(source);
-  expect(first.validateRegisteredInputValues()).toMatchObject({ isCurrent: false, changedFacets: ["directory-existence"] });
+  expect(first.validateRegisteredInputValues()).toMatchObject({
+    isCurrent: false, changedFacets: ["directory-existence", "file-existence"],
+  });
   fs.rmdirSync(source);
   expect(first.validateRegisteredInputValues()).toMatchObject({
     isCurrent: false, changedFacets: expect.arrayContaining(["file-existence", "directory-entries"]),
@@ -202,7 +204,7 @@ test("never infers the target type of a link or the spelling of an ambiguous nam
   expect(view.readDirectory(rootDir)).toContain("alias");
   expect(view.directoryExists(file("alias"))).toBe(true);
   expect(directoryProbe).toHaveBeenCalledWith(file("alias"));
-  expect(view.fileExists(file("alias"))).toBe(true);
+  expect(view.fileExists(file("alias"))).toBe(false);
   expect(fileProbe).toHaveBeenCalledWith(file("alias"));
   for (const leaf of ["mixed.ts", "SAMPLE~1.TS", "café.ts", "file."]) {
     expect(view.fileExists(file(leaf))).toBe(fs.existsSync(file(leaf)));

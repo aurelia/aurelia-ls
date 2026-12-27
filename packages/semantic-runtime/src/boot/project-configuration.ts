@@ -20,6 +20,7 @@ import type {
   SemanticRuntimeProjectInputReadScope,
 } from '../kernel/project-input.js';
 import { AuthoredSourceBoundary } from './source-boundary.js';
+import { hostPathExists } from './host-files.js';
 
 const AURELIA_PROJECT_CONFIGURATION_ROOT_FIELDS = Object.freeze([
   '$schema',
@@ -219,7 +220,7 @@ export function buildProjectConfigurationResult(
   const inputReadScope = inputGeneration.createReadScope('project-configuration');
   const absoluteRootDir = path.resolve(rootDir);
   const filePath = path.join(absoluteRootDir, AURELIA_PROJECT_CONFIGURATION_FILE_NAME).replace(/\\/g, '/');
-  const exists = inputReadScope.host.fileExists(filePath);
+  const exists = hostPathExists(inputReadScope.host, filePath);
   const text = inputReadScope.host.readFile(filePath);
   if (!exists && text != null) {
     throw new Error(`Project-input host returned text for absent Aurelia project configuration '${filePath}'.`);

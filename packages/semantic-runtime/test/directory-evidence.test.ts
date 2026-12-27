@@ -95,3 +95,34 @@ test('declines an oversized directory and refuses to infer absence across ambigu
   for (let i = 0; i < 40; i++) fs.writeFileSync(file('extra-' + i + '.ts'), '');
   expect(DirectoryEvidence.siblings(rootDir, 10)).toBeUndefined();
 });
+
+test('a directory does not shadow a later module, including scalar and grouped fallback reads', () => {
+  const { rootDir, file } = fixture();
+  const candidate = file('override.ts');
+  const target = file('actual.ts');
+  const names = [candidate, target, ...Array.from({ length: 10 }, (_, i) => file('option-' + i + '.ts'))];
+  fs.mkdirSync(candidate);
+  fs.writeFileSync(target, '');
+  const scalar = new NodeSemanticRuntimeProjectInputHost();
+  const authority = new SemanticRuntimeProjectInputAuthority();
+  const generation = authority.capture({ rootDir, projectKey: 'test' });
+  generation.host.directoryExists(rootDir);
+  expect(names.map(name => generation.host.fileExists(name))).toEqual(names.map(name => name === target));
+  const reads = generation.readRegisteredInputs();
+  const changed = () => {
+    const changes: string[] = [];
+    SemanticRuntimeProjectInputRead.validateOrdered(reads, read => changes.push(read.readKey));
+    return changes;
+  };
+  expect(scalar.fileExists(candidate)).toBe(false);
+  expect(changed()).toEqual([]);
+  fs.writeFileSync(file('café.ts'), ''); // force an uncertain listing back to exact lookups
+  expect(changed()).toEqual([]);
+  fs.rmdirSync(candidate);
+  fs.writeFileSync(candidate, '');
+  expect(changed()).toEqual([expect.stringContaining('file-existence:')]);
+  expect(scalar.fileExists(candidate)).toBe(true);
+  fs.unlinkSync(candidate);
+  fs.mkdirSync(candidate);
+  expect(changed()).toEqual([]);
+});

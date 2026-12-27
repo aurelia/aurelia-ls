@@ -45,7 +45,10 @@ materializers that consume admitted sources and emit their own evidence, claims,
 - Share package-manifest, directory, and path-normalization host helpers through `host-files.ts` so project discovery,
   compiler-option construction, evaluation module resolution, and future boot inputs do not grow parallel filesystem
   micro-policies. Package-manifest and directory reads flow through the captured project-input host, so their
-  memoization is bounded by that immutable generation rather than a process-global path cache.
+  memoization is bounded by that immutable generation rather than a process-global path cache. Use `fileExists`
+  for effective files, including module candidates: a directory named `quote.ts` cannot shadow a declaration.
+  Use `hostPathExists` where a directory occupying a locator must also block fallback, for example to distinguish
+  an unreadable native configuration from a missing one.
 - Capture one immutable project-input host generation before an app open and build one compiler-options result on its
   `ProjectBootFrame`. Static evaluation and TypeSystem construction spend that same result, so tsconfig/jsconfig
   path-mapping shape cannot split within a candidate generation and no process-global project-root cache can outlive

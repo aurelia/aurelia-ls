@@ -60,8 +60,12 @@ describe('native project configuration', () => {
         kind: SemanticRuntimeProjectInputReadKind.FileContent,
         observedRevision: 'absent',
       }),
+      expect.objectContaining({
+        kind: SemanticRuntimeProjectInputReadKind.DirectoryExistence,
+        observedRevision: 'absent',
+      }),
     ]));
-    expect(project.projectConfiguration.readRegisteredInputs()).toHaveLength(2);
+    expect(project.projectConfiguration.readRegisteredInputs()).toHaveLength(3);
     const summary = runtime.summary({ projectPage: { size: 0 } });
     expect(summary.value.nativeProjectConfigurationCount).toBe(0);
     expect(summary.value.nativeProjectConfigurationDiagnosticCount).toBe(0);
@@ -820,6 +824,17 @@ describe('native project configuration', () => {
         diagnosticCount: 1,
       }),
     ]);
+  });
+
+  test('an occupied configuration path is not a missing configuration', async () => {
+    const workspaceRoot = await createProjectWorkspace();
+    await mkdir(path.join(workspaceRoot, 'aurelia.project.json'));
+    const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ rootDir: workspaceRoot }] });
+    expect(runtime.workspace.projects[0]!.projectConfiguration).toMatchObject({
+      exists: true,
+      applicationState: SemanticProjectConfigurationApplicationState.Rejected,
+      diagnostics: [{ diagnosticKind: 'aurelia-project-config-unreadable' }],
+    });
   });
 
   test('rebases equivalent configuration text but refuses changed authored membership', async () => {
