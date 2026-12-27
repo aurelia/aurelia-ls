@@ -67,6 +67,7 @@ export type ManagedSemanticWorkspaceRuntimeReadFacade = Pick<
   | 'answerAppQueries'
   | 'templateCompletions'
   | 'templateCursorInfo'
+  | 'templateHover'
   | 'templateDiagnostics'
 >;
 
@@ -1119,6 +1120,7 @@ const MANAGED_RUNTIME_READ_PROPERTIES = [
   'answerAppQueries',
   'templateCompletions',
   'templateCursorInfo',
+  'templateHover',
   'templateDiagnostics',
 ] as const satisfies readonly (keyof ManagedSemanticWorkspaceRuntimeReadFacade)[];
 
@@ -1140,7 +1142,7 @@ function managedSemanticWorkspaceRuntimeReadFacade(
         // The editor's boot-only ownership prelude has no app inputs or
         // app generation. Its own receipt remains in the operation proof.
         return observeResult(property === 'authoredSourceOwnership' ? invoke()
-          : operationScope.invokeRead(property === 'answerAppQuery' ? args[0] : undefined, invoke));
+          : operationScope.invokeRead(property === 'answerAppQuery' || property === 'templateHover' ? args[0] : undefined, invoke));
       },
       enumerable: true,
       configurable: false,

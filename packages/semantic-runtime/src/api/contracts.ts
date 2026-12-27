@@ -5780,6 +5780,16 @@ export interface SemanticFormWrite {
   readonly detail: string | null;
 }
 
+/** @internal Declaration-only editor hover. It is not a cursor result for
+ * navigation, completion, diagnostics or edits. */
+export interface SemanticTemplateHoverDeclaration extends Pick<SemanticTemplateCursorInfoResult,
+  'activeSource' | 'html' | 'selectedDefinition' | 'siteKind'> {
+  readonly kind: 'mounted-resource';
+  readonly valueSite: null;
+  readonly selectedBindable: null;
+  readonly uncertainty: null;
+}
+
 export interface SemanticTemplateCursorInfoResult {
   /** At the binding name or the expression's receiving member, not ordinary references to that member. */
   readonly formWrite?: SemanticFormWrite;

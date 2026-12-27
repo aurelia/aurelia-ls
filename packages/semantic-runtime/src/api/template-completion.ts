@@ -4541,9 +4541,9 @@ function cursorRouteTargetRow(
   };
 }
 
-function cursorHtmlRow(
+export function cursorHtmlRow(
   store: KernelStore,
-  cursorContext: TemplateCompletionCursorContext,
+  cursorContext: Pick<TemplateCompletionCursorContext, 'htmlNodeProductHandle' | 'htmlAttributeProductHandle'>,
   includeHandles: boolean,
 ): SemanticTemplateCursorHtmlRow {
   const node = readHtmlNode(store, cursorContext.htmlNodeProductHandle);
@@ -4631,7 +4631,7 @@ function cursorDefinitionRow(
   );
 }
 
-function definitionRow(
+export function definitionRow(
   store: KernelStore,
   definition: FullResourceDefinition,
   selectedName: string | null,

@@ -11,6 +11,7 @@ import {
 } from '../boot/project-shape.js';
 import { safeIsDirectory } from '../boot/host-files.js';
 import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
+import { mountedHoverSelection, readMountedHover, type MountedSelection } from './mounted-hover.js';
 import {
   SemanticRuntimeProjectInputAuthority,
   SemanticRuntimeProjectInputRead,
@@ -513,6 +514,7 @@ import {
   type SemanticTargetOperationResult,
   type SemanticTemplateCompletionResult,
   type SemanticTemplateCursorInfoResult,
+  type SemanticTemplateHoverDeclaration,
   type SemanticTemplateDiagnosticsQuery,
   type SemanticTemplateDiagnosticsResult,
   type SemanticTemplateResourceAvailabilityResult,
@@ -611,6 +613,13 @@ interface RoutedAppPreflight extends SemanticAppCachePreflight {
 interface CursorProposal extends RoutedAppPreflight {
   readonly cachedApp: SemanticApp;
   readonly cacheKey: string;
+}
+
+interface MountedCursorProposal {
+  readonly compiler: AureliaTemplateOwnershipGeneration;
+  readonly input: SemanticRuntimeProjectInputGeneration;
+  readonly canonicalRequest: SemanticRuntimeAppQueryRequest;
+  readonly selection: MountedSelection;
 }
 
 type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations' | 'editor-inventory';
@@ -1863,6 +1872,19 @@ export class SemanticRuntime {
   }
 
   async answerAppQuery(request: SemanticRuntimeAppQueryRequest): Promise<SemanticRuntimeAnswer<unknown>> {
+    return this.routeAppQuery(request, false);
+  }
+
+  /** @internal Only the hover presenter can consume a declaration in place
+   * of the full cursor. All other consumers request the latter directly. */
+  async templateHover(
+    request: SemanticRuntimeAppQueryRequest,
+  ): Promise<SemanticRuntimeAnswer<SemanticTemplateHoverDeclaration | SemanticTemplateCursorInfoResult>> {
+    if (request.kind !== SemanticAppQueryKind.TemplateCursorInfo) throw new Error('Hover requires a template cursor.');
+    return this.routeAppQuery(request, true) as SemanticRuntimeAnswer<SemanticTemplateHoverDeclaration | SemanticTemplateCursorInfoResult>;
+  }
+
+  private routeAppQuery(request: SemanticRuntimeAppQueryRequest, hover: boolean): SemanticRuntimeAnswer<unknown> {
     const cursor = ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)?.takeFirstCursor(request);
     if (cursor) request = cursor;
     const catalogRow = semanticAppQueryCatalogRow(request.kind);
@@ -1875,7 +1897,7 @@ export class SemanticRuntime {
       const result = this.answerWorkspaceQuery(query, refusal, inquiryProfile, request.pagePolicy ?? null, null);
       return refusal ? result : projectSemanticAppQueryContinuations(query, result);
     }
-    if (!isAppWorldFreeAppQuery(request)) return this.answerAppWorldQuery(request, catalogRow, inquiryProfile, cursor != null);
+    if (!isAppWorldFreeAppQuery(request)) return this.answerAppWorldQuery(request, catalogRow, inquiryProfile, cursor != null, hover);
 
     const plan = this.planOpenApp({
       projectKey: request.projectKey,
@@ -2149,7 +2171,10 @@ export class SemanticRuntime {
 
   /** Reuse a previous document selection, never an answer or a previous
    * validation. No new project, app or template may be acquired on this path. */
-  private cursorProposal(request: SemanticRuntimeAppQueryRequest): CursorProposal | null {
+  private cursorProposal(
+    request: SemanticRuntimeAppQueryRequest,
+    hover: boolean,
+  ): CursorProposal | MountedCursorProposal | null {
     if (request.kind !== SemanticAppQueryKind.TemplateCursorInfo || request.inquiryProfile !== 'lsp-cursor'
       || request.appRetention !== 'retain-app' || request.includeAuthoringTemplates !== true
       || request.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation || request.projectKey != null
@@ -2164,6 +2189,25 @@ export class SemanticRuntime {
     const project = this.selectProjectForSourceFile(source);
     const input = this.workspace.projectInputAuthority.admittedProject(project);
     if (!input) return null;
+    // Only borrow a whole mounted compiler left by an earlier demand. A
+    // declaration is never a reason to publish a second, partial generation.
+    if (hover && request.diagnosticProjection === 'type-projection'
+      && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact)
+      && !this.hasCachedAppForProject(project.projectKey)) {
+      const compiler = this.appAnalysisComputations.authorityFor(project.projectKey).ownership();
+      if (!compiler?.currentnessWitness.isCurrent()) return null;
+      const issuer = compiler.readCommittedEmission();
+      if (!issuer.mountedCatalog || issuer.project.inputGeneration !== input
+        || issuer.project.sourceFiles !== project.sourceFiles) return null;
+      const canonicalRequest = canonicalizeRuntimeAppQueryRequest(issuer.project, request);
+      const resolution = issuer.project.sourceOwnership.resolveWorkspacePath(canonicalRequest.cursor!.filePath);
+      if (resolution.kind !== 'resolved' || resolution.source.admission.role !== SourceFileRole.Template) return null;
+      const compilation = issuer.mountedCompilationForFile(this.workspace.store, resolution.source.hostPath);
+      const selection = compilation && mountedHoverSelection(
+        this.workspace.store, issuer.preTemplate, compilation, canonicalRequest.cursor,
+      );
+      return selection && { compiler, input, canonicalRequest, selection };
+    }
     for (const [cacheKey, app] of this.appsByCacheKey) {
       for (const plan of [this.diagnosticPlans.get(app), this.cursorPlans.get(app)]) {
         if (!plan?.documentDemand || plan.project.inputGeneration !== input
@@ -2184,6 +2228,7 @@ export class SemanticRuntime {
     catalogRow: SemanticAppQueryCatalogRow,
     inquiryProfile: SemanticRuntimeInquiryProfile,
     managedEntry = false,
+    hover = false,
   ): SemanticRuntimeAnswer<unknown> {
     assertCompatibleRoutedAppRetention(request);
     const routedAnswerStartedAt = request.telemetry == null ? null : performance.now();
@@ -2192,7 +2237,7 @@ export class SemanticRuntime {
     );
     const acquire = () => this.routedAppPreflight(request, catalogRow, inquiryProfile);
     const preflight = observeSemanticRuntimePhase('app-preflight', () => {
-      const proposal = managedEntry ? this.cursorProposal(request) : null;
+      const proposal = managedEntry ? this.cursorProposal(request, hover) : null;
       return proposal ? { proposal } : { ordinary: acquire() };
     });
     const answer = (plan: RoutedAppPreflight, coverage?: AnalysisClaimInputs['requireInputCoverage']) =>
@@ -2201,15 +2246,20 @@ export class SemanticRuntime {
     if (!preflight.proposal) return answer(preflight.ordinary);
 
     const candidate = preflight.proposal;
-    const generation = candidate.plan.project.inputGeneration;
+    const generation = 'compiler' in candidate ? candidate.input : candidate.plan.project.inputGeneration;
     let checking: SemanticRuntimeAnalysisReceipt | undefined;
     try {
-      const trial = generation.tryReadExisting(probe => answer(candidate, receipt => {
-        probe.requireCoveredBy(receipt.projectInputReads);
-        checking = receipt;
-      }));
-      if (trial != null) {
-        if (this.appsByCacheKey.get(candidate.cacheKey) === candidate.cachedApp) {
+      const trial = generation.tryReadExisting(probe => {
+        const cover = (receipt: SemanticRuntimeAnalysisReceipt) => {
+          probe.requireCoveredBy(receipt.projectInputReads);
+          checking = receipt;
+        };
+        return 'compiler' in candidate ? this.answerMountedHover(candidate, cover) : answer(candidate, cover);
+      });
+      if (trial?.value != null) {
+        if ('compiler' in candidate) {
+          this.lastProjectUse.set(candidate.compiler, ++this.projectUseOrdinal);
+        } else if (this.appsByCacheKey.get(candidate.cacheKey) === candidate.cachedApp) {
           this.cachedAppHit(candidate.cacheKey, candidate.cachedApp);
         }
         return trial.value;
@@ -2222,6 +2272,32 @@ export class SemanticRuntime {
     // or repeat a completion observer, mapper or consumer callback.
     ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)!.requireCurrentForReacquisition();
     return answer(acquire());
+  }
+
+  /** No eligible carrier means no claim and no input handoff. The ordinary
+   * cursor still owns all such requests, including commands and expressions. */
+  private answerMountedHover(
+    { compiler, canonicalRequest: query, selection }: MountedCursorProposal,
+    requireInputCoverage: NonNullable<AnalysisClaimInputs['requireInputCoverage']>,
+  ): SemanticRuntimeAnswer<SemanticTemplateHoverDeclaration> | null {
+    if (!compiler.currentnessWitness.isCurrent()) return null;
+    const { project, preTemplate } = compiler.readCommittedEmission();
+    return this.answerRuntimeQuery({
+      inquiryProfile: 'lsp-cursor',
+      queryKind: query.kind,
+      queryKey: semanticAppQueryKey(query),
+      responsePolicyKey: 'mounted-hover',
+      locusKey: semanticAppQueryLocusKey(project.projectKey, query),
+      epochKeys: semanticRuntimeRoutedAppQueryEpochKeys(
+        this.workspace.workspaceKey, project.projectKey, project.inputGeneration.revision, query,
+      ),
+      materializationPolicy: 'projection-only',
+      requireInputCoverage,
+      projectInputGenerations: [project.inputGeneration],
+      readComputationGenerations: () => [compiler],
+      additionalReads: () => appAnswerInputs(project, preTemplate),
+      kernelBoundary: 'observe-only',
+    }, () => observeSemanticRuntimePhase('compact-ownership', () => readMountedHover(this.workspace.store, selection)));
   }
 
   private answerRoutedPreflight(
