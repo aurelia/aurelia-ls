@@ -3413,7 +3413,7 @@ describe("computation lifecycle", () => {
     expect(lifecycle.childProducerFor(hotReadKey)).toBeNull();
   });
 
-  test("keeps borrowed occupancy reads distinct from structural references to the same details", () => {
+  test.each(["borrower", "consumer"])("keeps borrowed reads distinct from structural links in the %s", writer => {
     const store = new KernelStore("computation-child-borrowed-structural-reference");
     const lifecycle = new ComputationLifecycleRegistry(store);
     const targetProductHandle = store.handles.product("child-borrowed-structural:target");
@@ -3469,7 +3469,7 @@ describe("computation lifecycle", () => {
         )],
       ));
     });
-    run.withChild(childLocus("consumer"), () => {
+    run.withChild(childLocus(writer), () => {
       run.publish(new KernelPublicationPlan(
         new KernelStoreBatch([
           new ProvenanceRecord(sourceProvenanceHandle),
@@ -3485,13 +3485,15 @@ describe("computation lifecycle", () => {
     expect(run.commit().state).toBe(ComputationCommitState.Committed);
     const state = lifecycle.readState(run.computationId);
     const borrower = state?.children.find((child) => child.locus.reconciliationKey === "family:borrower");
-    const consumer = state?.children.find((child) => child.locus.reconciliationKey === "family:consumer");
+    const consumer = state?.children.find((child) => child.locus.reconciliationKey === "family:" + writer);
     const productReadKey = computationProductDetailReadKey(targetProductHandle);
     const hotReadKey = computationHotDetailReadKey(targetHotHandle);
     const expectedReadKeys = [productReadKey, hotReadKey].sort();
     expect(borrower?.reads.map((read) => read.readKey).sort()).toEqual(expectedReadKeys);
-    expect(borrower?.outputs).toEqual([]);
-    expect(consumer?.reads).toEqual([]);
+    if (writer !== "borrower") {
+      expect(borrower?.outputs).toEqual([]);
+      expect(consumer?.reads).toEqual([]);
+    }
     expect(consumer?.candidateReads).toEqual([]);
     expect(consumer?.structuralDependencies.map((dependency) => dependency.readKey).sort()).toEqual(expectedReadKeys);
     expect(consumer?.structuralDependencies.every((dependency) => dependency.producerChildId == null)).toBe(true);

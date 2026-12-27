@@ -7,7 +7,6 @@ import type {
 } from './materialization.js';
 import type { ProductDetailReadView, ProductDetailSlot } from './product-details.js';
 import {
-  KernelDetailAdmission,
   KernelPublicationDecision,
   KernelPublicationDecisionKind,
   KernelPublicationManifest,
@@ -1910,7 +1909,6 @@ export class ComputationRun implements KernelPublicationContext {
         `computation:${this.computationId}:run:${this.runSequence}`,
       );
       this.publications.prepareCandidateBindingsForCommit();
-      this.registerPublicationStructuralDependencies(candidate);
       const reads = this.readsForCommit(candidate);
       const result = this.registry.commitRun(
         this,
@@ -2076,6 +2074,7 @@ export class ComputationRun implements KernelPublicationContext {
       outputsByChild.set(owner, childOutputs);
     }
 
+    this.registerPublicationStructuralDependencies(candidate, outputOwnerByReadKey);
     const invalidReads: ComputationInvalidRead[] = [];
     const resultProducerIds = new Set([...this.childrenById.values()].flatMap((child) =>
       [...child.resultDependenciesByProducerId.keys()]
@@ -2348,98 +2347,50 @@ export class ComputationRun implements KernelPublicationContext {
     return [...readsByKey.values()].sort((left, right) => left.key.localeCompare(right.key));
   }
 
-  private registerPublicationStructuralDependencies(candidate: SealedKernelPublicationCandidate): void {
-    const borrowedProductDetails = new Set(candidate.plan.productDetailAdmissionSnapshots
-      .filter((snapshot) => snapshot.expectedEntry != null)
-      .map((snapshot) => snapshot.productHandle));
-    const borrowedHotDetails = new Set(candidate.plan.hotDetailAdmissionSnapshots
-      .filter((snapshot) => snapshot.expectedEntry != null)
-      .map((snapshot) => snapshot.handle));
-    for (const record of candidate.plan.batch.records) {
-      if (candidate.explicitlyRetains(KernelPublicationSurface.Record, record.handle, record.kind)) {
-        continue;
-      }
-      const writerId = requiredCandidateWriter(candidate, KernelPublicationSurface.Record, record.handle);
-      for (const reference of referencedKernelRecordHandles(record)) {
-        this.registerStructuralDependency(
-          writerId,
-          new KernelRecordReference(reference),
-        );
-      }
-    }
-    for (const publication of candidate.plan.productDetails) {
-      if (candidate.explicitlyRetains(
-        KernelPublicationSurface.ProductDetail,
-        publication.productHandle,
-        publication.slot.detailKind,
-      )) {
-        continue;
-      }
-      if (
-        publication.admission === KernelDetailAdmission.IfAbsent
-        && borrowedProductDetails.has(publication.productHandle)
-      ) {
-        continue;
-      }
-      const writerId = requiredCandidateWriter(
-        candidate,
-        KernelPublicationSurface.ProductDetail,
-        publication.productHandle,
-      );
-      this.registerStructuralDependency(
-        writerId,
-        new KernelRecordReference(publication.productHandle),
-      );
-      for (const reference of publication.references) {
-        this.registerStructuralDependency(writerId, reference);
-      }
-    }
-    for (const publication of candidate.plan.hotDetails) {
-      if (candidate.explicitlyRetains(
-        KernelPublicationSurface.HotDetail,
-        publication.handle,
-        publication.slot.detailKind,
-      )) {
-        continue;
-      }
-      if (
-        publication.admission === KernelDetailAdmission.IfAbsent
-        && borrowedHotDetails.has(publication.handle)
-      ) {
-        continue;
-      }
-      const writerId = requiredCandidateWriter(candidate, KernelPublicationSurface.HotDetail, publication.handle);
-      this.registerStructuralDependency(
-        writerId,
-        new KernelRecordReference(publication.ownerProductHandle),
-      );
-      for (const reference of publication.references) {
-        this.registerStructuralDependency(writerId, reference);
-      }
-    }
-  }
-
-  private registerStructuralDependency(
-    writerId: ComputationChildId,
-    reference: KernelDetailReference,
+  /** The store has validated every endpoint and its kind against the prospective post-state.
+   * Keep just the edges that leave their writer. A staged IfAbsent attempt can borrow a
+   * detail, so only admitted outputs (not staged revisions) identify detail producers. */
+  private registerPublicationStructuralDependencies(
+    candidate: SealedKernelPublicationCandidate,
+    owners: ReadonlyMap<string, ComputationChildId>,
   ): void {
-    const child = this.requireChild(writerId);
-    const actualKind = this.structuralDependencyKind(reference.surface, reference.handle);
-    if (actualKind == null || (reference.detailKind != null && reference.detailKind !== actualKind)) {
-      // KernelStore owns post-state reference validation and its domain-specific failure vocabulary.
-      return;
+    const record = KernelPublicationSurface.Record;
+    const linkRecord = (child: MutableComputationChild, handle: KernelRecordHandle): void => {
+      // Normalized rows cannot be borrowed. Most links stay in the same child;
+      // inspect the sealed revision before allocating a durable reference.
+      if (candidate.readStagedRevision(record, handle)?.writerId === child.childId) return;
+      const reference = new KernelRecordReference(handle);
+      child.structuralReferencesByKey.set(reference.key, reference);
+    };
+    const linkDetail = (
+      surface: KernelPublicationSurface,
+      handle: string,
+      envelope: ProductHandle,
+      references: readonly KernelDetailReference[],
+    ): void => {
+      const writer = owners.get(computationOutputReadKey(surface, handle));
+      if (writer == null) return; // borrowed occupancy, not this run's payload
+      const child = this.requireChild(writer);
+      if (child.carriedState != null) return; // the carry already rebased its edges
+      linkRecord(child, envelope);
+      for (const reference of references) {
+        const owner = reference.surface === record
+          ? candidate.readStagedRevision(record, reference.handle)?.writerId
+          : owners.get(computationOutputReadKey(reference.surface, reference.handle));
+        if (owner !== writer) child.structuralReferencesByKey.set(reference.key, reference);
+      }
+    };
+    for (const row of candidate.plan.batch.records) {
+      const child = this.requireChild(requiredCandidateWriter(candidate, record, row.handle));
+      if (child.carriedState != null) continue;
+      for (const handle of referencedKernelRecordHandles(row)) linkRecord(child, handle);
     }
-    const readKey = computationOutputReadKey(reference.surface, reference.handle);
-    const ownRevision = this.publications.readStagedRevision(reference.surface, reference.handle);
-    if (ownRevision?.writerId === writerId) return;
-    const existing = child.structuralReferencesByKey.get(reference.key) ?? null;
-    if (
-      existing != null
-      && existing.detailKind !== reference.detailKind
-    ) {
-      throw new Error(`Computation child ${writerId} has conflicting structural targets for ${readKey}.`);
+    for (const detail of candidate.plan.productDetails) {
+      linkDetail(KernelPublicationSurface.ProductDetail, detail.productHandle, detail.productHandle, detail.references);
     }
-    child.structuralReferencesByKey.set(reference.key, reference);
+    for (const detail of candidate.plan.hotDetails) {
+      linkDetail(KernelPublicationSurface.HotDetail, detail.handle, detail.ownerProductHandle, detail.references);
+    }
   }
 
   private readsForCommit(candidate: SealedKernelPublicationCandidate): readonly ComputationRead[] {

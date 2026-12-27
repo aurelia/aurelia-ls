@@ -257,7 +257,10 @@ it establishes: an unchanged self-read disappears from the committed manifest, c
 edge, and a later stronger writer rejects the prepared candidate instead of silently changing what an earlier child
 consumed. Publication references and product/hot-detail envelopes register structural dependencies even when a
 materializer did not issue an explicit lookup. Those links preserve referential integrity, retention, withdrawal safety,
-and child topology; they do not claim that the target value was consumed. A materializer whose result depends on target
+and child topology; they do not claim that the target value was consumed. Classify them at child preparation, after
+the store validates the candidate endpoints. Only an admitted output makes a link internal to its own writer. A child
+can both borrow a foreign detail and publish a structural link to it; keep the occupancy read and the link distinct.
+A materializer whose result depends on target
 semantics must still perform an exact or candidate read through the publication context.
 
 `ComputationRun.observeChildResult(...)` records the coarser case where a child consumes another completed child's
