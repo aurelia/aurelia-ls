@@ -665,7 +665,7 @@
         "Use `aurelia_analysis_cache_overview` while hand-testing long-lived MCP sessions; request kernel breakdowns when the question is what the session is retaining, and use `aurelia_clear_analysis_cache` to clear app epochs. Do not describe this as clearing the whole runtime session: boot/source-discovery workspace kernel records and preserved TypeScript dependency/lib SourceFiles may intentionally remain.",
         "For one-off routed MCP-style calls that return values rather than app-world handles, use `answerAppQuery(...)` / `answerAppQueries(...)` with `appRetention='dispose-app'` and `typeSystemDependencyCacheClearPolicy` so app-world products, nested app query claims, and dependency SourceFile cache disposal are recorded on the runtime query claim. Handle detail retains the owning app generation and rejects explicit dispose-app.",
         "Interpret RSS and rssOther together with heap-total, heap-used, dependency-cache counters, V8 heap statistics, and query-claim net kernel deltas. V8 can retain process heap capacity after semantic products and dependency SourceFiles have been reclaimed.",
-        "Profile app-world construction by phase before refactoring; likely owners include SemanticRuntime.openApp, AureliaAppWorldProjectConstructionFrame, TypeSystemProject, template runtime analysis, and query-depth policy.",
+        "Profile app-world construction by phase before refactoring; likely owners include SemanticRuntime.openApp, AureliaAppWorldProjectPass, TypeSystemProject, template runtime analysis, and query-depth policy.",
         "Keep the MCP workaround operational and visible, but do not treat a larger heap as the product fix."
       ],
       "anchors": [
@@ -678,7 +678,7 @@
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/configuration/app-world-project-pass.ts",
-          "symbolName": "AureliaAppWorldProjectConstructionFrame",
+          "symbolName": "AureliaAppWorldProjectPass",
           "summary": "Phase owner for app-world construction and timings."
         },
         {
@@ -724,7 +724,7 @@
         {
           "kind": "source-declaration-exists",
           "filePath": "packages/semantic-runtime/src/configuration/app-world-project-pass.ts",
-          "symbolName": "AureliaAppWorldProjectConstructionFrame"
+          "symbolName": "AureliaAppWorldProjectPass"
         },
         {
           "kind": "source-declaration-exists",
@@ -733,7 +733,7 @@
         }
       ],
       "createdAt": "2026-05-16",
-      "updatedAt": "2026-11-21"
+      "updatedAt": "2026-12-27"
     },
     {
       "id": "decision:mcp-preview-prioritizes-idiomatic-code-economy",

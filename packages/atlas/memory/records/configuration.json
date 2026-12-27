@@ -106,26 +106,26 @@
         "world-construction",
         "phase-frame"
       ],
-      "summary": "AureliaAppWorldProjectConstructionFrame is intentionally large as a named phase frame for app-world construction.",
-      "rationale": "This shape replaced a monolithic construct-and-emit chain with named phase methods. Future refactors should preserve the phase-frame intent unless Atlas shows repeated or misplaced phase ownership.",
+      "summary": "AureliaAppWorldProjectPass coordinates the named phases of app-world construction for one booted project.",
+      "rationale": "The project pass absorbed the former construction frame. It can stop after establishing template ownership or continue to the full application. Both paths need the same phase ordering and evidence, not two copies of the construction chain.",
       "guidance": [
-        "Keep phase expansion in the frame instead of rebuilding a monolithic app-world construction method.",
-        "If the frame grows, split by durable phase boundaries and source/project construction responsibilities.",
+        "Keep the shared preparation in prepareCompiler. A compact ownership result is not a finished application.",
+        "If the pass grows, split by durable phase boundaries and source/project construction responsibilities.",
         "Use app pressure timings to decide which phase needs a better inquiry algebra or cache point."
       ],
       "anchors": [
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/configuration/app-world-project-pass.ts",
-          "symbolName": "AureliaAppWorldProjectConstructionFrame",
-          "summary": "App-world construction phase frame."
+          "symbolName": "AureliaAppWorldProjectPass",
+          "summary": "Shared preparation, compiler projection and full application construction."
         },
         {
           "kind": "lens",
           "lensId": "product.architecture",
           "projection": "classes",
           "filters": {
-            "className": "AureliaAppWorldProjectConstructionFrame"
+            "className": "AureliaAppWorldProjectPass"
           },
           "summary": "Live class shape."
         }
@@ -133,14 +133,14 @@
       "liveChecks": [
         {
           "kind": "product-large-class",
-          "className": "AureliaAppWorldProjectConstructionFrame",
+          "className": "AureliaAppWorldProjectPass",
           "filePath": "packages/semantic-runtime/src/configuration/app-world-project-pass.ts",
           "minLineCount": 80,
           "minMethodCount": 15
         }
       ],
       "createdAt": "2026-05-12",
-      "updatedAt": "2026-11-21"
+      "updatedAt": "2026-12-27"
     },
     {
       "id": "frontier:configuration-kernel-publication",

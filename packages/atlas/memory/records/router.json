@@ -86,7 +86,7 @@
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/configuration/app-world-project-pass.ts",
-          "symbolName": "AureliaAppWorldProjectConstructionFrame",
+          "symbolName": "AureliaAppWorldProjectPass",
           "summary": "Tracked app-world phase owner for contribution recognition, effective convergence, and topology ordering."
         },
         {
@@ -131,7 +131,7 @@
         }
       ],
       "createdAt": "2026-05-12",
-      "updatedAt": "2026-07-22"
+      "updatedAt": "2026-12-27"
     },
     {
       "id": "frontier:route-recognizer-state-graph-builder",
@@ -675,7 +675,7 @@
         {
           "kind": "source",
           "filePath": "packages/semantic-runtime/src/configuration/app-world-project-pass.ts",
-          "symbolName": "AureliaAppWorldProjectConstructionFrame",
+          "symbolName": "AureliaAppWorldProjectPass",
           "summary": "App-world phase owner that runs route contribution recognition before effective convergence and topology."
         },
         {
@@ -722,7 +722,7 @@
         }
       ],
       "createdAt": "2026-07-11",
-      "updatedAt": "2026-07-11"
+      "updatedAt": "2026-12-27"
     },
     {
       "id": "decision:router-realization-stage-and-viewport-candidate-honesty",
