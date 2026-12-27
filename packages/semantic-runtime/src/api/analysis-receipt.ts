@@ -287,6 +287,10 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
   }
 
   observeProjectInputReads(reads: readonly SemanticRuntimeProjectInputRead[]): void {
+    this.mergeProjectInputReads(reads, false);
+  }
+
+  private mergeProjectInputReads(reads: readonly SemanticRuntimeProjectInputRead[], fromCommittedGeneration: boolean): void {
     for (const read of reads) {
       if (!read.belongsTo(this.projectInputAuthority)) {
         throw new Error('Cannot compose a semantic answer from another project-input authority.');
@@ -300,7 +304,12 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
           changedReadKeys: [read.readKey],
         });
       }
-      this.projectInputReadsByKey.set(read.readKey, read);
+      // An unchanged checker may predate the current HTML inputs. Its sealed
+      // history must not displace a live, exactly equivalent observation
+      // borrowed by this proposal. Keep ordinary receipt composition unchanged.
+      if (!fromCommittedGeneration || existing == null || existing === read || !existing.canReplaceSupersededPull(read)) {
+        this.projectInputReadsByKey.set(read.readKey, read);
+      }
       this.mutationOrdinal += 1;
     }
   }
@@ -338,9 +347,10 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
       generation,
       isPortableSemanticAnalysisRead,
     );
-    this.observeProjectInputReads(
+    this.mergeProjectInputReads(
       reads.filter((read): read is SemanticRuntimeProjectInputRead =>
         read instanceof SemanticRuntimeProjectInputRead),
+      true,
     );
     this.observeSemanticFactReads(
       reads.filter((read) => !(read instanceof SemanticRuntimeProjectInputRead)),

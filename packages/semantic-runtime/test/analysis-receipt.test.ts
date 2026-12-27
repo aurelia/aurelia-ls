@@ -44,6 +44,65 @@ afterEach(async () => {
 });
 
 describe('semantic answer receipts', () => {
+  test('only an active proposal keeps its current negative when merging equivalent checker history', async () => {
+    const workspaceRoot = await createShapeWorkspace();
+    const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ projectKey: 'app', rootDir: workspaceRoot }] });
+    const project = runtime.workspace.projects[0]!;
+    const inputs = runtime.workspace.projectInputAuthority;
+    const life = runtime.computationLifecycle;
+    const absent = path.join(workspaceRoot, 'extra.d.ts');
+    const edited = path.join(workspaceRoot, 'app.html');
+    const previous = project.inputGeneration;
+    previous.host.readFile(edited);
+    const old = previous.createReadScope('before');
+    expect(old.host.fileExists(absent)).toBe(false);
+    const history = old.readRegisteredInputs();
+    const run = life.begin({ kind: 'retained-checker', reconciliationKey: 'app', summary: 'checker history' });
+    run.observe(history[0]!);
+    expect(run.commit().state).toBe('committed');
+    const committed = life.admitCommittedGeneration(run.computationId, run.runSequence, 'retained-checker');
+    try {
+      inputs.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, edited)]);
+      const current = inputs.capture(project);
+      expect(previous.isCurrent()).toBe(false);
+      const now = current.createReadScope('after');
+      expect(now.host.fileExists(absent)).toBe(false);
+      const live = now.readRegisteredInputs();
+      const compose = (fromComputation: boolean) => {
+        const builder = runtime.createAnalysisReceiptBuilder();
+        builder.observeProjectInputReads(live);
+        if (fromComputation) builder.observeCommittedGeneration(life, committed);
+        else builder.observeProjectInputReads(history);
+        return builder.seal();
+      };
+      const ordinary = compose(true);
+      expect(ordinary.projectInputReads[0] === history[0]).toBe(true);
+      ordinary.dispose();
+      const proposal = current.tryReadExisting(probe => {
+        expect(now.host.fileExists(absent)).toBe(false);
+        const unrelated = compose(false);
+        expect(unrelated.projectInputReads[0] === history[0]).toBe(true);
+        unrelated.dispose();
+        const receipt = compose(true);
+        probe.requireCoveredBy(receipt.projectInputReads);
+        return receipt;
+      })?.value;
+      expect(proposal?.projectInputReads[0] === live[0]).toBe(true);
+      expect(proposal?.isCurrent()).toBe(true);
+      await writeFile(absent, 'export {};');
+      expect(proposal?.isCurrent()).toBe(false);
+      proposal?.dispose();
+      const changed = inputs.capture(project).createReadScope('present');
+      expect(changed.host.fileExists(absent)).toBe(true);
+      const conflict = runtime.createAnalysisReceiptBuilder();
+      conflict.observeProjectInputReads(changed.readRegisteredInputs());
+      expect(() => conflict.observeCommittedGeneration(life, committed)).toThrow(SemanticRuntimeAnalysisCurrentnessError);
+    } finally {
+      life.retireCommittedGeneration(run.computationId, run.runSequence);
+      runtime.retireWorkspaceIncarnation();
+    }
+  });
+
   test('reports conflicting portable semantic facts by their full domain-qualified identity', async () => {
     const workspaceRoot = await createShapeWorkspace();
     const runtime = await createSemanticRuntime({
