@@ -87,18 +87,32 @@ test('a member projection stays navigable through a foreign loan and an interrup
     try { await expect(compile()).rejects.toThrow(); } finally { store.disposeAnswerLocalOwner(loan); }
     stillLive();
 
-    const stop = new Error('interrupted after checking the new compiler');
     const attempt = AureliaAppWorldProjectComputationAttempt.prototype;
     const commit = attempt.commit;
     const replace = store.replaceOwnedPublicationCandidate.bind(store);
-    const interrupt = vi.spyOn(attempt, 'commit').mockImplementationOnce(function (this: AureliaAppWorldProjectComputationAttempt) {
-      const hook = vi.spyOn(store, 'replaceOwnedPublicationCandidate').mockImplementationOnce((next, writer, checks, ...rest) =>
-        replace(next, writer, {
-          ...checks, validateCurrent() { checks.validateCurrent(); throw stop; },
-        }, ...rest));
-      try { return commit.call(this); } finally { hook.mockRestore(); }
-    });
+    const beforeApply = (run: () => void) => vi.spyOn(attempt, 'commit').mockImplementationOnce(
+      function (this: AureliaAppWorldProjectComputationAttempt) {
+        const hook = vi.spyOn(store, 'replaceOwnedPublicationCandidate').mockImplementationOnce((next, writer, checks, ...rest) =>
+          replace(next, writer, {
+            ...checks, validateCurrent() { checks.validateCurrent(); run(); },
+          }, ...rest));
+        try { return commit.call(this); } finally { hook.mockRestore(); }
+      });
+    const stop = new Error('interrupted after checking the new compiler');
+    const interrupt = beforeApply(() => { throw stop; });
     try { await expect(compile()).rejects.toBe(stop); } finally { interrupt.mockRestore(); }
+    stillLive();
+
+    let indexed = false;
+    const detach = store.registerSidecarIndex({
+      key: 'checker-lookup', summary: 'Last inspected type',
+      readEntryCount: () => Number(indexed),
+      hasProductDetail: handle => indexed && handle === ownerProductHandle,
+      dispose: () => {},
+    });
+    const inspect = beforeApply(() => { indexed = true; });
+    try { await expect(compile().then(() => 'published')).rejects.toThrow(/sidecar-indexed detail/); }
+    finally { inspect.mockRestore(); detach(); }
     stillLive();
 
     const transfer = materializeSemanticAppTemplateCompilerHandoffs({ app: await compile() });

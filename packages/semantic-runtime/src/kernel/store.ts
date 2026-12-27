@@ -873,6 +873,9 @@ export class KernelStore {
       try {
         preflight.validate(decisions);
         preflight.validateCurrent();
+        // A validation callback can cause an existing sidecar to start
+        // indexing an answer's checker shape. That is a new live borrower.
+        if (retiringProducts?.length) this.validateNoSidecarReplacement(new Set(retiringProducts), label);
         validateObjectFieldNormalizations(normalizations);
         this.validatePublicationDetailReferenceClosures(
           ownedProductDetails,
