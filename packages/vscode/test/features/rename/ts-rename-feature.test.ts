@@ -2,6 +2,7 @@ import { describe, expect, test, vi } from "vitest";
 import {
   AURELIA_WORKSPACE_EDIT_TRANSACTION_SCHEMA,
   aureliaWorkspaceEditContentRevision,
+  type GuardedNativeRename,
 } from "@aurelia-ls/language-server/protocol";
 import type { ClientContext } from "../../../out/core/context.js";
 import { RenameFeature } from "../../../out/features/rename/rename-feature.js";
@@ -10,7 +11,7 @@ import { renameInputEvents } from "./rename-input-events.js";
 type StubDisposable = { dispose(): void };
 type StubProvider = {
   prepareRename(document: StubDocument, position: StubPosition, token?: unknown): Promise<unknown>;
-  provideRenameEdits(document: StubDocument, position: StubPosition, newName: string, token?: unknown): Promise<StubWorkspaceEdit | undefined>;
+  provideRenameEdits(document: StubDocument, position: StubPosition, newName: string, token?: unknown): Promise<StubWorkspaceEdit | null | undefined>;
 };
 
 class StubPosition {
@@ -95,7 +96,7 @@ type ProtocolEdit = {
 type RenameResponse =
   | { status: "available"; range: ProtocolEditRange; placeholder: string; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
   | { status: "success"; workspaceEdit: ProtocolEdit; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
-  | { status: "not-applicable"; reason: string; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
+  | { status: "not-applicable"; reason: string; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[]; guardedNativeRename?: GuardedNativeRename }
   | { status: "refused"; reason: string; selectedMemberName?: string; message: string; templateReferenceCount: number; typeScriptReferenceCount: number; candidateCount: number; candidates?: readonly RenameCandidate[] }
   | { status: "blocked"; reason: string; message: string; failures?: readonly string[]; templateReferenceCount?: number; typeScriptReferenceCount?: number; candidateCount?: number; candidates?: readonly RenameCandidate[] };
 
@@ -118,6 +119,7 @@ type StubDocument = {
   uri: StubUri;
   version: number;
   text: string;
+  lineAt(line: number): { text: string };
   getText(): string;
   getWordRangeAtPosition(): StubRange | undefined;
 };
@@ -250,6 +252,7 @@ function createDocument(
     uri: new StubUri(uri),
     version,
     text,
+    lineAt(line: number) { return { text: this.text.split("\n")[line]! }; },
     getText() { return this.text; },
     getWordRangeAtPosition: () => new StubRange(new StubPosition(2, 6), new StubPosition(2, 11)),
   };
@@ -319,6 +322,16 @@ function successResponse(): RenameResponse {
     templateReferenceCount: 1,
     typeScriptReferenceCount: 1,
     candidateCount: 0,
+  };
+}
+
+function guardedResponse() {
+  return {
+    ...notApplicableResponse(),
+    guardedNativeRename: {
+      selectionKey: "selected-title", placeholder: "title",
+      range: { start: { line: 2, character: 6 }, end: { line: 2, character: 11 } },
+    },
   };
 }
 
@@ -467,7 +480,7 @@ describe("native TypeScript rename cooperation", () => {
     expect(h.renameFromTs).toHaveBeenCalledTimes(2);
   });
 
-  test.each(["error", "worker", "changed", "candidate", "ambiguous", "transition"])(
+  test.each(["error", "worker", "changed", "candidate", "ambiguous", "transition", "late transition"])(
     "does not reauthorize a native-only edit after %s", async reason => {
       const doc = createDocument();
       const h = createContext({ textDocuments: [doc] });
@@ -477,6 +490,9 @@ describe("native TypeScript rename cooperation", () => {
         Object.assign(h.ctx.languageClient, { semanticSessionStateForUri: () => "transitioning" });
       }
       h.renameFromTs.mockImplementation(async () => {
+        if (reason === "late transition") {
+          Object.assign(h.ctx.languageClient, { semanticSessionStateForUri: () => "transitioning" });
+        }
         if (reason === "error") throw new Error("transport lost");
         if (reason === "worker") h.languageSession.incarnation++;
         if (reason === "changed") doc.version++;
@@ -525,6 +541,26 @@ describe("native TypeScript rename cooperation", () => {
     expect(handlers.size).toBe(0);
   });
 
+  test.each([true, false])("a guarded receiver must not skip the Aurelia provider on prepare (submit hook: %s)", async complete => {
+    const h = createContext({ renameResponse: guardedResponse() });
+    const { extension, transform } = native(h);
+    if (!complete) {
+      const api = extension.exports!;
+      const register = api.registerLspMiddleware.bind(api);
+      api.registerLspMiddleware = (method, callback) => {
+        if (method === "textDocument/rename") throw new Error("unsupported");
+        return register(method, callback);
+      };
+    }
+    const feature = await activateFeature(h.ctx);
+    try {
+      expect(await transform("prepareRename", location)).toEqual({ defaultBehavior: true });
+      if (complete) expect(await transform("rename", partial)).toBe(partial);
+      h.renameFromTs.mockResolvedValue(notApplicableResponse());
+      expect(await transform("prepareRename", location)).toBe(location);
+    } finally { feature.dispose(); }
+  });
+
   test("a native version without the optional API leaves the ordinary provider registered", async () => {
     const h = createContext();
     const { extension, handlers } = native(h);
@@ -532,6 +568,94 @@ describe("native TypeScript rename cooperation", () => {
     await activateFeature(h.ctx);
     expect(handlers.size).toBe(0);
     expect(h.providers).toHaveLength(1);
+  });
+});
+
+describe("guarded TypeScript handoff", () => {
+  const position = new StubPosition(2, 7);
+  async function fixture() {
+    const doc = createDocument();
+    const h = createContext({ textDocuments: [doc], renameResponse: guardedResponse() });
+    await activateFeature(h.ctx);
+    const provider = h.providers[0]!;
+    const prepare = () => provider.prepareRename(doc, position, h.inputs.token);
+    const submit = (name = "heading") => provider.provideRenameEdits(doc, position, name, h.inputs.token);
+    expect(await prepare()).toMatchObject({
+      range: new StubRange(new StubPosition(2, 6), new StubPosition(2, 11)), placeholder: "title",
+    });
+    return { ...h, doc, prepare, submit };
+  }
+
+  test("asks about the exact destination, then leaves text and replacement semantics to TypeScript", async () => {
+    const h = await fixture();
+    expect(await h.submit("costUSD")).toBeNull();
+    expect(h.renameFromTs.mock.calls.map(args => args[2])).toEqual([undefined, "costUSD"]);
+    expect(h.warnings).toEqual([]);
+    expect(h.convertWorkspaceEdit).not.toHaveBeenCalled();
+    expect(h.applyEdit).not.toHaveBeenCalled();
+    expect(h.inputs.listening).toBe(0);
+    h.renameFromTs.mockResolvedValue(notApplicableResponse());
+    expect(await h.prepare()).toBeUndefined();
+    expect(await h.submit()).toBeUndefined();
+  });
+
+  test.each(["veto", "lost", "ordinary", "key", "range", "changed text", "candidate", "TS references", "template references", "wrong reason",
+    "restart", "session", "transition", "language", "dependency", "hidden", "reopened", "empty name"])(
+    "%s must consume the guarded request, never authorize native fallback", async why => {
+      const h = await fixture();
+      h.renameFromTs.mockImplementationOnce(async () => {
+        if (why === "veto") return { status: "blocked", reason: "incomplete-template-coverage", message: "Captured binding" };
+        if (why === "lost") throw new Error("Worker stopped");
+        if (why === "ordinary") return notApplicableResponse();
+        const answer = guardedResponse();
+        if (why === "key") answer.guardedNativeRename.selectionKey = "other";
+        if (why === "range") answer.guardedNativeRename.range.end.character++;
+        if (why === "changed text") h.doc.text = h.doc.text.replace("title", "TOTAL");
+        if (why === "candidate") answer.candidates = notApplicableResponse(1).candidates;
+        if (why === "TS references") answer.typeScriptReferenceCount = 1;
+        if (why === "template references") answer.templateReferenceCount = 1;
+        if (why === "wrong reason") answer.reason = "no-source-backed-member";
+        if (why === "restart") h.languageSession.incarnation++;
+        if (why === "session") h.languageSession.client = {};
+        if (why === "transition") Object.assign(h.ctx.languageClient, { semanticSessionStateForUri: () => "transitioning" });
+        if (why === "language") h.doc.languageId = "javascript";
+        if (why === "dependency") h.inputs.changed.fire(new StubUri("file:///other.html"));
+        if (why === "hidden") {
+          const hidden = { ...createDocument("plaintext", "file:///other.ts"), isDirty: true };
+          Object.assign(h.ctx.vscode.workspace, { textDocuments: [h.doc, hidden] });
+        }
+        if (why === "reopened") Object.assign(h.ctx.vscode.workspace, { textDocuments: [createDocument()] });
+        return answer;
+      });
+      expect(await h.submit(why === "empty name" ? " " : "heading")).toEqual(new StubWorkspaceEdit());
+      expect(h.convertWorkspaceEdit).not.toHaveBeenCalled();
+      expect(h.applyEdit).not.toHaveBeenCalled();
+      expect(h.warnings.at(-1)).toMatch(/blocked/iu);
+      expect(h.inputs.listening).toBe(0);
+    },
+  );
+
+  test("a cancelled submit is silent, and cannot consume the next attempt's veto", async () => {
+    const h = await fixture();
+    h.renameFromTs.mockImplementationOnce(async () => { h.inputs.token.cancel(); return guardedResponse(); });
+    expect(await h.submit()).toBeUndefined();
+    expect(h.warnings).toEqual([]);
+    expect(h.inputs.listening).toBe(0);
+    h.renameFromTs.mockResolvedValue(notApplicableResponse());
+    expect(await h.providers[0]!.provideRenameEdits(h.doc, position, "heading")).toEqual(new StubWorkspaceEdit());
+  });
+
+  test("a second prepare can replace the claim before a safe answer arrives", async () => {
+    const h = await fixture();
+    h.renameFromTs.mockImplementationOnce(async () => {
+      h.renameFromTs.mockResolvedValueOnce({ status: "blocked", message: "Veto", reason: "shared-template-targets" });
+      await h.prepare();
+      return guardedResponse();
+    });
+    expect(await h.submit()).toEqual(new StubWorkspaceEdit());
+    expect(await h.submit()).toEqual(new StubWorkspaceEdit());
+    expect(h.warnings.at(-1)).toMatch(/Veto/u);
+    expect(h.inputs.listening).toBe(0);
   });
 });
 

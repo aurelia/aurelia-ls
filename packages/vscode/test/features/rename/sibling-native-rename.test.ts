@@ -60,7 +60,7 @@ test.each(["alias", "peer-only"] as const)("a closed sibling view vetoes only th
       return { dispose() {} };
     },
   });
-  const session = { client: connection, incarnation: 1, workspace: { key: rootUri, uri: rootUri, name: "dispatch" } };
+  const session = { client: connection, incarnation: 1, fileEvents: [], workspace: { key: rootUri, uri: rootUri, name: "dispatch" } };
   const languageClient = {
     sessions: [session], sessionForUri: () => session, semanticSessionStateForUri: () => "active",
     onDidChangeSessions: () => ({ dispose() {} }),
@@ -90,6 +90,7 @@ test.each(["alias", "peer-only"] as const)("a closed sibling view vetoes only th
       const range = new vscode.Range(position, new vscode.Position(position.line, position.character + word.length));
       const document = Object.assign(vscode.workspace.textDocuments[index], {
         version: 1, isClosed: false, isDirty: false, getWordRangeAtPosition: () => range,
+        lineAt: (line: number) => ({ text: text.split("\n")[line] }),
       }) as unknown as TextDocument;
       const request = { params: { textDocument: { uri }, position } };
       const location = { range, placeholder: word };
@@ -102,7 +103,8 @@ test.each(["alias", "peer-only"] as const)("a closed sibling view vetoes only th
         expect(nativeEdit).toBeNull();
         expect(nativePrepare).toEqual({ defaultBehavior: true });
       } else {
-        expect(nativePrepare).toBe(location);
+        if (word === "serial") expect(nativePrepare).toEqual({ defaultBehavior: true });
+        else expect(nativePrepare).toBe(location);
         expect(nativeEdit).toBe(partial);
       }
       for (const result of claims.mock.results) {
@@ -112,6 +114,15 @@ test.each(["alias", "peer-only"] as const)("a closed sibling view vetoes only th
       }
       claims.mockClear();
       if (word === "serial") {
+        // Stock F2 submits from the first provider that prepared. The LS
+        // must retain this receiver even without the optional native hook.
+        const stock = async (newName: string) => {
+          expect(await provider!.prepareRename!(document, position, CancellationToken.None)).toMatchObject(location);
+          return provider!.provideRenameEdits(document, position, newName, CancellationToken.None);
+        };
+        expect(await stock("updated")).toBeNull();
+        expect(await stock("discount")).toBeInstanceOf(EmptyEdit);
+        expect(claims.mock.calls.map(args => args[2])).toEqual([undefined, "updated", undefined, "discount"]);
         const edit = { changes: { [uri]: [{ range, newText: "discount" }] } };
         const rename = () => submit(edit, { params: { ...request.params, newName: "discount" } });
         expect(await rename()).toBeNull();

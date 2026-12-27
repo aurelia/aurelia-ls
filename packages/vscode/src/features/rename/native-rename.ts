@@ -1,15 +1,16 @@
 import type { CancellationToken, Position, ProviderResult, Range, TextDocument, WorkspaceEdit } from "vscode";
 import type { VscodeApi } from "../../vscode-api.js";
-import type { ProtocolWorkspaceEdit } from "@aurelia-ls/language-server/protocol";
+import type { GuardedNativeRename, ProtocolWorkspaceEdit } from "@aurelia-ls/language-server/protocol";
 import type { ClientContext } from "../../core/context.js";
 import { refusalFor, showRenameRefusal, type Refusal } from "./rename-refusal.js";
 
-type Location = Range | { range: Range; placeholder: string; selectionKey?: string };
+type Location = Range | { range: Range; placeholder: string; selectionKey?: string; guardedNativeRename?: GuardedNativeRename };
 interface Claim {
   readonly version: number;
   readonly current: () => boolean;
   readonly refusal?: Refusal;
   readonly selectionKey?: string;
+  readonly guard?: GuardedNativeRename;
 }
 
 const changed = "The source or Aurelia workspace changed. Retry the rename.";
@@ -71,7 +72,8 @@ export function nativeRenameBoundary(vscode: VscodeApi, ctx?: ClientContext) {
           return undefined;
         }
         if (!current()) throw new Error(changed);
-        remember({ version, current, selectionKey: "selectionKey" in location ? location.selectionKey : undefined });
+        remember({ version, current, selectionKey: "selectionKey" in location ? location.selectionKey : undefined,
+          guard: "guardedNativeRename" in location ? location.guardedNativeRename : undefined });
         return location;
       } catch (error) {
         if (token?.isCancellationRequested) return undefined;
@@ -86,8 +88,8 @@ export function nativeRenameBoundary(vscode: VscodeApi, ctx?: ClientContext) {
     },
     async edits(
       document: TextDocument, position: Position, newName: string, token: CancellationToken,
-      work: (selectionKey?: string) => ProviderResult<WorkspaceEdit>,
-    ): Promise<WorkspaceEdit | undefined> {
+      work: (selectionKey?: string, guard?: GuardedNativeRename) => ProviderResult<WorkspaceEdit>,
+    ): Promise<WorkspaceEdit | null | undefined> {
       const key = renamePositionKey(position);
       const locations = claims.get(document);
       const claim = locations?.get(key);
@@ -103,12 +105,17 @@ export function nativeRenameBoundary(vscode: VscodeApi, ctx?: ClientContext) {
           return new vscode.WorkspaceEdit();
         }
         if (claim && (claim.version !== version || !claim.current())) throw new Error(changed);
-        const edit = await work(claim?.selectionKey);
+        const edit = await work(claim?.selectionKey, claim?.guard);
         if (token?.isCancellationRequested) return undefined;
-        if (document.isClosed || document.version !== version || (claim && (edit == null || !claim.current()))) {
+        // Only a guarded selection can explicitly yield to TypeScript. Preserve
+        // this null through the nested activation provider. Undefined is still
+        // a lost claim, not permission to fall through.
+        const handoff = claim?.guard != null && edit === null;
+        if (document.isClosed || document.version !== version || (handoff && locations?.get(key) !== claim)
+          || (claim && ((!handoff && edit == null) || !claim.current()))) {
           throw new Error(changed);
         }
-        return edit ?? undefined;
+        return handoff ? null : edit ?? undefined;
       } catch (error) {
         if (token?.isCancellationRequested) return undefined;
         warn(document, refusalFor(error), newName);

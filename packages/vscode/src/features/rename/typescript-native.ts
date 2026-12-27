@@ -77,6 +77,7 @@ export function coordinateNativeTypeScriptRename(
         // not-applicable result. The ordinary Aurelia provider does its own
         // prepare, refusal and transaction checks on the actual F2 request.
         if (nativeOnly && !document.isClosed && version === document.version && languageId === document.languageId
+          && languageClient.semanticSessionStateForUri(document.uri) === AureliaSemanticSessionState.Active
           && current?.client === client && current.incarnation === incarnation) return result;
       } catch {
         // Throwing from middleware would restore the partial native answer.

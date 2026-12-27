@@ -38,6 +38,7 @@ function setup() {
   } };
   const doc = { version: 1, isClosed: false, languageId: "html", uri,
     getText: () => "\n\n label",
+    lineAt: () => ({ text: " label" }),
     getWordRangeAtPosition: () => ({}) };
   Object.assign(vscode.workspace, { textDocuments: [doc] });
   const document = doc as unknown as TextDocument;
@@ -109,6 +110,33 @@ describe("F2 while the extension is activating", () => {
     expect(h.renameFromTs).toHaveBeenCalledOnce();
     expect(h.warn).toHaveBeenCalledWith(expect.stringContaining("Captured name"));
     expect(h.prepareRename).not.toHaveBeenCalled();
+  });
+
+  test.each(["safe", "changed", "lost"])("only the checked native handoff survives both startup boundaries: %s", async outcome => {
+    const h = setup();
+    h.doc.languageId = "typescript";
+    const native = {
+      status: "not-applicable", reason: "no-aurelia-references", message: "No uses.",
+      templateReferenceCount: 0, typeScriptReferenceCount: 0, candidateCount: 0, candidates: [],
+    };
+    const guarded = { ...native, guardedNativeRename: h.location };
+    h.renameFromTs.mockResolvedValueOnce(guarded).mockResolvedValueOnce(outcome === "lost" ? native : guarded);
+    const first = h.prepare();
+    h.activation.finish(h.ctx);
+    expect(await first).toMatchObject(h.location);
+    expect(h.dispose).not.toHaveBeenCalled();
+    if (outcome === "changed") h.doc.version++;
+    const answer = await h.edit();
+    if (outcome === "safe") {
+      expect(answer).toBeNull();
+      expect(h.warn).not.toHaveBeenCalled();
+    } else {
+      expect(answer).toBeInstanceOf(h.Edit);
+      expect(h.warn).toHaveBeenCalled();
+    }
+    expect(h.renameFromTs).toHaveBeenCalledTimes(outcome === "changed" ? 1 : 2);
+    expect(h.inputs.listening).toBe(0);
+    expect(h.dispose).toHaveBeenCalledOnce();
   });
 
   test("edits while waiting cannot retarget the initial position", async () => {

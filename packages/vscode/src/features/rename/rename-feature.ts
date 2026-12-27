@@ -1,5 +1,6 @@
+import { isDeepStrictEqual } from "node:util";
 import type { CancellationToken, Position, RenameProvider, TextDocument } from "vscode";
-import type { ProtocolWorkspaceEdit, RenamePreparation } from "@aurelia-ls/language-server/protocol";
+import type { GuardedNativeRename, ProtocolWorkspaceEdit, RenamePreparation } from "@aurelia-ls/language-server/protocol";
 import type { ClientFeature } from "../../core/feature.js";
 import type { ClientContext } from "../../core/context.js";
 import type { RenameFromTsResponse } from "../../types.js";
@@ -23,8 +24,12 @@ export const RenameFeature: ClientFeature = {
   id: "rename.tsPropagate",
   activate: (ctx, own) => {
     own(ctx.vscode.languages.registerRenameProvider(renameLanguages, createRenameProvider(ctx)));
-    coordinateNativeTypeScriptRename(ctx, own, async (document, position, newName) =>
-      (await scriptClaim(ctx, document, position, newName)) == null);
+    coordinateNativeTypeScriptRename(ctx, own, async (document, position, newName) => {
+      const claim = await scriptClaim(ctx, document, position, newName);
+      // Even if only the prepare hook is installed, let our provider
+      // retain a sensitive receiver until the destination is known.
+      return claim == null || (newName != null && claim.status === "not-applicable");
+    });
   },
 };
 
@@ -51,11 +56,12 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
       const current = () => {
         const session = languageClient.sessionForUri(document.uri);
         return document.languageId === language && session != null && session.client === client?.deref()
-          && session.incarnation === incarnation;
+          && session.incarnation === incarnation
+          && languageClient.semanticSessionStateForUri(document.uri) === AureliaSemanticSessionState.Active;
       };
       return boundary.prepare(document, position, token, current, async () => {
         if (token?.isCancellationRequested || !ownerFor(document)) return undefined;
-        const prepared = SCRIPT_LANGUAGE_IDS.has(document.languageId)
+        const prepared: ScriptPreparation | null | undefined = SCRIPT_LANGUAGE_IDS.has(document.languageId)
           ? await prepareScript(ctx, document, position, token)
           : await lsp.prepareTemplateRename(document.uri.toString(), position, token);
         if (!current()) throw new Error("The Aurelia workspace session changed; retry the rename.");
@@ -66,12 +72,14 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
           range: new vscode.Range(new vscode.Position(start.line, start.character), new vscode.Position(end.line, end.character)),
           placeholder: prepared.placeholder,
           selectionKey: prepared.selectionKey,
+          ...(prepared.guardedNativeRename && { guardedNativeRename: prepared.guardedNativeRename }),
         };
       });
     },
     provideRenameEdits: (document, position, newName, token) =>
-      // Enter the boundary even when the owner has disappeared. Only an unclaimed request may fall through.
-      boundary.edits(document, position, newName, token, async selectionKey => {
+      // Enter even after ownership loss: a claimed selection can yield
+      // only with explicit permission for this destination.
+      boundary.edits(document, position, newName, token, async (selectionKey, guard) => {
         const session = ownerFor(document);
         if (!session) return undefined;
         const inputs = projectInputScope(ctx, document, session);
@@ -84,6 +92,23 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
         const uri = document.uri.toString();
         const version = document.version;
         const script = SCRIPT_LANGUAGE_IDS.has(document.languageId);
+        if (guard) {
+          // This is a check, never authority to manufacture a TS edit. The
+          // next provider owns replacement text and cross-project TS uses.
+          if (!script || typeof newName !== "string" || !newName.trim()) throw new Error(guardChanged);
+          assertSessionCurrent();
+          const watch = inputs.watch({ token, editTargets: [] });
+          try {
+            const result = await scriptClaim(ctx, document, position, newName, token);
+            if (token?.isCancellationRequested) return undefined;
+            assertSessionCurrent();
+            if (result?.status !== "not-applicable" || !isDeepStrictEqual(guard, result.guardedNativeRename)
+              || !ownerFor(document) || !watch.editInputsCurrent()) throw new Error(guardChanged);
+            return null; // Explicit guarded handoff, including through activation.
+          } finally {
+            watch.dispose();
+          }
+        }
         // VS Code can restart at the first provider if a later HTML provider doesn't offer
         // preparation. A plain tag returned null from prepare; a direct rename request would
         // instead receive RequestFailed and incorrectly consume the built-in HTML operation.
@@ -133,11 +158,17 @@ export function createRenameProvider(ctx: ClientContext): RenameProvider {
   };
 }
 
+type ScriptPreparation = RenamePreparation & { guardedNativeRename?: GuardedNativeRename };
+const guardChanged = "The TypeScript selection or its Aurelia template bindings changed. Retry the rename.";
+
 async function prepareScript(
   ctx: ClientContext, document: TextDocument, position: Position, token?: CancellationToken,
-): Promise<RenamePreparation | undefined> {
+): Promise<ScriptPreparation | undefined> {
   const result = await scriptClaim(ctx, document, position, undefined, token);
   if (result == null) return undefined;
+  if (result.status === "not-applicable" && result.guardedNativeRename) {
+    return { ...result.guardedNativeRename, guardedNativeRename: result.guardedNativeRename };
+  }
   if (result.status !== "available") throw new Error("Aurelia rename returned an edit during preparation.");
   return result;
 }
@@ -153,7 +184,24 @@ async function scriptClaim(
   if (result.status !== "not-applicable" || result.reason === "no-aurelia-references") {
     requireSynchronizedInputs(ctx, document.uri.toString());
   }
-  return result.status === "not-applicable" ? undefined : result;
+  if (result.status !== "not-applicable") return result;
+  if (!("guardedNativeRename" in result)) return undefined;
+  const guard = result.guardedNativeRename;
+  if (result.reason !== "no-aurelia-references" || result.templateReferenceCount !== 0
+    || ("typeScriptReferenceCount" in result && result.typeScriptReferenceCount !== 0)
+    || document.isClosed || !ctx.vscode.workspace.textDocuments.includes(document)
+    || result.candidateCount !== 0 || !Array.isArray(result.candidates) || result.candidates.length
+    || !guard || typeof guard.selectionKey !== "string" || !guard.selectionKey.trim()
+    || typeof guard.placeholder !== "string" || !guard.placeholder) throw new Error(guardChanged);
+  const { start, end } = guard.range;
+  if (start.line !== position.line || end.line !== position.line
+    || !Number.isSafeInteger(start.character) || !Number.isSafeInteger(end.character)
+    || start.character < 0 || start.character > position.character || end.character < position.character
+    || end.character - start.character !== guard.placeholder.length
+    || document.lineAt(position.line).text.slice(start.character, end.character) !== guard.placeholder) {
+    throw new Error(guardChanged);
+  }
+  return result;
 }
 
 async function scriptEdit(
