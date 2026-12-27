@@ -2,12 +2,57 @@ import { MessageChannel } from "node:worker_threads";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { observeSemanticRuntimePhase } from "@aurelia-ls/semantic-runtime";
 import { installWorkerProgress } from "../../out/worker-progress.js";
-import { installWorkerRequestTiming, observeWorkerHandler } from "../../out/worker-request-timing.js";
-import { type AureliaWorkerProgressMessage, readAureliaWorkerProgressSnapshot } from "../../out/protocol.js";
+import { installWorkerRequestTiming, observeWorkerHandler, observeWorkerInputCheckpoint } from "../../out/worker-request-timing.js";
+import {
+  type AureliaWorkerProgressMessage, readAureliaWorkerProgressSnapshot, readWorkerRequestTiming,
+  type WorkerRequestTiming,
+} from "../../out/protocol.js";
 
 afterEach(() => { vi.useRealTimers(); });
 
 describe("Worker progress", () => {
+  test("input checks belong to the active handler, even when two reads share a turn", async () => {
+    const { port1, port2 } = new MessageChannel();
+    const strategy = installWorkerRequestTiming(port1);
+    const done: WorkerRequestTiming[] = [];
+    const received = new Promise<void>(resolve => {
+      port2.on("message", value => {
+        const row = readWorkerRequestTiming(value);
+        if (row?.state === "finished" && done.push(row) === 3) resolve();
+      });
+    });
+    const issue = (id: number, body: () => Promise<void>) => {
+      const request = { id, method: "textDocument/hover", jsonrpc: "2.0" };
+      port1.emit("message", request);
+      return strategy.handleMessage(request, body);
+    };
+    try {
+      await issue(0, async () => {
+        observeWorkerInputCheckpoint(); // not yet in a handler
+        const stop = observeWorkerHandler(1)!;
+        observeWorkerInputCheckpoint();
+        await issue(1, async () => {
+          observeWorkerHandler(2)!();
+          observeWorkerInputCheckpoint(); // already finished
+        });
+        observeWorkerInputCheckpoint();
+        stop();
+        observeWorkerInputCheckpoint();
+      });
+      await issue(2, async () => { observeWorkerInputCheckpoint(); });
+      await received;
+      expect(done).toMatchObject([
+        { requestId: 1, sequence: 2, inputCheckpoints: 0 },
+        { requestId: 0, sequence: 1, inputCheckpoints: 2 },
+        { requestId: 2, sequence: null },
+      ]);
+      expect(done[2]).not.toHaveProperty("inputCheckpoints");
+    } finally {
+      port1.close();
+      port2.close();
+    }
+  });
+
   test("a delayed phase sample belongs to the handler that produced it, not the timer's caller", async () => {
     vi.useFakeTimers();
     const { port1, port2 } = new MessageChannel();

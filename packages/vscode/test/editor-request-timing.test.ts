@@ -346,13 +346,17 @@ test("timing data cannot promote unrelated work to startup progress, leak an err
     expect(readWorkerRequestTiming({ ...packet, phases: { handler } })).toBeNull();
   }
   const clean = readWorkerRequestTiming(packet)!;
+  expect(clean).not.toHaveProperty("inputCheckpoints");
+  for (const invalid of [-1, 0.1, secret, {}, Infinity, null]) {
+    expect(readWorkerRequestTiming({ ...packet, inputCheckpoints: invalid })).toEqual(clean);
+  }
   h.observed(6, clean);
   expect(rows(h)[0]?.attempts[0]?.workerMs).toBeNull();
-  h.observed(5, clean);
+  h.observed(5, readWorkerRequestTiming({ ...packet, inputCheckpoints: 328 })!);
   const report = await service.createReport();
   expect(report.editorRequests).toMatchObject({ recent: [{
     outcome: "rejected", workspaceId: expect.stringMatching(/^workspace:[0-9a-f]{20}$/u),
-    attempts: [{ workerInstance: 5, workerMs: 74, phasesMs: { handler: 64 }, serverSequence: 14 }],
+    attempts: [{ workerInstance: 5, workerMs: 74, phasesMs: { handler: 64 }, serverSequence: 14, inputCheckpoints: 328 }],
   }] });
   expect(JSON.stringify(report)).not.toMatch(/SecretMember|ConfidentialWorkspace|arbitrary|78901234/);
   service.dispose();
@@ -470,6 +474,8 @@ test.each(["cold", "after ownership"])("measures a real Worker's %s commit and a
       expect(warm["app-construction"]).toBeUndefined();
     }
     const [pull, request] = attempts.slice(compactFirst ? 2 : 1);
+    expect(pull!.inputCheckpoints).toBeGreaterThan(0);
+    expect(request!.inputCheckpoints).toBeGreaterThan(0);
     // The first sample of a phase is guaranteed. Compact ownership can
     // already have consumed app-commit, but not overlay diagnostics.
     expect(samples).toContain("textDocument/diagnostic:overlay-diagnostics");

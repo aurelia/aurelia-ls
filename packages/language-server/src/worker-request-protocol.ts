@@ -29,6 +29,8 @@ export type WorkerRequestTiming = {
 } & (
   | { readonly state: "dispatched"; readonly queuedMs: number }
   | { readonly state: "finished"; readonly elapsedMs: number; readonly sequence: number | null;
+      /** Live project-host checkpoints within the handler, not OS calls or distinct files. */
+      readonly inputCheckpoints?: number;
       readonly phases: WorkerPhaseTimes }
 );
 
@@ -59,5 +61,8 @@ export function readWorkerRequestTiming(value: unknown): WorkerRequestTiming | n
     if (!counter(ms)) return null;
     phases[phase] = ms;
   }
-  return { ...key, state: row.state, elapsedMs: row.elapsedMs, sequence: row.sequence, phases };
+  return {
+    ...key, state: row.state, elapsedMs: row.elapsedMs, sequence: row.sequence, phases,
+    ...(row.sequence !== null && counter(row.inputCheckpoints) && { inputCheckpoints: row.inputCheckpoints }),
+  };
 }

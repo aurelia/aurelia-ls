@@ -19,6 +19,7 @@ import type {
   TypeScriptProgramDiagnosticsOwner,
 } from "./protocol.js";
 import { LanguageServerSupportLedger } from "./support-snapshot.js";
+import { observeWorkerInputCheckpoint } from "./worker-request-timing.js";
 
 /**
  * Shared server context passed to all handlers.
@@ -92,6 +93,7 @@ export function createServerContext(init: ServerContextInit): ServerContext {
       // no waiter needs the shared admission/reconciliation currently blocking shutdown.
       if (init.isWorkerRetiring?.()) throw new SemanticRuntimeLspRequestAbortedError("cancelled");
       checkpointSemanticRuntimeLspOperation();
+      observeWorkerInputCheckpoint();
     } : undefined,
   );
   const semanticRuntime = new SemanticRuntimeLspSession({

@@ -282,6 +282,7 @@ export class EditorRequestTimings {
             },
           }),
           workerMs: a.server?.elapsedMs ?? null,
+          ...(a.server?.inputCheckpoints != null && { inputCheckpoints: a.server.inputCheckpoints }),
           serverSequence: a.server?.sequence ?? null,
           phasesMs: a.server ? { ...a.server.phases } : null,
         })),

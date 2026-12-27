@@ -15,6 +15,7 @@ class TimedRequest {
   readonly phases: WorkerPhaseTimes = {};
   readonly #open = new Map<WorkerReadPhase, { depth: number; started: number }>();
   sequence: number | null = null;
+  inputCheckpoints = 0;
   done = false;
 
   constructor(readonly id: number) {}
@@ -47,6 +48,14 @@ class TimedRequest {
 export function currentWorkerReadId(): number | undefined {
   const request = current.getStore();
   return request?.inHandler ? request.id : undefined;
+}
+
+/** A host lookup can use an editor value or verified directory evidence.
+ * Count the existing checkpoint without retaining the descriptor, reading
+ * the clock, or making any extra call into the project. */
+export function observeWorkerInputCheckpoint(): void {
+  const request = current.getStore();
+  if (request?.inHandler) request.inputCheckpoints++;
 }
 
 /** Link to the existing server ledger without changing where its duration starts. */
@@ -99,7 +108,8 @@ export function installWorkerRequestTiming(port: MessagePort): MessageStrategy {
             request.phases[phase] = milliseconds(request.phases[phase]!);
           }
           publish({ ...key, state: "finished", elapsedMs: milliseconds(performance.now() - start),
-            sequence: request.sequence, phases: request.phases });
+            sequence: request.sequence, phases: request.phases,
+            ...(request.sequence != null && { inputCheckpoints: request.inputCheckpoints }) });
         }
       });
     },
