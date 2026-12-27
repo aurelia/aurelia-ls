@@ -10,6 +10,7 @@ import {
   kernelProductDetailReferences as detailReferences,
   kernelRecordReferences,
   mergeKernelDetailReferences,
+  type KernelDetailReference,
   type KernelDetailReferenceClosure,
 } from '../kernel/detail-references.js';
 import { defineProductDetailSlot } from '../kernel/product-details.js';
@@ -525,20 +526,7 @@ function referencesForTemplateResourceScope(
   return mergeKernelDetailReferences(
     containerReferenceReferences(scope.container),
     ...(scope.parent == null ? [] : [templateResourceScopeReferenceReferences(scope.parent)]),
-    ...scope.resources.map(templateVisibleResourceReferences),
-    ...scope.exclusions.map((exclusion) => mergeKernelDetailReferences(
-      templateVisibleResourceReferences(exclusion.winner),
-      templateVisibleResourceReferences(exclusion.loser),
-      kernelRecordReferences(
-        exclusion.winnerKeySourceAddressHandle,
-        exclusion.loserKeySourceAddressHandle,
-      ),
-    )),
-    ...scope.lookups.map((lookup) => mergeKernelDetailReferences(
-      templateVisibleResourceReferences(lookup.winner),
-      kernelRecordReferences(lookup.sourceAddressHandle),
-    )),
-    ...scope.blockedLookups.map((lookup) => kernelRecordReferences(lookup.sourceAddressHandle)),
+    visibleResourceScopeEdges(scope, scope.exclusions),
     ...scope.syntaxResources.map(templateVisibleResourceReferences),
     kernelFieldProvenanceReferences(scope.fieldProvenance),
   );
@@ -603,12 +591,7 @@ function referencesForTemplateResourceResolverService(
 ): KernelDetailReferenceClosure {
   return mergeKernelDetailReferences(
     containerReferenceReferences(service.container),
-    ...service.resources.map(templateVisibleResourceReferences),
-    ...service.lookups.map((lookup) => mergeKernelDetailReferences(
-      templateVisibleResourceReferences(lookup.winner),
-      kernelRecordReferences(lookup.sourceAddressHandle),
-    )),
-    ...service.blockedLookups.map((lookup) => kernelRecordReferences(lookup.sourceAddressHandle)),
+    visibleResourceScopeEdges(service),
     kernelFieldProvenanceReferences(service.fieldProvenance),
   );
 }
@@ -682,69 +665,67 @@ function templateCompilerServiceReferenceReferences(
   );
 }
 
+/** A single member can win many keys. Visit each object once per projection,
+ * not once per spelling; a different witness for the same product still counts.
+ * Keep every key source and let the enclosing detail normalize the whole set. */
+function visibleResourceScopeEdges(
+  scope: TemplateResourceScope | TemplateResourceResolverService,
+  exclusions: TemplateResourceScope['exclusions'] = [],
+): readonly (KernelDetailReference | null)[] {
+  const edges: (KernelDetailReference | null)[] = [];
+  const seen = new Set<TemplateVisibleResource>();
+  const add = (resource: TemplateVisibleResource): void => {
+    if (seen.has(resource)) return;
+    seen.add(resource);
+    edges.push(...templateVisibleResourceReferences(resource));
+  };
+  for (const resource of scope.resources) add(resource);
+  for (const exclusion of exclusions) {
+    add(exclusion.winner);
+    add(exclusion.loser);
+    edges.push(...kernelRecordReferences(exclusion.winnerKeySourceAddressHandle, exclusion.loserKeySourceAddressHandle));
+  }
+  for (const lookup of scope.lookups) {
+    add(lookup.winner);
+    edges.push(...kernelRecordReferences(lookup.sourceAddressHandle));
+  }
+  for (const blocked of scope.blockedLookups) edges.push(...kernelRecordReferences(blocked.sourceAddressHandle));
+  return edges;
+}
+
 function templateVisibleResourceReferences(
-  resource: TemplateVisibleResource,
-): KernelDetailReferenceClosure {
-  const definitionProductHandle = resource.definitionProductHandle;
-  return mergeKernelDetailReferences(
-    kernelRecordReferences(
-      resource.resourceProductHandle,
-      resource.resourceIdentityHandle,
-      definitionProductHandle,
-      resource.sourceAddressHandle,
-    ),
-    visibleResourceProductDetailReferences(
-      resource.resourceKind,
-      resource.resourceProductHandle,
-      definitionProductHandle,
-    ),
-    detailReferences(ResourceDetailDescriptors.Definition, definitionProductHandle),
-  );
-}
-
-function templateVisibleResourceReferenceReferences(
   resource: TemplateVisibleResourceReference | null,
-): KernelDetailReferenceClosure {
-  return resource == null
-    ? mergeKernelDetailReferences()
-    : mergeKernelDetailReferences(
-        kernelRecordReferences(
-          resource.resourceProductHandle,
-          resource.resourceIdentityHandle,
-          resource.definitionProductHandle,
-          resource.sourceAddressHandle,
-        ),
-        visibleResourceProductDetailReferences(
-          resource.resourceKind,
-          resource.resourceProductHandle,
-          resource.definitionProductHandle,
-        ),
-        detailReferences(ResourceDetailDescriptors.Definition, resource.definitionProductHandle),
-      );
+): readonly (KernelDetailReference | null)[] {
+  if (resource == null) return [];
+  const { resourceProductHandle: product, definitionProductHandle: definition } = resource;
+  return [
+    ...kernelRecordReferences(product, resource.resourceIdentityHandle, product === definition ? null : definition,
+      resource.sourceAddressHandle),
+    visibleResourceProductDetailReference(resource.resourceKind, product, definition),
+    kernelProductDetailReference(ResourceDetailDescriptors.Definition, definition),
+  ];
 }
 
-function visibleResourceProductDetailReferences(
+function visibleResourceProductDetailReference(
   resourceKind: ResourceDefinitionKind,
   productHandle: ProductHandle | null,
   definitionProductHandle: ProductHandle | null,
-): KernelDetailReferenceClosure {
+): KernelDetailReference | null {
   // App definitions reuse the definition handle; built-ins retain a distinct header; syntax resources use executables.
-  if (productHandle === definitionProductHandle) {
-    return mergeKernelDetailReferences();
-  }
+  if (productHandle === definitionProductHandle) return null;
   switch (resourceKind) {
     case ResourceDefinitionKind.BindingCommand:
-      return detailReferences(TemplateDetailDescriptors.BindingCommandExecutable, productHandle);
+      return kernelProductDetailReference(TemplateDetailDescriptors.BindingCommandExecutable, productHandle);
     case ResourceDefinitionKind.AttributePattern:
-      return detailReferences(TemplateDetailDescriptors.AttributePatternExecutable, productHandle);
+      return kernelProductDetailReference(TemplateDetailDescriptors.AttributePatternExecutable, productHandle);
     case ResourceDefinitionKind.CustomElement:
     case ResourceDefinitionKind.CustomAttribute:
     case ResourceDefinitionKind.TemplateController:
     case ResourceDefinitionKind.ValueConverter:
     case ResourceDefinitionKind.BindingBehavior:
       return definitionProductHandle == null
-        ? mergeKernelDetailReferences()
-        : detailReferences(ResourceDetailDescriptors.DefinitionHeader, productHandle);
+        ? null
+        : kernelProductDetailReference(ResourceDetailDescriptors.DefinitionHeader, productHandle);
   }
 }
 
@@ -1250,7 +1231,7 @@ function referencesForAttributeClassification(
   return mergeKernelDetailReferences(
     detailReferences(TemplateDetailDescriptors.AttributeSyntax, classification.syntaxProductHandle),
     htmlNodeReferenceReferences(classification.ownerNode),
-    classification.resource == null ? [] : templateVisibleResourceReferences(classification.resource),
+    templateVisibleResourceReferences(classification.resource),
     bindingCommandExecutableReferenceReferences(classification.bindingCommand),
     templateBindableReferenceReferences(classification.bindable),
     kernelFieldProvenanceReferences(classification.fieldProvenance),
@@ -1464,7 +1445,7 @@ function referencesForTemplateInstruction(
     case TemplateInstructionKind.HydrateElement:
       return mergeKernelDetailReferences(
         common,
-        templateVisibleResourceReferenceReferences(instruction.resource),
+        templateVisibleResourceReferences(instruction.resource),
         ...instruction.projections.map((projection) =>
           compiledTemplateReferenceReferences(projection.compiledTemplate)
         ),
@@ -1502,7 +1483,7 @@ function referencesForTemplateInstruction(
       return mergeKernelDetailReferences(
         common,
         htmlAttributeReferenceReferences(instruction.attribute),
-        templateVisibleResourceReferenceReferences(instruction.resource),
+        templateVisibleResourceReferences(instruction.resource),
         detailsReferences(
           TemplateDetailDescriptors.Instruction,
           instruction.bindingInstructionProductHandles,
@@ -1512,7 +1493,7 @@ function referencesForTemplateInstruction(
       return mergeKernelDetailReferences(
         common,
         htmlAttributeReferenceReferences(instruction.attribute),
-        templateVisibleResourceReferenceReferences(instruction.resource),
+        templateVisibleResourceReferences(instruction.resource),
         compiledTemplateReferenceReferences(instruction.childCompiledTemplate),
         detailsReferences(
           TemplateDetailDescriptors.Instruction,
@@ -1898,7 +1879,7 @@ function referencesForRuntimeBindingBehaviorApplication(
 ): KernelDetailReferenceClosure {
   return mergeKernelDetailReferences(
     runtimeBindingReferenceReferences(application.binding),
-    templateVisibleResourceReferenceReferences(application.resource),
+    templateVisibleResourceReferences(application.resource),
     runtimeBindingTargetAccessReferenceReferences(application.targetAccess),
     expressionReferences(application.expressionProductHandle),
     kernelFieldProvenanceReferences(application.fieldProvenance),
@@ -1926,7 +1907,7 @@ function referencesForRuntimeValueConverterApplication(
 ): KernelDetailReferenceClosure {
   return mergeKernelDetailReferences(
     runtimeBindingReferenceReferences(application.binding),
-    templateVisibleResourceReferenceReferences(application.resource),
+    templateVisibleResourceReferences(application.resource),
     expressionReferences(application.expressionProductHandle),
     kernelFieldProvenanceReferences(application.fieldProvenance),
   );

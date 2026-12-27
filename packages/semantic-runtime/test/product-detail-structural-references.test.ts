@@ -101,6 +101,15 @@ import {
   TemplateResourceVisibilityKind,
   TemplateVisibleResource,
 } from '../src/template/compiler-world-reference.js';
+import {
+  TemplateResourceResolverService,
+  TemplateResourceScope,
+  TemplateResourceScopeBlockedLookup,
+  TemplateResourceScopeExclusion,
+  TemplateResourceScopeExclusionReason,
+  TemplateResourceScopeLane,
+  TemplateResourceScopeLookup,
+} from '../src/template/compiler-world.js';
 import { TemplateDetailDescriptors } from '../src/template/detail-descriptors.js';
 import { HtmlIrNodeKind, HtmlNodeReference } from '../src/template/html-ir.js';
 import { TemplateProductDetails } from '../src/template/product-details.js';
@@ -139,6 +148,77 @@ import {
 } from '../src/type-system/type-shape.js';
 
 describe('product-detail structural references', () => {
+  test('keeps all resource and lookup witnesses when a scope and resolver share repeated winners', () => {
+    const h = new KernelHandleFactory('scope-links');
+    const container = new ContainerReference(null, null, null, null);
+    const local = TemplateResourceScopeLane.Local;
+    const product = h.product('panel');
+    const resource = (site: string) => new TemplateVisibleResource(
+      ResourceDefinitionKind.CustomElement, 'panel', ['card'], product, h.identity('panel'),
+      product, TemplateResourceVisibilityKind.Local, h.address(site),
+    );
+    const member = resource('registration');
+    const winner = resource('other-registration');
+    const loser = new TemplateVisibleResource(
+      ResourceDefinitionKind.CustomElement, 'card', [], h.product('header'), null, h.product('loser'),
+      TemplateResourceVisibilityKind.Inherited, h.address('loser'),
+    );
+    const command = new TemplateVisibleResource(
+      ResourceDefinitionKind.BindingCommand, 'test', [], h.product('command'), null, null,
+      TemplateResourceVisibilityKind.Configured, null,
+    );
+    const choices = [
+      new TemplateResourceScopeLookup('panel', member, local, h.address('primary')),
+      new TemplateResourceScopeLookup('card', member, local, h.address('alias')),
+      new TemplateResourceScopeLookup('other', winner, local, h.address('other')),
+    ];
+    const blocked = [new TemplateResourceScopeBlockedLookup('missing', local, h.address('blocked'))];
+    const conflict = new TemplateResourceScopeExclusion(
+      TemplateResourceScopeExclusionReason.LookupKeyConflict, local, TemplateResourceScopeLane.Inherited,
+      ['card'], member, loser, h.address('won'), h.address('lost'),
+    );
+    const service = new TemplateResourceResolverService(
+      h.product('resolver'), h.identity('resolver'), container, [member], choices, blocked, null,
+    );
+    const scope = new TemplateResourceScope(
+      h.product('scope'), h.identity('scope'), container, [member], [command], null, [], [conflict], null, choices, blocked,
+    );
+    const resolverLinks = TemplateProductDetails.ResourceResolverService.referencesFor(service);
+    const scopeLinks = TemplateProductDetails.ResourceScope.referencesFor(scope);
+    for (const links of [resolverLinks, scopeLinks]) {
+      expect(Object.isFrozen(links)).toBe(true);
+      expect(new Set(links.map(link => link.key)).size).toBe(links.length);
+      for (const site of ['registration', 'other-registration', 'primary', 'alias', 'other', 'blocked']) {
+        expectRecordReference(links, h.address(site));
+      }
+      expectRecordReference(links, product);
+      expectRecordReference(links, h.identity('panel'));
+    }
+    expectExactProductDetailReferences(resolverLinks, [[ResourceDetailDescriptors.Definition, product]]);
+    expectExactProductDetailReferences(scopeLinks, [
+      [ResourceDetailDescriptors.Definition, product],
+      [ResourceDetailDescriptors.DefinitionHeader, h.product('header')],
+      [ResourceDetailDescriptors.Definition, h.product('loser')],
+      [TemplateDetailDescriptors.BindingCommandExecutable, h.product('command')],
+    ]);
+    for (const site of ['won', 'lost', 'loser']) expectRecordReference(scopeLinks, h.address(site));
+
+    // No earlier projection can stand in for the store's independent late check.
+    choices[2] = new TemplateResourceScopeLookup('other', resource('replacement'), local, h.address('other'));
+    const revised = TemplateProductDetails.ResourceScope.referencesFor(scope);
+    expectRecordReference(revised, h.address('replacement'));
+    expect(revised.some(link => link.handle === h.address('other-registration'))).toBe(false);
+    expectRecordReference(scopeLinks, h.address('other-registration'));
+    // Sharing a handle, unlike sharing the member object, is not proof of a shared detail kind.
+    const conflicting = new TemplateVisibleResource(
+      ResourceDefinitionKind.BindingCommand, 'test', [], product, null, null,
+      TemplateResourceVisibilityKind.Configured, null,
+    );
+    choices.push(new TemplateResourceScopeLookup('test', conflicting, local, null));
+    expect(() => TemplateProductDetails.ResourceScope.referencesFor(scope)).toThrow(/expects both/);
+    expect(() => TemplateProductDetails.ResourceResolverService.referencesFor(service)).toThrow(/expects both/);
+  });
+
   test('centralizes product-detail, resource-target, and definition-name derivations without losing witnesses', () => {
     const handles = new KernelHandleFactory('owned-structural-reference-helpers');
     const detailProduct = handles.product('detail');
