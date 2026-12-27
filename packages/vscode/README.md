@@ -28,11 +28,11 @@ HTML template. If several files match, pick one.
 [active Aurelia project](#workspace-activation).
 
 Check your version under **Extensions → Aurelia 2** (`AureliaEffect.aurelia-2`).
-Inspect Binding and Inspect Routing Context need **0.7.0**. If you also
-use [Aurelia MCP](https://github.com/aurelia/aurelia-ls/blob/main/packages/mcp/README.md),
-check its version separately. Your agent needs **MCP 0.5.0**
-for the same rename checks. Updating VS Code doesn't
-change the edits an older server can propose.
+Inspect Binding and Inspect Routing Context need **0.7.0** or later.
+Version **0.7.3** adds [rename checks for shared code](#when-a-rename-stops).
+If you also use [Aurelia MCP](https://github.com/aurelia/aurelia-ls/blob/main/packages/mcp/README.md),
+your agent needs **0.5.1** for those checks. Updating the extension
+doesn't change the edits an older server can propose.
 
 ## Rename
 
@@ -185,6 +185,18 @@ A shared template can use one name for different declarations. Choose
 **Go to Definition** to see which components supply it. If the uses disagree,
 a name would hide another binding, or a reference can't be resolved safely,
 Aurelia can refuse the entire edit.
+
+For example, a list shows either outgoing or reviewed shipments. Only
+reviewed shipments have a `tracking` field. If a rename changes
+`tracking` to `trackKey` in TypeScript but leaves `${item.tracking}`
+in the template, TypeScript can pass while the tracking number
+disappears from the list. Aurelia can stop that edit even when
+**F12** can't identify a single declaration for the template expression.
+
+Check which callers supply the items. If two apps import the same
+component, check both, even if the file lives inside just one app.
+Aurelia can refuse a partial rename without having a replacement
+that works in both apps.
 
 If the proposed component name already appears in the app, check those
 tags too. Registering a component under that name can change what an
@@ -439,8 +451,12 @@ Don't assume a short list means the other callers have gone away.
 
 ### Hover
 
-Hover a binding to see its type. In a nested `repeat.for`, hover `$this`
-for the current context or a `$parent` for the context at that step out.
+Hover a binding to see its type. In a large app, the first hover can
+still take a while. [Check the status bar](#a-hover-takes-a-long-time-or-never-appears)
+before moving the pointer away.
+
+In a nested `repeat.for`, hover `$this` for the current context or a
+`$parent` for the context at that step out.
 On a call, you may see which overload matched and what types a generic
 function received. Member cards can include documentation and deprecation
 notices from the source.

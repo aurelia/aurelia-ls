@@ -6,7 +6,7 @@ If your server advertises `aurelia_workspace_overview` instead of
 `aurelia_map`, you're on the [query menu](reference-v0.3.0.md):
 0.3.4 or `--expert` mode on 0.4.0 or 0.5.0.
 
-[Tool index](#calls) · [Switching clients](#switching-clients) · [Workspace boundaries](#workspace-boundaries) · [Diagnostic baselines](#compare-saved-checks) · [Migration](#assess-migration)
+[Tool index](#calls) · [Rename](#explain-and-rename-a-token) · [Switching clients](#switching-clients) · [Workspace boundaries](#workspace-boundaries) · [Diagnostic baselines](#compare-saved-checks) · [Migration](#assess-migration)
 
 ## Launch
 
@@ -47,7 +47,8 @@ in `aurelia_app_query_catalog`.
 
 Update the VS Code extension separately if you use it. A rename refused
 by one tool can still be offered by an older one. Don't use that older
-proposal to get around a refusal. [Check what else depends on the name](#when-a-dependency-is-outside-the-proposed-edits).
+proposal to get around a refusal. Check for [other callers](#why-did-rename-stop-with-no-candidates)
+and [dependencies outside the edits](#when-a-dependency-is-outside-the-proposed-edits).
 
 **Coming from 0.3.4?** Stop the server before replacing the package.
 Keep [project configuration](../../../docs/project-configuration.md) at
@@ -437,9 +438,11 @@ problems. If a source exclusion didn't take effect, fix it and check
 the scope again. Check receiver ownership before changing a same-name
 lookalike. Don't use a reference list as an edit list.
 
-In MCP 0.5.0, `aurelia_rename` can return up to five unproven locations
-in its first reply. `candidateCount` counts all of them. If a `candidateCall` is present, follow it **as issued** in the
-same session. Its `nextCall` continues the candidate list. This is separate
+The first reply from `aurelia_rename` can include up to five unproven
+locations in `candidateRows`. `candidateCount` counts those locations
+across all pages. [Zero doesn't mean it's safe to edit](#why-did-rename-stop-with-no-candidates).
+If a `candidateCall` is present, follow it **as issued** in the same
+session. Its `nextCall` continues the candidate list. This is separate
 from the original `nextCall` for references or edits. A 0/0 edit page can
 still have more candidate evidence. For an explicit CLI read, for example:
 
@@ -473,6 +476,36 @@ input. An older proposal could leave you with `locked.bind` and an
 that only the name inside the quotes changes on that line. After saving,
 verify the input is still disabled. Check public keys such as `{ ticket }`
 and unchanged callers too.
+
+### Why did rename stop with no candidates?
+
+Two apps import the same queue. Its template reads `${item.bay}`.
+If you change `bay` to `dock` in one app and in the template, the other
+app still supplies `bay`. Its column goes blank.
+
+MCP 0.5.0 can propose that edit and confirm it on recheck. The
+0.5.1 source build can refuse it with `shared-template-targets`
+and `candidateCount: 0`. There's no second occurrence of `bay` to
+point to in the template. Both apps render the same line.
+
+Check the [workspace root and exclusions](#workspace-boundaries).
+Use `aurelia_map` with `view: "projects"` to find the apps. Follow
+the imports from each. Do they reach the same file or separate copies?
+Check which field each app supplies. Don't exclude a caller to get a
+plan. The refusal doesn't give you a rename across apps.
+
+**One app can be enough.** Suppose the queue shows either outgoing
+or reviewed shipments. Only reviewed shipments have `tracking`.
+Ask to rename `Reviewed.tracking` to `trackKey` at its TypeScript
+declaration. MCP 0.5.0 can report `no-aurelia-references` even though
+the template reads the field. In 0.5.1, the selection can be `exact`
+with `open` coverage and **one candidate**: `${item.tracking}`.
+That's a place to inspect, not an instruction to replace it. A
+nullable read such as `${maybe?.label}` can also stop a rename.
+
+If a previous edit changed only the script, try the reviewed list.
+A passing TypeScript check won't tell you that the tracking number
+disappeared. Check both branches before keeping the change.
 
 ### When a dependency is outside the proposed edits
 

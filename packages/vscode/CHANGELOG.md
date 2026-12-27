@@ -1,5 +1,45 @@
 # Changelog
 
+## 0.7.3
+
+### A TypeScript rename could leave a blank column
+
+A shipping queue shows either outgoing or reviewed shipments. Only
+reviewed shipments have a `tracking` field. Renaming `Reviewed.tracking`
+with **F2** could update the TypeScript declaration and the data but
+leave `${item.tracking}` in the shared row template. The code still
+typechecked, but the tracking numbers disappeared.
+
+Aurelia now refuses that script-only edit when it finds the possible
+read in the template. It can also refuse a rename when another app
+imports the same component or a binding reads a property on a value
+that can be `null`. Check the template and what each caller passes in
+before changing the field.
+
+**If you use Aurelia MCP too, update it to 0.5.1.** The extension
+can’t check a plan your agent gets from an older server.
+
+### Hover while the workspace opens
+
+You can now hover over a tag or ask for member suggestions in an
+interpolation while Aurelia checks the folder. Hover and **F12** can
+go ahead of background checks for hidden tabs. In a large app the
+first answer can still take a long time.
+
+- **Aurelia hover pending…** Leave the pointer in place. If startup
+  finishes and you see neither a card nor a pending hover, move off
+  the name and back.
+- **Still waiting?** Before reloading, run **Aurelia: Create Support
+  Report**. The [report](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#a-hover-takes-a-long-time-or-never-appears)
+  can now show where a request waited, even if the server times out
+  while the report is being collected.
+
+### Go to Definition
+
+A directory named `quote.ts` could hide a real module later in the
+TypeScript search path. Aurelia now skips the directory instead of
+losing the type on hover or sending **F12** to the wrong declaration.
+
 ## 0.7.2
 
 In `auto` mode, a large workspace could get stuck repeating the same

@@ -36,6 +36,8 @@ Use the relevant parts of this block if the client lists `aurelia_map`. See the 
   public aliases. Never apply a partial or refused plan; follow the
   returned recheckCall before editing. A chooser, no plan or a changed
   reviewed set is not success. The recheck tests freshness, not behavior.
+  Check which other apps import the component and what each caller
+  supplies. A complete list in one project can miss uses in another.
   If candidateCall is offered, follow it separately for unproven sites;
   never treat those as edits. To recover known references after a refusal,
   keep the project and location; omit newName, expectedText, view and page.

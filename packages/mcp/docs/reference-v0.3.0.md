@@ -114,9 +114,11 @@ Many semantic values use three independent answer axes. They replace the 0.2
 | `selection` | `not-applicable`, `exact`, `absent`, `ambiguous`, `rerouted` | What semantic locus the query selected |
 | `coverage` | `complete`, `open`, `truncated`, `not-applicable` | Whether the requested semantic basis was fully covered |
 
-Clients must evaluate all applicable axes. For example,
-`result=answered`, `selection=exact`, and `coverage=open` is an exact selected
-locus with unresolved semantic evidence.
+Clients must evaluate all applicable axes. A rename can return
+`result=answered`, `selection=exact` and `coverage=open`. For example,
+the server can identify the TypeScript declaration without knowing
+that it's safe to change [a template used by two apps](task-comparison.md#why-did-rename-stop-with-no-candidates).
+Check the status and reason before interpreting an empty edit list.
 
 Compact text omits the ordinary
 `answered`/`exact`-or-`not-applicable`/`complete` state and names exceptional

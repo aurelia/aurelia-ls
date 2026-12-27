@@ -36,9 +36,9 @@ node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
 ```
 
 **Upgrading?** Restart the server and refresh your client's tools.
-If you also use VS Code, update the Aurelia 2 extension to **0.7.2**.
-Each tool checks renames independently. An older version of either
-can still [propose an unsafe edit](#check-a-rename).
+The download above installs **0.5.0**. The [0.5.1 source version](release-notes/mcp-v0.5.1.md)
+adds [rename checks for shared code](#check-a-rename). Updating the
+VS Code extension doesn't change the edits your MCP server proposes.
 
 See the configuration for [Codex](docs/providers/codex.md),
 [Claude Code](docs/providers/claude-code.md), [Claude Desktop](docs/providers/claude-desktop.md),
@@ -166,8 +166,8 @@ property on the button and one on the view model. A rename to
 `isDisabled.bind` would change the button property too. **Approve**
 could stay enabled.
 
-MCP 0.5.0 refuses that edit. If you applied a rename with an earlier
-version, check whether it changed the name on the button too.
+MCP 0.5.0 and 0.5.1 refuse that edit. If you applied a rename with an
+earlier version, check whether it changed the name on the button too.
 
 Write `disabled.bind="disabled"` first and save. Ask your agent to run
 `aurelia_rename` on the name **inside the quotes** with
@@ -175,6 +175,16 @@ Write `disabled.bind="disabled"` first and save. Ask your agent to run
 [Review the other edits](docs/task-comparison.md#explain-and-rename-a-token)
 before applying any of them. Then check that the button stays disabled
 when `isDisabled` is true.
+
+**Does another app use this component?** Suppose two apps share a
+template that reads `${item.bay}`. If you change `bay` to `dock` in one
+app and in the template, that app can still display the right value.
+The other app supplies `bay`, so its column goes blank.
+
+MCP 0.5.1 can refuse the rename when it finds that other use.
+Choosing a `projectKey` tells the server where to start. It doesn't
+make a shared file private to that app. Check which property each app
+supplies before editing, then try the result in both apps.
 
 ## Which record will the button update?
 
@@ -249,17 +259,17 @@ The server name is `au-mcp` in both modes. Check the names of the
 tools your client offers:
 
 - **`aurelia_map` or `aurelia_check`**: use the [task reference](docs/task-comparison.md).
-  The eight tasks are the default in 0.4.0 and 0.5.0.
+  The eight tasks are the default in 0.4.0 and 0.5.x.
 - **`aurelia_app_query` or `aurelia_workspace_overview`**: use the
   [query tools](#using-the-query-tools). This is the 0.3.4 interface
-  or expert mode in 0.4.0 and 0.5.0.
+  or expert mode in 0.4.0 and 0.5.x.
 - **Neither**: check the script path and [client permissions](docs/providers/README.md#verify-the-checker).
 
 ### Using the query tools
 
 If you're staying on [0.3.4](release-notes/mcp-v0.3.4.md#install-after-publication), launch
 `au-mcp.js` without a flag. That version has no CLI. For the query names
-on 0.4.0 or 0.5.0, put `--expert` **after** the script path, then reconnect.
+on 0.4.0 or 0.5.x, put `--expert` **after** the script path, then reconnect.
 Check [permissions and saved instructions](docs/task-comparison.md#switching-clients)
 if you change menus.
 
@@ -294,4 +304,4 @@ or [the query reference](docs/reference-v0.3.0.md).
   and what happened when you built the app. Review logs and replies first:
   they can contain file paths, project names and source code.
 
-[Project instructions for agents](docs/ai-authoring.md) · [Project configuration](../../docs/project-configuration.md) · [Framework versions](../../docs/framework-versions.md) · [Router migration](../../docs/router-migration.md) · [0.5.0 release notes](release-notes/mcp-v0.5.0.md) · [0.4.0 release notes](release-notes/mcp-v0.4.0.md)
+[Project instructions for agents](docs/ai-authoring.md) · [Project configuration](../../docs/project-configuration.md) · [Framework versions](../../docs/framework-versions.md) · [Router migration](../../docs/router-migration.md) · [0.5.1 release notes](release-notes/mcp-v0.5.1.md) · [0.5.0 release notes](release-notes/mcp-v0.5.0.md) · [0.4.0 release notes](release-notes/mcp-v0.4.0.md)

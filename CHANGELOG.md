@@ -1,5 +1,24 @@
 # Changelog
 
+## VS Code 0.7.3 and MCP 0.5.1
+
+[VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/mcp-v0.5.1.md) · [Current downloads](README.md)
+
+**Use both tools? Update both.** The extension and the MCP server
+check renames independently.
+
+A rename in one app could empty a list in another. When two apps shared
+a `<shipping-queue>` component, renaming its `shipments` bindable could
+update the component and the first app but miss `shipments.bind` in the
+second. The array went to the host element instead of the component,
+and both apps still passed TypeScript’s checks.
+
+Both tools now refuse that incomplete edit. If you’ve already applied
+a rename, check each app’s templates for the old attribute name.
+
+In VS Code, you can now hover over a tag while Aurelia checks the
+folder. The first answer can still take a long time in a large app.
+
 ## VS Code 0.7.2
 
 Fixed a case where the language server kept restarting during workspace
