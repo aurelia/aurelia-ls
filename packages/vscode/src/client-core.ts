@@ -34,7 +34,7 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { AureliaWorkspaceIdentity } from "./types.js";
 import { createMiddleware } from "./client-middleware.js";
-import { retireStartupHover } from "./core/startup-hover.js";
+import { retireStartupProviders } from "./core/startup-providers.js";
 import { TemplateActivity } from "./template-activity.js";
 import { WatchImpact } from "./core/watch-impact.js";
 import {
@@ -1678,7 +1678,7 @@ export class AureliaLanguageClient {
     const middlewareClient = {
       watches: restartControl.watches,
       templateActivity: this.#templateActivity,
-      startingHover: (document: TextDocument) => {
+      startingProvider: (document: TextDocument) => {
         if (!restartControl.settleInitialPulls || !this.#isCurrentLifecycle(intent)
           || !workspaceFolderContainsUri(admission.folder, document.uri)
           || excludedFolders.some(folder => workspaceFolderContainsUri(folder, document.uri))
@@ -2345,7 +2345,7 @@ export class AureliaLanguageClient {
   }
 
   #markClientRetiring(client: LanguageClient): void {
-    retireStartupHover(client);
+    retireStartupProviders(client);
     const control = this.#clientRestartControls.get(client);
     if (control != null) {
       control.retiring = true;

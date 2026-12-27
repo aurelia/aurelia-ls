@@ -21,7 +21,7 @@ import {
 } from "./worker-transport.js";
 import { createWorkerRestartHostControl } from "./worker-restart-host-control.js";
 import { SupportReportService } from "./support-report.js";
-import { registerStartupHover } from "./core/startup-hover.js";
+import { registerStartupProvider } from "./core/startup-providers.js";
 
 let app: ClientApp | undefined;
 let workerRestartHostControl: vscode.Disposable | undefined;
@@ -70,7 +70,7 @@ export async function deactivate(): Promise<void> {
 
 class PackagedLanguageClient extends LanguageClient {
   override registerFeature(feature: Parameters<LanguageClient["registerFeature"]>[0]): void {
-    super.registerFeature(registerStartupHover(this, feature));
+    super.registerFeature(registerStartupProvider(this, feature));
   }
 }
 

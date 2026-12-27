@@ -23,7 +23,7 @@ import {
 import path from "node:path";
 import type { ServerContext } from "../context.js";
 import {
-  AURELIA_HOVER_POLICY_SCHEMA, AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolNotification, isWatchImpactMarker,
+  AURELIA_HOVER_POLICY_SCHEMA, AURELIA_WATCH_IMPACT_SCHEMA, AureliaProtocolNotification, initialCompletionOptions, isWatchImpactMarker,
 } from "../protocol.js";
 import type {
   AnalysisChangedPayload,
@@ -309,7 +309,7 @@ export function handleInitialize(ctx: ServerContext, params: InitializeParams): 
         } }),
       } } : {}),
       textDocumentSync: TextDocumentSyncKind.Incremental,
-      completionProvider: { triggerCharacters: ["<", " ", ".", ":", "@", "$", "{"] },
+      completionProvider: initialCompletionOptions(),
       hoverProvider: true,
       definitionProvider: { workDoneProgress: false },
       documentHighlightProvider: true,

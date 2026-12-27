@@ -1,11 +1,13 @@
-import type { CancellationToken, Disposable, HoverProvider, TextDocument } from "vscode";
+import { isDeepStrictEqual } from "node:util";
+import type { CancellationToken, CompletionItemProvider, Disposable, HoverProvider, Position, TextDocument } from "vscode";
+import { initialCompletionOptions } from "@aurelia-ls/language-server/protocol";
 import type { VscodeApi } from "../vscode-api.js";
 import type {
   DynamicFeature, LanguageClient, TextDocumentProviderFeature, TextDocumentRegistrationOptions,
 } from "vscode-languageclient/node";
 
 type Feature = Parameters<LanguageClient["registerFeature"]>[0];
-type Hover = DynamicFeature<TextDocumentRegistrationOptions> & TextDocumentProviderFeature<HoverProvider>;
+type Provider = DynamicFeature<TextDocumentRegistrationOptions> & TextDocumentProviderFeature<HoverProvider | CompletionItemProvider>;
 
 interface Registration {
   starting: boolean;
@@ -13,16 +15,25 @@ interface Registration {
   retire(): void;
 }
 
-const registrations = new WeakMap<object, Registration>();
+const registrations = new WeakMap<object, Map<string, Registration>>();
 const retired = new WeakSet<object>();
-export function startupHoverRegistration(client: object): Registration | undefined {
-  return registrations.get(client);
+export function startupRegistration(client: object, method: string): Registration | undefined {
+  return registrations.get(client)?.get(method);
 }
 
 /** A timed-out start may still finish after its manager has retired it. */
-export function retireStartupHover(client: object): void {
+export function retireStartupProviders(client: object): void {
   retired.add(client);
-  registrations.get(client)?.retire();
+  for (const registration of registrations.get(client)?.values() ?? []) registration.retire();
+}
+
+/** Only decide whether to wait, never what a binding means. Before the
+ * server responds don't stall native HTML, attributes, Emmet or script
+ * completion. Restrict the opportunity to an interpolation member dot. */
+export function startupMember(document: TextDocument, position: Position | undefined): boolean {
+  if (!position || document.isClosed || position.character < 3 || position.line < 0 || position.line >= document.lineCount) return false;
+  const line = document.lineAt(position.line).text;
+  return position.character <= line.length && /\$\{[^{}<>]*\.$/u.test(line.slice(0, position.character));
 }
 
 /** The SDK's document hooks may not be installed yet. Bind the real
@@ -45,6 +56,9 @@ export function watchStartupGesture(
     registration.pending.add(revoke);
     listeners.push(caller.onCancellationRequested(revoke));
     if (interest) listeners.push(interest.onCancellationRequested(revoke));
+    else if (vscode.window.activeTextEditor?.document === document) {
+      listeners.push(vscode.window.onDidChangeActiveTextEditor(revoke));
+    }
     listeners.push(vscode.workspace.onDidOpenTextDocument(d => { if (matches(d)) revoke(); }));
     listeners.push(vscode.workspace.onDidCloseTextDocument(d => { if (matches(d)) revoke(); }));
     listeners.push(vscode.workspace.onDidChangeTextDocument(e => {
@@ -59,22 +73,24 @@ export function watchStartupGesture(
 }
 
 /** Adapt the built-in feature, not the wire. Our packaged server advertises
- * static hoverProvider: true. Use the SDK's own provider, selector, request
+ * static capabilities. Use the SDK's own provider, selector, request
  * and converter once, while initialize is still pending. No new provider is
  * installed when that exact capability arrives. */
-export function registerStartupHover(client: LanguageClient, feature: Feature): Feature {
-  if (!("registrationType" in feature) || feature.registrationType.method !== "textDocument/hover"
-    || !("getProvider" in feature) || typeof feature.getProvider !== "function") return feature;
-  return earlierHover(client, feature as Hover);
+export function registerStartupProvider(client: LanguageClient, feature: Feature): Feature {
+  if (!("registrationType" in feature) || !("getProvider" in feature) || typeof feature.getProvider !== "function") return feature;
+  const method = feature.registrationType.method;
+  if (method !== "textDocument/hover" && method !== "textDocument/completion") return feature;
+  return earlierProvider(client, feature as Provider, method);
 }
 
-function earlierHover(client: LanguageClient, feature: Hover): Hover {
-  const id = "aurelia.initial-hover";
+function earlierProvider(client: LanguageClient, feature: Provider, method: string): Provider {
+  const hover = method === "textDocument/hover";
+  const id = "aurelia.initial-" + method;
   let first = true;
   let selected: TextDocumentRegistrationOptions["documentSelector"] | undefined;
   const release = () => {
-    if (registrations.get(client) !== lease) return;
-    registrations.delete(client);
+    if (startupRegistration(client, method) !== lease) return;
+    registrations.get(client)?.delete(method);
     for (const cancel of lease.pending) cancel();
     feature.unregister(id);
   };
@@ -93,7 +109,7 @@ function earlierHover(client: LanguageClient, feature: Hover): Hover {
       const documentSelector = client.clientOptions.documentSelector;
       if (!documentSelector?.length) return;
       try {
-        feature.register({ id, registerOptions: { documentSelector } });
+        feature.register({ id, registerOptions: { documentSelector, ...(hover ? {} : initialCompletionOptions()) } });
       } catch {
         // An early registration is optional. Leave the regular feature
         // responsible for activation and for reporting registration errors.
@@ -101,12 +117,16 @@ function earlierHover(client: LanguageClient, feature: Hover): Hover {
         return;
       }
       selected = documentSelector;
-      registrations.set(client, lease);
+      const current = registrations.get(client) ?? new Map<string, Registration>();
+      current.set(method, lease);
+      registrations.set(client, current);
     },
     preInitialize: (capabilities, selector) => feature.preInitialize?.(capabilities, selector),
     initialize(capabilities, selector) {
       if (retired.has(client)) return;
-      if (registrations.get(client) === lease && capabilities.hoverProvider === true && selector === selected) {
+      const matches = hover ? capabilities.hoverProvider === true
+        : isDeepStrictEqual(capabilities.completionProvider, initialCompletionOptions());
+      if (startupRegistration(client, method) === lease && matches && selector === selected) {
         lease.starting = false;
         return;
       }
@@ -119,7 +139,7 @@ function earlierHover(client: LanguageClient, feature: Hover): Hover {
       feature.register(data);
     },
     unregister(key) {
-      if (key === id && registrations.get(client) === lease) release();
+      if (key === id && startupRegistration(client, method) === lease) release();
       else feature.unregister(key);
     },
     clear() {

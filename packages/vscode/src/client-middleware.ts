@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import type { CancellationToken, CodeAction, TextDocument, Uri } from "vscode";
+import type { CancellationToken, CodeAction, Position, TextDocument, Uri } from "vscode";
 import type { Middleware } from "vscode-languageclient/node";
 import type * as LanguageClientProtocol from "vscode-languageclient/node";
 import { LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
@@ -25,7 +25,7 @@ import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import { EditorReadDelivery } from "./core/editor-read-delivery.js";
 import { activeOwnershipRead } from "./core/active-template-ownership.js";
-import { startupHoverRegistration, watchStartupGesture } from "./core/startup-hover.js";
+import { startupMember, startupRegistration, watchStartupGesture } from "./core/startup-providers.js";
 import { RelatedSourceHandoff } from "./core/related-source-handoff.js";
 import type { WatchImpact } from "./core/watch-impact.js";
 import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
@@ -62,7 +62,7 @@ type MiddlewareLanguageClient = {
   readonly templateActivity?: TemplateActivity;
   hoverInterest?(document: TextDocument): CancellationToken | undefined;
   readonly initialConfirmation?: Promise<boolean> | undefined;
-  startingHover?(document: TextDocument): Promise<boolean> | undefined;
+  startingProvider?(document: TextDocument): Promise<boolean> | undefined;
   /** Exact active server-process incarnation for this client and optional source URI. */
   currentIncarnation(client: MiddlewareRawClient, uri?: string): number | null;
 };
@@ -103,7 +103,8 @@ export function createMiddleware(
     if (key && raw && client.currentIncarnation(raw) != null && client.currentIncarnation(raw, key) == null) return send();
     return currentDelivery().forward(key, incremental, send);
   }
-  function deliver<T>(method: string, document: TextDocument, token: CancellationToken, read: () => T | PromiseLike<T>) {
+  function deliver<T>(method: string, document: TextDocument, token: CancellationToken, read: () => T | PromiseLike<T>,
+    completionPosition?: Position) {
     const key = document.uri.toString();
     // A withdrawn token projection is cancellation, not a successful empty
     // token list. Folding providers can signal non-participation with null.
@@ -114,13 +115,11 @@ export function createMiddleware(
       ...captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document), onStale, hoverInterest,
     });
     const target = capture();
-    const registration = method === "textDocument/hover" && target.raw && target.incarnation == null
-      ? startupHoverRegistration(target.raw) : undefined;
-    const early = registration && TEMPLATE_LANGUAGE_IDS.has(document.languageId) ? registration : undefined;
-    // Only the candidate's templates may wait before initialization. Don't
-    // hold an unrelated script provider behind a starting Aurelia server.
-    const pending = early ? client.startingHover?.(document)
-      : registration?.starting ? undefined : client.initialConfirmation;
+    const registration = target.raw && target.incarnation == null ? startupRegistration(target.raw, method) : undefined;
+    const early = registration && TEMPLATE_LANGUAGE_IDS.has(document.languageId)
+      && (method === "textDocument/hover" || startupMember(document, completionPosition)) ? registration : undefined;
+    if (registration?.starting && !early) return Promise.resolve(null);
+    const pending = early ? client.startingProvider?.(document) : client.initialConfirmation;
     const gesture = pending && early ? watchStartupGesture(vscode, early, document, token, hoverInterest) : undefined;
     let endHover: (() => void) | undefined;
     const confirm = target.incarnation == null && pending ? async () => {
@@ -165,7 +164,7 @@ export function createMiddleware(
     provideCompletionItem: (doc, pos, context, token, next) =>
       deliver("textDocument/completion", doc, token, () => providers.provideCompletionItem
         ? providers.provideCompletionItem(doc, pos, context, token, next)
-        : next(doc, pos, context, token)),
+        : next(doc, pos, context, token), pos),
     provideDocumentHighlights: (doc, pos, token, next) =>
       deliver("textDocument/documentHighlight", doc, token, () => next(doc, pos, token)),
     provideInlayHints: (doc, range, token, next) =>

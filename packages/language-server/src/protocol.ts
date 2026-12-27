@@ -501,6 +501,12 @@ export type ProjectConfigurationParserDiagnosticsOwner = "semantic-runtime" | "c
 export type TypeScriptProgramDiagnosticsOwner = "semantic-runtime" | "client";
 export type RouterComparison = NonNullable<SemanticAppQuery["routerComparison"]>;
 
+/** The packaged editor can register this exact provider before initialize
+ * completes. Changes to the server's trigger list must also reach the SDK. */
+export function initialCompletionOptions() {
+  return { triggerCharacters: ["<", " ", ".", ":", "@", "$", "{"] };
+}
+
 /** A resource-scoped workspace/configuration answer for this hover only. */
 export const AURELIA_HOVER_POLICY_SCHEMA = "aurelia-hover-policy/1" as const;
 export interface HoverPolicy {
