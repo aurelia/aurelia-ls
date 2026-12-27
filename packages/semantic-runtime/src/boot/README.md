@@ -101,6 +101,12 @@ discovered `projectKey`; that does not change the shared source world. Explicit 
 as snapshot/AOT adapters that own the complete project and source topology, because supplying them replaces automatic
 discovery rather than merely selecting an app.
 
+Marker and source walks stop on a directory link back to a physical ancestor of the current walk.
+They do not deduplicate sibling aliases or suppress a new traversal from a project hint. Matching
+directory entries only identify a possible cycle: the captured real paths of both ends must agree.
+A skipped source branch leaves coverage truncated even when the file limit was not reached. Continue
+inspecting the admitted files, but do not assume an omitted alias has no other template or edit context.
+
 Every admitted project frame carries typed `admissionOrigins`. Marker origins retain the exact marker source path;
 markers recovered by a restarted hinted traversal also retain the hint directory that made them observable. Explicit
 projects, `single-root`, the markerless workspace fallback, and direct host hints remain distinct policy origins. These

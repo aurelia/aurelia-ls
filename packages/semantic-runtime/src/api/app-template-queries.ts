@@ -698,7 +698,8 @@ export class SemanticAppTemplateQueries {
   private referenceCoverageLimit(): string | null {
     const discovery = this.emission.project.sourceDiscovery;
     if (discovery?.truncated) {
-      const limit = discovery.maxFiles == null ? 'early' : `at maxFiles=${discovery.maxFiles}`;
+      const limit = discovery.skippedDirectoryCycle ? 'at a directory cycle'
+        : discovery.maxFiles == null ? 'early' : `at maxFiles=${discovery.maxFiles}`;
       return `Source discovery stopped ${limit}. Review all sources before editing.`;
     }
     const omitted = this.emission.templates.frontDoor.plan.cohortPlan.omittedAuthoringDefinitions;

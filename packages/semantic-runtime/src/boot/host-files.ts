@@ -111,6 +111,31 @@ export function safeReadDirectory(host: SemanticRuntimeProjectInputHost, directo
   return host.readDirectory(directory);
 }
 
+/** Only the current descent can be cyclic. Sibling aliases and a restarted
+ * hint still own independent logical paths. Equal listings are a cheap
+ * filter, not identity: capture both real paths so moving either end of
+ * the edge with no change of names still invalidates discovery. */
+export class DiscoveryDirectory {
+  private target?: string;
+
+  constructor(
+    readonly path: string,
+    readonly entries: readonly string[],
+    private readonly parent?: DiscoveryDirectory,
+  ) {}
+
+  revisitsAncestor(host: SemanticRuntimeProjectInputHost): boolean {
+    for (let ancestor = this.parent; ancestor; ancestor = ancestor.parent) {
+      if (ancestor.entries.length !== this.entries.length
+        || !ancestor.entries.every((entry, index) => entry === this.entries[index])) continue;
+      this.target ??= host.realpath(this.path);
+      ancestor.target ??= host.realpath(ancestor.path);
+      if (this.target === ancestor.target) return true;
+    }
+    return false;
+  }
+}
+
 export function safeIsDirectory(host: SemanticRuntimeProjectInputHost, directory: string): boolean {
   return host.directoryExists(directory);
 }

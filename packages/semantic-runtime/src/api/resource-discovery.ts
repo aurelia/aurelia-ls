@@ -215,9 +215,10 @@ export function readSemanticResourceInventory(
   return answer(
     SemanticRuntimeAnswerResult.Answered,
     `Returned ${projection.rows.length} of ${projection.page.totalRows} runtime resource row(s) for ${emission.project.projectKey}.`
-      + (coverage === SemanticRuntimeAnswerCoverage.Truncated
-        ? ' Source discovery stopped at its configured file guardrail, so resource coverage is truncated.'
-        : ''),
+      + (coverage !== SemanticRuntimeAnswerCoverage.Truncated ? ''
+        : emission.project.sourceDiscovery?.skippedDirectoryCycle
+          ? ' Source discovery skipped a directory cycle, so resource coverage is truncated.'
+          : ' Source discovery stopped at its configured file guardrail, so resource coverage is truncated.'),
     {
       displayText: resourceInventoryDisplayText(
         projection.rows,

@@ -15,6 +15,7 @@ import {
 import type { AuthoredSourceBoundary } from './source-boundary.js';
 import { canonicalTypeSystemPath, isTypeSystemPathAtOrUnder } from '../type-system/source-file-path.js';
 import { configuredViteOutputRoot } from './generated-output.js';
+import { DiscoveryDirectory } from './host-files.js';
 import type { ProjectCompilerOptionsResult } from './project-compiler-options.js';
 
 const DEFAULT_SOURCE_EXTENSIONS = new Set([
@@ -59,6 +60,7 @@ interface SourceDiscoveryFrame {
   readonly maxFiles: number | null;
   readonly admitted: BootSourceFileInput[];
   truncated: boolean;
+  skippedDirectoryCycle: boolean;
 }
 
 /** Filesystem source discovery used only to admit candidate inputs into the kernel. */
@@ -88,18 +90,28 @@ export function discoverSourceFiles(
     maxFiles: options.maxFiles ?? null,
     admitted: [],
     truncated: false,
+    skippedDirectoryCycle: false,
   };
   visitSourceDiscoveryDirectory(frame, rootDir);
-  return new SourceDiscoveryResult(rootDir, frame.admitted, true, frame.truncated, frame.maxFiles);
+  return new SourceDiscoveryResult(
+    rootDir, frame.admitted, true, frame.truncated || frame.skippedDirectoryCycle, frame.maxFiles, frame.skippedDirectoryCycle,
+  );
 }
 
-function visitSourceDiscoveryDirectory(frame: SourceDiscoveryFrame, directory: string): void {
+function visitSourceDiscoveryDirectory(frame: SourceDiscoveryFrame, directory: string, parent?: DiscoveryDirectory): void {
   if (sourceDiscoveryShouldStop(frame, directory)) {
     return;
   }
 
   const entries = [...frame.host.readDirectory(directory)]
     .sort((left, right) => left.localeCompare(right));
+  const here = new DiscoveryDirectory(directory, entries, parent);
+  if (here.revisitsAncestor(frame.host)) {
+    // Keep checking siblings, but never offer complete edit coverage for
+    // an omitted alias: it can carry its own overlay or resolution context.
+    frame.skippedDirectoryCycle = true;
+    return;
+  }
 
   for (const entryName of entries) {
     if (sourceDiscoveryShouldStop(frame)) {
@@ -107,7 +119,7 @@ function visitSourceDiscoveryDirectory(frame: SourceDiscoveryFrame, directory: s
     }
     const entryPath = join(directory, entryName);
     if (frame.host.directoryExists(entryPath)) {
-      visitChildSourceDirectory(frame, directory, entryName);
+      visitChildSourceDirectory(frame, here, entryName);
     } else {
       admitSourceFileEntry(frame, entryPath);
     }
@@ -127,10 +139,10 @@ function sourceDiscoveryShouldStop(frame: SourceDiscoveryFrame, directory: strin
 
 function visitChildSourceDirectory(
   frame: SourceDiscoveryFrame,
-  directory: string,
+  directory: DiscoveryDirectory,
   entryName: string,
 ): void {
-  const child = join(directory, entryName);
+  const child = join(directory.path, entryName);
   if (frame.outputRoots.size) {
     const childKey = canonicalTypeSystemPath(child);
     if (frame.outputRoots.has(childKey)) {
@@ -146,7 +158,7 @@ function visitChildSourceDirectory(
   }
   const excluded = frame.excludedDirectories ?? DEFAULT_EXCLUDED_DIRECTORIES;
   if (!entryName.startsWith('.') && !excluded.has(entryName)) {
-    visitSourceDiscoveryDirectory(frame, child);
+    visitSourceDiscoveryDirectory(frame, child, directory);
   }
 }
 

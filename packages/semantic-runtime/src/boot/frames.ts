@@ -110,10 +110,12 @@ export class SourceDiscoveryResult {
     readonly sourceFiles: readonly BootSourceFileInput[],
     /** Whether the root directory existed when discovery ran. */
     readonly rootExists: boolean,
-    /** Whether discovery stopped because it reached the configured file limit. */
+    /** Whether a configured limit or a directory cycle prevented a complete walk. */
     readonly truncated: boolean,
     /** Maximum file count used by discovery; null means no explicit file limit. */
     readonly maxFiles: number | null,
+    /** A cyclic branch was skipped independently of any configured file limit. */
+    readonly skippedDirectoryCycle = false,
   ) {}
 }
 

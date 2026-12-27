@@ -446,6 +446,7 @@ function semanticSourceWorldRevision(
               rootExists: project.sourceDiscovery.rootExists,
               truncated: project.sourceDiscovery.truncated,
               maxFiles: project.sourceDiscovery.maxFiles,
+              ...(project.sourceDiscovery.skippedDirectoryCycle && { skippedDirectoryCycle: true }),
             },
         sourceFiles: project.sourceFiles
           .map((source) => ({

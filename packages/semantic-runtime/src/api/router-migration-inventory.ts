@@ -104,9 +104,10 @@ export function migrationSourceCoverage(
   signal?: AbortSignal,
 ): MigrationSourceCoverage {
   const { sourceDiscovery, sourceOwnership, workspaceRootDir } = project;
-  const discoveryLimit = sourceDiscovery?.truncated === true
-    ? 'Source discovery stopped' + (sourceDiscovery.maxFiles == null ? ' early.' : ` at maxFiles=${sourceDiscovery.maxFiles}.`)
-    : null;
+  const discoveryLimit = !sourceDiscovery?.truncated ? null
+    : sourceDiscovery.skippedDirectoryCycle ? 'Source discovery stopped at a directory cycle.'
+    : sourceDiscovery.maxFiles == null ? 'Source discovery stopped early.'
+    : `Source discovery stopped at maxFiles=${sourceDiscovery.maxFiles}.`;
   const compiled = new Set<string>();
   const { appCompilations, authoringCompilations } = templates.frontDoor;
   for (const units of [appCompilations, authoringCompilations]) {

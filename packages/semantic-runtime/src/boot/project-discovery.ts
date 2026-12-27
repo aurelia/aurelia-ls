@@ -8,6 +8,7 @@ import {
   type ResolvedBootProjectInput,
 } from './frames.js';
 import {
+  DiscoveryDirectory,
   readPackageName,
   readPackageManifest,
   manifestWorkspacesIncludeProject,
@@ -266,7 +267,7 @@ function discoverProjectRoots(
   const hintedScanOrigins: ProjectRootMarkerAdmissionOrigin[] = [];
   const minimumVisitedDepth = new Map<string, number>();
 
-  function visit(directory: string, depth: number, projectRootHintDir: string | null): void {
+  function visit(directory: string, depth: number, projectRootHintDir: string | null, parent?: DiscoveryDirectory): void {
     if (
       depth > MAX_PROJECT_DISCOVERY_DEPTH
       || !boundary.contains(directory)
@@ -279,14 +280,15 @@ function discoverProjectRoots(
     if (previousDepth != null && previousDepth <= depth) {
       return;
     }
-    minimumVisitedDepth.set(directoryIdentity, depth);
     // A discovery host can prove ordinary child lookups from this listing.
     // Still ask for each marker: overlays and filesystem aliases can add one.
-    const entries = safeReadDirectory(host, directory);
+    const here = new DiscoveryDirectory(directory, safeReadDirectory(host, directory), parent);
+    if (here.revisitsAncestor(host)) return;
+    minimumVisitedDepth.set(directoryIdentity, depth);
     const markerOrigins = projectRootMarkerOrigins(host, directory, projectRootHintDir);
     (projectRootHintDir == null ? workspaceScanOrigins : hintedScanOrigins).push(...markerOrigins);
 
-    for (const entry of entries) {
+    for (const entry of here.entries) {
       if (
         entry.startsWith('.') ||
         DISCOVERY_EXCLUDED_DIRECTORIES.has(entry)
@@ -295,7 +297,7 @@ function discoverProjectRoots(
       }
       const child = path.join(directory, entry);
       if (safeIsDirectory(host, child)) {
-        visit(child, depth + 1, projectRootHintDir);
+        visit(child, depth + 1, projectRootHintDir, here);
       }
     }
   }
