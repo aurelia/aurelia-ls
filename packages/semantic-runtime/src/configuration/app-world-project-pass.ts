@@ -124,6 +124,7 @@ import {
   type TemplateCompilationProjectPlan,
   type TemplateCompilationProjectEmission,
   type TemplateCompilationProjectOptions,
+  type TemplateResourceCompilationEmission,
 } from '../template/template-compilation-project-pass.js';
 import { RuntimeBindingSourceValueEvaluator } from '../observation/binding-source-value-evaluator.js';
 import {
@@ -600,6 +601,11 @@ export class AureliaTemplateOwnershipEmission {
   }
 
   get project(): ProjectBootFrame { return this.preTemplate.project; }
+
+  mountedCompilationForFile(store: KernelStore, file: string): TemplateResourceCompilationEmission | null {
+    if (!this.frontDoor || !this.mountedCatalog) return null;
+    return this.frontDoor.mountedCompilationForFile(store, this.project, this.preTemplate.resourceIndex, file);
+  }
 
   /** After an edit, forInputGeneration can rebind the same boot admissions
    * into a different frame object on every request. Neither the boot

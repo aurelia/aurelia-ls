@@ -36,9 +36,10 @@ import {
 import type { ResourceDefinitionIndex } from '../resources/resource-definition-index.js';
 import { ResourceProductDetails } from '../resources/product-details.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
-import type { KernelStore, KernelTelemetryReadView } from '../kernel/store.js';
+import type { KernelStore, KernelStoreReadView, KernelTelemetryReadView } from '../kernel/store.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { sourceTextContentRevision } from '../kernel/source-text-revision.js';
 import { SemanticRuntimeAnalysisCurrentnessError } from '../kernel/analysis-currentness.js';
 import {
@@ -462,6 +463,36 @@ export class TemplateCompilationFamilyFrontDoorEmission {
   }
 }
 
+/** Match the exact owner, not a component name or a project-level ownership
+ * count. A second owner can share the markup with a different set of aliases. */
+function uniqueMountedTemplateOwner(
+  store: KernelStoreReadView,
+  project: ProjectBootFrame,
+  plan: TemplateCompilationProjectPlan,
+  definitions: ResourceDefinitionIndex,
+  file: string,
+): TemplateCompilationOwnerPlan | null {
+  const cohorts = plan.cohortPlan;
+  if (cohorts.appRootCompilerWorlds.length !== 1 || cohorts.authoringCompilerWorld
+    || cohorts.budgetOmittedTemplateSources.length || plan.includeCompilerOccurrencePrecedents) return null;
+  const target = canonicalTypeSystemPath(file);
+  let subject: CustomElementDefinition | undefined;
+  for (const { definition } of definitions.entries) {
+    if (!(definition instanceof CustomElementDefinition)) continue;
+    const handle = definition.template?.addressHandle;
+    if (handle == null) continue;
+    const address = sourceFileAddressForAddress(store, handle);
+    if (!address) return null;
+    if (canonicalTypeSystemPath(sourceFileAddressHostPath(project.workspaceRootDir, address)) !== target) continue;
+    if (subject && subject !== definition) return null;
+    subject = definition;
+  }
+  if (!subject || subject.template?.authoredSourceRevision == null
+    || hasAuthoredLocalTemplateSyntax(subject.template.markup)) return null;
+  const owner = cohorts.ownerPlans.find(candidate => candidate.definition === subject);
+  return owner?.cohorts.length === 1 && owner.cohorts[0]?.kind === TemplateCompilationCohortKind.App ? owner : null;
+}
+
 /** Candidate-local bridge from a retained family closure to current compiler-world and read authorities. */
 class TemplateCompilationFamilyCarryRebaser {
   private readonly worldsByScope = new Map<IdentityHandle, TemplateCompilerWorldEmission>();
@@ -628,6 +659,22 @@ export class TemplateCompilationFrontDoorEmission {
 
   hasSameMembershipAs(other: TemplateCompilationFrontDoorEmission): boolean {
     return this.membershipRevision === other.membershipRevision;
+  }
+
+  mountedCompilationForFile(
+    store: KernelStoreReadView,
+    project: ProjectBootFrame,
+    definitions: ResourceDefinitionIndex,
+    file: string,
+  ): TemplateResourceCompilationEmission | null {
+    const owner = uniqueMountedTemplateOwner(store, project, this.plan, definitions, file);
+    if (!owner) return null;
+    const family = this.familyForOwner(owner.ownerHandle);
+    if (!family?.matches(owner) || family.appCompilations.length !== 1 || family.authoringCompilations.length) return null;
+    const compilation = family.appCompilations[0]!;
+    return compilation.familyOwnerHandle === owner.ownerHandle
+      && compilation.definition.template?.addressHandle === owner.definition.template?.addressHandle
+      ? compilation : null;
   }
 }
 

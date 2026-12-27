@@ -2035,7 +2035,12 @@ export class SemanticRuntime {
       && previous.isCurrent(cachePreflightValidationScope) ? previous : null;
     if (inventory || projectReview) {
       const current = ownership?.readCommittedEmission();
-      if (current && !current.mountedCatalog) return { ...app, canonicalRequest };
+      if (current && !current.mountedCatalog) {
+        // Exact sources alone prove neither membership nor order. Expand
+        // the compiler under a new inventory generation, not a full app.
+        if (inventory && !current.frontDoor) return { ...app, canonicalRequest, ownership: null };
+        return { ...app, canonicalRequest };
+      }
       if (projectReview && (!current || !configurationExcludesAnalysisLimitations(
         current.preTemplate.configuration.readConfiguration(), this.workspace.store,
       ))) return { ...app, canonicalRequest };
