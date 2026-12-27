@@ -1,6 +1,6 @@
 # Connect your coding agent to Aurelia
 
-First [install Aurelia MCP 0.5.0](../../README.md#install-the-published-release).
+First [install Aurelia MCP 0.5.1](../../README.md#install-the-published-release).
 Choose your client, then check whether it can find your app with `aurelia_map`.
 
 [Codex](codex.md) · [Claude Code](claude-code.md) · [Claude Desktop](claude-desktop.md) · [Cursor](cursor.md) · [VS Code](vscode.md)
@@ -59,22 +59,26 @@ For 0.3.4 or expert mode, use [the query example](../../README.md#using-the-quer
 
 ## Upgrade an existing connection
 
-**From 0.4.0:** Keep the same launch mode. Stop the old server,
-install 0.5.0 where the client actually looks for it and reconnect.
-Refresh the client's tools and schemas. A working `aurelia_map` call
-doesn't distinguish these versions. If `aurelia_framework` is allowed,
-check for `candidate-5e3888dfe6` in its target list. Don't change the
-app's profile just to check the connection.
+**From 0.5.0 or 0.4.0:** Keep the same launch mode. Stop the old server,
+install 0.5.1 where the client actually looks for it and reconnect.
+Refresh the client's tools and schemas.
 
 **From 0.3.4:** To keep the query names, append `--expert` after the
 script as a separate argument. Otherwise [switch the instructions and permissions](../task-comparison.md#switching-clients)
 to the eight tasks. A query allowlist can hide every task; denying query
-names doesn't block the tasks. Don't clear restrictions to make the list longer.
+names doesn't block the tasks. Don't clear restrictions to make the list
+longer. Restart the connection.
 
-Restart the connection and check both an included file and a file you
-expect to be excluded. If you also use the Aurelia 2 extension for VS
-Code, update it separately. The extension doesn't replace the server
-your agent uses.
+**Did the client pick up the update?** MCP 0.5.0 and 0.5.1 have the
+same tool names but [different rename checks](../task-comparison.md#why-did-rename-stop-with-no-candidates).
+If your client shows `serverInfo.version` at connection time, look
+for `0.5.1`. Otherwise, check the configured script path and the version
+in the `package.json` beside `au-mcp.js`. An installation in the app
+won't update a server launched from a separate tools directory.
+
+Check both an included file and a file you expect to be excluded.
+If you also use the Aurelia 2 extension for VS Code, update it separately
+to 0.7.3. The extension doesn't replace the server your agent uses.
 
 Keep [version 1 of the project configuration](../../../../docs/project-configuration.md#sharing-a-configuration-and-rolling-back)
 while old tools still need it. Switching tools doesn't require a new project file.

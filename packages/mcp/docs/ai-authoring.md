@@ -6,13 +6,13 @@ analyzer for every edit. Put the relevant lines in a workspace rule file
 such as `AGENTS.md` or `CLAUDE.md`. Don't give an agent both sets of tool
 names or ask it to configure a second server automatically.
 
-**Upgrading from 0.4.0?** The default tasks and expert queries are
-still separate. Restart the server and [verify the connected client](task-comparison.md#switching-clients).
+**Upgrading from 0.4.0 or 0.5.0?** Keep the same menu. Restart the server
+and [verify the connected client](providers/README.md#upgrade-an-existing-connection).
 If you still use 0.3.4, keep the query block. Replace it if you switch
 to tasks: an instruction to start with `aurelia_pattern_menu` won't
 switch the server to expert mode.
 
-## Default tasks in MCP 0.5.0
+## Default tasks
 
 Use the relevant parts of this block if the client lists `aurelia_map`. See the [task reference](task-comparison.md).
 

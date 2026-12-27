@@ -140,8 +140,8 @@ and earlier preview are full framework profiles, not router-only overrides.
 
 ## Sharing a configuration and rolling back
 
-**Check each tool, not just the file version.** The 0.7.0 extension
-and MCP 0.5.0 both recognize the two preview profiles. Updating one
+**Check each tool, not just the file version.** Support for both preview
+profiles starts with extension 0.7.0 and MCP 0.5.0. Updating one
 doesn't update the other. If VS Code shows the candidate but your
 agent still reports **Installed packages**, save the file, check which
 server the agent started and [confirm the effective settings](#check-what-took-effect).
@@ -236,7 +236,7 @@ the command checks `src/price.ts` but reports **No Aurelia project owns
 this file** for `generated/api.ts`. That's the expected result for an
 excluded file.
 
-With [MCP 0.5.0 installed](../packages/mcp/README.md#install-the-published-release),
+With [MCP 0.5.1 installed](../packages/mcp/README.md#install-the-published-release),
 run the CLI from the shop directory. If you installed the tools elsewhere,
 substitute the absolute path to `au-query.js` in that installation.
 
@@ -257,7 +257,7 @@ use `aurelia_check` and `aurelia_map` with the app's absolute
 `configurationCall`, follow it to the configuration issue.
 
 For the exact settings in use, inspect the structured result of
-`aurelia_project_configurations` in MCP 0.5.0's `--expert` mode.
+`aurelia_project_configurations` in MCP 0.5.1's `--expert` mode.
 Look for `applicationState`, `appliedExcludedSourceRootDirs` and
 `effectiveFindingPolicies`. Use `view: "diagnostics"` for messages and
 locations. The default inventory lists existing files only.

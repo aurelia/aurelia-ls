@@ -10,7 +10,7 @@ import { AURELIA_MCP_SERVER_VERSION } from '../out/tool-contracts.js';
 
 // This is the last published asset, not the version being built. Do not
 // promote the link just because packaging produced a new local tarball.
-const publishedReleaseVersion = '0.5.0';
+const publishedReleaseVersion = '0.5.1';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const file = name => path.resolve(root, name);
 const read = name => fs.readFile(file(name), 'utf8');

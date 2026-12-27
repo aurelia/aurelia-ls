@@ -81,9 +81,9 @@ as they are, then with the patch to `shared-calendar.ts`, then with the
 extra edit to Schedule. Use the browser to check the downloads and
 when **Next run** changes.
 
-### With MCP 0.5.0
+### With the default tasks
 
-After [installation](../packages/mcp/README.md#install-the-published-release),
+After [installing MCP 0.5.1](../packages/mcp/README.md#install-the-published-release),
 give the agent the absolute path to the sample as `workspaceRoot`.
 Use the copy you actually edited.
 
@@ -139,7 +139,7 @@ object as one line in the same session.
 ### With MCP 0.3.4
 
 Use this route if your client lists `aurelia_app_query`, including
-[expert mode on 0.5.0](../packages/mcp/docs/task-comparison.md#switching-clients).
+[expert mode on 0.5.1](../packages/mcp/docs/task-comparison.md#switching-clients).
 Give that tool the following arguments for the **tag name**. Replace
 the root with your absolute path. Line and character start at zero.
 

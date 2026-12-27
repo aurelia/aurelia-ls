@@ -1,10 +1,10 @@
 # Aurelia tasks: MCP and CLI reference
 
-[Aurelia MCP 0.5.0](../README.md#install-the-published-release) offers the
+[Aurelia MCP 0.5.1](../README.md#install-the-published-release) offers the
 same eight tasks to your coding agent and on the command line.
 If your server advertises `aurelia_workspace_overview` instead of
 `aurelia_map`, you're on the [query menu](reference-v0.3.0.md):
-0.3.4 or `--expert` mode on 0.4.0 or 0.5.0.
+0.3.4 or `--expert` mode on 0.4.0 or 0.5.x.
 
 [Tool index](#calls) · [Rename](#explain-and-rename-a-token) · [Switching clients](#switching-clients) · [Workspace boundaries](#workspace-boundaries) · [Diagnostic baselines](#compare-saved-checks) · [Migration](#assess-migration)
 
@@ -38,17 +38,18 @@ node /path/to/au-query.js map --workspaceRoot /work/shop --view projects
 
 ## Switching clients
 
-**Coming from 0.4.0?** Keep the same menu. Stop the old server, replace
-the package and reconnect. Refresh the client's tools, schemas, prompts
-and resources. Both versions use the same executable and tool names.
-If `aurelia_framework` is permitted, check that it offers
-`candidate-5e3888dfe6`. In expert mode, look for `navigation-context`
-in `aurelia_app_query_catalog`.
+**Coming from 0.5.0 or 0.4.0?** Keep the same menu. Stop the old
+server, replace the package and [check the connection](providers/README.md#upgrade-an-existing-connection).
+Refresh tools, schemas, prompts and resources. From 0.4.0, look for
+`candidate-5e3888dfe6` in `aurelia_framework` if permitted, or
+`navigation-context` in the expert `aurelia_app_query_catalog`.
+Both were already present in 0.5.0.
 
-Update the VS Code extension separately if you use it. A rename refused
-by one tool can still be offered by an older one. Don't use that older
-proposal to get around a refusal. Check for [other callers](#why-did-rename-stop-with-no-candidates)
-and [dependencies outside the edits](#when-a-dependency-is-outside-the-proposed-edits).
+**Start a fresh rename review.** MCP 0.5.0 could confirm a plan
+that missed [another caller](#why-did-rename-stop-with-no-candidates).
+For edits made with 0.4.0, check [computed dependencies](#when-a-dependency-is-outside-the-proposed-edits)
+too. If you use the VS Code extension, update it separately to 0.7.3.
+Don't use a proposal from an older tool to get around a refusal.
 
 **Coming from 0.3.4?** Stop the server before replacing the package.
 Keep [project configuration](../../../docs/project-configuration.md) at
@@ -483,10 +484,10 @@ Two apps import the same queue. Its template reads `${item.bay}`.
 If you change `bay` to `dock` in one app and in the template, the other
 app still supplies `bay`. Its column goes blank.
 
-MCP 0.5.0 can propose that edit and confirm it on recheck. The
-0.5.1 source build can refuse it with `shared-template-targets`
-and `candidateCount: 0`. There's no second occurrence of `bay` to
-point to in the template. Both apps render the same line.
+MCP 0.5.0 can propose that edit and confirm it on recheck.
+MCP 0.5.1 can refuse it with `shared-template-targets` and
+`candidateCount: 0`. There's no second occurrence of `bay` to point
+to in the template. Both apps render the same line.
 
 Check the [workspace root and exclusions](#workspace-boundaries).
 Use `aurelia_map` with `view: "projects"` to find the apps. Follow
@@ -515,7 +516,7 @@ names the field. A rename to `fare` can look right on the first render
 even if the total no longer updates.
 
 **MCP 0.4.0 can miss that string, even on a successful recheck.**
-Don't apply a proposal that leaves the dependency behind. In 0.5.0,
+Don't apply a proposal that leaves the dependency behind. In 0.5.x,
 inspect the declaration, template, method and dependency together.
 If the tool can't establish what a dependency observes, inspect the
 reported source and the owner of the watched object. To read verified
@@ -632,7 +633,7 @@ to `migration`. In expert mode the equivalent detailed views remain on
 
 ### Compare with the 2.0 preview
 
-In MCP 0.5.0, ask `aurelia_framework` for the targets. If you see the
+In MCP 0.5.x, ask `aurelia_framework` for the targets. If you see the
 two #2595 snapshots but neither of the following names, check which
 server your client started. MCP 0.4.0 doesn't recognize these builds.
 
@@ -741,7 +742,7 @@ compare it with RC.2. Look for `let-underscores` **and**
 20 is a ceiling: a byte limit can end the page sooner. Adding up
 filtered results can double-count the same finding.
 
-Start a session in the sample's `store` directory with MCP 0.5.0
+Start a session in the sample's `store` directory with MCP 0.5.1
 installed locally:
 
 ```sh
@@ -762,7 +763,7 @@ ended when it exited.
 
 ### Inspect the installation and a shared location
 
-Use these views in MCP 0.5.0. If you're still on 0.4.0, the basic
+Use these views in MCP 0.5.x. If you're still on 0.4.0, the basic
 comparison works but the separate package and rule views of
 `aurelia_framework` aren't available.
 
@@ -821,7 +822,7 @@ Use `aurelia_read_guidance` with **either** a returned `patternId`
 your app's workspace. After adapting a Pattern, use `aurelia_check` on
 the actual project; `support.followUp` is guidance, not an autofix.
 
-Check **Docs source** and `cautions` before using a snippet. MCP 0.5.0
+Check **Docs source** and `cautions` before using a snippet. MCP 0.5.1
 bundles the [RC.2 guides](../docs-source.json). Neither `frameworkProfile`
 nor `compareTo` changes that revision. The linked site may show a
 different page. For example, the server can return a guide to

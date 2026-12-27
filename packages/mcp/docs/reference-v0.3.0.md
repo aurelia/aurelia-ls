@@ -1,6 +1,6 @@
 # Aurelia MCP 0.3.0 Protocol Reference
 
-This page covers the 19 query tools. With [MCP 0.5.0](../README.md#install-the-published-release),
+This page covers the 19 query tools. With [MCP 0.5.1](../README.md#install-the-published-release),
 start the server with `--expert` after the script path. Without it,
 you get the [eight default tasks](task-comparison.md), with different
 names and selectors.
@@ -35,7 +35,7 @@ not the compiler invoked by the build or the provider used by an editor:
 
 ## Tool Index
 
-MCP 0.5.0 retains the 19 tool names from 0.3.0.
+MCP 0.5.1 retains the 19 tool names from 0.3.0.
 
 | Area | Tools |
 |---|---|
@@ -155,7 +155,7 @@ for file versions, profiles and rollback.
 
 ### Review framework versions (0.4.0)
 
-With MCP 0.4.0 or 0.5.0, put `--expert` **after** the script path.
+With MCP 0.4.0 or 0.5.x, put `--expert` **after** the script path.
 On 0.3.4 the query tools need no flag, but framework review isn't
 available.
 
@@ -190,7 +190,7 @@ installs packages or writes source.
    dependency can use a nested compiler, not the one at the workspace root.
    Resolution alone does not establish registration or execution.
 
-   **In MCP 0.5.0**, use `view: "packages"` with the workspace, project
+   **In MCP 0.5.x**, use `view: "packages"` with the workspace, project
    key and optionally `packageName: "@aurelia/template-compiler"` to
    inspect just the package rows. Omit `compareTo` and `sourceFilePaths`.
    Check the [selected entry](../../../docs/framework-versions.md#when-the-compiler-matches-more-than-one-release)
@@ -270,7 +270,7 @@ installs packages or writes source.
 
 ### Review router migration (0.4.0)
 
-**MCP 0.5.0:** For the [Aurelia 2.0 candidate](task-comparison.md#compare-with-the-20-preview),
+**MCP 0.5.x:** For the [Aurelia 2.0 candidate](task-comparison.md#compare-with-the-20-preview),
 start with `aurelia_project_configurations`, `view: "framework"` and
 `compareTo: "candidate-5e3888dfe6"`. Use `freeze-5ca34bb1f0` for
 the earlier preview. Both are unreleased. Follow `navigationCall` for
@@ -279,7 +279,7 @@ to return to the framework review. These are project-wide links, not
 filtered continuations. Compare back to an RC with `view: "framework"`.
 
 **Historical comparisons:** MCP 0.4.0 supports only the two pre-merge
-router snapshots in this view. Both remain available in 0.5.0.
+router snapshots in this view. Both remain available in 0.5.x.
 Use `redesign-2595-a46dfd2565` for revision `a46dfd2565` as in the
 example below. The earlier `redesign-2595` still means `1f1641b78b`.
 Neither includes the later decision about pages with no child routes.
@@ -418,7 +418,7 @@ Check `structuredContent.value.value.editReview`:
   original source and the trial (`editedBefore`, `editedAfter`,
   `editedLegacy`: active RC.2, chosen target, target with legacy URL
   entry). MCP 0.4.0 can propose an edit for the corrected #2595 snapshot.
-  MCP 0.5.0 also supports the candidate and the earlier full preview.
+  MCP 0.5.x also supports the candidate and the earlier full preview.
   These are static predictions, not live navigation results.
 
 In the historical example, `load="route: reports"` and `router.load({ component: 'reports' })`
@@ -490,7 +490,7 @@ minimum analysis depth, runtime boundary, selector support, paging, detail,
 batching, and continuation affordances. It does not accept `workspaceRoot` or
 create a managed session.
 
-MCP 0.5.0 has 92 query kinds. The addition since 0.4.0 is
+MCP 0.5.0 and 0.5.1 have 92 query kinds. The addition since 0.4.0 is
 [`navigation-context`](#inspect-current-route-context).
 The 0.4.0 catalog has 91.
 
@@ -553,7 +553,7 @@ not proof that an answer is complete.
 
 ### Inspect current route context
 
-In MCP 0.5.0, use `aurelia_app_query` with `queryKind: "navigation-context"`
+In MCP 0.5.x, use `aurelia_app_query` with `queryKind: "navigation-context"`
 and a `cursor` on a link value or the first argument of a router call.
 For example, substitute the actual positions from the [worked
 case](task-comparison.md#where-does-this-navigation-start).
@@ -641,7 +641,7 @@ follow-up for this comparison.
 This exact selector compares a supported active registration with the
 **original** unpublished #2595 rules at `1f1641b78b`, not a second
 compilation. In 0.4.0 use the [inventory](#review-router-migration-040)
-for `a46dfd2565`. In 0.5.0 choose
+for `a46dfd2565`. In 0.5.x choose
 `"routerComparison": "candidate-5e3888dfe6"` for the 2.0 candidate,
 `"freeze-5ca34bb1f0"` for the earlier preview or `"redesign-2595-a46dfd2565"`
 for the corrected historical router snapshot. Verify

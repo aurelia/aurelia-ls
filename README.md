@@ -4,7 +4,7 @@ Follow a binding from HTML into JavaScript or TypeScript, or start with a
 component and find the templates that use it. The VS Code extension and
 the local MCP server for coding agents share the same analyzer.
 
-[Install the VS Code extension (0.7.2)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.5.0)](packages/mcp/README.md#install-the-published-release) · [Try the CLI](packages/mcp/README.md#try-the-cli) · [What’s new](CHANGELOG.md)
+[Install the VS Code extension (0.7.3)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.5.1)](packages/mcp/README.md#install-the-published-release) · [Try the CLI](packages/mcp/README.md#try-the-cli) · [What’s new](CHANGELOG.md)
 
 ## In your own app
 
@@ -20,8 +20,8 @@ VS Code sees unsaved edits. The [MCP server](packages/mcp/README.md) and
 CLI read saved files without editing them or running your app.
 
 If you use VS Code and MCP, **update both**. Each checks renames
-independently. An older version can still propose [renaming the wrong
-side of a binding](packages/mcp/README.md#check-a-rename).
+independently. An older version can miss [a second app that uses the
+same template](packages/mcp/README.md#check-a-rename).
 
 [Check a binding in your app](docs/getting-started.md#check-a-binding-in-your-own-app) · [Preview a rename](packages/vscode/README.md#rename) · [Compare diagnostics across saves](packages/mcp/docs/task-comparison.md#compare-saved-checks)
 

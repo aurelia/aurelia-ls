@@ -117,7 +117,7 @@ table. Reload to reset the order.
 
 In VS Code, open the folder, select `main.ts` and
 [compare with RC.2](framework-versions.md#in-vs-code).
-Or [install Aurelia MCP 0.5.0](../packages/mcp/README.md#install-the-published-release)
+Or [install Aurelia MCP 0.5.1](../packages/mcp/README.md#install-the-published-release)
 in the folder and run its CLI in a second terminal:
 
 ```sh
@@ -341,7 +341,7 @@ check what gets submitted after combining your edits.
 
 The [reactivity guide](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/essentials/reactivity.md#L169-L223)
 shows how. The [AUR0228 page](https://github.com/aurelia/aurelia/blob/v2.0.0-rc.1/docs/user-docs/developer-guides/error-messages/0203-to-0227/aur0228.md)
-on the same release says only getters are allowed. MCP 0.5.0 still
+on the same release says only getters are allowed. MCP 0.5.1 still
 bundles the RC.2 guides, where you can find both answers even from an
 RC.0 project. The docs revision isn't your installed version.
 

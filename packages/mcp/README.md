@@ -14,7 +14,7 @@ or run your app. Your coding agent may have other tools that do both.
 ## Install the published release
 
 Use Node.js `>=22.13 <25` and a stable TypeScript API `>=5.9 <7`.
-[Version 0.5.0](https://github.com/aurelia/aurelia-ls/releases/tag/mcp-v0.5.0)
+[Version 0.5.1](https://github.com/aurelia/aurelia-ls/releases/tag/mcp-v0.5.1)
 includes the server and CLI. If your app uses TypeScript 7,
 [install the tools separately](#if-the-app-uses-typescript-7).
 
@@ -23,7 +23,7 @@ server from GitHub Releases. The second prints the script path you'll
 give your client, even if npm installed it at the root of a monorepo.
 
 ```sh
-npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.0/aurelia-ls-mcp-0.5.0.tgz
+npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.1/aurelia-ls-mcp-0.5.1.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
@@ -36,9 +36,9 @@ node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
 ```
 
 **Upgrading?** Restart the server and refresh your client's tools.
-The download above installs **0.5.0**. The [0.5.1 source version](release-notes/mcp-v0.5.1.md)
-adds [rename checks for shared code](#check-a-rename). Updating the
-VS Code extension doesn't change the edits your MCP server proposes.
+If you also use VS Code, update the Aurelia 2 extension to **0.7.3**.
+Each tool checks renames independently. Updating one doesn't stop the
+other from [missing a use in a shared template](#check-a-rename).
 
 See the configuration for [Codex](docs/providers/codex.md),
 [Claude Code](docs/providers/claude-code.md), [Claude Desktop](docs/providers/claude-desktop.md),
@@ -124,7 +124,7 @@ node -p "require.resolve('@aurelia-ls/mcp/au-query.js')"
 Only the server is an npm bin. A client can launch it with:
 
 ```sh
-npx -y https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.0/aurelia-ls-mcp-0.5.0.tgz
+npx -y https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.1/aurelia-ls-mcp-0.5.1.tgz
 ```
 
 This temporary installation can resolve a different checker from the
@@ -137,7 +137,7 @@ install the server with its own checker:
 
 ```sh
 npm init -y
-npm i -D typescript@6.0.3 https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.0/aurelia-ls-mcp-0.5.0.tgz
+npm i -D typescript@6.0.3 https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.1/aurelia-ls-mcp-0.5.1.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
@@ -181,10 +181,10 @@ template that reads `${item.bay}`. If you change `bay` to `dock` in one
 app and in the template, that app can still display the right value.
 The other app supplies `bay`, so its column goes blank.
 
-MCP 0.5.1 can refuse the rename when it finds that other use.
-Choosing a `projectKey` tells the server where to start. It doesn't
-make a shared file private to that app. Check which property each app
-supplies before editing, then try the result in both apps.
+MCP 0.5.1 can [refuse that rename even with zero candidates](docs/task-comparison.md#why-did-rename-stop-with-no-candidates).
+There's only one line in the template, but both apps read it. Choosing
+a `projectKey` doesn't make the file private to that app. Check which
+property each app supplies before editing, then try both apps.
 
 ## Which record will the button update?
 
