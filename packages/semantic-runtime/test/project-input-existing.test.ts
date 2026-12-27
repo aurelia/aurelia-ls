@@ -8,6 +8,10 @@ import {
   type ExistingProjectInputProbe,
   NodeSemanticRuntimeProjectInputHost,
   SemanticRuntimeProjectInputAuthority,
+  SemanticRuntimeProjectInputChange,
+  SemanticRuntimeProjectInputChangeKind,
+  SemanticRuntimeProjectInputCurrentnessMode as Mode,
+  type SemanticRuntimeProjectInputReadCurrentness,
   type SemanticRuntimeProjectInputHost,
   SemanticRuntimeProjectInputReadKind,
 } from '../src/kernel/project-input.js';
@@ -41,6 +45,10 @@ function observeAll(host: SemanticRuntimeProjectInputHost) {
     host.realpath(file),
     host.matchFiles(project.rootDir, ['.ts'], [], ['*'], 1),
   ];
+}
+
+function changed(fileName: string) {
+  return new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, fileName);
 }
 
 describe('Existing project-input handoff', () => {
@@ -132,6 +140,94 @@ describe('Existing project-input handoff', () => {
     expect(generation.hasCapturedRead(detached.readKey)).toBe(false);
     expect(generation.host.readFile(missing)).toBeUndefined();
     expect(read).toHaveBeenCalledOnce();
+  });
+
+  test('only an active loan can displace an equivalent, superseded pull from its own project', () => {
+    const { authority, generation, host } = fixture();
+    const side = generation.createReadScope('one-call', 'operation');
+    side.host.readFile(file);
+    generation.host.readFile(file);
+    const original = generation.readRegisteredInputs()[0]!;
+    const operation = authority.captureExactFileContentRead(file);
+    const peer = authority.capture({ ...project, projectKey: 'peer' });
+    const otherOwner = new SemanticRuntimeProjectInputAuthority(host);
+    const foreign = otherOwner.capture(project);
+    const differentRoot = authority.capture({ ...project, rootDir: path.dirname(project.rootDir) });
+    for (const owner of [peer, foreign, differentRoot]) owner.host.readFile(file);
+    const template = path.join(project.rootDir, 'leaf.html');
+    authority.advance([changed(template)]);
+    otherOwner.advance([changed(template)]);
+    const current = authority.capture(project);
+    current.host.readFile(file);
+    const receipt = current.readRegisteredInputs();
+    const loan = receipt[0]!;
+    expect(loan.canReplaceSupersededPull(original)).toBe(false);
+    expect(current.tryReadExisting(probe => {
+      expect(loan.canReplaceSupersededPull(original)).toBe(false);
+      current.host.readFile(file);
+      expect(loan.canReplaceSupersededPull(original)).toBe(true);
+      // Same bytes, same key, but not a committed observation of this owner.
+      for (const read of [operation, ...[side, peer, foreign, differentRoot].flatMap(o => o.readRegisteredInputs())]) {
+        expect(read.readKey).toBe(loan.readKey);
+        expect(read.observedRevision).toBe(loan.observedRevision);
+        expect(loan.canReplaceSupersededPull(read)).toBe(false);
+      }
+      probe.requireCoveredBy(receipt);
+      return loan.canReplaceSupersededPull(original);
+    })).toEqual({ value: false });
+  });
+
+  test('a file-value event forbids replacement of content, not an unchanged existence observation', () => {
+    const { authority, generation } = fixture();
+    generation.host.readFile(file);
+    generation.host.fileExists(file);
+    generation.host.fileExists(path.join(project.rootDir, 'Missing.ts'));
+    const [content, exists, alias] = generation.readRegisteredInputs();
+    authority.advance([changed(file)]);
+    const current = authority.capture(project);
+    current.host.readFile(file);
+    current.host.fileExists(file);
+    current.host.fileExists(missing);
+    const reads = current.readRegisteredInputs();
+    expect(current.tryReadExisting(probe => {
+      for (const read of reads) current.observeScopedRead(read);
+      expect(reads[0]!.canReplaceSupersededPull(content!)).toBe(false);
+      expect(reads[1]!.canReplaceSupersededPull(exists!)).toBe(true);
+      expect(reads[2]!.canReplaceSupersededPull(alias!)).toBe(false);
+      probe.requireCoveredBy(reads);
+    })).not.toBeNull();
+  });
+
+  test('an active loan cannot replace changed bytes or carry policy evidence between generations', () => {
+    const pull = { mode: Mode.PullValidated } as const;
+    const push = { mode: Mode.PushObserved } as const;
+    const snapshot = { mode: Mode.SessionSnapshot, snapshotIdentity: 'fixed' } as const;
+    for (const [before, after] of [
+      [pull, pull], [pull, push], [push, pull], [push, push], [snapshot, snapshot],
+    ] as const) {
+      const { values, host } = fixture();
+      let policy: SemanticRuntimeProjectInputReadCurrentness = before;
+      const authority = new SemanticRuntimeProjectInputAuthority(host, { authorityForRead: () => policy });
+      const old = authority.capture(project);
+      old.host.readFile(file);
+      const oldRead = old.readRegisteredInputs()[0]!;
+      authority.advance([changed(path.join(project.rootDir, 'other.html'))]);
+      policy = after;
+      if (before === pull && after === pull) values.text = 'two';
+      const current = authority.capture(project);
+      expect(current.tryReadExisting(probe => {
+        current.host.readFile(file);
+        const reads = current.readRegisteredInputs();
+        probe.requireCoveredBy(reads);
+      })).toBeNull(); // a new observation is never a loan
+      current.host.readFile(file);
+      expect(current.tryReadExisting(probe => {
+        current.host.readFile(file);
+        const reads = current.readRegisteredInputs();
+        expect(reads[0]!.canReplaceSupersededPull(oldRead)).toBe(false);
+        probe.requireCoveredBy(reads);
+      })).not.toBeNull();
+    }
   });
 
   test('a nominal hit does not authorize stale links or an absence that became positive', () => {
