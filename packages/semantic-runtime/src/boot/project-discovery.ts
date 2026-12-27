@@ -280,10 +280,13 @@ function discoverProjectRoots(
       return;
     }
     minimumVisitedDepth.set(directoryIdentity, depth);
+    // A discovery host can prove ordinary child lookups from this listing.
+    // Still ask for each marker: overlays and filesystem aliases can add one.
+    const entries = safeReadDirectory(host, directory);
     const markerOrigins = projectRootMarkerOrigins(host, directory, projectRootHintDir);
     (projectRootHintDir == null ? workspaceScanOrigins : hintedScanOrigins).push(...markerOrigins);
 
-    for (const entry of safeReadDirectory(host, directory)) {
+    for (const entry of entries) {
       if (
         entry.startsWith('.') ||
         DISCOVERY_EXCLUDED_DIRECTORIES.has(entry)

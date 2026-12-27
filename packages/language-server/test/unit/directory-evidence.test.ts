@@ -3,7 +3,11 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, expect, test, vi } from "vitest";
-import { SemanticRuntimeProjectInputAuthority } from "@aurelia-ls/semantic-runtime";
+import {
+  resolveSemanticSourceWorld,
+  SemanticRuntimeProjectInputAuthority,
+  SemanticSourceWorldCurrentnessKind,
+} from "@aurelia-ls/semantic-runtime";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
 import { OpenDocumentSourceTextOverlay } from "../../src/runtime/open-document-source-text-overlay.js";
 import { WatchedFileValues } from "../../src/runtime/watched-file-values.js";
@@ -27,6 +31,52 @@ function fixture() {
   const file = (name: string) => path.join(rootDir, name);
   return { rootDir, host, overlay, file, checkpoint };
 }
+
+test("initial workspace and project walks use separate typed listings and retain marker and source proofs", () => {
+  const { rootDir, host, file } = fixture();
+  const marker = file("package.json");
+  const source = file("app.ts");
+  fs.writeFileSync(marker, "{}");
+  fs.writeFileSync(source, "export class App {}");
+  fs.mkdirSync(file("nested"));
+  const views = vi.spyOn(host, "createDiscoveryView");
+  const files = vi.spyOn(host, "fileExists");
+  const directories = vi.spyOn(host, "directoryExists");
+  const projectInputAuthority = new SemanticRuntimeProjectInputAuthority(host);
+  const world = resolveSemanticSourceWorld({ rootDir, projectInputAuthority });
+  expect(views).toHaveBeenCalledTimes(2);
+  expect(world.projects[0]?.sourceFiles.map(row => row.path)).toContain("app.ts");
+  const resolvedCalls = (calls: [string][]) => calls.map(([name]) => path.resolve(name));
+  expect(resolvedCalls(files.mock.calls)).not.toContain(source);
+  expect(resolvedCalls(directories.mock.calls)).not.toContain(source);
+  // Root config selection has its own independent probes; an unmarked
+  // subdirectory is checked only by the workspace marker walk.
+  expect(resolvedCalls(files.mock.calls)).not.toContain(file("nested/jsconfig.json"));
+  expect(resolvedCalls(directories.mock.calls)).toContain(rootDir);
+  expect(world.resolveCurrent().kind).toBe(SemanticSourceWorldCurrentnessKind.Current);
+
+  // The next check is live even without a watcher. Same names, different types.
+  fs.unlinkSync(source);
+  fs.mkdirSync(source);
+  const moved = world.resolveCurrent();
+  expect(moved.kind).toBe(SemanticSourceWorldCurrentnessKind.FreshBootRequired);
+  expect(moved.sourceWorld.projects[0]?.sourceFiles.map(row => row.path)).not.toContain("app.ts");
+  fs.writeFileSync(file("aurelia.project.json"), '{"version": 1}');
+  expect(moved.sourceWorld.resolveCurrent().kind).not.toBe(SemanticSourceWorldCurrentnessKind.Current);
+});
+
+test("a listing cannot stand in for the later directory check after a folder moves", () => {
+  const { host, overlay, file } = fixture();
+  const views = file("views");
+  fs.mkdirSync(views);
+  fs.writeFileSync(file("views/edit.html"), "saved");
+  vi.spyOn(overlay, "fileExists").mockReturnValue(true);
+  const proof = host.createValidationView();
+  expect(proof.readDirectory(views)).toEqual(["edit.html"]);
+  fs.renameSync(views, file("moved"));
+  expect(proof.fileExists(file("views/edit.html"))).toBe(true);
+  expect(proof.directoryExists(views)).toBe(false);
+});
 
 test("one live listing proves child misses and ordinary non-directories, never the next proof", () => {
   const { rootDir, host, file, checkpoint } = fixture();

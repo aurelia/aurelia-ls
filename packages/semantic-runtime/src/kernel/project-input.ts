@@ -39,6 +39,9 @@ export interface SemanticRuntimeProjectInputHost {
    * Capture, rebasing and independent proofs never borrow this reader.
    */
   createValidationView?(): SemanticRuntimeProjectInputHost;
+  /** A separate opt-in for fresh listings during one synchronous discovery
+   * walk. Never return an earlier validation or another walk's view. */
+  createDiscoveryView?(): SemanticRuntimeProjectInputHost;
   readFile(fileName: string): string | undefined;
   fileExists(fileName: string): boolean;
   readDirectory(directoryName: string): readonly string[];
@@ -610,8 +613,8 @@ export class SemanticRuntimeInputReadScope {
     return true;
   }
 
-  belongsTo(generation: SemanticRuntimeInputGeneration): boolean {
-    return this.generation === generation;
+  belongsTo(generation: SemanticRuntimeInputGeneration, lifetime?: InputReadLifetime): boolean {
+    return this.generation === generation && (lifetime == null || this.lifetime === lifetime);
   }
 }
 
@@ -683,11 +686,13 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
     private readonly observeRead: ((read: SemanticRuntimeProjectInputRead) => void) | null = null,
     private readonly pendingFiles: string[] = [],
     private readonly operationReads: Map<string, SemanticRuntimeProjectInputRead> | null = null,
+    private readonly discoveryView?: () => SemanticRuntimeProjectInputHost | undefined,
   ) {}
 
   withObserver(
     observeRead: (read: SemanticRuntimeProjectInputRead) => void,
     lifetime: InputReadLifetime,
+    discoveryView?: () => SemanticRuntimeProjectInputHost | undefined,
   ): CapturedSemanticRuntimeProjectInputHost {
     return new CapturedSemanticRuntimeProjectInputHost(
       this.generation,
@@ -698,6 +703,7 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
       observeRead,
       this.pendingFiles,
       lifetime === 'operation' ? new Map() : null,
+      discoveryView,
     );
   }
 
@@ -841,7 +847,12 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
         // notification does not retire the workspace lane, but must revoke this read.
         const sequence = this.authority.currentEventSequence;
         const currentnessAuthority = this.authority.currentnessForRead(descriptor);
-        const value = freezeProjectInputReadValue(readCurrent());
+        // Only the first observation may use this walk's directory facts.
+        // Its retained reader still uses the live authority on every proof.
+        const view = this.discoveryView != null && currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated
+          ? this.discoveryView()
+          : undefined;
+        const value = freezeProjectInputReadValue(view ? readProjectInputValue(view, descriptor) : readCurrent());
         read = new SemanticRuntimeProjectInputRead(
           this.authority,
           descriptor,
@@ -974,6 +985,30 @@ abstract class SemanticRuntimeInputGeneration implements GenerationAuthority {
   protected createInputReadScope(key: string): SemanticRuntimeInputReadScope {
     this.requireCurrent();
     return new SemanticRuntimeInputReadScope(this, key);
+  }
+
+  /** @internal Capture the walk's ordinary exact descriptors without giving
+   * other reads (even reentrant readers) access to its directory evidence. */
+  readDiscovery<T>(
+    scope: SemanticRuntimeInputReadScope,
+    walk: (host: SemanticRuntimeProjectInputHost) => T,
+  ): T {
+    this.requireCurrent();
+    if (!scope.belongsTo(this, 'generation')) {
+      throw new Error('Discovery requires a retained scope of this generation.');
+    }
+    const sequence = this.authority.currentEventSequence;
+    let view = this.authority.host.createDiscoveryView?.();
+    if (!view) return walk(scope.host);
+    try {
+      return walk(this.capturedHost.withObserver(
+        read => scope.observe(read),
+        'generation',
+        () => this.authority.currentEventSequence === sequence ? view : undefined,
+      ));
+    } finally {
+      view = undefined;
+    }
   }
 
   /** Captured host view for one consumer-local read scope. */

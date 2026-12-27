@@ -82,6 +82,61 @@ class MutableProjectInputHost implements SemanticRuntimeProjectInputHost {
 }
 
 describe('SemanticRuntimeProjectInputAuthority', () => {
+  test('a discovery walk lends fresh observations to new pulls, never to validation or other readers', () => {
+    const rootDir = path.resolve('project-input', 'listed');
+    const file = (name: string) => path.join(rootDir, name).replaceAll('\\', '/');
+    const host = new MutableProjectInputHost();
+    const view = new MutableProjectInputHost();
+    for (const name of ['app.ts', 'sibling.ts', 'after.ts', 'open.ts']) {
+      host.write(file(name), '');
+      view.write(file(name), '');
+    }
+    const reads = vi.spyOn(view, 'fileExists');
+    const authority = new SemanticRuntimeProjectInputAuthority(Object.assign(host, { createDiscoveryView: () => view }), {
+      authorityForRead(descriptor) {
+        return descriptor.kind === SemanticRuntimeProjectInputReadKind.FileExistence && descriptor.fileName === file('open.ts')
+          ? { mode: SemanticRuntimeProjectInputCurrentnessMode.PushObserved }
+          : null;
+      },
+    });
+    const generation = authority.capture({ projectKey: 'listed', rootDir });
+    const scope = generation.createReadScope('walk');
+    const peer = authority.capture({ projectKey: 'other', rootDir });
+    const operation = generation.createReadScope('answer', 'operation');
+    const invalid = vi.fn();
+    expect(() => peer.readDiscovery(scope, invalid)).toThrow(/retained scope/);
+    expect(() => generation.readDiscovery(operation, invalid)).toThrow(/retained scope/);
+    expect(invalid).not.toHaveBeenCalled();
+    const escaped = generation.readDiscovery(scope, walk => {
+      expect(walk.fileExists(file('app.ts'))).toBe(true);
+      expect(walk.fileExists(file('missing.ts'))).toBe(false);
+      expect(walk.fileExists(file('open.ts'))).toBe(true);
+      expect(generation.host.fileExists(file('sibling.ts'))).toBe(true);
+      return walk;
+    });
+    expect(scope.readRegisteredInputs()).toHaveLength(3);
+    expect(escaped.fileExists(file('after.ts'))).toBe(true);
+    host.write(file('missing.ts'), '');
+    expect(generation.validateRegisteredInputValues().isCurrent).toBe(false);
+    expect(reads.mock.calls).toEqual([[file('app.ts')], [file('missing.ts')]]);
+  });
+
+  test('a file event stops even the remainder of an in-progress discovery view', () => {
+    const rootDir = path.resolve('project-input', 'revoked-list');
+    const host = new MutableProjectInputHost();
+    const fresh = new MutableProjectInputHost();
+    const authority = new SemanticRuntimeProjectInputAuthority(Object.assign(host, { createDiscoveryView: () => fresh }));
+    const generation = authority.captureWorkspace({ workspaceInputKey: 'discovery', rootDir });
+    const marker = path.join(rootDir, 'package.json');
+    const appeared = generation.readDiscovery(generation.createReadScope('markers'), walk => {
+      expect(walk.readDirectory(rootDir)).toEqual([]);
+      host.write(marker, '{}');
+      authority.advance([new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, marker)]);
+      return walk.fileExists(marker);
+    });
+    expect(appeared).toBe(true);
+  });
+
   test('a validation view belongs to one proof and cannot outlive an input event', () => {
     const rootDir = path.resolve('project-input', 'batched');
     const file = path.join(rootDir, 'leaf.ts');

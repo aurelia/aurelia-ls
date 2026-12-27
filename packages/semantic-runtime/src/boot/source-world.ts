@@ -251,13 +251,13 @@ export function resolveSemanticSourceWorld(
   });
   const projectDiscoveryScope = workspaceGeneration.createReadScope('semantic-source-world:project-discovery');
   const projectInputs = normalized.projects == null
-    ? discoverBootProjects(
+    ? workspaceGeneration.readDiscovery(projectDiscoveryScope, host => discoverBootProjects(
         normalized.workspaceRoot,
-        projectDiscoveryScope.host,
+        host,
         normalized.projectDiscovery ?? BootProjectDiscoveryMode.ProjectMarkers,
         workspaceBoundary.excludedRootDirs,
         normalized.projectRootHints,
-      )
+      ))
     : normalized.projects.map((project) =>
         resolveExplicitProjectInputWithinWorkspaceBoundary(project, workspaceBoundary));
   assertUniqueProjectKeys(projectInputs);
@@ -308,13 +308,13 @@ export function resolveSemanticSourceWorldProject(
   }
   const sourceDiscovery = sourceDiscoveryScope == null
     ? null
-    : discoverSourceFiles(
-        sourceDiscoveryScope.host,
+    : inputGeneration.readDiscovery(sourceDiscoveryScope, host => discoverSourceFiles(
+        host,
         rootDir,
         authoredSources,
         input.sourceDiscoveryOptions,
         compilerOptions,
-      );
+      ));
   const sourceFiles = (input.sourceFiles ?? sourceDiscovery?.sourceFiles ?? [])
     .filter((source) => authoredSources.contains(source.path))
     .map((source) => resolveSourceWorldFile(rootDir, source));

@@ -38,10 +38,17 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
     super(overlay, checkpoint);
   }
 
-  /** A source-world check already lists directories before testing their
-   * children. Use those fresh facts only inside that check, never in the
-   * next check (even the egress of the same request). */
+  // Discovery and each validation get their own synchronous view, including
+  // separate views for admission and delivery of the very first answer.
+  createDiscoveryView(): SemanticRuntimeProjectInputHost {
+    return this.directoryView();
+  }
+
   createValidationView(): SemanticRuntimeProjectInputHost {
+    return this.directoryView();
+  }
+
+  private directoryView(): SemanticRuntimeProjectInputHost {
     const directories = new DirectoryEvidence();
     return {
       readDirectory: directory => {
