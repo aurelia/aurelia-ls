@@ -310,8 +310,10 @@ edit. If the source has changed, it checks again and can decline the fix.
 
 ### Explanations
 
-These actions depend on where you ask. You won't find them in the Command
-Palette.
+These actions depend on where you ask. If the Quick Fix menu doesn't appear
+just after you open a template, leave the cursor in place and press **F1**.
+Choose **Quick Fix...**, then pick the explanation from the menu. The
+explanations aren't listed by name in the Command Palette.
 
 | Where to start | Action |
 | --- | --- |
