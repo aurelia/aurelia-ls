@@ -1,7 +1,6 @@
 import {
   readFileSync,
   readdirSync,
-  realpathSync,
 } from 'node:fs';
 import path from 'node:path';
 
@@ -18,7 +17,7 @@ import {
   type GenerationAuthority,
   type GenerationCurrentnessWitness,
 } from './generation-authority.js';
-import { directoryInputView, diskDirectoryExists, diskFileExists } from './directory-evidence.js';
+import { directoryInputView, diskDirectoryExists, diskFileExists, diskRealpath } from './directory-evidence.js';
 import { decodeSourceText, sourceTextContentRevision } from './source-text.js';
 
 /** Optional non-filesystem source values layered over the host filesystem, such as open editor documents. */
@@ -55,6 +54,13 @@ export interface SemanticRuntimeProjectInputHost {
     directories: readonly string[],
     check: (index: number) => boolean,
   ): readonly boolean[] | null;
+  /** Resolve one contiguous sibling run under the same ordered checks.
+   * Leave unresolved, linked and ambiguous names to the ordinary resolver. */
+  sampleSiblingRealpath?(
+    directory: string,
+    files: readonly string[],
+    check: (index: number) => boolean,
+  ): readonly string[] | null;
   /** A separate opt-in for fresh listings during one synchronous discovery
    * walk. Never return an earlier validation or another walk's view. */
   createDiscoveryView?(): SemanticRuntimeProjectInputHost;
@@ -86,8 +92,10 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
     use: 'discovery' | 'validation',
     prototype: SemanticRuntimeProjectInputHost = NodeSemanticRuntimeProjectInputHost.prototype,
     observeExistence: (file: string, found: boolean) => boolean = (_file, found) => found,
+    observeRealpath: (file: string, target: string) => string = (_file, target) => target,
   ): SemanticRuntimeProjectInputHost {
-    return directoryInputView(this, use, this.sourceTextOverlay, this.beforeHostOperation, prototype, observeExistence);
+    return directoryInputView(this, use, this.sourceTextOverlay, this.beforeHostOperation, prototype,
+      observeExistence, observeRealpath);
   }
 
   readFile(fileName: string): string | undefined {
@@ -132,11 +140,7 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
 
   realpath(fileName: string): string {
     this.beforeHostOperation?.();
-    try {
-      return realpathSync.native(fileName);
-    } catch {
-      return resolveProjectInputPath(fileName);
-    }
+    return diskRealpath(fileName);
   }
 
   matchFiles(
@@ -347,7 +351,7 @@ const existenceGrants = new WeakMap<SemanticRuntimeProjectInputPushObservedCurre
 const samples = new WeakMap<object, {
   readonly start: number;
   readonly reads: readonly SemanticRuntimeProjectInputRead[];
-  readonly answers: readonly boolean[] | null;
+  readonly answers: readonly boolean[] | readonly string[] | null;
 }>();
 
 /** Exact positive or negative host read retained by one project-input generation. */
@@ -403,7 +407,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
   }
 
   /** @internal Validate a sealed receipt in order. Only adjacent
-   * scalar existence pulls can share a physical observation. The caller
+   * existence or realpath pulls can share a physical observation. The caller
    * retains the enclosing event fence and every distinct read key. */
   static validateOrdered(
     reads: readonly SemanticRuntimeProjectInputRead[],
@@ -415,8 +419,8 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
       // Discovery already has directory listings for the ordinary file
       // checks. Do not ask for a second listing for file alternatives.
       const first = reads[i]!;
-      const run = use === 'source-world' && first.kind === SemanticRuntimeProjectInputReadKind.FileExistence
-        ? null : first.existenceRun(scope, offset => reads[i + offset], true);
+      const run = use === 'source-world' && first.kind !== SemanticRuntimeProjectInputReadKind.DirectoryExistence
+        ? null : first.sampleRun(scope, offset => reads[i + offset], true);
       if (run?.answers != null) {
         for (const found of run.answers) {
           const item = reads[i++]!;
@@ -434,16 +438,17 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     }
   }
 
-  private adjacentSample(scope: ComputationReadValidationScope): boolean | undefined {
+  private adjacentSample(scope: ComputationReadValidationScope): boolean | string | undefined {
     if (this.kind !== SemanticRuntimeProjectInputReadKind.FileExistence
-      && this.kind !== SemanticRuntimeProjectInputReadKind.DirectoryExistence) return undefined;
+      && this.kind !== SemanticRuntimeProjectInputReadKind.DirectoryExistence
+      && this.kind !== SemanticRuntimeProjectInputReadKind.Realpath) return undefined;
     if (!this.authority.currentValidationView(scope)) return undefined;
     const sequence = scope.sequenceFor(this, SemanticRuntimeProjectInputRead.prototype);
     if (!sequence) return undefined;
     const { token, index } = sequence;
     const previous = samples.get(token);
     if (previous?.reads[index - previous.start] === this) return previous.answers?.[index - previous.start];
-    const run = this.existenceRun(scope, offset => {
+    const run = this.sampleRun(scope, offset => {
       const read = sequence.following(offset);
       return read instanceof SemanticRuntimeProjectInputRead
         && read.currentnessWitness === this.currentnessWitness ? read : undefined;
@@ -453,18 +458,19 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     return run.answers?.[0];
   }
 
-  private existenceRun(
+  private sampleRun(
     scope: ComputationReadValidationScope,
     following: (offset: number) => SemanticRuntimeProjectInputRead | undefined,
     receipt: boolean,
   ) {
     const kind = this.descriptor.kind;
-    if ((kind !== SemanticRuntimeProjectInputReadKind.FileExistence
-      && kind !== SemanticRuntimeProjectInputReadKind.DirectoryExistence)
+    const file = kind === SemanticRuntimeProjectInputReadKind.FileExistence;
+    const folder = kind === SemanticRuntimeProjectInputReadKind.DirectoryExistence;
+    if ((!file && !folder && kind !== SemanticRuntimeProjectInputReadKind.Realpath)
       || this.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated) return null;
     const view = this.authority.currentValidationView(scope);
-    const file = kind === SemanticRuntimeProjectInputReadKind.FileExistence;
-    if (!view || (file ? !view.sampleSiblingExistence : !view.sampleDirectoryExistence)) return null;
+    if (!view || (file ? !view.sampleSiblingExistence
+      : folder ? !view.sampleDirectoryExistence : !view.sampleSiblingRealpath)) return null;
     const first = descriptorPath(this.descriptor);
     const directory = path.dirname(first);
     const paths = [first];
@@ -475,7 +481,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
       const read = following(index);
       if (!read || read.kind !== kind || read.authority !== this.authority
         || read.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated
-        || (file && path.dirname(descriptorPath(read.descriptor)) !== directory)) break;
+        || (!folder && path.dirname(descriptorPath(read.descriptor)) !== directory)) break;
       paths.push(descriptorPath(read.descriptor));
       reads.push(read);
     }
@@ -483,7 +489,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     if (paths.length < 10) return { reads, answers: null };
     let checked = 0;
     const check = (index: number) => {
-      if (index !== checked || index >= paths.length) throw new Error('Out-of-order existence observation.');
+      if (index !== checked || index >= paths.length) throw new Error('Out-of-order project-input observation.');
       checked++;
       if (!receipt) return this.currentnessWitness.isCurrent();
       const read = reads[index]!;
@@ -492,9 +498,10 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     };
     const answers = file
       ? view.sampleSiblingExistence!(directory, paths, check)
-      : view.sampleDirectoryExistence!(paths, check);
+      : folder ? view.sampleDirectoryExistence!(paths, check)
+      : view.sampleSiblingRealpath!(directory, paths, check);
     if (answers == null ? checked !== 0 : answers.length !== paths.length || checked !== paths.length) {
-      throw new Error('Incomplete existence observation.');
+      throw new Error('Incomplete project-input observation.');
     }
     return { reads, answers };
   }

@@ -20,6 +20,14 @@ export function diskDirectoryExists(directory: string): boolean {
   }
 }
 
+export function diskRealpath(file: string): string {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    return path.resolve(file).replace(/\\/g, "/");
+  }
+}
+
 /** Evidence for one synchronous validation only. A listing is not a
  * source-membership decision. Keep links, non-ordinary names and uncertain
  * filesystems on the normal path; an editor overlay always takes precedence. */
@@ -42,10 +50,11 @@ export class DirectoryEvidence {
 
   /** A large directory must not turn a few existence checks into an
    * unbounded walk. Never reuse this listing outside the current run. */
-  static siblings(directory: string, count: number): DirectoryEvidence | undefined {
+  static siblings(directory: string, count: number, resolvePaths = false): DirectoryEvidence | undefined {
     if (isUncPath(directory)) return undefined;
     const limit = Math.min(512, 4 * count);
     const entries: Dirent[] = [];
+    let physicalParent: string | undefined;
     try {
       // Pin the physical path for this observation only. A junction can
       // switch and return while a stream is open; do not sample its
@@ -65,6 +74,12 @@ export class DirectoryEvidence {
       } finally {
         stream.closeSync();
       }
+      if (resolvePaths) {
+        // Even a stable directory inode cannot prove the spelling of an
+        // ancestor or the location of a renamed parent.
+        if (realpathSync.native(directory) !== target) return undefined;
+        physicalParent = target;
+      }
       // Ordinary directory identity changes can veto the observation.
       // Metadata is never positive or negative evidence for a child.
       const after = statSync(directory, { bigint: true });
@@ -74,11 +89,11 @@ export class DirectoryEvidence {
       return undefined;
     }
     const evidence = new DirectoryEvidence();
-    evidence.index(directory, entries);
+    evidence.index(directory, entries, undefined, physicalParent);
     return evidence;
   }
 
-  private index(directory: string, entries: readonly Dirent[], names?: string[]): void {
+  private index(directory: string, entries: readonly Dirent[], names?: string[], physicalParent?: string): void {
     const present = new Set<string>();
     const kinds = new Map<string, "file" | "directory">();
     let complete = !isUncPath(directory);
@@ -91,7 +106,9 @@ export class DirectoryEvidence {
       // directory kind. An earlier directory-entries read cannot.
       else if (!names && entry.isDirectory()) kinds.set(entry.name, "directory");
     }
-    this.#listings.set(directory, complete ? { present, kinds } : null);
+    this.#listings.set(directory, complete ? {
+      present, kinds, physicalParent: present.size === entries.length ? physicalParent : undefined,
+    } : null);
   }
 
   /** Existence only, never evidence of readability or a particular real path. */
@@ -103,6 +120,19 @@ export class DirectoryEvidence {
    * Never infer that a folder still exists from an earlier walk through it. */
   directoryExists(directory: string): boolean | undefined {
     return this.lookup(directory, "directory");
+  }
+
+  /** Compose only an exact regular leaf with its freshly resolved parent.
+   * Never infer the path of a link, a miss, or a differently spelled file. */
+  realpath(file: string): string | undefined {
+    const parent = this.#listings.get(path.dirname(file))?.physicalParent;
+    if (!parent || !this.fileExists(file)) return undefined;
+    const resolved = path.join(parent, path.basename(file));
+    if (process.permission && !process.permission.has("fs.read", resolved)) return undefined;
+    if (process.platform === "win32") {
+      if (file.length >= 260 || resolved.length >= 260 || !/^[a-z]:\\/i.test(resolved)) return undefined;
+    } else if (Buffer.byteLength(file) >= 1024 || Buffer.byteLength(resolved) >= 1024) return undefined;
+    return resolved;
   }
 
   private lookup(file: string, kind: "file" | "directory"): boolean | undefined {
@@ -135,6 +165,7 @@ export class DirectoryEvidence {
 interface Listing {
   readonly present: ReadonlySet<string>;
   readonly kinds: ReadonlyMap<string, "file" | "directory">;
+  readonly physicalParent: string | undefined;
   searchable?: boolean;
 }
 
@@ -168,6 +199,7 @@ export function directoryInputView(
   checkpoint: (() => void) | null,
   prototype: SemanticRuntimeProjectInputHost,
   observeExistence: (file: string, found: boolean) => boolean,
+  observeRealpath: (file: string, resolved: string) => string,
 ): SemanticRuntimeProjectInputHost {
   const directories = new DirectoryEvidence();
   const scalar = (file: string) => {
@@ -181,6 +213,7 @@ export function directoryInputView(
     checkpoint?.();
     return false;
   };
+  const scalarRealpath = (file: string) => host.realpath(file);
   const view: SemanticRuntimeProjectInputHost = {
     readDirectory: directory => {
       checkpoint?.();
@@ -189,10 +222,16 @@ export function directoryInputView(
     directoryExists: scalarDirectory,
     fileExists: scalar,
     readFile: file => host.readFile(file),
-    realpath: file => host.realpath(file),
+    realpath: scalarRealpath,
     matchFiles: (...args) => host.matchFiles(...args),
   };
   if (use === "discovery") return view;
+  view.sampleSiblingRealpath = (directory, files, check) => {
+    if (scalarRealpath !== view.realpath || host.realpath !== prototype.realpath) return null;
+    const evidence = checkRun(files, check) ? DirectoryEvidence.siblings(directory, files.length, true) : undefined;
+    const targets = files.map(file => evidence?.realpath(file) ?? diskRealpath(file));
+    return targets.map((target, i) => observeRealpath(files[i]!, target));
+  };
   view.sampleDirectoryExistence = (paths, check) => {
     if (scalarDirectory !== view.directoryExists || host.directoryExists !== prototype.directoryExists) return null;
     // Sorted receipts interleave children of each folder with its siblings.
@@ -208,11 +247,7 @@ export function directoryInputView(
       else if (++group.count >= 10) useful = true;
     }
     if (!useful) return null;
-    let eligible = true;
-    for (let index = 0; index < paths.length; index++) {
-      if (!check(index)) eligible = false;
-      checkpoint?.();
-    }
+    const eligible = checkRun(paths, check);
     return paths.map(file => {
       if (!eligible) return diskDirectoryExists(file);
       const parent = path.dirname(file);
@@ -228,13 +263,7 @@ export function directoryInputView(
   };
   view.sampleSiblingExistence = (directory, files, check) => {
     if (scalar !== view.fileExists || host.fileExists !== prototype.fileExists) return null;
-    // No app callbacks after the start of this one physical sample.
-    // A late change at even the last checkpoint precedes the listing.
-    let eligible = true;
-    for (let index = 0; index < files.length; index++) {
-      if (!check(index)) eligible = false;
-      checkpoint?.();
-    }
+    const eligible = checkRun(files, check);
     const overlays = files.map(file => overlay?.fileExists(file));
     const evidence = eligible && overlays.every(value => value === undefined)
       ? DirectoryEvidence.siblings(directory, files.length) : undefined;
@@ -243,4 +272,14 @@ export function directoryInputView(
     ));
   };
   return view;
+
+  // A late change at even the last checkpoint precedes the physical sample.
+  function checkRun(files: readonly string[], check: (index: number) => boolean): boolean {
+    let eligible = true;
+    for (let index = 0; index < files.length; index++) {
+      if (!check(index)) eligible = false;
+      checkpoint?.();
+    }
+    return eligible;
+  }
 }

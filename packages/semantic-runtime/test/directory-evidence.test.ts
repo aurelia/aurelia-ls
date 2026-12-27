@@ -150,3 +150,38 @@ test('a source-world check samples one parent across interleaved folders and the
   expect(world.resolveCurrent().sourceWorld.projects[0]?.sourceFiles.map(row => row.path))
     .not.toContain('area-8/index.ts');
 });
+
+test('only a fresh physical sample may resolve exact regular leaves; retargeting invalidates each locator', () => {
+  const { rootDir, file } = fixture();
+  const alias = file('alias');
+  const names = Array.from({ length: 12 }, (_, i) => 'option-' + i + '.ts');
+  for (const folder of ['east', 'west']) {
+    fs.mkdirSync(file(folder));
+    for (const name of names) fs.writeFileSync(file(folder + '/' + name), '');
+    fs.symlinkSync(rootDir, file(folder + '/link'), process.platform === 'win32' ? 'junction' : 'dir');
+  }
+  const mount = (folder: string) => fs.symlinkSync(file(folder), alias, process.platform === 'win32' ? 'junction' : 'dir');
+  mount('east');
+  const probe = (name: string) => path.join(alias, name);
+  const sample = DirectoryEvidence.siblings(alias, names.length, true)!;
+  expect(sample.realpath(probe(names[0]!))).toBe(fs.realpathSync.native(probe(names[0]!)));
+  expect(sample.realpath(probe(names[0]!.toUpperCase()))).toBeUndefined();
+  expect(sample.realpath(probe('link'))).toBeUndefined();
+  expect(sample.realpath(probe('missing.ts'))).toBeUndefined();
+  expect(DirectoryEvidence.siblings(alias, names.length)?.realpath(probe(names[0]!))).toBeUndefined();
+  const generation = new SemanticRuntimeProjectInputAuthority().capture({ rootDir, projectKey: 'test' });
+  generation.host.directoryExists(rootDir);
+  for (const name of names) generation.host.realpath(probe(name));
+  const reads = generation.readRegisteredInputs();
+  const samples = vi.spyOn(DirectoryEvidence, 'siblings');
+  const changes = () => {
+    const paths: string[] = [];
+    SemanticRuntimeProjectInputRead.validateOrdered(reads, read => paths.push(read.readKey));
+    return paths;
+  };
+  expect(changes()).toEqual([]);
+  expect(samples).toHaveBeenCalledOnce();
+  fs.unlinkSync(alias);
+  mount('west');
+  expect(changes()).toHaveLength(names.length);
+});

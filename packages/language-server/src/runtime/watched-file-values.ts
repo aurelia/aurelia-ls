@@ -44,7 +44,9 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
   }
 
   createValidationView(): SemanticRuntimeProjectInputHost {
-    return this.directoryView("validation", WatchedFileValues.prototype, (file, found) => this.observeExistence(file, found));
+    return this.directoryView("validation", WatchedFileValues.prototype,
+      (file, found) => this.observeExistence(file, found),
+      (file, target) => this.observeRealpath(file, target));
   }
 
   override readFile(fileName: string): string | undefined {
@@ -74,7 +76,10 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
   }
 
   override realpath(fileName: string): string {
-    const target = super.realpath(fileName);
+    return this.observeRealpath(fileName, super.realpath(fileName));
+  }
+
+  private observeRealpath(fileName: string, target: string): string {
     if (this.files.size) {
       const previous = this.files.get(fileLeaf(fileName));
       if (previous || target !== fileName) {

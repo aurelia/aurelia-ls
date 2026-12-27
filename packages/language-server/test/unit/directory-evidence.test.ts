@@ -184,6 +184,49 @@ test("a directory sample follows the last checkpoint and resolves links, overrid
   expect(check).not.toHaveBeenCalled();
 });
 
+test("a realpath sample rechecks a moving ancestor and disarms contradictory watcher evidence", () => {
+  const { host, file, checkpoint } = fixture();
+  const first = file("first"), second = file("second"), alias = file("alias");
+  const names = Array.from({ length: 10 }, (_, i) => "source-" + i + ".ts");
+  for (const root of [first, second]) {
+    fs.mkdirSync(path.join(root, "app"), { recursive: true });
+    for (const name of names) fs.writeFileSync(path.join(root, "app", name), "export {};");
+  }
+  const mount = (target: string) => fs.symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
+  mount(first);
+  const directory = path.join(alias, "app");
+  const files = names.map(name => path.join(directory, name));
+  const watched = path.join(first, "app", names[0]!);
+  const changed = () => host.isRepeatedWrite(watched, name => fs.readFileSync(name, "utf8"));
+  expect(changed()).toBe(false);
+  expect(changed()).toBe(true);
+  const view = host.createValidationView();
+  const check = vi.fn(() => true);
+  const resolve = () => view.sampleSiblingRealpath!(directory, files, check);
+  const read = fs.Dir.prototype.readSync;
+  const move = vi.spyOn(fs.Dir.prototype, "readSync").mockImplementationOnce(function (this: fs.Dir) {
+    const row = read.call(this);
+    fs.unlinkSync(alias);
+    mount(second);
+    return row;
+  });
+  try {
+    checkpoint.mockClear();
+    expect(resolve()).toEqual(files.map(name => fs.realpathSync.native(name)));
+    expect(move).toHaveBeenCalled();
+    expect(checkpoint).toHaveBeenCalledTimes(names.length);
+    expect(changed()).toBe(false);
+    checkpoint.mockImplementationOnce(() => { throw new Error("cancel"); });
+    expect(resolve).toThrow("cancel");
+    check.mockClear();
+    view.realpath = () => "override";
+    expect(resolve()).toBeNull();
+    expect(check).not.toHaveBeenCalled();
+  } finally {
+    move.mockRestore();
+  }
+});
+
 test("one live listing proves child misses and ordinary non-directories, never the next proof", () => {
   const { rootDir, host, file, checkpoint } = fixture();
   const source = file("page.ts");
