@@ -816,6 +816,197 @@ describe("AureliaLanguageClient workspace ownership", () => {
     }
   });
 
+  test.each(["search", "manifest-read"] as const)("a stalled %s needs no new editor event to recover", async stage => {
+    vi.useFakeTimers();
+    const root = "file:///work/private-root";
+    const { vscode } = createVscodeApi({
+      workspaceFolders: [{ name: "app", uri: root }],
+      files: {
+        [root + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }),
+        [root + "/nested/package.json"]: "{}",
+      },
+    });
+    const first = deferred<void>();
+    let token: import("vscode").CancellationToken | undefined;
+    const search = vscode.workspace.findFiles;
+    const find = vi.spyOn(vscode.workspace, "findFiles").mockImplementationOnce(async (...args) => {
+      token = args[3];
+      const results = await search(...args);
+      if (stage === "search") await first.promise;
+      return results; // pretend even a cancelled provider can still deliver
+    });
+    const load = vi.spyOn(vscode.workspace.fs, "readFile");
+    if (stage === "manifest-read") load.mockImplementationOnce(async () => {
+      await first.promise;
+      return new TextEncoder().encode("{}"); // must not proceed to the next file
+    });
+    const harness = createClientHarness(new Map([[root, workspaceStatus("app-world")]]));
+    const support = new SupportReportService(stubExtensionContext(vscode), vscode as unknown as VscodeApi, {
+      transportMode: "worker", readLogTails: async () => ({ tails: [], failures: [] }),
+    });
+    const manager = createManager(vscode, harness, support);
+    const trace = () => manager.supportState(kind => kind).admission;
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(29_999);
+      expect(trace().current).toMatchObject({ phase: "activation-preflight", outcome: "pending" });
+      expect(harness.clients).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      await start;
+      const timedOut = trace().recent[0]!;
+      expect(timedOut).toMatchObject({ outcome: "timed-out", elapsedMs: 30_000 });
+      expect(manager.sessions).toHaveLength(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(manager.sessions).toHaveLength(1);
+      expect((await support.createReport()).firstWorkspaceStartupFailure).toMatchObject({
+        stage: "activation-preflight", code: "AURELIA_WORKSPACE_DISCOVERY_TIMEOUT",
+        nextSuccessfulStart: { incarnation: 1 },
+      });
+      expect(find).toHaveBeenCalledTimes(2);
+      expect(token?.isCancellationRequested).toBe(true);
+      expect(trace().recent[1]).toMatchObject({ reason: "discovery-retry", outcome: "completed" });
+      expect(timedOut).toMatchObject({ preflight: {
+        stage, searchMs: stage === "search" ? 30_000 : 0,
+        manifestReads: stage === "search" ? 0 : 1, manifestReadMs: stage === "search" ? 0 : 30_000,
+      } });
+      expect(JSON.stringify(trace())).not.toContain("private-root");
+      const activity = [find.mock.calls.length, load.mock.calls.length];
+      first.resolve();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect([find.mock.calls.length, load.mock.calls.length]).toEqual(activity);
+      expect(trace().recent[0]).toEqual(timedOut);
+      expect(harness.clients).toHaveLength(1);
+    } finally {
+      first.resolve();
+      await manager.stop();
+      support.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test("a restored entry point can consume a pending discovery retry without starting two clients", async () => {
+    vi.useFakeTimers();
+    const root = "file:///work/project";
+    const { vscode, recorded } = createVscodeApi({ workspaceFolders: [{ name: "app", uri: root }] });
+    const find = vi.spyOn(vscode.workspace, "findFiles").mockImplementationOnce(() => new Promise<never>(() => {}));
+    const harness = createClientHarness(new Map([[root, workspaceStatus("app-world")]]));
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(1);
+      const text = "import 'aurelia';";
+      recorded.fireDocumentOpened({
+        languageId: "typescript", uri: vscode.Uri.parse(root + "/main.ts"), getText: () => text, text,
+      });
+      await vi.advanceTimersByTimeAsync(35_000);
+      await start;
+      expect(find).toHaveBeenCalledTimes(2);
+      expect(manager.sessions.map(s => s.activationEvidence)).toEqual(["open-source-document"]);
+      expect(harness.clients).toHaveLength(1);
+      expect(manager.supportState(kind => kind).lifecycle.pendingDiscoveryRetryCount).toBe(0);
+    } finally { await manager.stop(); vi.useRealTimers(); }
+  });
+
+  test("discovery recovery is bounded even when search never answers; a real later event still works", async () => {
+    vi.useFakeTimers();
+    const root = "file:///work/app";
+    const { vscode, recorded } = createVscodeApi({
+      workspaceFolders: [{ name: "app", uri: root }],
+      files: { [root + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+    });
+    const harness = createClientHarness(new Map([[root, workspaceStatus("app-world")]]));
+    const manager = createManager(vscode, harness);
+    const find = vi.spyOn(vscode.workspace, "findFiles")
+      .mockImplementationOnce(() => new Promise<never>(() => {}))
+      .mockImplementationOnce(() => new Promise<never>(() => {}));
+    const report = () => manager.supportState(kind => kind);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await start;
+      expect(report().lifecycle.pendingDiscoveryRetryCount).toBe(1);
+      expect(manager.semanticSessionStateForUri(root + "/app.ts")).toBe(AureliaSemanticSessionState.Transitioning);
+      await vi.advanceTimersByTimeAsync(250_000);
+      expect(report().lifecycle.pendingDiscoveryRetryCount).toBe(0);
+      expect(report().admission.recent.map(row => row.outcome)).toEqual(["timed-out", "timed-out"]);
+      expect(find.mock.calls.map(args => args[3]?.isCancellationRequested)).toEqual([true, true]);
+      expect(harness.clients).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+      recorded.fileWatchers.find(event => event.globPattern === "**/package.json")!
+        .fireChange(vscode.Uri.parse(root + "/package.json"));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(manager.clientForUri(root + "/app.html")).toBe(harness.clients[0]!.raw);
+      expect(find).toHaveBeenCalledTimes(3);
+    } finally { await manager.stop(); vi.useRealTimers(); }
+  });
+
+  test.each(["reconcile", "disable", "stop"] as const)("a superseded search cannot claim a session after %s", async why => {
+    const root = "file:///work/app";
+    const configuration = { "aurelia.activationMode": "auto" };
+    const { vscode } = createVscodeApi({
+      workspaceFolders: [{ name: "app", uri: root }], configuration,
+      files: { [root + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+    });
+    const first = deferred<void>();
+    const search = vscode.workspace.findFiles;
+    const find = vi.spyOn(vscode.workspace, "findFiles").mockImplementationOnce(async (...args) => {
+      await first.promise;
+      return search(...args);
+    });
+    const read = vi.spyOn(vscode.workspace.fs, "readFile");
+    const harness = createClientHarness(new Map([[root, workspaceStatus("app-world")]]));
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.waitFor(() => expect(find).toHaveBeenCalledOnce());
+      if (why === "disable") configuration["aurelia.activationMode"] = "off";
+      await (why === "stop" ? manager.stop() : manager.reconcile());
+      await start;
+      expect(find.mock.calls[0]![3]?.isCancellationRequested).toBe(true);
+      first.resolve();
+      await new Promise(resolve => setImmediate(resolve));
+      expect(find).toHaveBeenCalledTimes(why === "reconcile" ? 2 : 1);
+      expect(read).toHaveBeenCalledTimes(why === "reconcile" ? 1 : 0);
+      expect(harness.clients).toHaveLength(why === "reconcile" ? 1 : 0);
+      expect(manager.supportState(kind => kind).admission.recent[0]).toMatchObject({
+        outcome: why === "stop" ? "stopped" : "superseded", preflight: { stage: "search", manifestReads: 0 },
+      });
+    } finally { first.resolve(); await manager.stop(); }
+  });
+
+  test("retrying a stalled parent re-evaluates its subtree, not a disjoint workspace", async () => {
+    vi.useFakeTimers();
+    const root = "file:///work/top";
+    const child = root + "/child";
+    const peer = "file:///work/peer";
+    const { vscode } = createVscodeApi({
+      workspaceFolders: [root, child, peer].map(uri => ({ name: uri, uri })),
+      files: {
+        [child + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }),
+        [peer + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }),
+      },
+    });
+    vi.spyOn(vscode.workspace, "findFiles").mockImplementationOnce(() => new Promise<never>(() => {}));
+    const harness = createClientHarness(new Map(), {
+      workspaceStatus: uri => workspaceStatus(uri === root ? "outside-aurelia" : "app-world"),
+    });
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(30_000);
+      await start;
+      const independent = manager.clientForUri(peer);
+      expect(independent).toBeDefined();
+      expect(manager.clientForUri(child)).toBeDefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(manager.clientForUri(root)).toBeUndefined();
+      expect(manager.clientForUri(child)).toBeDefined();
+      expect(manager.clientForUri(peer)).toBe(independent);
+      expect(harness.clients.find(c => c.raw === independent)!.sendRequest).toHaveBeenCalledOnce();
+      expect(harness.clients.find(c => c.workspaceUri === root)!.stop).toHaveBeenCalledOnce();
+    } finally { await manager.stop(); vi.useRealTimers(); }
+  });
+
   test.each(["activation-preflight", "project-root-hints"])("bounds a stalled %s without claiming it or stranding the sibling", async phase => {
     vi.useFakeTimers();
     const { vscode } = twoWorkspaceApi();

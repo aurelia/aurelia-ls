@@ -143,7 +143,7 @@ export interface StubVscodeApi {
       stat: (uri: StubUri) => Promise<{ type: number; uri: StubUri }>;
       readFile: (uri: StubUri) => Promise<Uint8Array>;
     };
-    findFiles: (include: unknown, exclude?: unknown, maxResults?: number) => Promise<StubUri[]>;
+    findFiles: (include: unknown, exclude?: unknown, maxResults?: number, token?: import("vscode").CancellationToken) => Promise<StubUri[]>;
     getConfiguration: (section: string, uri?: StubUri) => { get<T>(key: string, defaultValue: T): T };
     onDidChangeWorkspaceFolders: (listener: () => void) => Disposable;
     onDidChangeConfiguration: (listener: (event: {
@@ -614,9 +614,11 @@ export function createVscodeApi(options: CreateVscodeApiOptions = {}): { vscode:
       const expectedBaseName = pattern.pattern?.startsWith("**/")
         ? pattern.pattern.slice(3)
         : null;
+      const names = expectedBaseName?.startsWith("{") && expectedBaseName.endsWith("}")
+        ? expectedBaseName.slice(1, -1).split(",") : [expectedBaseName];
       const matches = [...files.keys()]
         .filter((file) => base == null || pathIsWithin(file, base.fsPath))
-        .filter((file) => expectedBaseName == null || path.basename(file) === expectedBaseName)
+        .filter((file) => expectedBaseName == null || names.includes(path.basename(file)))
         .map((file) => createUri(`file://${file}`));
       return maxResults == null ? matches : matches.slice(0, maxResults);
     },

@@ -1,6 +1,7 @@
 import path from "node:path";
-import type { TextDocument, Uri, WorkspaceFolder } from "vscode";
+import type { CancellationToken, TextDocument, Uri, WorkspaceFolder } from "vscode";
 import type { WorkspaceStatusResponse } from "@aurelia-ls/language-server/protocol";
+import type { ActivationTrace } from "./admission-trace.js";
 import type { VscodeApi } from "./vscode-api.js";
 import {
   canonicalWorkspaceHostPath,
@@ -91,9 +92,8 @@ export function readWorkspaceActivationTopology(vscode: VscodeApi): WorkspaceAct
   );
 }
 
-const PACKAGE_MANIFEST_GLOB = "**/package.json";
-const NATIVE_PROJECT_CONFIGURATION_GLOB = "**/aurelia.project.json";
-const PACKAGE_MANIFEST_EXCLUDE_GLOB = "**/{node_modules,dist,out,coverage,.git}/**";
+const ACTIVATION_GLOB = "**/{aurelia.project.json,package.json}";
+const ACTIVATION_EXCLUDE_GLOB = "**/{node_modules,dist,out,coverage,.git}/**";
 const PACKAGE_MANIFEST_EXCLUDED_DIRECTORIES = new Set(["node_modules", "dist", "out", "coverage", ".git"]);
 const AURELIA_FACADE_IMPORT = /(?:from\s*|import\s*(?:\(\s*)?|require\s*\()\s*["'](?:aurelia|@aurelia\/runtime-html)["']/;
 const SOURCE_LANGUAGE_IDS = new Set([
@@ -107,6 +107,9 @@ export async function readWorkspaceActivationAdmission(
   vscode: VscodeApi,
   folder: WorkspaceFolder,
   excludedFolders: readonly WorkspaceFolder[] = [],
+  { token, trace, current }: {
+    readonly token?: CancellationToken; readonly trace?: ActivationTrace; readonly current?: () => boolean;
+  } = {},
 ): Promise<WorkspaceActivationAdmission | null> {
   const mode = readWorkspaceActivationMode(vscode, folder);
   if (mode === AureliaActivationMode.Off) {
@@ -120,11 +123,22 @@ export async function readWorkspaceActivationAdmission(
       nativeProjectConfigurationUris: [],
     };
   }
-  const nativeProjectConfigurationUris = await readWorkspaceNativeProjectConfigurationUris(
-    vscode,
-    folder,
-    excludedFolders,
+  // Supersession is synchronous; its cancellation signal can still be
+  // queued when the provider resolves in the very same turn.
+  const revoked = () => token?.isCancellationRequested || current?.() === false;
+  trace?.enter("search");
+  const candidates = await vscode.workspace.findFiles(
+    new vscode.RelativePattern(folder, ACTIVATION_GLOB),
+    new vscode.RelativePattern(folder, ACTIVATION_EXCLUDE_GLOB),
+    undefined, token,
   );
+  if (revoked()) return null;
+  trace?.enter("selection");
+  const nativeProjectConfigurationUris = nativeConfigurations(vscode, folder, excludedFolders, candidates);
+  if (trace) {
+    trace.searchResults = candidates.length;
+    trace.configurations = nativeProjectConfigurationUris.length;
+  }
   if (nativeProjectConfigurationUris.length > 0) {
     return {
       folder,
@@ -133,7 +147,10 @@ export async function readWorkspaceActivationAdmission(
       nativeProjectConfigurationUris,
     };
   }
-  if (await workspaceHasAureliaManifest(vscode, folder)) {
+  const manifests = candidates.filter(uri => isWorkspaceProjectManifestUri(folder, uri)
+    && !excludedFolders.some(excluded => workspaceFolderContainsUri(excluded, uri)));
+  if (trace) trace.manifests = manifests.length;
+  if (await workspaceHasAureliaManifest(vscode, manifests, revoked, trace)) {
     return {
       folder,
       mode,
@@ -141,7 +158,9 @@ export async function readWorkspaceActivationAdmission(
       nativeProjectConfigurationUris,
     };
   }
-  if (workspaceHasOpenAureliaSource(vscode, folder)) {
+  if (revoked()) return null;
+  trace?.enter("open-source");
+  if (workspaceHasOpenAureliaSource(vscode, folder, excludedFolders)) {
     return {
       folder,
       mode,
@@ -267,40 +286,49 @@ function workspaceRelativeUriSegments(folder: WorkspaceFolder, uri: Uri): readon
     .filter((segment) => segment.length > 0);
 }
 
-async function workspaceHasAureliaManifest(vscode: VscodeApi, folder: WorkspaceFolder): Promise<boolean> {
-  const manifests = await vscode.workspace.findFiles(
-    new vscode.RelativePattern(folder, PACKAGE_MANIFEST_GLOB),
-    new vscode.RelativePattern(folder, PACKAGE_MANIFEST_EXCLUDE_GLOB),
-  );
+async function workspaceHasAureliaManifest(
+  vscode: VscodeApi, manifests: Uri[], revoked: () => boolean, trace?: ActivationTrace,
+): Promise<boolean> {
+  // VS Code can return a different order each time. Try the root package
+  // before spending reads on workspaces under it. A negative is not final.
+  manifests.sort((a, b) => a.path.length - b.path.length || a.path.localeCompare(b.path));
   for (const manifestUri of manifests) {
+    if (revoked()) break;
+    trace?.enter("manifest-read");
+    let bytes: Uint8Array;
     try {
-      const bytes = await vscode.workspace.fs.readFile(manifestUri);
+      bytes = await vscode.workspace.fs.readFile(manifestUri);
+    } catch {
+      if (trace) trace.failedReads++;
+      continue;
+    } finally {
+      trace?.enter("selection");
+    }
+    // Unlike findFiles, fs.readFile has no cancellation token.
+    if (revoked()) break;
+    try {
       const manifest = JSON.parse(new TextDecoder().decode(bytes)) as unknown;
       if (manifestDeclaresAurelia(manifest)) {
         return true;
       }
     } catch {
       // Malformed or transient manifests are not activation proof; semantic diagnostics own their reporting.
+      if (trace) trace.malformed++;
     }
   }
   return false;
 }
 
-async function readWorkspaceNativeProjectConfigurationUris(
+function nativeConfigurations(
   vscode: VscodeApi,
   folder: WorkspaceFolder,
   excludedFolders: readonly WorkspaceFolder[],
-): Promise<readonly Uri[]> {
+  candidates: readonly Uri[],
+): readonly Uri[] {
   // Presence is cheap activation evidence only. Parsing and validity belong to
   // semantic-runtime so the client cannot become a second config authority.
-  const diskConfigurations = await vscode.workspace.findFiles(
-    new vscode.RelativePattern(folder, NATIVE_PROJECT_CONFIGURATION_GLOB),
-    new vscode.RelativePattern(folder, PACKAGE_MANIFEST_EXCLUDE_GLOB),
-  );
-  const openConfigurations = vscode.workspace.textDocuments
-    .map((document) => document.uri)
-    .filter((uri) => isWorkspaceNativeProjectConfigurationUri(folder, uri));
-  const configurations = [...openConfigurations, ...diskConfigurations]
+  const open = vscode.workspace.textDocuments.map(document => document.uri);
+  const configurations = [...open, ...candidates]
     .filter((uri) => isWorkspaceNativeProjectConfigurationUri(folder, uri))
     .filter((uri) => !excludedFolders.some((excluded) => workspaceFolderContainsUri(excluded, uri)));
   const byIdentity = new Map<string, Uri>();
@@ -331,10 +359,13 @@ function isAureliaPackageName(name: string): boolean {
   return name === "aurelia" || name.startsWith("@aurelia/");
 }
 
-export function workspaceHasOpenAureliaSource(vscode: VscodeApi, folder: WorkspaceFolder): boolean {
+export function workspaceHasOpenAureliaSource(
+  vscode: VscodeApi, folder: WorkspaceFolder, excludedFolders: readonly WorkspaceFolder[] = [],
+): boolean {
   return vscode.workspace.textDocuments.some((document) =>
     isCandidateSourceDocument(document)
     && workspaceFolderContainsUri(folder, document.uri)
+    && !excludedFolders.some(excluded => workspaceFolderContainsUri(excluded, document.uri))
     && AURELIA_FACADE_IMPORT.test(document.getText())
   );
 }

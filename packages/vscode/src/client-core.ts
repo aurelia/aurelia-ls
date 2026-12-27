@@ -61,7 +61,7 @@ import {
   workspaceStatusConfirmsSessionRetention,
 } from "./workspace-activation.js";
 import { documentUriIdentityKey } from "./core/uri-identity.js";
-import { AdmissionTrace, type AdmissionReason, type AdmissionPhase } from "./admission-trace.js";
+import { ActivationTrace, AdmissionTrace, type AdmissionReason, type AdmissionPhase } from "./admission-trace.js";
 
 export interface AureliaLanguageClientSession {
   readonly workspace: AureliaWorkspaceIdentity;
@@ -120,6 +120,7 @@ export interface AureliaLanguageClientSupportState {
     readonly lifecycleGeneration: number;
     readonly pendingGlobalReconciliation: boolean;
     readonly pendingTopologyChangeCount: number;
+    readonly pendingDiscoveryRetryCount: number;
     readonly retiringClientCount: number;
     readonly transitioningClientCount: number;
     readonly clientFreeRecoveryCount: number;
@@ -361,6 +362,8 @@ export class AureliaLanguageClient {
   #sourceAdmissionTimer: ReturnType<typeof setTimeout> | null = null;
   readonly #pendingOpenFolders = new Set<string>();
   readonly #pendingAdmissionKeys = new Set<string>();
+  readonly #discoveryRetries = new Set<string>();
+  #discoveryRetryTimer?: ReturnType<typeof setTimeout>;
   #waitingForSourceAdmission = false;
   #pendingSourceReconfirmation = false;
   readonly #latestTopologyByClient = new Map<LanguageClient, { fingerprint: string; changed: LifecycleIntent }>();
@@ -464,6 +467,7 @@ export class AureliaLanguageClient {
         lifecycleGeneration: this.#lifecycleIntent.generation,
         pendingGlobalReconciliation: this.#pendingGlobalReconciliation,
         pendingTopologyChangeCount: this.#pendingTopologyChanges.size,
+        pendingDiscoveryRetryCount: this.#discoveryRetries.size,
         retiringClientCount: this.#retirements.size,
         transitioningClientCount: this.#transitioningSemanticScopes.size,
         clientFreeRecoveryCount: [...this.#workspaceRecoveries.values()]
@@ -506,13 +510,14 @@ export class AureliaLanguageClient {
     if (this.#unavailableSessionForUri(target) != null || recovery?.session === null) {
       return AureliaSemanticSessionState.Unavailable;
     }
-    if (this.#pendingAdmissionKeys.size > 0 || this.#pendingOpenFolders.size > 0) {
+    if (this.#pendingAdmissionKeys.size || this.#pendingOpenFolders.size || this.#discoveryRetries.size) {
       const topology = readWorkspaceActivationTopology(this.#vscode);
       if (!topology.isDisabled(target) && topology.folders.some(folder => {
         if (!workspaceFolderContainsUri(folder, target)) return false;
         const key = workspaceFolderKey(folder);
-        return this.#pendingAdmissionKeys.has(key)
-          || (this.#pendingOpenFolders.has(key) && workspaceHasOpenAureliaSource(this.#vscode, folder));
+        return this.#pendingAdmissionKeys.has(key) || this.#discoveryRetries.has(key)
+          || (this.#pendingOpenFolders.has(key)
+            && workspaceHasOpenAureliaSource(this.#vscode, folder, topology.excludedFoldersFor(folder)));
       })) return AureliaSemanticSessionState.Transitioning;
     }
     const transitioningSessions = new Map<LanguageClient, AureliaLanguageClientSession>();
@@ -712,6 +717,9 @@ export class AureliaLanguageClient {
     this.#pendingTopologyChanges.clear();
     this.#pendingOpenFolders.clear();
     this.#pendingAdmissionKeys.clear();
+    clearTimeout(this.#discoveryRetryTimer);
+    this.#discoveryRetryTimer = undefined;
+    this.#discoveryRetries.clear();
     this.#pendingSourceReconfirmation = false;
     this.#pendingGlobalReconciliation = false;
     this.#latestTopologyByClient.clear();
@@ -885,13 +893,16 @@ export class AureliaLanguageClient {
   #consumePendingOpens(): boolean {
     // Both debounce paths must transfer source-only rename protection to
     // the next preflight before relinquishing the pending-open keys.
+    if (!this.#pendingOpenFolders.size) return false;
     let needsAdmission = false;
-    for (const folder of this.#vscode.workspace.workspaceFolders ?? []) {
+    const topology = readWorkspaceActivationTopology(this.#vscode);
+    for (const folder of topology.folders) {
       const key = workspaceFolderKey(folder);
       if (!this.#pendingOpenFolders.has(key) || this.sessionForUri(folder.uri) != null
-        || this.#isDisabledUri(folder.uri) || this.#workspaceRecoveryForUri(folder.uri) != null) continue;
+        || topology.isDisabled(folder.uri) || this.#workspaceRecoveryForUri(folder.uri) != null) continue;
       needsAdmission = true;
-      if (workspaceHasOpenAureliaSource(this.#vscode, folder)) this.#pendingAdmissionKeys.add(key);
+      const excluded = topology.excludedFoldersFor(folder);
+      if (workspaceHasOpenAureliaSource(this.#vscode, folder, excluded)) this.#pendingAdmissionKeys.add(key);
     }
     this.#pendingOpenFolders.clear();
     return needsAdmission;
@@ -1028,15 +1039,61 @@ export class AureliaLanguageClient {
     return delivered;
   }
 
+  /** A timed-out search is not a negative result, nor a server crash.
+   * Retry after the current pass, without invalidating sibling startups.
+   * A real intervening pass over this folder consumes the same opportunity. */
+  #scheduleDiscoveryRetry(): void {
+    if (!this.#acceptingLifecycleRequests || this.#discoveryRetryTimer || !this.#discoveryRetries.size) return;
+    const timer = setTimeout(() => {
+      const intent = this.#lifecycleIntent;
+      void this.#enqueueTransition(async () => {
+        if (!this.#isCurrentLifecycle(intent) || !this.#discoveryRetries.size) return;
+        const topology = readWorkspaceActivationTopology(this.#vscode);
+        const workspaceKeys = new Set<string>();
+        for (const key of this.#discoveryRetries) {
+          const folder = topology.folders.find(candidate => workspaceFolderKey(candidate) === key);
+          if (!folder || topology.isDisabled(folder.uri) || this.sessionForUri(folder.uri)
+            || this.#workspaceRecoveries.has(key)) {
+            this.#discoveryRetries.delete(key);
+            continue;
+          }
+          // A recovered parent can displace an admitted descendant. Keep
+          // the normal fallback if semantic confirmation rejects the parent.
+          for (const sibling of containmentConnectedWorkspaceKeys(topology.folders, folder)) workspaceKeys.add(sibling);
+        }
+        if (!workspaceKeys.size) return;
+        const release = this.#retainTransitioningSemanticScopes();
+        try {
+          await this.#reconcileSessions(false, intent, { workspaceKeys }, "discovery-retry");
+        } finally {
+          release();
+        }
+      }).catch(error => {
+        this.#discoveryRetries.clear();
+        this.#logger.warn(`[client] workspace discovery retry failed: ${errorMessage(error)}`);
+      }).finally(() => {
+        if (this.#discoveryRetryTimer !== timer) return;
+        this.#discoveryRetryTimer = undefined;
+        this.#scheduleDiscoveryRetry();
+      });
+    }, 0);
+    timer.unref?.();
+    this.#discoveryRetryTimer = timer;
+  }
+
   async #reconcileSessions(
     reconfirmExisting: boolean,
     intent: LifecycleIntent,
     scope: ReconcileScope | null = null,
     reason: AdmissionReason = "topology",
   ): Promise<void> {
+    const retrying = [...this.#discoveryRetries].filter(key => scope == null || scope.workspaceKeys.has(key));
     try {
       await this.#admitSessions(reconfirmExisting, intent, scope, reason);
     } finally {
+      if (this.#isCurrentLifecycle(intent)) {
+        for (const key of retrying) this.#discoveryRetries.delete(key);
+      }
       // Only a superseding global pass can inherit still-pending candidates.
       if (this.#isCurrentLifecycle(intent) || !this.#pendingGlobalReconciliation) this.#pendingAdmissionKeys.clear();
     }
@@ -1062,18 +1119,32 @@ export class AureliaLanguageClient {
       const mode = topology.modeFor(folder);
       let admission: WorkspaceActivationAdmission | null = null;
       if (!topology.isDisabled(folder.uri)) {
+        const cancellation = new this.#vscode.CancellationTokenSource();
+        const preflight = new ActivationTrace(LANGUAGE_SERVER_START_TIMEOUT_MS);
+        let completed = false;
         try {
           const result = await this.#admissionStep(
             intent, key, reason, "activation-preflight",
-            () => readWorkspaceActivationAdmission(this.#vscode, folder, topology.excludedFoldersFor(folder)),
+            () => readWorkspaceActivationAdmission(this.#vscode, folder, topology.excludedFoldersFor(folder), {
+              token: cancellation.token, trace: preflight, current: () => this.#isCurrentLifecycle(intent),
+            }),
+            { preflight },
           );
           if (result.status === "invalidated") return;
+          completed = true;
           admission = result.value;
         } catch (error) {
           if (this.#isCurrentLifecycle(intent)) {
             this.#supportReport?.recordWorkspaceStartupFailure(key, "activation-preflight", null, error);
+            if (!existing && reason !== "discovery-retry" && !this.#workspaceRecoveries.has(key)) {
+              this.#discoveryRetries.add(key);
+              this.#scheduleDiscoveryRetry();
+            }
           }
           this.#logger.warn(`[client] activation preflight failed for ${key}: ${errorMessage(error)}`);
+        } finally {
+          if (!completed) cancellation.cancel();
+          cancellation.dispose();
         }
       }
       if (!this.#isCurrentLifecycle(intent)) return;
@@ -1171,6 +1242,10 @@ export class AureliaLanguageClient {
         if (!(error instanceof AdmissionTimeout)) throw error;
         this.#logger.warn(`[client] workspace discovery failed for ${key}: ${errorMessage(error)}`);
         this.#supportReport?.recordWorkspaceStartupFailure(key, "activation-preflight", admission.evidence, error);
+        if (!previousSessions.has(key) && reason !== "discovery-retry" && !this.#workspaceRecoveries.has(key)) {
+          this.#discoveryRetries.add(key);
+          this.#scheduleDiscoveryRetry();
+        }
         this.#pendingAdmissionKeys.delete(key);
         continue;
       }
@@ -1385,6 +1460,7 @@ export class AureliaLanguageClient {
     operation: () => Promise<T>,
     options: {
       attempt?: number;
+      preflight?: ActivationTrace;
       deadline?: (timerFired?: boolean) => { remaining: number; budget: number };
       superseded?: Promise<void>;
       evaluate?: (value: T) => "confirmed" | "rejected";
@@ -1392,7 +1468,7 @@ export class AureliaLanguageClient {
     } = {},
   ): Promise<LifecycleAwaitResult<T>> {
     if (!this.#isCurrentLifecycle(intent)) return { status: "invalidated" };
-    const finish = this.#admission.begin(key, intent.generation, reason, phase, options.attempt);
+    const finish = this.#admission.begin(key, intent.generation, reason, phase, options.attempt, options.preflight);
     const invalidated = (): LifecycleAwaitResult<T> => {
       finish(this.#acceptingLifecycleRequests ? "superseded" : "stopped");
       return { status: "invalidated" };
