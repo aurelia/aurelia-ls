@@ -92,8 +92,12 @@ describe('Ordered answer validation', () => {
     expect(scalar).toHaveBeenCalledOnce();
     groups.length = 0;
     const interrupted = new ComputationReadValidationScope();
+    const late = reads[17]!;
     checkpoint = () => {
       expect(() => interrupted.validateAll(reads)).toThrow(/cycle/);
+      // Reentrant validation must not seed the scope with a different
+      // sibling's old answer just before the host observes its replacement.
+      expect(() => interrupted.validate(late)).toThrow(/cycle/);
       throw new Error('cancelled');
     };
     expect(() => interrupted.validateAll(reads)).toThrow('cancelled');
@@ -101,7 +105,6 @@ describe('Ordered answer validation', () => {
     expect(interrupted.validateAll(reads).every(v => v.isCurrent)).toBe(true);
     expect(start().commit().state).toBe(ComputationCommitState.Committed);
     expect(groups).toEqual([30, 30, 30]);
-    const late = reads[17]!;
     if (!('fileName' in late.descriptor)) throw new Error('Expected file lookup.');
     const name = late.descriptor.fileName;
     checkpoint = () => { present.add(name); };

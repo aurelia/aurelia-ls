@@ -496,10 +496,11 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
       const current = this.authority.currentnessForRead(read.descriptor);
       return current.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated;
     };
-    const answers = file
+    const sample = () => file
       ? view.sampleSiblingExistence!(directory, paths, check)
       : folder ? view.sampleDirectoryExistence!(paths, check)
       : view.sampleSiblingRealpath!(directory, paths, check);
+    const answers = receipt ? sample() : scope.sampleTogether(reads, sample);
     if (answers == null ? checked !== 0 : answers.length !== paths.length || checked !== paths.length) {
       throw new Error('Incomplete project-input observation.');
     }

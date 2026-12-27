@@ -214,6 +214,24 @@ export class ComputationReadValidationScope {
     return results;
   }
 
+  /** @internal The first read is already validating. While its host samples
+   * the rest, reentry on any of them is a cycle, not an earlier proof that
+   * may hide a contradictory observation. A repeated identity stays scalar. */
+  sampleTogether<T>(reads: readonly ComputationRead[], sample: () => T): T | null {
+    const pending: string[] = [];
+    try {
+      for (let i = 1; i < reads.length; i++) {
+        const identity = computationReadValidationIdentity(reads[i]!);
+        if (this.activeIdentities.has(identity) || this.validationsByIdentity.has(identity)) return null;
+        this.activeIdentities.add(identity);
+        pending.push(identity);
+      }
+      return sample();
+    } finally {
+      for (const identity of pending) this.activeIdentities.delete(identity);
+    }
+  }
+
   /** @internal No external calls between adjacent validations. */
   validateInOrder(
     reads: readonly ComputationRead[],
