@@ -566,12 +566,10 @@ class StaticEvaluationAmbientGlobalGeneration implements ComputationRead {
     }
     const generationAdmitted = this.owner.isAdmitted(this);
     const invalidInputs = generationAdmitted
-      ? [
+      ? scope.validateAll([
           ...this.project.readRegisteredInputs(),
           ...this.inputReadScope.readRegisteredInputs(),
-        ]
-          .map((read) => scope.validate(read))
-          .filter((validation) => !validation.isCurrent)
+        ]).filter((validation) => !validation.isCurrent)
       : [];
     const isCurrent = generationAdmitted && invalidInputs.length === 0;
     return {
@@ -788,13 +786,11 @@ export class StaticProjectEvaluationGeneration<TContext> implements ComputationR
     }
     const generationAdmitted = this.owner.isAdmitted(this);
     const invalidInputs = generationAdmitted
-      ? [
+      ? scope.validateAll([
           ...this.project.readRegisteredInputs(),
           this.profile,
           ...this.baseline.readRegisteredInputs(),
-        ]
-          .map((read) => scope.validate(read))
-          .filter((validation) => !validation.isCurrent)
+        ]).filter((validation) => !validation.isCurrent)
       : [];
     const isCurrent = generationAdmitted && invalidInputs.length === 0;
     return {

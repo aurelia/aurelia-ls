@@ -5,6 +5,8 @@ import path from 'node:path';
 import { describe, expect, test, vi } from 'vitest';
 
 import { SemanticSourceWorldInputReceipt } from '../src/boot/source-world.js';
+import { ComputationCommitState, ComputationLifecycleRegistry, ComputationReadValidationScope } from '../src/kernel/computation-lifecycle.js';
+import { KernelStore } from '../src/kernel/store.js';
 import {
   type ExistingProjectInputProbe,
   NodeSemanticRuntimeProjectInputHost,
@@ -54,6 +56,65 @@ function changed(fileName: string) {
 }
 
 describe('Ordered answer validation', () => {
+  test('sealed computations sample siblings but compare each exact input and keep the last witness veto', () => {
+    const { host } = fixture();
+    const present = new Set<string>();
+    let checkpoint: () => void = () => {};
+    const groups: number[] = [];
+    const scalar = vi.fn((name: string) => present.has(name));
+    const authority = new SemanticRuntimeProjectInputAuthority({
+      ...host, fileExists: scalar,
+      createValidationView: () => ({
+        ...host, fileExists: scalar,
+        sampleSiblingExistence(_directory, files, check) {
+          groups.push(files.length);
+          files.forEach((_, i) => { expect(check(i)).toBe(true); });
+          checkpoint();
+          return files.map(name => present.has(name));
+        },
+      }),
+    });
+    const generation = authority.capture(project);
+    generation.host.readFile(file);
+    for (let i = 0; i < 30; i++) generation.host.fileExists(path.join(project.rootDir, 'candidate-' + i + '.ts'));
+    const reads = generation.readRegisteredInputs();
+    const lifecycle = new ComputationLifecycleRegistry(new KernelStore('input-sequence'));
+    const start = () => {
+      const run = lifecycle.begin({ kind: 'test', reconciliationKey: 'example', summary: 'sample' });
+      for (const read of reads) run.observe(read);
+      return run;
+    };
+    scalar.mockClear();
+    const scope = new ComputationReadValidationScope();
+    expect(scope.validate(reads[15]!).isCurrent).toBe(true);
+    expect(scope.validateAll(reads).every(v => v.isCurrent)).toBe(true);
+    expect(groups).toEqual([14, 15]); // a previously validated leaf breaks the run
+    expect(scalar).toHaveBeenCalledOnce();
+    groups.length = 0;
+    const interrupted = new ComputationReadValidationScope();
+    checkpoint = () => {
+      expect(() => interrupted.validateAll(reads)).toThrow(/cycle/);
+      throw new Error('cancelled');
+    };
+    expect(() => interrupted.validateAll(reads)).toThrow('cancelled');
+    checkpoint = () => {};
+    expect(interrupted.validateAll(reads).every(v => v.isCurrent)).toBe(true);
+    expect(start().commit().state).toBe(ComputationCommitState.Committed);
+    expect(groups).toEqual([30, 30, 30]);
+    const late = reads[17]!;
+    if (!('fileName' in late.descriptor)) throw new Error('Expected file lookup.');
+    const name = late.descriptor.fileName;
+    checkpoint = () => { present.add(name); };
+    const stale = start().commit();
+    expect(stale.state).toBe(ComputationCommitState.RejectedInputsChanged);
+    expect(stale.transition.invalidReads.map(read => read.readKey)).toEqual([late.readKey]);
+    present.clear();
+    checkpoint = () => { authority.advance(); };
+    const revoked = start().commit();
+    expect(revoked.state).toBe(ComputationCommitState.RejectedInputsChanged);
+    expect(revoked.transition.invalidReads).toHaveLength(30);
+  });
+
   test('directory runs recheck every nested locator without borrowing a file sample or an earlier proof', () => {
     const { host, policy } = fixture();
     const names = Array.from({ length: 130 }, (_, i) =>

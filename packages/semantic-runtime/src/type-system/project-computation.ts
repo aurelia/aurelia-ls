@@ -229,13 +229,11 @@ export class TypeSystemProjectGeneration implements ComputationRead {
     }
     const generationAdmitted = this.owner.isAdmitted(this);
     const invalidInputs = generationAdmitted
-      ? [
+      ? scope.validateAll([
           ...this.project.readRegisteredInputs(),
           this.evaluationSources,
           ...this.typeSystem.readRegisteredInputs(),
-        ]
-          .map((read) => scope.validate(read))
-          .filter((validation) => !validation.isCurrent)
+        ]).filter((validation) => !validation.isCurrent)
       : [];
     const isCurrent = generationAdmitted && invalidInputs.length === 0;
     return {

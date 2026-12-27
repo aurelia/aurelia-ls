@@ -342,6 +342,14 @@ const PUSH_OBSERVED_CURRENTNESS: SemanticRuntimeProjectInputPushObservedCurrentn
 // no editor reference or callback. A revoked grant can never become current.
 const existenceGrants = new WeakMap<SemanticRuntimeProjectInputPushObservedCurrentness, boolean>();
 
+// Never a validity result. These physical samples belong only to one
+// immediate sequence, not even to other checks in the same scope.
+const samples = new WeakMap<object, {
+  readonly start: number;
+  readonly reads: readonly SemanticRuntimeProjectInputRead[];
+  readonly answers: readonly boolean[] | null;
+}>();
+
 /** Exact positive or negative host read retained by one project-input generation. */
 export class SemanticRuntimeProjectInputRead implements ComputationRead {
   readonly domain = 'project-input';
@@ -366,7 +374,8 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
 
   validate(scope?: ComputationReadValidationScope): ComputationReadValidation {
     if (!this.currentnessWitness.isCurrent()) return this.revoked();
-    const result = this.compareValue(this.currentnessAuthority, scope);
+    const sample = scope && this.adjacentSample(scope);
+    const result = sample === undefined ? this.compareValue(this.currentnessAuthority, scope) : this.compareCurrent(sample);
     // A pull can synchronously publish an event while returning identical bytes.
     return this.currentnessWitness.isCurrent() ? result : this.revoked();
   }
@@ -407,7 +416,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
       // checks. Do not ask for a second listing for file alternatives.
       const first = reads[i]!;
       const run = use === 'source-world' && first.kind === SemanticRuntimeProjectInputReadKind.FileExistence
-        ? null : first.existenceRun(reads, i, scope);
+        ? null : first.existenceRun(scope, offset => reads[i + offset], true);
       if (run?.answers != null) {
         for (const found of run.answers) {
           const item = reads[i++]!;
@@ -415,7 +424,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
         }
       } else {
         // Even if a host declines, scan each run only once.
-        const end = i + (run?.length ?? 1);
+        const end = i + (run?.reads.length ?? 1);
         while (i < end) {
           const item = reads[i++]!;
           const validation = item.validateObservedValue(scope);
@@ -425,11 +434,30 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     }
   }
 
+  private adjacentSample(scope: ComputationReadValidationScope): boolean | undefined {
+    if (this.kind !== SemanticRuntimeProjectInputReadKind.FileExistence
+      && this.kind !== SemanticRuntimeProjectInputReadKind.DirectoryExistence) return undefined;
+    if (!this.authority.currentValidationView(scope)) return undefined;
+    const sequence = scope.sequenceFor(this, SemanticRuntimeProjectInputRead.prototype);
+    if (!sequence) return undefined;
+    const { token, index } = sequence;
+    const previous = samples.get(token);
+    if (previous?.reads[index - previous.start] === this) return previous.answers?.[index - previous.start];
+    const run = this.existenceRun(scope, offset => {
+      const read = sequence.following(offset);
+      return read instanceof SemanticRuntimeProjectInputRead
+        && read.currentnessWitness === this.currentnessWitness ? read : undefined;
+    }, false);
+    if (!run) return undefined;
+    samples.set(token, { start: index, ...run });
+    return run.answers?.[0];
+  }
+
   private existenceRun(
-    reads: readonly SemanticRuntimeProjectInputRead[],
-    start: number,
     scope: ComputationReadValidationScope,
-  ): { readonly length: number; readonly answers: readonly boolean[] | null } | null {
+    following: (offset: number) => SemanticRuntimeProjectInputRead | undefined,
+    receipt: boolean,
+  ) {
     const kind = this.descriptor.kind;
     if ((kind !== SemanticRuntimeProjectInputReadKind.FileExistence
       && kind !== SemanticRuntimeProjectInputReadKind.DirectoryExistence)
@@ -442,20 +470,23 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     const paths = [first];
     // Keep cancellation responsive even when every lookup must fall back
     // to the scalar host after the last checkpoint of this run.
-    for (let index = start + 1; index < reads.length && paths.length < 128; index++) {
-      const read = reads[index]!;
-      if (read.kind !== kind || read.authority !== this.authority
+    const reads: SemanticRuntimeProjectInputRead[] = [this];
+    for (let index = 1; index < 128; index++) {
+      const read = following(index);
+      if (!read || read.kind !== kind || read.authority !== this.authority
         || read.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated
         || (file && path.dirname(descriptorPath(read.descriptor)) !== directory)) break;
       paths.push(descriptorPath(read.descriptor));
+      reads.push(read);
     }
     // Small groups seldom repay a typed listing, especially on Windows.
-    if (paths.length < 10) return { length: paths.length, answers: null };
+    if (paths.length < 10) return { reads, answers: null };
     let checked = 0;
     const check = (index: number) => {
       if (index !== checked || index >= paths.length) throw new Error('Out-of-order existence observation.');
       checked++;
-      const read = reads[start + index]!;
+      if (!receipt) return this.currentnessWitness.isCurrent();
+      const read = reads[index]!;
       const current = this.authority.currentnessForRead(read.descriptor);
       return current.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated;
     };
@@ -465,7 +496,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     if (answers == null ? checked !== 0 : answers.length !== paths.length || checked !== paths.length) {
       throw new Error('Incomplete existence observation.');
     }
-    return { length: paths.length, answers };
+    return { reads, answers };
   }
 
   /** Once the caller has checked its required witness, pull only mutable defaults or changes of evidence. */
@@ -483,7 +514,10 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     currentness: SemanticRuntimeProjectInputReadCurrentness,
     scope?: ComputationReadValidationScope,
   ): ComputationReadValidation {
-    const current = this.currentValue(currentness, scope);
+    return this.compareCurrent(this.currentValue(currentness, scope));
+  }
+
+  private compareCurrent(current: ProjectInputReadValue): ComputationReadValidation {
     const isCurrent = sameProjectInputReadValue(this.value, current);
     return {
       isCurrent,
@@ -904,9 +938,8 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
   }
 
   validatePullValidatedInScope(validationScope: ComputationReadValidationScope): readonly ComputationReadValidation[] {
-    return [...this.pullValidatedReadsByKey.values()]
-      .sort((left, right) => left.readKey.localeCompare(right.readKey))
-      .map((read) => validationScope.validate(read));
+    return validationScope.validateAll([...this.pullValidatedReadsByKey.values()]
+      .sort((left, right) => left.readKey.localeCompare(right.readKey)));
   }
 
   /** Reuse one generation-owned host sample across every consumer scope rebasing the same logical read. */

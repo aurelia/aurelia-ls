@@ -185,6 +185,52 @@ export interface ComputationReadValidation {
 export class ComputationReadValidationScope {
   private readonly validationsByIdentity = new Map<string, ComputationReadValidation>();
   private readonly activeIdentities = new Set<string>();
+  private sequence: { readonly token: object; readonly reads: readonly ComputationRead[]; index: number } | null = null;
+
+  /** @internal Look ahead only from the actual validator of the current
+   * read. A memoized or active leaf ends the run. Every read still goes
+   * through validate(), including cycle detection and sealed callbacks. */
+  sequenceFor(source: ComputationRead, prototype: ComputationRead) {
+    const sequence = this.sequence;
+    if (!sequence || SealedComputationRead.sourceFor(sequence.reads[sequence.index]!, prototype) !== source) return null;
+    const index = sequence.index;
+    return {
+      token: sequence.token,
+      index,
+      following: (offset: number) => {
+        if (sequence !== this.sequence || index !== sequence.index || offset < 1) return undefined;
+        const read = sequence.reads[index + offset];
+        if (!read || read.domain !== source.domain) return undefined;
+        const identity = computationReadValidationIdentity(read);
+        if (this.activeIdentities.has(identity) || this.validationsByIdentity.has(identity)) return undefined;
+        return SealedComputationRead.sourceFor(read, prototype);
+      },
+    };
+  }
+
+  validateAll(reads: readonly ComputationRead[]): ComputationReadValidation[] {
+    const results: ComputationReadValidation[] = [];
+    this.validateInOrder(reads, (_read, result) => results.push(result));
+    return results;
+  }
+
+  /** @internal No external calls between adjacent validations. */
+  validateInOrder(
+    reads: readonly ComputationRead[],
+    observe: (read: ComputationRead, result: ComputationReadValidation) => void,
+  ): void {
+    const previous = this.sequence;
+    const sequence = { token: {}, reads, index: 0 };
+    this.sequence = sequence;
+    try {
+      for (; sequence.index < reads.length; sequence.index++) {
+        const read = reads[sequence.index]!;
+        observe(read, this.validate(read));
+      }
+    } finally {
+      this.sequence = previous;
+    }
+  }
 
   validate(read: ComputationRead): ComputationReadValidation {
     const identity = computationReadValidationIdentity(read);
@@ -563,7 +609,7 @@ class SealedComputationRead implements ComputationRead {
     readonly readKey: string,
     readonly domain: string,
     readonly observedRevision: string,
-    private readonly validateCurrent: (scope: ComputationReadValidationScope) => ComputationReadValidation,
+    private readonly validateCurrent: ComputationRead['validate'],
     readonly retainedKernelInput: ComputationKernelInput | null,
     private readonly source: ComputationRead,
   ) {
@@ -574,7 +620,7 @@ class SealedComputationRead implements ComputationRead {
     if (scope == null) {
       return new ComputationReadValidationScope().validate(this);
     }
-    const current = this.validateCurrent(scope);
+    const current = Reflect.apply(this.validateCurrent, this.source, [scope]);
     const validation: ComputationReadValidation = {
       isCurrent: current.isCurrent,
       currentRevision: current.currentRevision,
@@ -605,6 +651,11 @@ class SealedComputationRead implements ComputationRead {
     }
   }
 
+  static sourceFor(read: ComputationRead, prototype: ComputationRead): ComputationRead | undefined {
+    if (read instanceof SealedComputationRead) return read.validateCurrent === prototype.validate ? read.source : undefined;
+    return read.validate === prototype.validate ? read : undefined;
+  }
+
   static from(read: ComputationRead): SealedComputationRead {
     if (read instanceof SealedComputationRead) {
       return read;
@@ -626,7 +677,7 @@ class SealedComputationRead implements ComputationRead {
       read.readKey,
       read.domain,
       read.observedRevision,
-      (scope) => Reflect.apply(validateCurrent, read, [scope]),
+      validateCurrent,
       retainedKernelInput,
       read,
     );
@@ -2895,8 +2946,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
             requireCurrentnessGuards(currentnessGuards);
             const validationScope = new ComputationReadValidationScope();
             const invalidReads: ComputationInvalidRead[] = [];
-            for (const read of reads) {
-              const validation = validationScope.validate(read);
+            validationScope.validateInOrder(reads, (read, validation) => {
               this.requireLatestRunForCommit(entry, run);
               if (!validation.isCurrent) {
                 invalidReads.push(new ComputationInvalidRead(
@@ -2907,7 +2957,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
                   validation.changedFacets,
                 ));
               }
-            }
+            });
             if (invalidReads.length > 0) {
               throw new ComputationInputReadValidationError(invalidReads);
             }
