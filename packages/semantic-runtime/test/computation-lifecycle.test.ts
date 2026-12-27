@@ -7816,6 +7816,46 @@ describe("computation lifecycle", () => {
     expect(store.readAddress(outputHandle)).toEqual(expect.objectContaining({ path: "src/restored.html" }));
   });
 
+  test("a committed proof preserves distinct domain/key pairs, first order and the latest equal-revision witness", () => {
+    const lifecycle = new ComputationLifecycleRegistry(new KernelStore("computation-proof-identity"));
+    const admit = (id: string, read: ComputationRead) => {
+      const run = lifecycle.begin(locus(id));
+      run.observe(read);
+      expect(run.commit().state).toBe(ComputationCommitState.Committed);
+      return lifecycle.admitCommittedGeneration(run.computationId, run.runSequence, id);
+    };
+    const original = { ...validationRead("key", "current"), domain: "a:b" };
+    const distinct = { ...validationRead("b:key", "current"), domain: "a" };
+    const leaf = validationRead("leaf", "current");
+    const downstream = admit("leaf", leaf);
+    const replacement = { ...original, readComputationDependencies: () => [downstream] };
+    const first = admit("first", original);
+    const second = admit("second", distinct);
+    const last = admit("last", replacement);
+    const root = admit("root", {
+      ...validationRead("root", "current"),
+      readComputationDependencies: () => [first, second, last],
+    });
+    const selected = lifecycle.readCommittedGenerationReadClosure(
+      root, (read): read is ComputationRead => read.readKey !== "root",
+    );
+    expect(selected).toHaveLength(3);
+    expect(selected[0]).toBe(replacement);
+    expect(selected[1]).toBe(distinct);
+    // Repeated observations still contribute their own dependencies.
+    expect(selected[2]).toBe(leaf);
+    expect(Object.isFrozen(selected)).toBe(true);
+
+    const changed = admit("changed", { ...original, observedRevision: "2" });
+    const conflict = admit("conflict", {
+      ...validationRead("root", "current"),
+      readComputationDependencies: () => [first, second, changed],
+    });
+    expect(() => lifecycle.readCommittedGenerationReadClosure(
+      conflict, (read): read is ComputationRead => read.readKey !== "root",
+    )).toThrow(/conflicting revisions for a:b:key/);
+  });
+
   test("projects original typed leaves through committed child and upstream generation closures", () => {
     const store = new KernelStore("computation-typed-read-closure");
     const lifecycle = new ComputationLifecycleRegistry(store);

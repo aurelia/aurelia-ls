@@ -2574,8 +2574,13 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     select: (read: ComputationRead) => read is TRead,
   ): readonly TRead[] {
     const visitedGenerations = new Set<string>();
-    const selectedByIdentity = new Map<string, TRead>();
-    const selectedRevisionByKey = new Map<string, string>();
+    // One slot per (domain, key). The first visit fixes order and revision;
+    // subsequent visits supply the latest original observation in that slot.
+    // Keep the revision separate from the caller-owned read. No serialized
+    // identity or concatenation of arbitrary keys is needed on every edge.
+    const indexesByDomain = new Map<string, Map<string, number>>();
+    const selected: TRead[] = [];
+    const revisions: string[] = [];
 
     const visit = (reference: ComputationGenerationReference): void => {
       const carriedAuthority = reference instanceof LifecycleComputationGenerationAuthority
@@ -2627,15 +2632,25 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
         for (const sealedRead of reads) {
           const read = SealedComputationRead.sourceOf(sealedRead);
           if (select(read)) {
-            const key = JSON.stringify([read.domain, read.readKey]);
-            const priorRevision = selectedRevisionByKey.get(key) ?? null;
-            if (priorRevision != null && priorRevision !== read.observedRevision) {
-              throw new Error(
-                `Committed computation closure contains conflicting revisions for ${read.domain}:${read.readKey}.`,
-              );
+            const { domain, readKey, observedRevision } = read;
+            let indexes = indexesByDomain.get(domain);
+            if (indexes == null) {
+              indexes = new Map();
+              indexesByDomain.set(domain, indexes);
             }
-            selectedRevisionByKey.set(key, read.observedRevision);
-            selectedByIdentity.set(computationReadValidationIdentity(read), read);
+            const index = indexes.get(readKey);
+            if (index == null) {
+              indexes.set(readKey, selected.length);
+              revisions.push(observedRevision);
+              selected.push(read);
+            } else {
+              if (revisions[index] !== observedRevision) {
+                throw new Error(
+                  `Committed computation closure contains conflicting revisions for ${domain}:${readKey}.`,
+                );
+              }
+              selected[index] = read;
+            }
           }
           for (const dependency of read.readComputationDependencies?.() ?? []) {
             visit(dependency);
@@ -2649,7 +2664,7 @@ export class ComputationLifecycleRegistry implements KernelStoreComputationLifec
     };
 
     visit(generation);
-    return Object.freeze([...selectedByIdentity.values()]);
+    return Object.freeze(selected);
   }
 
   /** Admit one domain object graph exactly once for the current committed run. */
