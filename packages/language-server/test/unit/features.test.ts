@@ -328,7 +328,7 @@ function createMockHoverContext() {
     logger: { log: vi.fn(), info: vi.fn(), error: vi.fn(), warn: vi.fn() },
     ensureProgramDocument: vi.fn(() => document),
     semanticRuntime: {
-      templateCursorInfo: vi.fn(() =>
+      templateHover: vi.fn(() =>
         Promise.resolve({
           schemaVersion: "0.2",
           result: "answered",
@@ -2334,7 +2334,7 @@ describe("handleHover", () => {
 
     const result = await handleHover(ctx as never, params, createContextTestOperation(ctx));
 
-    expect(ctx.semanticRuntime.templateCursorInfo).toHaveBeenCalledWith(
+    expect(ctx.semanticRuntime.templateHover).toHaveBeenCalledWith(
       templateUri,
       params.position,
     );
@@ -2349,7 +2349,7 @@ describe("handleHover", () => {
 
   test("does not disguise a non-answer as an absent hover", async () => {
     const ctx = createMockHoverContext();
-    ctx.semanticRuntime.templateCursorInfo.mockResolvedValue({
+    ctx.semanticRuntime.templateHover.mockResolvedValue({
       result: "failed",
       value: {},
     } as never);
@@ -2362,6 +2362,14 @@ describe("handleHover", () => {
     expect(error).toBeInstanceOf(ResponseError);
     expect((error as ResponseError<unknown>).code).toBe(LSPErrorCodes.RequestFailed);
     expect((error as Error).message).toContain("Semantic runtime returned hover result=failed");
+  });
+
+  test("a router comparison still asks for the complete cursor at the requested profile", async () => {
+    const ctx = createMockHoverContext();
+    const templateCursorInfo = ctx.semanticRuntime.templateHover;
+    const operation = createContextTestOperation({ ...ctx, semanticRuntime: { templateCursorInfo } });
+    await handleHover(ctx as never, params, operation, "candidate-5e3888dfe6");
+    expect(templateCursorInfo).toHaveBeenCalledWith(templateUri, params.position, "candidate-5e3888dfe6");
   });
 });
 

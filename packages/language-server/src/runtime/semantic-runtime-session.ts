@@ -64,6 +64,7 @@ import {
   type SemanticTemplateCompletionResult,
   type SemanticTemplateCodeActionsResult,
   type SemanticTemplateCursorInfoResult,
+  type SemanticTemplateHoverDeclaration,
   type SemanticTemplateDiagnosticsResult,
   type SemanticTemplateFoldingRangesResult,
   type SemanticTemplateReferencesResult,
@@ -147,6 +148,7 @@ export interface SemanticRuntimeLspOperation {
   templateCompletions(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCompletionResult>>;
   appDiagnostics(document: TextDocument): Promise<SemanticRuntimeAnswer<SemanticAppDiagnosticsResult>>;
   navigationContext(uri: DocumentUri, position: Position, includeIncoming?: boolean): Promise<SemanticRuntimeAnswer<SemanticNavigationContext>>;
+  templateHover(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateHoverDeclaration | SemanticTemplateCursorInfoResult>>;
   templateCursorInfo(uri: DocumentUri, position: Position, routerComparison?: RouterComparison): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>>;
   templateReferences(
     uri: DocumentUri, position: Position, includeDeclaration: boolean, scope?: "workspace" | "origin-document",
@@ -1116,6 +1118,7 @@ export class SemanticRuntimeLspSession {
       templateCompletions: (uri, position) => this.templateCompletions(uri, position, token),
       appDiagnostics: (document) => this.appDiagnostics(document, token),
       navigationContext: (uri, position, includeIncoming) => this.navigationContext(uri, position, token, includeIncoming),
+      templateHover: (uri, position) => this.runtimeForOperation(token).templateHover(this.cursorRequest(uri, position, token)),
       templateCursorInfo: (uri, position, routerComparison) => this.templateCursorInfo(uri, position, token, routerComparison),
       templateReferences: (uri, position, includeDeclaration, scope = "workspace") =>
         this.templateReferences(uri, position, includeDeclaration, scope, token),
@@ -1373,15 +1376,14 @@ export class SemanticRuntimeLspSession {
     return answer;
   }
 
-  private async templateCursorInfo(
+  private cursorRequest(
     uri: DocumentUri,
     position: Position,
     token: SemanticRuntimeLspRequestToken,
     routerComparison?: RouterComparison,
-  ): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>> {
-    const runtime = this.runtimeForOperation(token);
+  ) {
     const cursorInput = this.operationSourceCursor(uri, position, token);
-    const answer = await runtime.answerAppQuery({
+    return {
       kind: SemanticAppQueryKind.TemplateCursorInfo,
       ...(routerComparison == null ? {} : { routerComparison }),
       sourceFilePath: cursorInput.filePath,
@@ -1391,7 +1393,18 @@ export class SemanticRuntimeLspSession {
       analysisDepth: "binding-observation",
       includeAuthoringTemplates: true,
       appRetention: "retain-app",
-    }) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
+    } as const;
+  }
+
+  private async templateCursorInfo(
+    uri: DocumentUri,
+    position: Position,
+    token: SemanticRuntimeLspRequestToken,
+    routerComparison?: RouterComparison,
+  ): Promise<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>> {
+    const answer = await this.runtimeForOperation(token).answerAppQuery(
+      this.cursorRequest(uri, position, token, routerComparison),
+    ) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
     this.assertRequestTokenActive(token);
     return answer;
   }

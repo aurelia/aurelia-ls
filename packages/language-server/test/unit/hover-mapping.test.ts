@@ -109,6 +109,18 @@ function markdown(mapped: ReturnType<typeof mapSemanticRuntimeTemplateHover>): s
   return (mapped.value?.contents as { value?: string } | undefined)?.value ?? "";
 }
 
+function mountedTag(
+  token: ReturnType<typeof harness>,
+  value: Record<string, unknown>,
+  selection = "exact",
+) {
+  // Unlike the full cursor fixture, supply no expression, diagnostic or route product.
+  return mapSemanticRuntimeTemplateHover({
+    result: "answered", selection,
+    value: { kind: "mounted-resource", activeSource: token.activeSource, valueSite: null, selectedBindable: null, uncertainty: null, ...value },
+  } as never, { documentUris, originDocument: token.document });
+}
+
 function member(name: string, scopeRole: string | null, typeDisplay = "Item") {
   return {
     name,
@@ -1230,8 +1242,8 @@ describe("bounded semantic hover mapping", () => {
       end: test.document.positionAt(test.activeSource.end),
     });
 
-    const sourceBacked = test.map({
-      siteKind: "tag-name",
+    const declaration = {
+      siteKind: "element-name",
       html: {
         nodeKind: "element",
         tagName: "legacy-card",
@@ -1246,10 +1258,17 @@ describe("bounded semantic hover mapping", () => {
         matchedName: "legacy-card",
         targetSource: source("src/product-card.ts", 13, 24),
       }),
-    });
+    };
+    const sourceBacked = test.map(declaration);
     expect(markdown(sourceBacked)).toContain(
       "Aurelia custom element. Alias for: `product-card`. Implementation: `ProductCard`.",
     );
+    expect(mountedTag(test, declaration)).toEqual(sourceBacked);
+    expect(mountedTag(test, declaration, "ambiguous").value).toBeNull();
+    expect(mountedTag(test, { ...declaration, selectedBindable: bindable() }).value).toBeNull();
+    expect(mountedTag(test, {
+      ...declaration, selectedDefinition: definition({ matchedName: "other-card" }),
+    }).value).toBeNull();
   });
 
   test("preserves authored tag spelling while authenticating browser-normalized element identity", () => {

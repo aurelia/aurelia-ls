@@ -38,6 +38,7 @@ import type {
   SemanticTemplateCodeActionsResult,
   SemanticTemplateCursorInfoResult,
   SemanticTemplateCursorOwnerContext,
+  SemanticTemplateHoverDeclaration,
   SemanticTemplateDiagnosticRow,
   SemanticTemplateReferencesResult,
   SemanticTemplateRenameResult,
@@ -809,8 +810,10 @@ function semanticRuntimeCompletionDetail(
 // Hover Mapping
 // ============================================================================
 
+type TemplateHoverValue = SemanticTemplateCursorInfoResult | SemanticTemplateHoverDeclaration;
+
 export function mapSemanticRuntimeTemplateHover(
-  answer: SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>,
+  answer: SemanticRuntimeAnswer<TemplateHoverValue>,
   options: {
     readonly position?: Position;
     readonly documentUris: WorkspaceDocumentUris;
@@ -823,20 +826,24 @@ export function mapSemanticRuntimeTemplateHover(
       failures: [`Semantic runtime returned hover result=${answer.result}.`],
     };
   }
-  const category = answer.value.uncertainty?.category;
+  const value = answer.value;
+  const cursor = "kind" in value ? null : value;
+  if (!cursor && answer.selection !== SemanticRuntimeAnswerSelection.Exact) {
+    return { value: null, failures: ["A mounted hover declaration requires exact selection."] };
+  }
+  const category = value.uncertainty?.category;
   const uncertainBinding = answer.selection === SemanticRuntimeAnswerSelection.Ambiguous
     && (category === "let-target-unverified" || category === "listener-target-unverified");
-  const value = answer.value;
-  const context = value.navigationContext;
-  const form = value.formWrite && options.position && !context
-    ? formSite(value.formWrite, options.documentUris, options.originDocument, options.position) : null;
+  const context = cursor?.navigationContext;
+  const form = cursor?.formWrite && options.position && !context
+    ? formSite(cursor.formWrite, options.documentUris, options.originDocument, options.position) : null;
   const site = options.position && context
     ? navigationSite(context, options.documentUris, options.originDocument, options.position) : null;
-  if ((!uncertainBinding && answer.selection !== SemanticRuntimeAnswerSelection.Exact)
-    || !semanticRuntimeHoverHasPotentialCard(value)) {
+  if (cursor && ((!uncertainBinding && answer.selection !== SemanticRuntimeAnswerSelection.Exact)
+    || !semanticRuntimeHoverHasPotentialCard(cursor))) {
     // There may be no single route declaration. A proved occurrence can
     // still explain its multiple placements or a failure to resolve.
-    if (form && !value.diagnosticPresentation && !uncertainBinding) return { value: formHover(form), failures: [] };
+    if (form && !cursor.diagnosticPresentation && !uncertainBinding) return { value: formHover(form), failures: [] };
     return { value: site && context && !context.reader ? navigationHover(context, site) : null, failures: [] };
   }
   if (!semanticRuntimeHoverHtmlNamespaceIsValid(value.html.namespace)) {
@@ -872,10 +879,10 @@ export function mapSemanticRuntimeTemplateHover(
     };
   }
 
-  if (uncertainBinding) {
+  if (cursor && uncertainBinding) {
     // An exact token with an uncertain binding has an explanation but no
     // definition link or member signature. Never render authored names as Markdown.
-    return { value: { range, contents: { kind: "plaintext", value: value.displayText } }, failures: [] };
+    return { value: { range, contents: { kind: "plaintext", value: cursor.displayText } }, failures: [] };
   }
   const cardMapping = semanticRuntimeHoverCard(
     value,
@@ -890,20 +897,20 @@ export function mapSemanticRuntimeTemplateHover(
   // Do not turn a property, bindable or expression hover into a routing
   // result merely because it occurs in an attribute used for navigation.
   const card = cardMapping.value;
-  if (site && context && !context.reader && (!card?.locus || card.locus === "route-target")) {
-    const diagnostic = value.diagnosticPresentation?.kind === "presented"
-      ? value.diagnostics[value.diagnosticPresentation.group.primary.rowIndex] : null;
+  if (cursor && site && context && !context.reader && (!card?.locus || card.locus === "route-target")) {
+    const diagnostic = cursor.diagnosticPresentation?.kind === "presented"
+      ? cursor.diagnostics[cursor.diagnosticPresentation.group.primary.rowIndex] : null;
     const hover = navigationHover(context, site, {
       noFallback: diagnostic?.diagnosticKind === "router-framework-error"
         && diagnostic.frameworkErrorCode === "AUR3401" && diagnostic.missingInput === "router:instruction-no-fallback",
       // A precise, per-placement answer supersedes generic "dynamic"
       // or "ambiguous" cursor uncertainty, but never a real diagnostic.
-      status: card?.status?.kind === "uncertainty" && value.uncertainty?.affectedDomain === "route"
+      status: card?.status?.kind === "uncertainty" && cursor.uncertainty?.affectedDomain === "route"
         ? null : card?.status,
-      comparison: currentRouterComparison(value, source, options.documentUris, options.originDocument),
-      declaration: value.selectedRouteTarget ? {
-        kind: value.selectedRouteTarget.targetKind,
-        id: value.selectedRouteTarget.routeConfigId,
+      comparison: currentRouterComparison(cursor, source, options.documentUris, options.originDocument),
+      declaration: cursor.selectedRouteTarget ? {
+        kind: cursor.selectedRouteTarget.targetKind,
+        id: cursor.selectedRouteTarget.routeConfigId,
       } : undefined,
     });
     // Preserve the established F12-sized identity for a selected route
@@ -924,12 +931,9 @@ export function mapSemanticRuntimeTemplateHover(
       failures: ["Hover card could not preserve its mandatory labeled content within the product budget."],
     };
   }
-  const effectiveRange = semanticRuntimeHoverEffectiveRange(
-    value,
-    cardMapping.value,
-    range,
-    options.originDocument,
-  );
+  const effectiveRange = cursor
+    ? semanticRuntimeHoverEffectiveRange(cursor, cardMapping.value, range, options.originDocument)
+    : range;
   if (effectiveRange == null) {
     return {
       value: null,
@@ -1021,7 +1025,7 @@ function semanticRuntimeHoverHtmlNamespaceIsValid(namespace: unknown): boolean {
 }
 
 function semanticRuntimeHoverHtmlNamespace(
-  value: SemanticTemplateCursorInfoResult,
+  value: TemplateHoverValue,
 ): Exclude<SemanticTemplateCursorInfoResult["html"]["namespace"], null> | undefined {
   return semanticRuntimeHoverHtmlNamespaceIsValid(value.html.namespace)
     ? value.html.namespace ?? undefined
@@ -1029,12 +1033,21 @@ function semanticRuntimeHoverHtmlNamespace(
 }
 
 function semanticRuntimeHoverCard(
-  value: SemanticTemplateCursorInfoResult,
+  value: TemplateHoverValue,
   activeSource: SemanticSourceReference,
   activeText: string,
   documentUris: WorkspaceDocumentUris,
   originDocument: TextDocument,
 ): SemanticRuntimeReadMapping<(HoverCard & { locus?: SemanticRuntimeHoverLocus }) | null> {
+  if ("kind" in value) {
+    // Only the mounted tag contract rules out further presentation.
+    // Reuse the full cursor's exact source, alias and authored spelling checks.
+    if (value.kind !== "mounted-resource" || value.selectedDefinition?.resourceKind !== "custom-element"
+      || value.selectedBindable != null || value.uncertainty != null) {
+      return { value: null, failures: ["Hover declaration does not own the active resource token."] };
+    }
+    return semanticRuntimeResourceHoverSelection(value, activeSource, activeText, documentUris);
+  }
   const selection = semanticRuntimeHoverSelection(
     value,
     activeSource,
@@ -2171,7 +2184,7 @@ function semanticRuntimeAuthoredRouteName(activeText: string): string | null {
 }
 
 function semanticRuntimeResourceHoverSelection(
-  value: SemanticTemplateCursorInfoResult,
+  value: TemplateHoverValue,
   activeSource: SemanticSourceReference,
   activeText: string,
   documentUris: WorkspaceDocumentUris,
@@ -2217,7 +2230,8 @@ function semanticRuntimeResourceHoverSelection(
       };
     }
   } else if (
-    !semanticRuntimeResourceAuthoredOrRuntimeNameMatches(
+    "kind" in value
+    || !semanticRuntimeResourceAuthoredOrRuntimeNameMatches(
       value,
       activeSource,
       activeText,
@@ -2266,7 +2280,7 @@ function semanticRuntimeResourceHoverSelection(
 }
 
 function semanticRuntimeResourceAuthoredOrRuntimeNameMatches(
-  value: SemanticTemplateCursorInfoResult,
+  value: TemplateHoverValue,
   activeSource: SemanticSourceReference,
   activeText: string,
   tagLocus: boolean,
@@ -2291,6 +2305,7 @@ function semanticRuntimeResourceAuthoredOrRuntimeNameMatches(
   if (tagLocus) {
     return runtimeElementResourceName(activeText, semanticRuntimeHoverHtmlNamespace(value)) === runtimeMatchedName;
   }
+  if ("kind" in value) return false;
   switch (definition.resourceKind) {
     case "custom-attribute":
     case "template-controller":

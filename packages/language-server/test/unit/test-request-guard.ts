@@ -49,6 +49,7 @@ export function createTestOperation(
     templateCompletions: unsupportedTestOperationMethod,
     appDiagnostics: unsupportedTestOperationMethod,
     navigationContext: unsupportedTestOperationMethod,
+    templateHover: unsupportedTestOperationMethod,
     templateCursorInfo: unsupportedTestOperationMethod,
     templateReferences: unsupportedTestOperationMethod,
     templateRename: unsupportedTestOperationMethod,

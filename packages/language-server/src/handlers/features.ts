@@ -154,7 +154,7 @@ export async function handleHover(
   if (!isTemplateDocument(doc)) return null;
 
   const response = routerComparison == null
-    ? await operation.templateCursorInfo(doc.uri, params.position)
+    ? await operation.templateHover(doc.uri, params.position)
     : await operation.templateCursorInfo(doc.uri, params.position, routerComparison);
   const mapping = mapSemanticRuntimeTemplateHover(response, {
     documentUris: ctx.documentUris,
