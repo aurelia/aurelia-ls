@@ -319,10 +319,67 @@ function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient
       && document.languageId === language && document.uri.toString() === key
       && vscode.workspace.textDocuments.includes(document)));
   return {
-    raw, key, incarnation, language, sameBuffer,
+    raw, key, incarnation, language, sameBuffer, document,
     retired: () => !raw || incarnation == null || client.client !== raw || client.currentIncarnation(raw, key) !== incarnation,
     current: () => raw != null && incarnation != null && sameBuffer()
       && client.currentIncarnation(raw, key) === incarnation,
+  };
+}
+
+/**
+ * An SDK retry for a tab just left can arrive before the Workbench has
+ * offered the new editor's hover. Only yield to a real template pull
+ * already in flight in that editor when the cancelled wire settled.
+ * Bind the opportunity to that one pull, not to a timer or the URI.
+ */
+function prioritizeDiagnostics(vscode: VscodeApi, client: MiddlewareLanguageClient, reads: EditorReadWindow) {
+  const issued = new WeakMap<TextDocument, {
+    token: CancellationToken;
+    current: () => boolean;
+    retries?: WeakMap<TextDocument, { current: () => boolean; interest: CancellationToken }>;
+  }>();
+  return <T>(params: unknown, token: CancellationToken | undefined, send: () => Promise<T>) => {
+    if (!token) return reads.run(send);
+    const target = captureEditorTarget(vscode, client, params);
+    const { raw, key, incarnation, language, document } = target;
+    if (!document || !raw || !key || !language || !TEMPLATE_LANGUAGE_IDS.has(language) || !target.current()) {
+      return reads.run(send);
+    }
+
+    const issue = () => {
+      const reply = Promise.resolve(send());
+      const pull = { token, current: target.current };
+      issued.set(document, pull);
+      const release = (error?: unknown) => {
+        if (issued.get(document) !== pull) return;
+        issued.delete(document);
+        if (!token.isCancellationRequested && !(error instanceof ResponseError && error.code === LSPErrorCodes.RequestCancelled)) return;
+        const editor = vscode.window?.activeTextEditor?.document;
+        const prior = editor && issued.get(editor);
+        if (!editor || !prior || prior.token.isCancellationRequested || !prior.current() || !target.current()) return;
+        const interest = client.editorInterest?.(editor);
+        if (interest) (prior.retries ??= new WeakMap()).set(document, { current: target.current, interest });
+      };
+      // Observe the actual wire, not conversion, and preserve the original
+      // rejection for the SDK's own cancellation and rescheduling decisions.
+      void reply.then(() => release(), release);
+      return reply;
+    };
+
+    const active = vscode.window?.activeTextEditor?.document;
+    const shown = vscode.window?.visibleTextEditors;
+    const pull = active && issued.get(active);
+    const retry = pull?.retries?.get(document);
+    pull?.retries?.delete(document);
+    if (active && !active.isClosed && shown?.some(editor => editor.document === active)
+      && !shown.some(editor => editor.document.uri.toString() === key)
+      && client.currentIncarnation(raw, active.uri.toString()) === incarnation) {
+      const prior = pull && retry?.current() ? {
+        token: pull.token, interest: retry.interest, current: () => issued.get(active) === pull && pull.current(),
+      } : undefined;
+      return reads.inactive(token, target.current, issue, key, vscode.window.onDidChangeVisibleTextEditors, prior);
+    }
+    return reads.run(issue);
   };
 }
 
@@ -333,6 +390,7 @@ function prioritizeEditorReads(
   send: NonNullable<Middleware["sendRequest"]>,
 ): NonNullable<Middleware["sendRequest"]> {
   const admission = client.initialConfirmation;
+  const diagnostic = prioritizeDiagnostics(vscode, client, reads);
   const related = new RelatedSourceHandoff(vscode);
   let opening: Promise<boolean> | undefined;
   if (admission) {
@@ -356,24 +414,7 @@ function prioritizeEditorReads(
       || method === AureliaProtocolRequest.RelatedFiles) {
       return reads.run(dispatch, "foreground");
     }
-    if (method === "textDocument/diagnostic") {
-      // The SDK pulls all open tabs, even ones no longer on screen. Do not
-      // let a retry from a tab just left get ahead of the next command in
-      // the active editor. Visible split editors and uncertain cases go now.
-      const active = vscode.window?.activeTextEditor?.document;
-      if (token && active && !active.isClosed) {
-        const target = captureEditorTarget(vscode, client, params);
-        const shown = vscode.window.visibleTextEditors;
-        const { raw, key, incarnation, language } = target;
-        if (raw && key && language && TEMPLATE_LANGUAGE_IDS.has(language) && target.current()
-          && shown?.some(editor => editor.document === active)
-          && !shown.some(editor => editor.document.uri.toString() === key)
-          && client.currentIncarnation(raw, active.uri.toString()) === incarnation) {
-          return reads.inactive(token, target.current, dispatch, key, vscode.window.onDidChangeVisibleTextEditors);
-        }
-      }
-      return reads.run(dispatch);
-    }
+    if (method === "textDocument/diagnostic") return diagnostic(params, token, dispatch);
     if (!isBackgroundRead(method, params)) return dispatch();
 
     // Only the active editor's explicit ownership transition carries a

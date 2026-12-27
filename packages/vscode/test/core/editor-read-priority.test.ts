@@ -41,8 +41,18 @@ function fixture(initialConfirmation?: Promise<boolean>) {
     window.visibleTextEditors.push({ document: doc });
     for (const listener of visible) listener(window.visibleTextEditors);
   };
+  let interest = new CancellationTokenSource();
+  const focus = (doc: typeof active) => {
+    interest.cancel();
+    interest.dispose();
+    interest = new CancellationTokenSource();
+    window.activeTextEditor = { document: doc };
+    window.visibleTextEditors = [{ document: doc }];
+    for (const listener of visible) listener(window.visibleTextEditors);
+  };
   const manager = {
     client: {}, initialConfirmation, incarnation: 1,
+    editorInterest: (doc: typeof active) => window.activeTextEditor.document === doc ? interest.token : undefined,
     currentIncarnation() { return this.incarnation; },
   };
   const middleware = createMiddleware({ window, workspace: { textDocuments } } as never, {} as never, manager as never);
@@ -55,7 +65,30 @@ function fixture(initialConfirmation?: Promise<boolean>) {
       });
   const context = (source = new CancellationTokenSource()) =>
     new ActiveTemplateOwnership(active as never, source.token).run(() => ask(owner, active, answer, source));
-  return { active, sibling, other, script, textDocuments, manager, window, calls, ask, context, show, visible };
+  return { active, sibling, other, script, textDocuments, manager, window, calls, ask, context, show, focus, visible };
+}
+
+// The pull for the destination can be posted *before* that tab is shown.
+// The SDK offers a replacement for the old tab after its cancellation.
+async function crossedPulls(reason: "caller" | "server" | "failed" | "answered" = "caller") {
+  const f = fixture();
+  const left = held(), current = held(), source = new CancellationTokenSource(), lead = new CancellationTokenSource();
+  const error = new ResponseError(reason === "server" ? LSPErrorCodes.RequestCancelled : -32603, "interrupted");
+  f.focus(f.sibling);
+  const initial = f.ask(pull, f.sibling, async () => {
+    await left.respond();
+    if (reason === "server" || reason === "failed") throw error;
+    return "accepted";
+  }, source);
+  const running = f.ask(pull, f.active, current.respond, lead);
+  f.focus(f.active);
+  if (reason === "caller") source.cancel();
+  left.release();
+  if (reason === "server" || reason === "failed") await expect(initial).rejects.toBe(error);
+  else await expect(initial).resolves.toBe("accepted");
+  source.dispose();
+  expect(f.calls).toEqual([pull, pull]);
+  return { ...f, current, running, lead };
 }
 
 describe("active editor admission", () => {
@@ -142,6 +175,73 @@ describe("active editor admission", () => {
     expect(visible.size).toBe(0);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  test.each(["caller", "server"] as const)("a %s cancellation can return just before the new tab offers hover", async reason => {
+    const f = await crossedPulls(reason);
+    const retry = f.ask(pull, f.sibling);
+    const passive = f.ask(fold);
+    expect(f.calls).toEqual([pull, pull]);
+    const entered = held();
+    const gesture = f.ask(hover, f.active, entered.respond);
+    f.current.release();
+    await f.running;
+    await vi.advanceTimersByTimeAsync(30);
+    expect(f.calls).toEqual([pull, pull, hover]);
+    entered.release();
+    await gesture;
+    await f.ask("textDocument/definition");
+    await f.ask("textDocument/references");
+    await expect(retry).resolves.toBe("accepted");
+    await passive;
+    expect(f.calls).toEqual([pull, pull, hover, "textDocument/definition", "textDocument/references", pull, fold]);
+    expect(f.visible.size).toBe(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test.each(["answer", "cancel", "split", "switch", "deadline"] as const)(
+    "without a gesture the hidden successor proceeds on %s", async release => {
+      const f = await crossedPulls();
+      const retry = f.ask(pull, f.sibling);
+      expect(f.calls).toEqual([pull, pull]);
+      if (release === "answer") f.current.release();
+      if (release === "cancel") f.lead.cancel();
+      if (release === "split") f.show(f.sibling);
+      if (release === "switch") f.focus(f.other);
+      if (release === "deadline") {
+        await vi.advanceTimersByTimeAsync(59_999);
+        expect(f.calls).toEqual([pull, pull]);
+        await vi.advanceTimersByTimeAsync(1);
+      }
+      await expect(retry).resolves.toBe("accepted");
+      expect(f.calls).toEqual([pull, pull, pull]);
+      expect(f.visible.size).toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+      f.current.release();
+      await f.running;
+    },
+  );
+
+  test.each(["answered", "failed", "fresh", "edit", "reopen", "returned", "later"] as const)(
+    "no general background delay or inherited handoff after %s", async why => {
+      const f = await crossedPulls(why === "answered" || why === "failed" ? why : "caller");
+      const next = held();
+      let replacement;
+      if (why === "edit") f.sibling.version++;
+      if (why === "reopen") f.textDocuments[1] = document("list.html");
+      if (why === "returned") { f.focus(f.other); f.focus(f.active); }
+      if (why === "later") {
+        f.current.release();
+        await f.running;
+        replacement = f.ask(pull, f.active, next.respond);
+      }
+      const retry = f.ask(pull, why === "fresh" ? f.other : f.textDocuments[1]);
+      expect(f.visible.size).toBe(0);
+      await expect(retry).resolves.toBe("accepted");
+      f.current.release();
+      next.release();
+      await Promise.all([f.running, replacement]);
+    },
+  );
 
   test("idle, visible, script and unconfirmed pulls do not queue; a split editor unblocks its own pull", async () => {
     const { ask, calls, active, sibling, other, script, show, manager, visible } = fixture();

@@ -26,14 +26,25 @@ export function discoveryDeadline(): number | undefined {
 
 type Turn = "normal" | "foreground" | "inactive";
 type WhileWaiting<T> = (offer: (answer: T) => boolean) => () => void;
+interface Predecessor {
+  readonly token: CancellationToken;
+  readonly interest: CancellationToken;
+  readonly current: () => boolean;
+}
+
+function pending(prior: Predecessor | undefined): boolean {
+  return prior != null && !prior.token.isCancellationRequested && !prior.interest.isCancellationRequested && prior.current();
+}
+
 interface Waiter {
   readonly uri?: string;
+  readonly prior?: Predecessor;
   readonly resume: () => void;
 }
 
 /**
- * Foreground work never waits for a slot. Only a hidden template pull that
- * collides with that work yields. Keep unrelated diagnostic pulls, protocol
+ * Foreground work never waits for a slot. A hidden template pull can yield
+ * to it or to the active pull it crossed. Keep unrelated pulls, protocol
  * replies, input synchronization and lifecycle traffic off the passive queue.
  */
 export class EditorReadWindow {
@@ -88,9 +99,11 @@ export class EditorReadWindow {
     if (this.#inactive.size) {
       // Admit one live pull even during a continuous stream of user requests.
       // A stalled converter on an earlier hover is not occupying the Worker.
-      if (!this.#serving && (this.#turns >= MAX_FOREGROUND_TURNS || (!this.#foreground && !this.#handoff))) {
+      const next = this.#inactive.values().next().value;
+      if (!this.#serving && (this.#turns >= MAX_FOREGROUND_TURNS
+        || (!this.#foreground && !this.#handoff && !pending(next?.prior)))) {
         this.#turns = 0;
-        this.#inactive.values().next().value?.resume();
+        next?.resume();
       }
     } else if (!this.#running) {
       this.#passive.values().next().value?.resume();
@@ -99,9 +112,9 @@ export class EditorReadWindow {
 
   inactive<T>(
     token: CancellationToken, current: () => boolean, request: () => Promise<T>,
-    uri: string, onVisible: Event<readonly TextEditor[]>,
+    uri: string, onVisible: Event<readonly TextEditor[]>, prior?: Predecessor,
   ): Promise<T> {
-    if (!this.#foreground && !this.#inactive.size && !this.#serving) return this.run(request);
+    if (!this.#foreground && !this.#inactive.size && !this.#serving && !pending(prior)) return this.run(request);
     // One observer for the whole refresh wave, not one per open tab.
     this.#visibility ??= onVisible(editors => {
       const visible = new Set(editors.map(editor => editor.document.uri.toString()));
@@ -109,7 +122,7 @@ export class EditorReadWindow {
         if (waiter.uri && visible.has(waiter.uri)) waiter.resume();
       }
     });
-    return this.#enqueue(token, current, request, uri);
+    return this.#enqueue(token, current, request, uri, undefined, prior);
   }
 
   background<T>(
@@ -125,7 +138,7 @@ export class EditorReadWindow {
 
   #enqueue<T>(
     token: CancellationToken | undefined, current: () => boolean, request: () => Promise<T>, uri?: string,
-    whileWaiting?: WhileWaiting<T>,
+    whileWaiting?: WhileWaiting<T>, prior?: Predecessor,
   ): Promise<T> {
     const queue = uri ? this.#inactive : this.#passive;
     const stop = beginReadWait(uri ? "inactive" : "passive");
@@ -142,6 +155,8 @@ export class EditorReadWindow {
         stopOffering?.();
         clearTimeout(timer);
         cancellation?.dispose();
+        priorCancelled?.dispose();
+        editorChanged?.dispose();
         if (projection) {
           resolve(projection.value);
           this.#drain();
@@ -175,10 +190,15 @@ export class EditorReadWindow {
       const end = uri ? undefined : discovery.getStore()?.deadline;
       const remaining = end == null ? MAX_QUEUE_WAIT_MS : Math.max(0, end - performance.now());
       const timer = setTimeout(resume, remaining);
-      const waiter = { uri, resume };
+      const waiter = { uri, resume, prior };
       queue.add(waiter);
       // Do not dispose before a synchronously firing subscription returns.
       const cancellation = token?.onCancellationRequested(() => queueMicrotask(resume));
+      // The leading wire's release drains normally. Losing interest can
+      // release the queue earlier, even if the server hasn't replied.
+      const wake = () => queueMicrotask(() => this.#drain());
+      const priorCancelled = prior?.token.onCancellationRequested(wake);
+      const editorChanged = prior?.interest.onCancellationRequested(wake);
       stopOffering = whileWaiting?.(value =>
         !token?.isCancellationRequested && current() && resume({ value }));
       if (!queue.has(waiter)) stopOffering?.(); // Synchronous offer during registration.
