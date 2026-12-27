@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, test } from 'vitest';
 
+import { routerReviewApp } from './support/router-review-app.js';
 import {
   createSemanticRuntime,
   NodeSemanticRuntimeProjectInputHost,
@@ -37,21 +38,75 @@ describe('template rename candidates', () => {
 
     const plan = answer.value as SemanticTemplateRenameResult;
     expect(plan.status).toBe('not-available');
-    expect(plan.reason).toBe('unresolved-candidates');
+    expect(plan.reason).toBe('shared-template-targets');
     expect(answer.coverage).toBe('open');
     expect(plan.edits).toEqual([]);
-    expect(plan.candidateRows).toHaveLength(2);
+    // The three unguarded nullable reads can also consume CorpusItem.label.
+    // Narrowed reads, such as the one inside if.bind, are not candidates.
+    expect(plan.candidateRows).toHaveLength(5);
     expect(plan.candidateRows.map((row) => row.candidateReason))
-      .toEqual(['target-open', 'target-open']);
+      .toEqual(['target-open', 'target-open', 'target-open', 'target-open', 'target-open']);
     const expectedStarts = [
+      tokenStart(text, '${maybeItem?.label}', 'label'),
+      tokenStart(text, '${maybeItem.label}', 'label'),
       tokenStart(text, '${unknownValue.label}', 'label', 1),
       tokenStart(text, '${unknownValue.label}', 'label', 2),
+      tokenStart(text, '${maybeItem?.label ?? fallbackLabel}', 'label'),
     ];
     expect(plan.candidateRows.map((row) => row.source?.start)).toEqual(expectedStarts);
     for (const row of plan.candidateRows) {
       expect(row.source?.path?.replace(/\\/gu, '/')).toBe('src/read-expressions.html');
       expect(row.source?.end).toBe((row.source?.start ?? 0) + 'label'.length);
+      expect(text.slice(row.source?.start ?? 0, row.source?.end ?? 0)).toBe('label');
     }
+  }, 60_000);
+
+  test('a nullable reader is not absent, even when it is the only template consumer', async () => {
+    const fixture = routerReviewApp();
+    const model = 'export interface Row { label: string } export interface Receipt { label: string }';
+    fixture.save('model.ts', model);
+    fixture.save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import type { Row } from './model';
+import template from './app.html';
+@customElement({ name: 'row-app', template })
+export class App { definite!: Row; maybe: Row | null = null; unknownValue: unknown; }
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();`);
+    const runtime = await createSemanticRuntime({ workspaceRoot: fixture.root });
+    try {
+      const script = {
+        kind: SemanticAppQueryKind.TemplateRenameFromTypeScript, retainDormantListeners: true,
+        cursor: cursorInside(model, 'model.ts', 'Row { label', 'label'),
+      } as const;
+      const definite = '${definite.label}';
+      const optional = '${maybe?.label}';
+      const direct = '${maybe.label}';
+      const unknown = '${unknownValue.label}';
+      for (const [html, candidates, reason] of [
+        [optional, [optional], 'shared-template-targets'],
+        [direct, [direct], 'shared-template-targets'],
+        [[definite, optional, direct].join(' '), [optional, direct], 'shared-template-targets'],
+        [[definite, unknown].join(' '), [unknown], 'unresolved-candidates'],
+      ] as const) {
+        fixture.save('app.html', html);
+        const app = await runtime.openApp({ analysisDepth: 'binding-observation', includeAuthoringTemplates: true });
+        const template = { kind: SemanticAppQueryKind.TemplateRename, cursor: cursorInside(html, 'app.html', html, 'label') } as const;
+        const candidateRows = candidates.map(marker => {
+          const start = tokenStart(html, marker, 'label');
+          return { candidateReason: 'target-open', source: { path: 'app.html', start, end: start + 'label'.length } };
+        });
+        for (const newName of [undefined, 'caption']) {
+          for (const query of [script, template]) {
+            expect(app.ask({ ...query, newName }), html).toMatchObject({
+              result: 'answered', coverage: 'open', value: { status: 'not-available', reason, edits: [], candidateRows },
+            });
+          }
+          if (reason === 'shared-template-targets') {
+            expect(app.ask({ ...script, cursor: cursorInside(model, 'model.ts', 'Receipt { label', 'label'), newName }))
+              .toMatchObject({ value: { reason: 'no-aurelia-references', edits: [], candidateRows: [] } });
+          }
+        }
+      }
+    } finally { runtime.retireWorkspaceIncarnation(); fixture.dispose(); }
   }, 60_000);
 
   test('does not fall through natively when TypeScript has only unresolved Aurelia candidates', async () => {
