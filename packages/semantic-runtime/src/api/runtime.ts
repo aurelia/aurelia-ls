@@ -336,6 +336,7 @@ import {
   type OpenSeamProjectionFact,
 } from './open-seam-projections.js';
 import {
+  configurationExcludesAnalysisLimitations,
   projectSemanticAnalysisLimitations,
 } from '../findings/analysis-limitation-projection.js';
 import {
@@ -611,7 +612,7 @@ interface CursorProposal extends RoutedAppPreflight {
   readonly cacheKey: string;
 }
 
-type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references';
+type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations';
 
 interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
@@ -1984,12 +1985,15 @@ export class SemanticRuntime {
     const plan = this.documentRuntimePlan(selected, canonicalRequest, cachePreflightValidationScope);
     const compact = request.kind === SemanticAppQueryKind.TemplateDocumentOwnership
       && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact);
-    const editorOwnership = compact && inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
+    const editorTopology = inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
       && plan.analysisDepth === SemanticAppAnalysisDepth.RuntimeTopology
       && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
       && plan.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
       && !plan.includeAuthoringTemplates && !plan.includeCompilerOccurrencePrecedents
       && plan.nominatedEntry == null && plan.conventionTransformAdmissions.length === 0;
+    const projectReview = editorTopology && request.kind === SemanticAppQueryKind.AnalysisLimitations
+      && request.projectKey === plan.project.projectKey && request.sourceFile == null && request.sourceFilePath == null
+      && request.page?.cursor == null;
     const projectReferences = request.kind === SemanticAppQueryKind.TemplateReferences
       && inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
       && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
@@ -1997,7 +2001,8 @@ export class SemanticRuntime {
       && request.authoringTemplateSourceFiles == null && request.authoringTemplateLimit == null
       && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact);
     const app = this.readAppCachePreflight(plan, cachePreflightValidationScope,
-      editorOwnership ? 'editor-ownership' : compact ? 'compact-ownership'
+      compact && editorTopology ? 'editor-ownership' : compact ? 'compact-ownership'
+        : projectReview ? 'editor-limitations'
         : projectReferences ? 'project-references' : undefined);
     // A hover or automatic action may already have published a narrow
     // runtime for this input. Widen that runtime and serve outstanding
@@ -2010,7 +2015,7 @@ export class SemanticRuntime {
         return { ...app, canonicalRequest, plan: { ...plan, documentDemand: { ...demand, previousDiagnostics } } };
       }
     }
-    if (!editorOwnership || app.cachedApp
+    if (!compact || !editorTopology || app.cachedApp
       // Leave valid but incompatible shapes to normal app replacement.
       // A revoked incumbent after editing is *not* such an app.
       || [...this.appsByCacheKey.values()].some(candidate =>
@@ -4426,7 +4431,7 @@ export class SemanticApp {
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     const scope = this.committedEmission.templates.runtimeScope;
-    if (scope && projection !== 'editor-ownership'
+    if (scope && projection !== 'editor-ownership' && projection !== 'editor-limitations'
       && !plan.documentDemand?.files.every(file => scope.files.includes(file))) return false;
     if (plan.exactAuthoringScope && (this.cacheRequest.includeAuthoringTemplates !== includeAuthoringTemplates
       || this.cacheRequest.authoringTemplateLimit !== authoringTemplateLimit
@@ -4448,6 +4453,13 @@ export class SemanticApp {
     const emission = this.appGeneration.readCommittedEmission();
     const { templates } = emission;
     const budgetOmitted = templates.cohortPlan.budgetOmittedTemplateSources.length > 0;
+    // A project review may keep the active document generation only when
+    // the complete pre-template evidence rules out every candidate. A single
+    // possible finding (even if suppressed) needs the ordinary full graph.
+    if (projection === 'editor-limitations' && (scope || templates.frontDoor.authoringCompilations.length > 0)) {
+      return !budgetOmitted
+        && configurationExcludesAnalysisLimitations(emission.configuration.readConfiguration(), this.runtime.workspace.store);
+    }
     if (!includeAuthoringTemplates) {
       // Compact ownership reads only converged definitions and app compilations.
       // A standalone owner can stay warm across that read, but not across an

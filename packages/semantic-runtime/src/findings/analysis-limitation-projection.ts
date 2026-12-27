@@ -1,4 +1,7 @@
 import { SourceFileRole } from '../kernel/address.js';
+import type { ConfigurationKernelEmission } from '../configuration/configuration-kernel-emitter.js';
+import type { KernelStore } from '../kernel/store.js';
+import { KernelVocabulary } from '../kernel/vocabulary.js';
 import {
   OpenSeamBoundaryKind,
   OpenSeamReasonKind,
@@ -35,6 +38,8 @@ export interface SemanticAnalysisLimitationProjection {
 
 interface AnalysisLimitationRule {
   readonly ruleId: SemanticProjectFindingRuleId;
+  /** If present this seam on a configuration sequence is necessary, not sufficient, for a finding. */
+  readonly configurationSequenceSeam?: string;
   readonly title: string;
   readonly explanation: string;
   readonly action: string;
@@ -62,6 +67,7 @@ const DYNAMIC_REGISTRATION_SPREAD_REASON_KINDS = new Set<string>([
 const ANALYSIS_LIMITATION_RULES: readonly AnalysisLimitationRule[] = Object.freeze([
   {
     ruleId: SemanticProjectFindingRuleId.DynamicRegistrationSpread,
+    configurationSequenceSeam: KernelVocabulary.Registration.OpenSpread.key,
     title: 'Dynamic registration spread limits resource analysis',
     explanation:
       'A runtime-dependent spread prevents static analysis from proving every registration and resource contributed at this point.',
@@ -71,6 +77,23 @@ const ANALYSIS_LIMITATION_RULES: readonly AnalysisLimitationRule[] = Object.free
     matches: dynamicRegistrationSpreadRuleMatches,
   },
 ]);
+
+/**
+ * ConfigurationKernelEmitter records each sequence's seams in openSeamScopes
+ * before any template runtime is selected. Omitted templates cannot create
+ * another configuration sequence. Also decline if the shared kernel carries
+ * a matching seam: source-address joins can see pressure outside this app.
+ * A rule without that prerequisite always requires ordinary project coverage.
+ */
+export function configurationExcludesAnalysisLimitations(
+  configuration: ConfigurationKernelEmission,
+  store: KernelStore,
+): boolean {
+  if (ANALYSIS_LIMITATION_RULES.some(rule => rule.configurationSequenceSeam == null)) return false;
+  const relevant = (kind: string) => ANALYSIS_LIMITATION_RULES.some(rule => rule.configurationSequenceSeam === kind);
+  return !configuration.openSeamScopes.some(({ seam }) => relevant(seam.seamKindKey))
+    && !store.readOpenSeams().some(seam => relevant(seam.seamKindKey));
+}
 
 /**
  * Project actionable analysis limitations from exact seam causality.
@@ -119,9 +142,12 @@ function analysisLimitationCandidates(
   const candidates = new Map<string, AnalysisLimitationCandidate>();
   for (const rule of ANALYSIS_LIMITATION_RULES) {
     for (const fact of facts) {
-      if (!rule.matches(fact)) {
-        continue;
-      }
+      const required = rule.configurationSequenceSeam;
+      if (required != null && fact.seamKindKey !== required) continue;
+      if (!rule.matches(fact)) continue;
+      if (required != null && !fact.impacts.some(impact => impact.products.some(
+        product => product.product.productKindKey === KernelVocabulary.Configuration.Sequence.key,
+      ))) continue;
       const exactSource = semanticExactSourceReference(fact.source);
       const sourceRange = sourceRangeForSource(exactSource);
       if (
@@ -219,8 +245,7 @@ function analysisLimitationProductEvidence(
 
 function dynamicRegistrationSpreadRuleMatches(fact: OpenSeamProjectionFact): boolean {
   if (
-    fact.seamKindKey !== 'registration.open-spread'
-    || fact.pressureKind !== SemanticOpenSeamPressureKind.ProductPressure
+    fact.pressureKind !== SemanticOpenSeamPressureKind.ProductPressure
     || fact.sourceRole !== SourceFileRole.AppSource
     || !fact.reasonKinds.some((reason) => DYNAMIC_REGISTRATION_SPREAD_REASON_KINDS.has(reason))
     || fact.boundaryKinds.some((boundary) =>
@@ -233,10 +258,7 @@ function dynamicRegistrationSpreadRuleMatches(fact: OpenSeamProjectionFact): boo
   const exactSource = semanticExactSourceReference(fact.source);
   return exactSource?.path != null
     && exactSource.start != null
-    && exactSource.end != null
-    && fact.impacts.some((impact) =>
-      impact.products.some((product) => product.product.productKindKey === 'configuration.sequence')
-    );
+    && exactSource.end != null;
 }
 
 /** Stable public finding identity for one rule at one exact authored spread locus. */

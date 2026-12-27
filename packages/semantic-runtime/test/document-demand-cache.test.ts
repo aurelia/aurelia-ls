@@ -86,6 +86,99 @@ test('document promotion keeps active siblings warm without lending their page o
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
+function projectReview(projectKey: string) {
+  return {
+    kind: 'analysis-limitations', projectKey, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    templateAnalysisBreadth: 'resource-local', page: { size: 500 },
+  } as const;
+}
+
+test.each(['mounted', 'standalone'] as const)('a negative project review preserves active %s runtime and diagnostic pages', async layout => {
+  const { root, north, diagnostic, hover, dispose } = panels(layout);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(projectKey);
+  try {
+    const first = await runtime.answerAppQuery(diagnostic(north));
+    const next = first.page!.nextCursor;
+    expect(next).toBeTruthy();
+    const generation = authority.current()!;
+    expect(generation.emission.templates.runtimeScope?.files).toHaveLength(1);
+    const query = projectReview(projectKey);
+    const review = await runtime.answerAppQuery(query);
+    expect(review).toMatchObject({
+      result: 'answered', coverage: 'complete', analysisDepth: 'binding-observation',
+      value: { candidateCount: 0, suppressedCandidateCount: 0, rows: [] },
+    });
+    expect(authority.current()).toBe(generation);
+    expect(await runtime.answerAppQuery({
+      ...diagnostic(north), page: { size: 1, cursor: next },
+    })).toMatchObject({ result: 'answered', page: { returnedRows: 1 } });
+    expect(await runtime.answerAppQuery(hover(north))).toMatchObject({ value: { selectedMemberName: 'title' } });
+    expect(authority.current()).toBe(generation);
+    const broad = await runtime.answerAppQuery({ ...query, inquiryProfile: 'mcp-orientation' });
+    expect(generation.isAdmitted()).toBe(false);
+    expect(broad.value).toEqual(review.value);
+    expect(broad.page).toEqual(review.page);
+    if (layout === 'mounted') expect(broad.analysisBasis).toEqual(review.analysisBasis);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('a project review cannot reuse a negative after a silent change to an unrelated registration', async () => {
+  const { root, north, hover, save, dispose } = panels('standalone');
+  const entry = [
+    "import { Aurelia, StandardConfiguration } from '@aurelia/runtime-html';",
+    'declare const plugins: readonly unknown[];',
+    'new Aurelia().register(StandardConfiguration, ...plugins);',
+  ].join('\n');
+  save('other.ts', entry.replace('...plugins', '...[]     '));
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(projectKey);
+  try {
+    await runtime.answerAppQuery(hover(north));
+    const active = authority.current()!;
+    expect(await runtime.answerAppQuery(projectReview(projectKey))).toMatchObject({ value: { candidateCount: 0 } });
+    expect(authority.current()).toBe(active);
+    save('other.ts', entry);
+    expect(await runtime.answerAppQuery(projectReview(projectKey))).toMatchObject({ value: { candidateCount: 1 } });
+    expect(active.isAdmitted()).toBe(false);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test.each(['off', 'warning'])('a spread outside the active component still needs project evidence (%s)', async disposition => {
+  const { root, north, hover, save, dispose } = panels('mounted');
+  const entry = [
+    "import { Aurelia, StandardConfiguration } from '@aurelia/runtime-html';",
+    'declare const plugins: readonly unknown[];',
+    'new Aurelia().register(StandardConfiguration, ...plugins);',
+  ].join('\n');
+  save('other.ts', entry);
+  save('aurelia.project.json', JSON.stringify({
+    version: 1, findings: { 'aurelia.analysis.dynamic-registration-spread': disposition },
+  }));
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(projectKey);
+  try {
+    await runtime.answerAppQuery(hover(north));
+    const previous = authority.current()!;
+    expect(previous.emission.templates.runtimeScope?.files).toHaveLength(1);
+    const review = await runtime.answerAppQuery(projectReview(projectKey));
+    expect(previous.isAdmitted()).toBe(false);
+    expect(authority.current()!.emission.templates.runtimeScope).toBeNull();
+    expect(review).toMatchObject({
+      result: 'answered', coverage: 'complete',
+      value: {
+        candidateCount: 1, suppressedCandidateCount: disposition === 'off' ? 1 : 0,
+        rows: disposition === 'off' ? [] : [{
+          source: { path: 'other.ts', start: entry.lastIndexOf('...plugins'), end: entry.lastIndexOf('...plugins') + 10 },
+        }],
+      },
+    });
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
 test('standalone files retain the last requested sibling rather than lexical or historical selection', async () => {
   const { root, north, south, west, diagnostic, hover, dispose } = panels('standalone');
   const runtime = await createSemanticRuntime({ workspaceRoot: root });
