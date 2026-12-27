@@ -164,10 +164,12 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
         caseSensitive: boolean, cwd: string, depth: number | undefined, entries: Entries, realpath: (path: string) => string,
       ) => string[];
       const { matchFiles } = ts as typeof ts & { matchFiles?: Match };
-      const { realpath, getAccessibleFileSystemEntries } = ts.sys as ts.System & { getAccessibleFileSystemEntries?: Entries };
-      if (typeof matchFiles === 'function' && typeof getAccessibleFileSystemEntries === 'function' && typeof realpath === 'function') {
-        return matchFiles(rootDir, extensions, excludes, includes, ts.sys.useCaseSensitiveFileNames,
-          process.cwd(), depth, getAccessibleFileSystemEntries, directory => {
+      const system = ts.sys as ts.System & { getAccessibleFileSystemEntries?: Entries };
+      if (typeof matchFiles === 'function' && typeof system.getAccessibleFileSystemEntries === 'function'
+        && typeof system.realpath === 'function') {
+        const realpath = system.realpath.bind(system);
+        return matchFiles(rootDir, extensions, excludes, includes, system.useCaseSensitiveFileNames,
+          process.cwd(), depth, system.getAccessibleFileSystemEntries.bind(system), directory => {
             this.beforeHostOperation?.();
             return realpath(directory);
           });

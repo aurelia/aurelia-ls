@@ -39,6 +39,7 @@ test('cancellation interrupts a compiler glob without capturing a partial file l
   const resolved = vi.spyOn(ts.sys, 'realpath');
   expect(scan).toThrow(stop);
   expect(resolved.mock.calls.map(([dir]) => path.relative(rootDir, dir))).toEqual(['', 'src']);
+  expect(resolved.mock.contexts.every(receiver => receiver === ts.sys)).toBe(true);
   expect(generation.readRegisteredInputs()).toEqual([]);
   expect(scan()).toEqual(ts.sys.readDirectory(rootDir, ['.ts'], [], ['src']));
   const [read] = generation.readRegisteredInputs();
