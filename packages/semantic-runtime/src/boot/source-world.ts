@@ -91,6 +91,8 @@ export interface SemanticSourceWorldReceiptValidation {
   readonly changedFacets: readonly string[];
 }
 
+class ConflictingDiscoveryObservations extends Error {}
+
 /** Frozen exact-read proof for the directory, marker, native exclusion, and source-membership facts in one plan. */
 export class SemanticSourceWorldInputReceipt {
   readonly reads: readonly SemanticRuntimeProjectInputRead[];
@@ -106,7 +108,7 @@ export class SemanticSourceWorldInputReceipt {
       }
       const existing = byKey.get(read.readKey);
       if (existing != null && existing.observedRevision !== read.observedRevision) {
-        throw new Error(
+        throw new ConflictingDiscoveryObservations(
           `Source-world receipt observed conflicting revisions for '${read.readKey}': `
           + `${existing.observedRevision} and ${read.observedRevision}.`,
         );
@@ -239,6 +241,14 @@ export function resolveSemanticSourceWorld(
 ): ResolvedSemanticSourceWorld {
   const projectInputAuthority = input.projectInputAuthority ?? new SemanticRuntimeProjectInputAuthority();
   const descriptor = semanticWorkspaceDescriptorForRuntimeOptions(sourceWorldRuntimeOptions(input));
+  return captureSourceWorld(descriptor, projectInputAuthority, true);
+}
+
+function captureSourceWorld(
+  descriptor: SemanticWorkspaceDescriptor,
+  projectInputAuthority: SemanticRuntimeProjectInputAuthority,
+  retryConflict: boolean,
+): ResolvedSemanticSourceWorld {
   const descriptorKey = semanticWorkspaceDescriptorKey(descriptor);
   const normalized = semanticRuntimeOptionsForWorkspaceDescriptor(descriptor, { projectInputAuthority });
   const workspaceBoundary = new AuthoredSourceBoundary(
@@ -263,10 +273,20 @@ export function resolveSemanticSourceWorld(
   assertUniqueProjectKeys(projectInputs);
   const resolvedProjects = projectInputs.map((project) =>
     resolveSemanticSourceWorldProject(normalized.workspaceRoot, project, projectInputAuthority));
-  const receipt = new SemanticSourceWorldInputReceipt(projectInputAuthority, [
+  const reads = [
     ...projectDiscoveryScope.readRegisteredInputs(),
     ...resolvedProjects.flatMap((project) => sourceWorldProjectReads(project)),
-  ]);
+  ];
+  let receipt: SemanticSourceWorldInputReceipt;
+  try {
+    receipt = new SemanticSourceWorldInputReceipt(projectInputAuthority, reads);
+  } catch (error) {
+    // A folder can move between the workspace marker walk and a project's
+    // source walk. Neither observation can win. Reacquire the unpublished
+    // plan once, through normal generation validation, never the consumer.
+    if (!retryConflict || !(error instanceof ConflictingDiscoveryObservations)) throw error;
+    return captureSourceWorld(descriptor, projectInputAuthority, false);
+  }
   const sourceWorldRevision = semanticSourceWorldRevision(descriptorKey, resolvedProjects);
   return new ResolvedSemanticSourceWorld(
     descriptor,

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import {
   createSemanticRuntime,
+  NodeSemanticRuntimeProjectInputHost,
   resolveSemanticProjectFindingRulePolicy,
   SemanticAppQueryKind,
   SemanticProjectFindingRuleId,
@@ -28,6 +29,40 @@ afterEach(async () => {
 });
 
 describe('semantic source-world currentness', () => {
+  test('an unresolved disagreement between workspace and project is not retried indefinitely or published', async () => {
+    const rootDir = await createWorkspace();
+    await writeWorkspaceFile(rootDir, 'views/cart.html', 'Cart');
+    let workspace = false;
+    const host = new NodeSemanticRuntimeProjectInputHost();
+    const directory = host.directoryExists.bind(host);
+    vi.spyOn(host, 'directoryExists').mockImplementation(name =>
+      path.normalize(name) === path.join(rootDir, 'views') ? !workspace : directory(name));
+    const authority = new SemanticRuntimeProjectInputAuthority(host);
+    const scan = authority.captureWorkspace.bind(authority);
+    const admit = authority.capture.bind(authority);
+    const attempts = vi.spyOn(authority, 'captureWorkspace').mockImplementation(input => {
+      workspace = true;
+      return scan(input);
+    });
+    vi.spyOn(authority, 'capture').mockImplementation(input => {
+      workspace = false;
+      return admit(input);
+    });
+    expect(() => resolveSemanticSourceWorld({ rootDir, projectInputAuthority: authority }))
+      .toThrow(/conflicting revisions.*directory-existence/);
+    expect(attempts).toHaveBeenCalledTimes(2);
+  });
+
+  test('an arbitrary discovery failure is propagated without replay, even with similar wording', async () => {
+    const rootDir = await createWorkspace();
+    const host = new NodeSemanticRuntimeProjectInputHost();
+    const error = new Error('Source-world receipt observed conflicting revisions');
+    const read = vi.spyOn(host, 'readDirectory').mockImplementationOnce(() => { throw error; });
+    expect(() => resolveSemanticSourceWorld({ rootDir, projectInputAuthority: new SemanticRuntimeProjectInputAuthority(host) }))
+      .toThrow(error);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
   test('an ordinal never takes the name of a discovered project, in either discovery order', async () => {
     const rootDir = await createWorkspace();
     const add = (folder: string, name: string) =>
