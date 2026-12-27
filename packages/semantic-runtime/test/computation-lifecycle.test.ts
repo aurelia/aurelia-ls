@@ -7824,11 +7824,13 @@ describe("computation lifecycle", () => {
       expect(run.commit().state).toBe(ComputationCommitState.Committed);
       return lifecycle.admitCommittedGeneration(run.computationId, run.runSequence, id);
     };
-    const original = { ...validationRead("key", "current"), domain: "a:b" };
+    const revisions = new MutableRevisionAuthority();
+    revisions.set("key", "1");
+    const original = revisions.observe("key", "a:b");
     const distinct = { ...validationRead("b:key", "current"), domain: "a" };
     const leaf = validationRead("leaf", "current");
     const downstream = admit("leaf", leaf);
-    const replacement = { ...original, readComputationDependencies: () => [downstream] };
+    const replacement = { ...revisions.observe("key", "a:b"), readComputationDependencies: () => [downstream] };
     const first = admit("first", original);
     const second = admit("second", distinct);
     const last = admit("last", replacement);
@@ -7846,7 +7848,8 @@ describe("computation lifecycle", () => {
     expect(selected[2]).toBe(leaf);
     expect(Object.isFrozen(selected)).toBe(true);
 
-    const changed = admit("changed", { ...original, observedRevision: "2" });
+    revisions.set("key", "2");
+    const changed = admit("changed", revisions.observe("key", "a:b"));
     const conflict = admit("conflict", {
       ...validationRead("root", "current"),
       readComputationDependencies: () => [first, second, changed],
