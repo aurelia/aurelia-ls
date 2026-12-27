@@ -13,7 +13,7 @@ interface Opening {
   active?: ActiveTemplateOwnership;
   current: () => boolean;
   wire: CancellationTokenSource;
-  authoring?: { caller?: CancellationToken; settled: Promise<void> };
+  authoring?: { kind: "diagnostic" | "hover"; caller?: CancellationToken; settled: Promise<void> };
 }
 
 /** A compact ownership check is useful on its own. If the editor has
@@ -48,7 +48,10 @@ export class StartupOwnership {
     // VS Code can cancel its first focus pull and offer its replacement
     // behind the owner. A still-live earlier pull is already in front.
     for (const prior of this.#earlier) if (!prior.token?.isCancellationRequested) return;
-    opening.authoring = { caller: token, settled: reply.then(() => {}, () => {}) };
+    opening.authoring = {
+      kind: method === "textDocument/hover" ? "hover" : "diagnostic",
+      caller: token, settled: reply.then(() => {}, () => {}),
+    };
     opening.wire.cancel();
   }
 
@@ -82,6 +85,7 @@ export class StartupOwnership {
       try {
         const peer = opening.authoring;
         if (!peer.caller?.isCancellationRequested) {
+          active.waitingFor = peer.kind;
           // Either reader can lose interest independently. A superseded
           // pull need not wait for the Worker to acknowledge its cancellation.
           const done = new Promise<void>(resolve => {
@@ -93,6 +97,7 @@ export class StartupOwnership {
       } catch {
         throw error;
       } finally {
+        active.waitingFor = undefined;
         cancelled?.dispose();
         stop?.();
       }

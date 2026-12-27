@@ -321,9 +321,11 @@ export class ClientApp {
       const deadline = !needsReadiness ? null : setTimeout(() => {
         if (this.#contextCancellation !== cancellation || this.#ctx !== ctx) return;
         this.#ownershipReadinessChecked.set(session.client, session.incarnation);
+        const waitingFor = activeRead?.waitingFor;
         this.#cancelContextRequest();
         this.#scheduleContextReadinessRetry(ctx, request, activeRead?.turn);
-        ctx.logger.warn("[client] initial document ownership timed out; retrying once");
+        ctx.logger.warn("[client] initial document ownership timed out; retrying once"
+          + (waitingFor ? ` (paused to let this template's ${waitingFor} request finish first)` : ""));
       }, INITIAL_CONTEXT_READINESS_TIMEOUT_MS);
       try {
         activeRead = new ActiveTemplateOwnership(document, cancellation.token, needsReadiness, replaces);

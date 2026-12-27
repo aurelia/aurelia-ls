@@ -12,6 +12,7 @@ export class ActiveTemplateOwnership {
 
   readonly turn = Symbol();
   yielded = false;
+  waitingFor?: "diagnostic" | "hover";
 
   constructor(
     readonly document: TextDocument, readonly token: CancellationToken,

@@ -1,5 +1,6 @@
 import { expect, test, vi } from "vitest";
 import type { LanguageClient } from "vscode-languageclient/node";
+import { CancellationTokenSource, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import { ClientApp } from "../../out/app.js";
 import { createMiddleware } from "../../out/client-middleware.js";
 import { activeOwnershipRead } from "../../out/core/active-template-ownership.js";
@@ -411,6 +412,65 @@ test("bounds initial context readiness and activates features with neutral owner
   }
 });
 
+const ownershipTimeout = "[WARN] [client] initial document ownership timed out; retrying once";
+
+test.each(["diagnostic", "hover", "unacknowledged", "already resumed"] as const)(
+  "ownership timeout names only an outstanding authoring wait (%s)", async phase => {
+    vi.useFakeTimers();
+    const uri = "file:///workspace/src/app.html";
+    const { vscode, recorded } = createVscodeApi({ openDocuments: [{ uri, languageId: "html", text: "<p>check</p>" }] });
+    vscode.window.activeTextEditor = { document: vscode.workspace.textDocuments[0]! };
+    const raw = stubProtocolClient();
+    const client = new StubLanguageClient(raw, false);
+    const app = createApp(vscode, client, []);
+    const m = createMiddleware(vscode as never, {} as never, { client: raw, currentIncarnation: () => 1 });
+    const author = new CancellationTokenSource();
+    const ownerPending = deferred<void>(), authorPending = deferred<void>();
+    let attempts = 0;
+    raw.sendRequestMock.mockImplementation((method, params, token) =>
+      m.sendRequest!(method, params, token, async (_method, _params, wire) => {
+        attempts++;
+        if (attempts === 1 && phase !== "unacknowledged") {
+          await new Promise<void>(resolve => wire!.onCancellationRequested(() => resolve()));
+          throw new ResponseError(LSPErrorCodes.RequestCancelled, "cancelled");
+        }
+        if (attempts === 1 || (attempts === 2 && phase === "already resumed")) await ownerPending.promise;
+        return sourceOwnershipResponse(uri, true, "current") as never;
+      }));
+    try {
+      await app.activate();
+      client.setActive(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(attempts).toBe(1);
+      const request = phase === "hover" ? "hover" : "diagnostic";
+      const read = m.sendRequest!("textDocument/" + request, { textDocument: { uri } }, author.token,
+        async () => { await authorPending.promise; return null as never; });
+      if (phase === "already resumed") authorPending.resolve();
+      await vi.advanceTimersByTimeAsync(14_999);
+      const waiting = phase === "already resumed" ? 2 : 1;
+      expect(attempts).toBe(waiting);
+      expect(recorded.outputLogs.join("\n")).not.toContain("ownership timed out");
+      await vi.advanceTimersByTimeAsync(1);
+      const suffix = phase === "hover" || phase === "diagnostic"
+        ? ` (paused to let this template's ${phase} request finish first)` : "";
+      expect(recorded.outputLogs.filter(m => m.includes("ownership timed out"))).toEqual([ownershipTimeout + suffix]);
+      expect(author.token.isCancellationRequested).toBe(false);
+      expect(recorded.contextValues.get("aurelia.activeTemplateOwned")).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(attempts).toBe(waiting + 1);
+      expect(recorded.contextValues.get("aurelia.activeTemplateOwned")).toBe(true);
+      authorPending.resolve();
+      await read;
+    } finally {
+      authorPending.resolve();
+      ownerPending.resolve();
+      author.dispose();
+      await app.deactivate();
+      vi.useRealTimers();
+    }
+  },
+);
+
 test("retry first ownership once, but accept a slow current answer without another editor event", async () => {
   vi.useFakeTimers();
   try {
@@ -432,6 +492,7 @@ test("retry first ownership once, but accept a slow current answer without anoth
     expect(lsp.sendRequestMock).toHaveBeenCalledOnce();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(lsp.sendRequestMock).toHaveBeenCalledTimes(2);
+    expect(recorded.outputLogs.filter(m => m.includes("ownership timed out"))).toEqual([ownershipTimeout]);
     expect(lsp.sendRequestMock.mock.calls[0]?.[2]).toMatchObject({ isCancellationRequested: true });
     late.resolve(sourceOwnershipResponse(uri, true, "late"));
     await vi.advanceTimersByTimeAsync(0);
