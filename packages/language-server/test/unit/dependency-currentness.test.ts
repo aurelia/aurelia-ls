@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -29,40 +30,46 @@ afterEach(() => {
   }
 });
 
+function foregroundHover(root: string) {
+  const file = path.join(root, "src/app.html");
+  const uri = pathToFileURL(file).href;
+  const html = TextDocument.create(uri, "html", 1, fs.readFileSync(file, "utf8"));
+  const position = html.positionAt(html.getText().indexOf("required") + 2);
+  let diagnostics!: DiagnosticHandler;
+  const logger = { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const ctx = createServerContext({
+    connection: {
+      languages: { diagnostics: { on(handler: DiagnosticHandler) { diagnostics = handler; } } },
+    } as never,
+    documents: { get: (key: string) => key === uri ? html : undefined, all: () => [html] } as never,
+    logger,
+  });
+  ctx.configureWorkspace(pathToFileURL(root).href);
+  registerDiagnosticHandlers(ctx);
+  const card = (op: SemanticRuntimeLspOperation) => handleHover(ctx, { textDocument: { uri }, position }, op);
+  const read = (callback: typeof card) => runSemanticRuntimeDocumentRequest(
+    ctx, "hover", token, uri, () => null, callback, { requireExactProjectOwner: true },
+  );
+  const project = vi.fn(async (op: SemanticRuntimeLspOperation) => {
+    op.deferEffect({ kind: "log", level: "info", message: "mapped" });
+    return card(op);
+  });
+  const pull = () => diagnostics({ textDocument: { uri } }, token);
+  return { ctx, logger, card, read, project, pull };
+}
+
 describe("language-server dependency currentness", () => {
   test("a changed dependency cannot split a foreground projection or replay the reader's effects", async () => {
     const root = fs.realpathSync.native(createWorkspace());
     const source = path.join(root, "shared/app-state.ts");
-    const file = path.join(root, "src/app.html");
-    const uri = pathToFileURL(file).href;
-    const html = TextDocument.create(uri, "html", 1, fs.readFileSync(file, "utf8"));
-    const position = html.positionAt(html.getText().indexOf("required") + 2);
     const save = (type: "string" | "number") => {
       fs.writeFileSync(source, `export interface AppState { required: ${type}; }\n`);
       fs.utimesSync(source, 1_000_000_000, 1_000_000_000);
     };
     save("string");
-    let diagnostics!: DiagnosticHandler;
-    const logger = { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
-    const ctx = createServerContext({
-      connection: {
-        languages: { diagnostics: { on(handler: DiagnosticHandler) { diagnostics = handler; } } },
-      } as never,
-      documents: { get: (key: string) => key === uri ? html : undefined, all: () => [html] } as never,
-      logger,
-    });
-    ctx.configureWorkspace(pathToFileURL(root).href);
-    registerDiagnosticHandlers(ctx);
-    const card = (op: SemanticRuntimeLspOperation) => handleHover(ctx, { textDocument: { uri }, position }, op);
-    const read = (callback: typeof card) => runSemanticRuntimeDocumentRequest(
-      ctx, "hover", token, uri, () => null, callback, { requireExactProjectOwner: true },
-    );
-    const project = vi.fn(async (op: SemanticRuntimeLspOperation) => {
-      op.deferEffect({ kind: "log", level: "info", message: "mapped" });
-      return card(op);
-    });
+    const { ctx, logger, card, read, project, pull } = foregroundHover(root);
     try {
-      const first = await diagnostics({ textDocument: { uri } }, token);
+      const first = await pull();
       expect(first).toMatchObject({ kind: "full", items: [] });
 
       // The hidden dependency changed before the first distinct query. No watcher or editor notification.
@@ -85,6 +92,32 @@ describe("language-server dependency currentness", () => {
       expect(await read(project)).toMatchObject({ contents: { value: expect.stringContaining("string") } });
       expect(project).toHaveBeenCalledTimes(3);
       expect(logger.info.mock.calls).toEqual([["mapped"], ["mapped"]]);
+      expect(logger.error).not.toHaveBeenCalled();
+    } finally { await ctx.semanticRuntime.dispose(); }
+  }, 30_000);
+
+  test("a newly generated module outranks the fallback even between hover mapping and delivery", async () => {
+    // Outside the project's directory walk: only the negative resolver evidence can reveal this change.
+    const output = fs.mkdtempSync(path.join(tmpdir(), "generated-state-"));
+    temporaryRoots.push(output);
+    const preferred = path.join(output, "generated-state.ts");
+    const root = fs.realpathSync.native(createWorkspace(preferred));
+    writeWorkspaceFile(root, "shared/app-state.ts", "export interface AppState { required: string; }");
+    const { ctx, logger, read, project, pull } = foregroundHover(root);
+    try {
+      expect(await pull()).toMatchObject({ kind: "full", items: [] });
+      const pending = read(async op => {
+        const fallback = await project(op);
+        expect(fallback).toMatchObject({ contents: { value: expect.stringContaining("string") } });
+        fs.writeFileSync(preferred, "export interface AppState { required: number; }");
+        return fallback;
+      });
+      await expect(pending).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
+      expect(project).toHaveBeenCalledOnce();
+      expect(logger.info).not.toHaveBeenCalled();
+
+      expect(await read(project)).toMatchObject({ contents: { value: expect.stringContaining("number") } });
+      expect(logger.info.mock.calls).toEqual([["mapped"]]);
       expect(logger.error).not.toHaveBeenCalled();
     } finally { await ctx.semanticRuntime.dispose(); }
   }, 30_000);
@@ -261,7 +294,7 @@ const token = {
   onCancellationRequested: vi.fn(),
 } as unknown as CancellationToken;
 
-function createWorkspace(): string {
+function createWorkspace(preferredState?: string): string {
   const packageRoot = path.resolve(fileURLToPath(new URL("../..", import.meta.url)));
   const workspaceRoot = fs.mkdtempSync(path.join(packageRoot, ".dependency-currentness-"));
   temporaryRoots.push(workspaceRoot);
@@ -277,6 +310,7 @@ function createWorkspace(): string {
       target: "ES2022",
       module: "ESNext",
       moduleResolution: "Bundler",
+      paths: preferredState ? { "@state": [preferredState.replaceAll("\\", "/"), "./shared/app-state.ts"] } : undefined,
       strict: true,
       skipLibCheck: true,
       allowArbitraryExtensions: true,
@@ -302,7 +336,7 @@ function createWorkspace(): string {
   writeWorkspaceFile(workspaceRoot, "src/app.ts", [
     "import { customElement } from 'aurelia';",
     "import template from './app.html';",
-    "import type { AppState } from '../shared/app-state.js';",
+    `import type { AppState } from '${preferredState ? "@state" : "../shared/app-state.js"}';`,
     "@customElement({ name: 'app-root', template })",
     "export class App { state!: AppState; }",
     "",
