@@ -612,7 +612,7 @@ interface CursorProposal extends RoutedAppPreflight {
   readonly cacheKey: string;
 }
 
-type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations';
+type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations' | 'editor-inventory';
 
 interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
@@ -1991,9 +1991,10 @@ export class SemanticRuntime {
       && plan.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
       && !plan.includeAuthoringTemplates && !plan.includeCompilerOccurrencePrecedents
       && plan.nominatedEntry == null && plan.conventionTransformAdmissions.length === 0;
-    const projectReview = editorTopology && request.kind === SemanticAppQueryKind.AnalysisLimitations
-      && request.projectKey === plan.project.projectKey && request.sourceFile == null && request.sourceFilePath == null
-      && request.page?.cursor == null;
+    const explorer = editorTopology && request.projectKey === plan.project.projectKey
+      && request.sourceFile == null && request.sourceFilePath == null;
+    const projectReview = explorer && request.kind === SemanticAppQueryKind.AnalysisLimitations && request.page?.cursor == null;
+    const inventory = explorer && request.kind === SemanticAppQueryKind.ResourceInventory && request.includeTypeSurfaces === false;
     const projectReferences = request.kind === SemanticAppQueryKind.TemplateReferences
       && inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
       && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
@@ -2003,6 +2004,7 @@ export class SemanticRuntime {
     const app = this.readAppCachePreflight(plan, cachePreflightValidationScope,
       compact && editorTopology ? 'editor-ownership' : compact ? 'compact-ownership'
         : projectReview ? 'editor-limitations'
+        : inventory ? 'editor-inventory'
         : projectReferences ? 'project-references' : undefined);
     // A hover or automatic action may already have published a narrow
     // runtime for this input. Widen that runtime and serve outstanding
@@ -4431,7 +4433,7 @@ export class SemanticApp {
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     const scope = this.committedEmission.templates.runtimeScope;
-    if (scope && projection !== 'editor-ownership' && projection !== 'editor-limitations'
+    if (scope && projection !== 'editor-ownership' && projection !== 'editor-limitations' && projection !== 'editor-inventory'
       && !plan.documentDemand?.files.every(file => scope.files.includes(file))) return false;
     if (plan.exactAuthoringScope && (this.cacheRequest.includeAuthoringTemplates !== includeAuthoringTemplates
       || this.cacheRequest.authoringTemplateLimit !== authoringTemplateLimit
@@ -4453,6 +4455,7 @@ export class SemanticApp {
     const emission = this.appGeneration.readCommittedEmission();
     const { templates } = emission;
     const budgetOmitted = templates.cohortPlan.budgetOmittedTemplateSources.length > 0;
+    if (scope && projection === 'editor-inventory') return templates.mountedCatalog != null;
     // A project review may keep the active document generation only when
     // the complete pre-template evidence rules out every candidate. A single
     // possible finding (even if suppressed) needs the ordinary full graph.
@@ -5996,6 +5999,7 @@ export class SemanticApp {
       this.runtime.workspace.store,
       page,
       includeTypeSurfaces === true,
+      this.activeQuery?.inquiryProfile === 'lsp-cursor' && includeTypeSurfaces === false,
     );
   }
 

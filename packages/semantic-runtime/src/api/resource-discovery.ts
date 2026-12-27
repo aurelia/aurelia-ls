@@ -177,6 +177,7 @@ interface ResourceInventoryProjection {
 export interface PreparedResourceInventory {
   readonly orderedCandidates: readonly ResourceInventoryCandidate[];
   readonly completeness: SemanticResourceInventoryCompleteness;
+  readonly mountedCatalog: boolean;
 }
 
 interface ResourceInventoryCandidateProjectionBasis {
@@ -198,8 +199,10 @@ export function readSemanticResourceInventory(
   store: KernelStore,
   page?: SemanticRuntimePageInput,
   includeTypeSurfaces = false,
+  useMountedCatalog = false,
 ): SemanticRuntimeAnswer<SemanticResourceInventoryResult> {
-  const projection = new ResourceInventoryBuilder(emission, store, includeTypeSurfaces).read(page);
+  const mounted = useMountedCatalog && !includeTypeSurfaces ? emission.templates.mountedCatalog : null;
+  const projection = new ResourceInventoryBuilder(emission, store, includeTypeSurfaces, mounted).read(page);
   const coverage = resourceInventoryCoverage(
     projection.completeness,
     emission.project.sourceDiscovery?.truncated === true,
@@ -413,6 +416,7 @@ export class ResourceInventoryBuilder {
     private readonly emission: AureliaAppWorldProjectEmission,
     private readonly store: KernelStore,
     private readonly includeTypeSurfaces: boolean,
+    private readonly mounted?: AureliaAppWorldProjectEmission['templates']['mountedCatalog'],
   ) {}
 
   read(page?: SemanticRuntimePageInput): ResourceInventoryProjection {
@@ -421,7 +425,9 @@ export class ResourceInventoryBuilder {
     const operation = ManagedSemanticWorkspaceOperationScope.forStore(this.store);
     const previous = operation?.resourceInventory;
     if (operation != null) operation.resourceInventory = undefined;
-    const prepared = page?.cursor == null ? undefined : previous?.get(this.emission);
+    const last = page?.cursor == null ? undefined : previous?.get(this.emission);
+    const mountedCatalog = this.mounted != null;
+    const prepared = last?.mountedCatalog === mountedCatalog ? last : undefined;
     const orderedCandidates = prepared?.orderedCandidates ?? this.collectInOrder();
     const paged = pageProjectedRows(
       orderedCandidates,
@@ -442,7 +448,7 @@ export class ResourceInventoryBuilder {
     if (operation != null && paged.page.nextCursor != null && paged.page.returnedRows > 0) {
       // Weak ownership lets explicit app disposal release its emission even during a long operation.
       operation.resourceInventory = prepared == null
-        ? new WeakMap([[this.emission, { orderedCandidates, completeness }]])
+        ? new WeakMap([[this.emission, { orderedCandidates, completeness, mountedCatalog }]])
         : previous;
     }
     return {
@@ -508,14 +514,17 @@ export class ResourceInventoryBuilder {
   }
 
   private readCompiledDefinitions(): void {
-    for (const resource of [...this.emission.templates.resources, ...this.emission.templates.authoringResources]) {
-      const definition = resource.compilation.definition;
+    const templates = this.emission.templates;
+    const compilations = this.mounted?.compilations
+      ?? [...templates.resources, ...templates.authoringResources].map(resource => resource.compilation);
+    for (const compilation of compilations) {
+      const { definition } = compilation;
       if (!isInventoryKind(taxonomyResourceKindForDefinition(definition))) {
         continue;
       }
       const definitionOwner = definition.identityHandle ?? definition.productHandle;
-      const localityEvidence = definitionOwner !== resource.compilation.familyOwnerHandle
-        ? localTemplateLocalityEvidence(resource.compilation.familyOwnerHandle)
+      const localityEvidence = definitionOwner !== compilation.familyOwnerHandle
+        ? localTemplateLocalityEvidence(compilation.familyOwnerHandle)
         : nonLocalityEvidence;
       this.applyDefinition(definition, localityEvidence);
     }
@@ -536,7 +545,7 @@ export class ResourceInventoryBuilder {
   }
 
   private readCompilerVisibility(): void {
-    for (const compilerWorld of this.emission.templates.compilerWorlds) {
+    for (const compilerWorld of this.mounted?.worlds ?? this.emission.templates.compilerWorlds) {
       for (const syntaxResource of compilerWorld.resourceScope.syntaxResources) {
         this.excludedCompilerSyntax.add(internalResourceKey(syntaxResource));
       }
@@ -777,7 +786,7 @@ export class ResourceInventoryBuilder {
         containerIdentityHandles.add(appRoot.container.identityHandle);
       }
     }
-    for (const compilerWorld of this.emission.templates.compilerWorlds) {
+    for (const compilerWorld of this.mounted?.worlds ?? this.emission.templates.compilerWorlds) {
       containerIdentityHandles.add(compilerWorld.container.identityHandle);
     }
     const blockers = resourceHidingRegistrationOpenSeamsForContainers(this.emission, containerIdentityHandles);

@@ -1,4 +1,6 @@
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import type { SemanticResourceInventoryResult, SemanticRuntimeAnswer } from '../src/api/contracts.js';
 import { expect, test, vi } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { AureliaAppWorldProjectComputationAttempt } from '../src/configuration/app-analysis-computation.js';
@@ -86,6 +88,150 @@ test('document promotion keeps active siblings warm without lending their page o
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
+type ProjectCatalog = SemanticRuntimeAnswer<SemanticResourceInventoryResult>;
+
+function inventory(projectKey: string, size = 500, cursor: string | null = null) {
+  return {
+    kind: 'resource-inventory', projectKey, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    templateAnalysisBreadth: 'resource-local', includeTypeSurfaces: false, page: { size, cursor },
+  } as const;
+}
+
+test('editor inventory covers the complete compiler order and open visibility without authorizing other template reads', async () => {
+  const { root, north, hover, save, dispose } = panels('mounted');
+  const opaque = 'node_modules/@acme/opaque-plugin';
+  mkdirSync(path.join(root, opaque), { recursive: true });
+  save(opaque + '/package.json', JSON.stringify({ name: '@acme/opaque-plugin', types: './index.d.ts' }));
+  save(opaque + '/index.d.ts', "import type { IRegistry } from '@aurelia/kernel'; export declare const OpaquePlugin: IRegistry;");
+  const original = readFileSync(path.join(root, 'app.ts'), 'utf8');
+  save('app.ts', "import {OpaquePlugin} from '@acme/opaque-plugin';\n"
+    + original.replace('.register(StandardConfiguration)', '.register(StandardConfiguration, OpaquePlugin)'));
+  save('west.html', '<template as-custom-element="inside-west"><span>local</span></template><inside-west></inside-west>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const key = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(key);
+  try {
+    const first = await runtime.answerAppQuery(inventory(key, 3)) as ProjectCatalog;
+    const complete = await runtime.answerAppQuery(inventory(key)) as ProjectCatalog;
+    const full = authority.current()!.emission.templates;
+    const order = full.resources.map(resource => resource.compilation.localKey);
+    const worlds = full.compilerWorlds.map(world => world.world.productHandle);
+    expect(complete.coverage).toBe('open');
+    expect(complete.value.completeness).toMatchObject({ openVisibility: 1, localTemplates: 1 });
+    expect(complete.value.rows).toContainEqual(expect.objectContaining({ name: 'inside-west' }));
+    const answer = await runtime.answerAppQuery(hover(north));
+    const active = authority.current()!;
+    const templates = active.emission.templates;
+    expect(templates.resources.length).toBeLessThan(templates.frontDoor.appCompilations.length);
+    const catalog = templates.mountedCatalog!;
+    expect(catalog.compilations.map(c => c.localKey)).toEqual(order);
+    expect(catalog.worlds.map(c => c.world.productHandle)).toEqual(worlds);
+    expect(catalog.worlds.length).toBeGreaterThan(templates.compilerWorlds.length);
+    expect(catalog.compilations.map(c => c.definition)).toEqual(templates.runtimeScope!.ownershipDefinitions);
+    for (const compilation of catalog.compilations) {
+      expect(templates.frontDoor.appCompilations.includes(compilation)).toBe(true);
+    }
+    const rows: SemanticResourceInventoryResult['rows'][number][] = [];
+    let cursor: string | null = null;
+    do {
+      const current = await runtime.answerAppQuery(inventory(key, 3, cursor)) as ProjectCatalog;
+      expect(current.result).toBe('answered');
+      expect(current.coverage).toBe(complete.coverage);
+      expect(current.value.completeness).toEqual(complete.value.completeness);
+      if (!cursor) expect(current.value.rows).toEqual(first.value.rows);
+      rows.push(...current.value.rows);
+      cursor = current.page!.nextCursor;
+    } while (cursor != null);
+    expect(rows).toEqual(complete.value.rows);
+    expect((await runtime.answerAppQuery(hover(north))).value).toEqual(answer.value);
+    expect(authority.current()).toBe(active);
+
+    // Typed surfaces are not part of this inventory projection.
+    await runtime.answerAppQuery({ ...inventory(key), includeTypeSurfaces: true });
+    expect(active.isAdmitted()).toBe(false);
+    expect(authority.current()!.emission.templates.runtimeScope).toBeNull();
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);
+
+test('a configured service and its inherited dialog metadata survive catalog reads, an unrelated declaration edit and Undo', async () => {
+  const { root, north, hover, save, dispose } = panels('mounted');
+  const original = readFileSync(path.join(root, 'app.ts'), 'utf8');
+  save('app.ts', [
+    "import { DialogConfigurationClassic, IDialogService } from '@aurelia/dialog';",
+    "import { resolve } from '@aurelia/kernel';",
+    "class DialogBase { heading = 'Hello'; }",
+    "@customElement({ name: 'notice-dialog', template: '<p>${heading}</p>' }) class Notice extends DialogBase {}",
+    original.replace('class Board {}', `class Board {
+      service = resolve(IDialogService);
+      show() { return this.service.open({ component: () => Notice }); }
+    }`).replace('.register(StandardConfiguration)', `.register(StandardConfiguration,
+      DialogConfigurationClassic.withChild('notices', () => ({ component: () => Notice })))`),
+  ].join('\n'));
+  const peer = readFileSync(path.join(root, 'west.ts'), 'utf8');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const key = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(key);
+  try {
+    let previous: ReturnType<typeof authority.current> = null;
+    for (const name of ['west-panel', 'west-edited', 'west-panel']) {
+      save('west.ts', peer.replace('west-panel', name));
+      const current = await runtime.answerAppQuery(inventory(key)) as ProjectCatalog;
+      if (previous != null) expect(previous.isAdmitted()).toBe(false);
+      expect(current.value.rows.map(row => row.name)).toEqual(expect.arrayContaining([name, 'notice-dialog']));
+      expect(current.value.rows.some(row => row.name === (name === 'west-panel' ? 'west-edited' : 'west-panel'))).toBe(false);
+      await runtime.answerAppQuery(hover(north));
+      previous = authority.current()!;
+      expect(previous.emission.templates.runtimeScope).not.toBeNull();
+      const active = await runtime.answerAppQuery(inventory(key)) as ProjectCatalog;
+      expect(active.value).toEqual(current.value);
+      expect(active.coverage).toBe(current.coverage);
+      expect(authority.current()).toBe(previous);
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 90_000);
+
+test('a supplemental authoring world cannot leak a standalone local declaration into project inventory', async () => {
+  const { root, north, diagnostic, save, dispose } = panels('standalone');
+  save('north.html', '<template as-custom-element="standalone-only">Private</template><standalone-only></standalone-only>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const key = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(key);
+  try {
+    const ordinary = await runtime.answerAppQuery(inventory(key)) as ProjectCatalog;
+    await runtime.answerAppQuery(diagnostic(north));
+    const active = authority.current()!;
+    expect(active.emission.templates.frontDoor.authoringCompilations.length).toBeGreaterThan(0);
+    expect(active.emission.templates.mountedCatalog).toBeNull();
+    const result = await runtime.answerAppQuery(inventory(key)) as ProjectCatalog;
+    expect(active.isAdmitted()).toBe(false);
+    expect(result.value).toEqual(ordinary.value);
+    expect(result.value.rows.some(r => r.name === 'standalone-only')).toBe(false);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('a new independent application cannot inherit a mounted catalog through a retained read', async () => {
+  const { root, north, diagnostic, save, dispose } = panels('mounted');
+  save('second.ts', 'export {};');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const key = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(key);
+  try {
+    await runtime.answerAppQuery(diagnostic(north));
+    const first = authority.current()!;
+    await runtime.answerAppQuery(inventory(key));
+    expect(authority.current()).toBe(first);
+    save('second.ts', [
+      "import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';",
+      "@customElement({name:'second-app', template:'Other'}) export class Second {}",
+      'new Aurelia().register(StandardConfiguration).app({ host: document.body, component: Second }).start();',
+    ].join('\n'));
+    await expect(runtime.answerAppQuery(inventory(key))).rejects.toMatchObject({
+      code: 'SEMANTIC_RUNTIME_APP_ENTRYPOINT_SELECTION_REQUIRED',
+    });
+    expect(first.isAdmitted()).toBe(false);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
 function projectReview(projectKey: string) {
   return {
     kind: 'analysis-limitations', projectKey, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
@@ -164,6 +310,8 @@ test.each(['off', 'warning'])('a spread outside the active component still needs
     await runtime.answerAppQuery(hover(north));
     const previous = authority.current()!;
     expect(previous.emission.templates.runtimeScope?.files).toHaveLength(1);
+    await runtime.answerAppQuery(inventory(projectKey));
+    expect(authority.current()).toBe(previous);
     const review = await runtime.answerAppQuery(projectReview(projectKey));
     expect(previous.isAdmitted()).toBe(false);
     expect(authority.current()!.emission.templates.runtimeScope).toBeNull();

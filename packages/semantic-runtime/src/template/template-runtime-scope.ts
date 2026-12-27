@@ -36,6 +36,8 @@ export interface TemplateRuntimeScope {
   readonly families: readonly Family[];
   readonly contexts: readonly ProductHandle[];
   readonly compilations: readonly string[];
+  /** Complete mounted compiler schedule before runtime pruning, not proof of runtime analysis. */
+  readonly compilerOrder: readonly TemplateResourceCompilationEmission[];
   /** Compact ownership still requires the complete app's first-match order. */
   readonly ownershipDefinitions: readonly CustomElementDefinition[];
 }
@@ -186,6 +188,7 @@ export class TemplateRuntimeClosure {
       families: Object.freeze([...families]),
       contexts: Object.freeze([...new Set(all.map(row => row.analysisContextProductHandle))]),
       compilations: Object.freeze(all.map(row => row.localKey)),
+      compilerOrder: Object.freeze([...ordered]),
       ownershipDefinitions: Object.freeze(ordered.map(row => row.definition)),
     });
   }

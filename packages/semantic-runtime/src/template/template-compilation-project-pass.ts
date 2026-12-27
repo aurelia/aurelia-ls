@@ -722,6 +722,23 @@ export class TemplateCompilationProjectEmission {
     ]);
   }
 
+  /** Project inventory uses all mounted compiler worlds in the same first-match
+   * order as an unpruned runtime. It cannot consume a supplemental world. */
+  get mountedCatalog() {
+    const scope = this.runtimeScope;
+    if (!scope || scope.authoringFiles.length || this.frontDoor.authoringCompilations.length
+      || this.cohortPlan.budgetOmittedTemplateSources.length) return null;
+    const roots = this.cohortPlan.appRootCompilerWorlds;
+    // Visibility checks may consult DI ancestors. Compiler worlds must
+    // inherit an app-root container, not require an omitted runtime child.
+    const containers = new Set(roots.map(world => world.container));
+    if (scope.compilerOrder.some(row => !containers.has(row.compilerWorld.container))) return null;
+    return {
+      compilations: scope.compilerOrder,
+      worlds: uniqueCompilerWorlds([...roots, ...scope.compilerOrder.map(row => row.compilerWorld)]),
+    };
+  }
+
   constructor(
     /** Plan plus complete recursive compiler-front-door values consumed by runtime/checker analysis. */
     readonly frontDoor: TemplateCompilationFrontDoorEmission,
@@ -779,15 +796,17 @@ export class TemplateCompilationProjectEmission {
       )),
       this.frontDoor.profile,
     );
+    const compilerOrder = this.runtimeScope?.compilerOrder.map(committedCompilation);
     return new TemplateCompilationProjectEmission(
       frontDoor,
       this.resources.map((resource) => resource.forGeneration(committedCompilation(resource.compilation), expressionWorld)),
       this.authoringResources.map((resource) => resource.forGeneration(committedCompilation(resource.compilation), expressionWorld)),
       expressionWorld,
       this.profile,
-      this.runtimeScope == null ? null : Object.freeze({
+      !this.runtimeScope || !compilerOrder ? null : Object.freeze({
         ...this.runtimeScope,
-        ownershipDefinitions: Object.freeze(this.runtimeScope.ownershipDefinitions.map(committedDefinition)),
+        compilerOrder: Object.freeze(compilerOrder),
+        ownershipDefinitions: Object.freeze(compilerOrder.map(row => row.definition)),
       }),
     );
   }
