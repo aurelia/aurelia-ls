@@ -251,6 +251,34 @@ export class CheckerTypeProjector {
   ) {}
 
   ensureProjection(input: CheckerTypeProjectionRequest): CheckerTypeShape {
+    const { descriptor, canonicalInput, existing } = this.resolveProjection(input);
+    return existing ?? this.publishProjection(this.recordsForType(canonicalInput, descriptor)).typeShape;
+  }
+
+  /** An ordinary diagnostic needs presence, not a navigable declaration.
+   * A missing string key needs neither, even when the owner has an index. */
+  selectMember(
+    input: CheckerTypeProjectionRequest,
+    name: string,
+    demand: 'presence' | 'declaration',
+  ): CheckerTypeMember | 'present' | null {
+    const { descriptor, canonicalInput, existing } = this.resolveProjection(input);
+    if (existing != null) {
+      return existing.members.find(member => member.name === name) ?? null;
+    }
+    if (input.memberProjection === CheckerTypeMemberProjectionPolicy.Lazy) return null;
+    // getProperty can find keys outside the enumerable member surface.
+    const symbol = input.type.getProperties().find(candidate =>
+      candidate.getName() === name && checkerSymbolHasStringKey(candidate));
+    if (symbol == null) return null;
+    if (demand === 'presence' && checkerSymbolMemberKind(symbol) !== CheckerTypeMemberKind.IndexSignature) {
+      return 'present';
+    }
+    const projected = this.publishProjection(this.recordsForType(canonicalInput, descriptor));
+    return projected.typeShape.members.find(member => member.name === name) ?? null;
+  }
+
+  private resolveProjection(input: CheckerTypeProjectionRequest) {
     const descriptor = checkerTypeDescriptor(input);
     const canonicalInput = checkerProjectionRequestAtLocalKey(
       input,
@@ -265,9 +293,8 @@ export class CheckerTypeProjector {
           + 'the semantic projection before another computation can borrow its hot carrier.',
         );
       }
-      return existing;
     }
-    return this.publishProjection(this.recordsForType(canonicalInput, descriptor)).typeShape;
+    return { descriptor, canonicalInput, existing };
   }
 
   ensureSyntheticProjection(input: CheckerSyntheticTypeProjectionRequest): CheckerTypeShape {

@@ -165,7 +165,7 @@ import {
   CHECKER_MEMBER_TEXT_MAX_SOURCES,
   type CheckerTypeMemberTextDraft,
 } from '../type-system/checker-member-surface.js';
-import { readOrProjectCheckerTypeMembersInProjection } from '../type-system/checker-type-member-surface.js';
+import { selectCheckerTypeMemberInProjection } from '../type-system/checker-type-member-surface.js';
 import { readCheckerReferenceSurface } from '../type-system/type-surface.js';
 import { CheckerExpressionTypeOpenKind } from '../type-system/expression-type-evaluation.js';
 import { checkerTypeShapeHasUnresolvedBase } from '../type-system/checker-related-types.js';
@@ -225,7 +225,6 @@ import {
 import {
   bindableUsageModeMissingInputs,
   cursorBindableUsageModeRow,
-  noBindableUsageMode,
   type SemanticTemplateCursorBindableUsageModeFields,
 } from './template-bindable-usage-mode.js';
 import { templateSelectedCallSignature } from './template-call-signature.js';
@@ -659,7 +658,6 @@ function readTemplateCursorInfoValue(
     includeHandles,
     missingInputs,
     selectedBindableUsageMode,
-    true,
     selectedCall,
     uncertain,
   );
@@ -2488,21 +2486,24 @@ function templateDiagnosticRowsForMemberSite(
     router: context.router,
     i18nTranslationKeyProductHandles: context.i18nTranslationKeyProductHandles,
   });
-  const cursorInfo = templateCursorInfoResult(
-    store,
-    selection,
-    cursorContext,
-    context.includeHandles,
-    [...new Set(cursorContext.missingInputs)],
-    noBindableUsageMode(),
-    false,
-    null,
+  const { query, selectedMemberName } = cursorContext;
+  if (query.siteKind !== TemplateCompletionSiteKind.ExpressionMember || selectedMemberName == null) return [];
+  const selectedMember = cursorSelectedMember(store, cursorContext, context.includeHandles, 'presence');
+  if (selectedMember === 'present') return [];
+  const html = cursorHtmlRow(store, cursorContext, context.includeHandles);
+  const valueSite = cursorValueSiteRow(store, cursorContext, context.includeHandles);
+  const memberOwnerType = cursorMemberOwnerTypeRow(
+    store, query.memberOwnerTypeProductHandle, cursorContext.memberOwnerTypeSourceAddressHandle, context.includeHandles,
   );
-  return cursorInfo.diagnostics.flatMap((diagnostic) =>
+  const diagnostics = diagnosticsForCursor(store, selection, cursorContext, {
+    html, valueSite, selectedMemberName, selectedMember, memberOwnerType,
+    missingInputs: [...new Set(cursorContext.missingInputs)],
+  });
+  return diagnostics.flatMap((diagnostic) =>
     templateDiagnosticRowForDiagnostic(store, selection, diagnostic, {
-      siteKind: cursorInfo.siteKind,
-      valueSiteKind: cursorInfo.valueSite?.siteKind ?? null,
-      template: cursorInfo.template,
+      siteKind: query.siteKind,
+      valueSiteKind: valueSite?.siteKind ?? null,
+      template: { compilationLane: selection.lane, source: describeAddress(store, selection.sourceAddressHandle) },
     }, source.sourcePath, site, context, cursorContext.query.bindingScopeProductHandle)
   );
 }
@@ -2711,26 +2712,16 @@ function expressionRootDiagnosticRowsForSelection(
       router: context.router,
       i18nTranslationKeyProductHandles: context.i18nTranslationKeyProductHandles,
     });
-    const cursorInfo = templateCursorInfoResult(
-      store,
-      selection,
-      cursorContext,
-      context.includeHandles,
-      [...new Set(cursorContext.missingInputs)],
-      noBindableUsageMode(),
-      false,
-      null,
-    );
     if (
       cursorContext.bindingSourceContextOpenReason != null
       // Scope.getContext may choose a structural receiver or its parent. An
       // unproved winner is not proof of absence (or permission to declare it).
       || cursorContext.selectedScopeLookup?.status === RuntimeScopeNamedLookupStatus.Open
       || cursorContext.selectedScopeSlot != null
-      || cursorInfo.selectedMember != null
     ) {
       return [];
     }
+    if (cursorSelectedMember(store, cursorContext, context.includeHandles, 'presence') != null) return [];
     // Absent parent and absent member are different failures. A lowered
     // receiver guard can short-circuit before the name is ever looked up.
     // The template scope does not include nested arrow activation frames.
@@ -3999,12 +3990,13 @@ function cursorDeclarationFields(
   includePresentationMetadata: boolean,
 ): Omit<SemanticTemplateCursorOwnerContext, 'ownerName' | 'ownerSource'> {
   const query = cursorContext.query;
-  const selectedMember = cursorSelectedMemberRow(
+  const selectedMember = cursorSelectedMember(
     store,
     cursorContext,
     includeHandles,
-    includePresentationMetadata,
+    includePresentationMetadata ? 'presentation' : 'declaration',
   );
+  if (selectedMember === 'present') throw new Error('Cursor declaration requires a projected member, not only its presence.');
   const expressionSource = query.expressionParseProductHandle == null
     ? null
     : describeAddress(
@@ -4053,6 +4045,38 @@ function cursorDeclarationFields(
   return { activeSource, selectedMember, selectedDefinition, selectedBindable, selectedRouteTarget };
 }
 
+type CursorDiagnosticInputs = Pick<SemanticTemplateCursorInfoResult,
+  'html' | 'valueSite' | 'selectedMemberName' | 'selectedMember' | 'memberOwnerType' | 'missingInputs'>;
+
+function diagnosticsForCursor(
+  store: KernelStore,
+  selection: TemplateCompletionResourceSelection,
+  cursorContext: TemplateCompletionCursorContext,
+  { html, valueSite, selectedMemberName, selectedMember, memberOwnerType, missingInputs }: CursorDiagnosticInputs,
+): readonly SemanticTemplateCursorDiagnosticRow[] {
+  const query = cursorContext.query;
+  const expectedValueType = templateDiagnosticExpectedValueTypeForCursor(
+    store,
+    selection,
+    query.locus.kind === InquiryLocusKind.SourceCursor ? query.locus.cursor.offset : null,
+    valueSite?.siteKind ?? null,
+  );
+  return cursorDiagnosticRows(
+    store,
+    query.siteKind,
+    missingInputs,
+    selectedMemberName,
+    selectedMember,
+    cursorContext.selectedScopeSlot != null,
+    memberOwnerType,
+    query.memberOwnerTypeProductHandle,
+    cursorContext.memberOwnerTypeOpenSubject,
+    valueSite?.source ?? html.attributeSource ?? html.source ?? describeAddress(store, selection.sourceAddressHandle),
+    expectedValueType?.display ?? null,
+    expectedValueType?.source ?? null,
+  );
+}
+
 function templateCursorInfoResult(
   store: KernelStore,
   selection: TemplateCompletionResourceSelection,
@@ -4060,7 +4084,6 @@ function templateCursorInfoResult(
   includeHandles: boolean,
   missingInputs: readonly string[],
   selectedBindableUsageMode: SemanticTemplateCursorBindableUsageModeFields,
-  includePresentationMetadata: boolean,
   selectedCall: SemanticTemplateCursorInfoResult['selectedCall'],
   uncertain: ReturnType<typeof uncertainBindingAtCursor> = null,
 ): SemanticTemplateCursorInfoResult {
@@ -4072,19 +4095,13 @@ function templateCursorInfoResult(
   // attribute value; neither its enclosing bindable nor its host owns that name.
   const { activeSource, selectedMember, selectedDefinition, selectedBindable, selectedRouteTarget } = uncertain
     ? { activeSource: uncertain.source, selectedMember: null, selectedDefinition: null, selectedBindable: null, selectedRouteTarget: null }
-    : cursorDeclarationFields(store, selection, cursorContext, valueSite, selectedBindableUsageMode, includeHandles, includePresentationMetadata);
+    : cursorDeclarationFields(store, selection, cursorContext, valueSite, selectedBindableUsageMode, includeHandles, true);
   const selectedMemberName = uncertain ? null : cursorContext.selectedMemberName;
   const memberOwnerType = uncertain ? null : cursorMemberOwnerTypeRow(
     store,
     query.memberOwnerTypeProductHandle,
     cursorContext.memberOwnerTypeSourceAddressHandle,
     includeHandles,
-  );
-  const expectedValueType = templateDiagnosticExpectedValueTypeForCursor(
-    store,
-    selection,
-    query.locus.kind === InquiryLocusKind.SourceCursor ? query.locus.cursor.offset : null,
-    valueSite?.siteKind ?? null,
   );
   const selectedExpression = uncertain ? null : cursorSelectedExpressionRow(
     store,
@@ -4127,20 +4144,9 @@ function templateCursorInfoResult(
       selectedMember,
     ),
     memberOwnerType,
-    diagnostics: cursorDiagnosticRows(
-      store,
-      query.siteKind,
-      missingInputs,
-      selectedMemberName,
-      selectedMember,
-      cursorContext.selectedScopeSlot != null,
-      memberOwnerType,
-      query.memberOwnerTypeProductHandle,
-      cursorContext.memberOwnerTypeOpenSubject,
-      valueSite?.source ?? html.attributeSource ?? html.source ?? describeAddress(store, selection.sourceAddressHandle),
-      expectedValueType?.display ?? null,
-      expectedValueType?.source ?? null,
-    ),
+    diagnostics: diagnosticsForCursor(store, selection, cursorContext, {
+      html, valueSite, selectedMemberName, selectedMember, memberOwnerType, missingInputs,
+    }),
     diagnosticPresentation: null,
     ...(includeHandles ? {
       handles: {
@@ -5049,12 +5055,15 @@ function cursorSelectedExpressionRow(
   };
 }
 
-function cursorSelectedMemberRow(
+/** A diagnostic scan needs only presence for a concrete property. An
+ * index signature still supplies diagnostic text and a weak owner reason. */
+function cursorSelectedMember(
   store: KernelStore,
   cursorContext: TemplateCompletionCursorContext,
   includeHandles: boolean,
-  includePresentationMetadata: boolean,
-): SemanticTemplateCursorMemberRow | null {
+  demand: 'presence' | 'declaration' | 'presentation',
+): SemanticTemplateCursorMemberRow | 'present' | null {
+  const includePresentationMetadata = demand === 'presentation';
   if (cursorContext.selectedScopeSlot != null) {
     return cursorScopeSlotMemberRow(
       store,
@@ -5069,17 +5078,15 @@ function cursorSelectedMemberRow(
     return null;
   }
   const ownerType = store.productDetails.read(TypeSystemProductDetails.TypeShape, cursorContext.query.memberOwnerTypeProductHandle);
-  const members = ownerType == null
-    ? []
-    : readOrProjectCheckerTypeMembersInProjection(
-        cursorContext.expressionWorld.projector,
-        ownerType,
-        cursorContext.query.memberOwnerTypeProductHandle,
-      );
-  const member = members.find((candidate) => candidate.name === memberName) ?? null;
+  if (ownerType == null) return null;
+  const member = selectCheckerTypeMemberInProjection(
+    cursorContext.expressionWorld.projector, ownerType, memberName,
+    demand === 'presence' && ownerType.shapeKind !== CheckerTypeShapeKind.Any ? 'presence' : 'declaration',
+  );
+  if (member === 'present') return member;
   if (
     member == null
-    && ownerType?.indexedValueType != null
+    && ownerType.indexedValueType != null
     && checkerIndexedAccessSupportsString(ownerType.indexedAccessKeyKind)
   ) {
     return {

@@ -3,18 +3,22 @@ import { localKeyPart } from '../kernel/local-key.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import {
   CheckerTypeMemberProjectionPolicy,
-  CheckerTypeProjector,
+  type CheckerTypeProjectionRequest,
+  type CheckerTypeProjector,
 } from './checker-projector.js';
 import {
   checkerRawTypeAssignable,
 } from './checker-type-assignability.js';
 import { TypeSystemProductDetails } from './product-details.js';
 import {
-  CheckerTypeMember,
-  CheckerTypeShape,
+  type CheckerTypeMember,
+  type CheckerTypeShape,
   CheckerTypeShapeKind,
 } from './type-shape.js';
-import { syntheticRuntimeArrayTypeMembers } from './synthetic-array-type-surface.js';
+import {
+  checkerTypeShapeIsSyntheticRuntimeArray,
+  syntheticRuntimeArrayTypeMembers,
+} from './synthetic-array-type-surface.js';
 
 export const enum CheckerStrictTrueComparisonKind {
   /** The member is absent, so Aurelia's `value === true` runtime branch is definitely not taken. */
@@ -48,13 +52,37 @@ export function projectCheckerTypeMemberSurfaceInProjection(
   typeShape: CheckerTypeShape,
   localKeySeed: ProductHandle | string,
 ): CheckerTypeShape | null {
+  const request = memberSurfaceRequest(typeShape, localKeySeed);
+  return request == null ? null : projector.ensureProjection(request);
+}
+
+/** Select one string-keyed member. Synthetic array methods are contributed
+ * by the projected surface and need its usual augmentation. */
+export function selectCheckerTypeMemberInProjection(
+  projector: CheckerTypeProjector,
+  typeShape: CheckerTypeShape,
+  memberName: string,
+  demand: 'presence' | 'declaration',
+): CheckerTypeMember | 'present' | null {
+  if (typeShape.members.length > 0 || checkerTypeShapeIsSyntheticRuntimeArray(typeShape)) {
+    return readOrProjectCheckerTypeMembersInProjection(projector, typeShape, typeShape.productHandle)
+      .find(member => member.name === memberName) ?? null;
+  }
+  const request = memberSurfaceRequest(typeShape, typeShape.productHandle);
+  return request == null ? null : projector.selectMember(request, memberName, demand);
+}
+
+function memberSurfaceRequest(
+  typeShape: CheckerTypeShape,
+  localKeySeed: ProductHandle | string,
+): CheckerTypeProjectionRequest | null {
   const carrier = typeShape.carrier;
   if (carrier == null) {
     return null;
   }
   const memberType = carrier.checker.getNonNullableType(carrier.type);
   const localKey = `query-member-surface:${localKeyPart(localKeySeed)}${memberType === carrier.type ? '' : ':non-nullish'}`;
-  return projector.ensureProjection({
+  return {
     localKey,
     checker: carrier.checker,
     type: memberType,
@@ -64,7 +92,7 @@ export function projectCheckerTypeMemberSurfaceInProjection(
     ownerIdentityHandle: typeShape.identityHandle,
     display: carrier.checker.typeToString(memberType),
     memberProjection: CheckerTypeMemberProjectionPolicy.Eager,
-  });
+  };
 }
 
 function withSyntheticRuntimeArrayMembers(
