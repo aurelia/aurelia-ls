@@ -1348,27 +1348,21 @@ class StaticProjectEvaluationFrame {
       this.inputReadScope.host,
       this.options.moduleResolutionPolicy,
     );
-    const ambientGlobals = this.ambientAccess == null
-      ? measureStaticProjectEvaluationPhase(
-          this.phases,
-          'ambient-globals',
-          () => readStaticEvaluationAmbientGlobalDeclarations(this.project, this.inputReadScope.host),
-          (result) => result.readNameCount(),
-        )
-      : this.readAmbientGlobals();
+    const ambientGlobals = this.readAmbientGlobals();
     this.runtimeHost = withStaticEvaluationAmbientGlobals(this.options.runtimeHost, ambientGlobals);
   }
 
   private readAmbientGlobals(): StaticEvaluationAmbientGlobalDeclarations {
     const access = this.ambientAccess;
-    if (access == null) {
-      throw new Error('Static project evaluation has no admitted ambient-global generation.');
-    }
-    const declarations = access.readDeclarations();
+    const started = performance.now();
+    const declarations = access == null
+      ? readStaticEvaluationAmbientGlobalDeclarations(this.project, this.inputReadScope.host)
+      : access.readDeclarations();
     this.phases.push({
       name: 'ambient-globals',
-      milliseconds: access.milliseconds,
-      itemCount: declarations.readNameCount(),
+      milliseconds: access?.milliseconds ?? performance.now() - started,
+      // Recording the phase must not force a library parse for an unused count.
+      get itemCount() { return declarations.readNameCount(); },
     });
     return declarations;
   }

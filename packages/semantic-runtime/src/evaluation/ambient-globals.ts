@@ -10,25 +10,50 @@ import type { SemanticRuntimeProjectInputHost } from '../kernel/project-input.js
 import { EvaluationBoundaryKind, EvaluationBoundaryValue } from './values.js';
 import type { StaticEvaluationRuntimeHost } from './evaluator.js';
 
+interface CompilerLibrarySource {
+  readonly fileName: string;
+  readonly text: string;
+}
+
 /**
  * Project-local ambient global declarations that bundlers or host environments provide at runtime.
  */
 export class StaticEvaluationAmbientGlobalDeclarations {
   constructor(
     /** Ambient variable names visible to project source evaluation. */
-    private readonly names: ReadonlySet<string>,
+    private names: ReadonlySet<string>,
+    private pendingLibraries: readonly CompilerLibrarySource[] = [],
   ) {}
 
   resolveIdentifier(
     identifier: ts.Identifier,
   ): EvaluationBoundaryValue | null {
-    return this.names.has(identifier.text) && !isStaticEvaluationGlobalName(identifier.text)
-      ? new EvaluationBoundaryValue(EvaluationBoundaryKind.HostEnvironment, identifier.text, identifier)
+    const name = identifier.text;
+    if (isStaticEvaluationGlobalName(name)) {
+      return null;
+    }
+    return this.names.has(name) || this.allNames().has(name)
+      ? new EvaluationBoundaryValue(EvaluationBoundaryKind.HostEnvironment, name, identifier)
       : null;
   }
 
   readNameCount(): number {
-    return this.names.size;
+    return this.allNames().size;
+  }
+
+  // Local bindings, project declarations and host intrinsics don't need a
+  // library AST. A fallback (including a miss) needs the full set of names once.
+  private allNames(): ReadonlySet<string> {
+    if (this.pendingLibraries.length > 0) {
+      const names = new Set(this.names);
+      for (const { fileName, text } of this.pendingLibraries) {
+        const sourceFile = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
+        collectAmbientValueNames(sourceFile.statements, names);
+      }
+      this.names = names;
+      this.pendingLibraries = [];
+    }
+    return this.names;
   }
 }
 
@@ -40,7 +65,7 @@ export function readStaticEvaluationAmbientGlobalDeclarations(
   inputHost: SemanticRuntimeProjectInputHost,
 ): StaticEvaluationAmbientGlobalDeclarations {
   const names = new Set<string>();
-  collectCompilerOptionAmbientGlobalNames(project, inputHost, names);
+  const libraries = captureCompilerLibraries(project, inputHost);
   for (const admission of project.sourceFiles) {
     if (!isAmbientDeclarationAdmission(admission)) {
       continue;
@@ -55,7 +80,7 @@ export function readStaticEvaluationAmbientGlobalDeclarations(
     }
     collectSourceFileAmbientGlobalNames(sourceFile, names);
   }
-  return new StaticEvaluationAmbientGlobalDeclarations(names);
+  return new StaticEvaluationAmbientGlobalDeclarations(names, libraries);
 }
 
 /**
@@ -112,14 +137,13 @@ function isDeclareGlobalStatement(
     && ts.isModuleBlock(statement.body);
 }
 
-function collectCompilerOptionAmbientGlobalNames(
+function captureCompilerLibraries(
   project: ProjectBootFrame,
   inputHost: SemanticRuntimeProjectInputHost,
-  names: Set<string>,
-): void {
+): CompilerLibrarySource[] {
   const options = project.compilerOptions.options;
   if (options.noLib === true) {
-    return;
+    return [];
   }
   const defaultLibFilePath = ts.getDefaultLibFilePath(options);
   const libDirectory = path.dirname(defaultLibFilePath);
@@ -127,15 +151,17 @@ function collectCompilerOptionAmbientGlobalNames(
     ? [defaultLibFilePath]
     : options.lib.map((lib) => resolveCompilerLibFileName(libDirectory, lib));
   const visited = new Set<string>();
+  const libraries: CompilerLibrarySource[] = [];
   for (const entry of entries) {
-    collectCompilerLibAmbientGlobalNames(inputHost, entry, names, visited);
+    captureCompilerLibrary(inputHost, entry, libraries, visited);
   }
+  return libraries;
 }
 
-function collectCompilerLibAmbientGlobalNames(
+function captureCompilerLibrary(
   inputHost: SemanticRuntimeProjectInputHost,
   fileName: string,
-  names: Set<string>,
+  libraries: CompilerLibrarySource[],
   visited: Set<string>,
 ): void {
   const normalized = normalizeAmbientLibFileName(fileName);
@@ -147,14 +173,15 @@ function collectCompilerLibAmbientGlobalNames(
   if (text == null) {
     return;
   }
-  const sourceFile = ts.createSourceFile(fileName, text, ts.ScriptTarget.Latest, true);
-  collectAmbientValueNames(sourceFile.statements, names);
+  // Follow every reference while the input scope is live. Only parsing the
+  // captured strings may be deferred, never a project/overlay read.
+  libraries.push({ fileName, text });
   const directory = path.dirname(fileName);
-  for (const reference of sourceFile.libReferenceDirectives) {
-    collectCompilerLibAmbientGlobalNames(
+  for (const reference of ts.preProcessFile(text, false).libReferenceDirectives) {
+    captureCompilerLibrary(
       inputHost,
       resolveCompilerLibFileName(directory, reference.fileName),
-      names,
+      libraries,
       visited,
     );
   }
