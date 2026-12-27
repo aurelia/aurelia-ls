@@ -9,11 +9,23 @@ type Outcome = "completed" | "confirmed" | "rejected" | "failed" | "timed-out" |
 
 type ActivationStage = "settings" | "search" | "selection" | "manifest-read" | "open-source";
 
+// Some Electron hosts expose the Node API but both lifetime counters
+// remain at zero, even across a synchronous block. That is not idle time.
+function loopCounters() {
+  try {
+    const { active, idle } = performance.eventLoopUtilization();
+    if (active >= 0 && idle >= 0 && Number.isFinite(active + idle) && active + idle > 0) return { active, idle };
+  } catch {
+    // Missing host telemetry must not affect admission.
+  }
+  return undefined;
+}
+
 /** Search and read intervals include time until the extension host can
  * resume. Host activity spans the entire event loop, not just Aurelia. */
 export class ActivationTrace {
   readonly #started = Date.now();
-  readonly #loop = performance.eventLoopUtilization();
+  readonly #loop = loopCounters();
   #since = this.#started;
   #stage: ActivationStage = "settings";
   #search = 0;
@@ -40,6 +52,10 @@ export class ActivationTrace {
   snapshot() {
     const now = Date.now();
     const current = Math.max(0, now - this.#since);
+    const start = this.#loop;
+    const end = start && loopCounters();
+    const measured = start && end && end.active >= start.active && end.idle >= start.idle
+      && (end.active > start.active || end.idle > start.idle);
     return Object.freeze({
       stage: this.#stage,
       searchMs: this.#search + (this.#stage === "search" ? current : 0),
@@ -50,7 +66,7 @@ export class ActivationTrace {
       failedReads: this.failedReads,
       malformed: this.malformed,
       manifestReadMs: this.#load + (this.#stage === "manifest-read" ? current : 0),
-      eventLoopActiveMs: Math.max(0, Math.round(performance.eventLoopUtilization(this.#loop).active)),
+      ...(measured && { eventLoopActiveMs: Math.round(end.active - start.active) }),
       overrunMs: Math.max(0, now - this.#started - this.budget),
     });
   }
