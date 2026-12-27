@@ -909,11 +909,26 @@ VS Code couldn't find the server entry point. Check the extension installation.
 
 ### A hover takes a long time or never appears
 
+If you just opened a template, look at the status bar:
+
+- **Starting Aurelia…** refers to a workspace folder containing the active
+  template. Other folders can start separately.
+- **Aurelia hover pending…** means the editor is still waiting for Aurelia.
+  Leave the pointer in place if you’re hovering. **Loading...** on its own
+  doesn’t tell you which extension VS Code is waiting for.
+
+If Aurelia help is still missing after startup, dismiss any old popup with
+**Escape**. Move the pointer off the name and back, or put the text cursor
+on the name and run **Show or Focus Hover**. For completions, close the
+list and run **Trigger Suggest** where you’re typing. To see whether
+Aurelia checked this template, run [**Aurelia: Check Active File**](#did-i-fix-it).
+
 Before reloading, run **Aurelia: Create Support Report**. Note what you
 hovered over, roughly how long you waited and whether a card appeared.
 A `returned` result doesn’t tell us what VS Code displayed.
 
-In `editorRequests.recent`, look for `textDocument/hover`. Its `elapsedMs`
+In `editorRequests.recent`, look for `textDocument/hover`. Older requests
+may have dropped out of the report. The request’s `elapsedMs`
 can include waits before the server sees the request and more than one
 attempt. Compare it with each attempt’s `workerMs`, when available.
 Don’t add those times together.
