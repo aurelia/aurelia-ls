@@ -39,6 +39,17 @@ export interface SemanticRuntimeProjectInputHost {
    * Capture, rebasing and independent proofs never borrow this reader.
    */
   createValidationView?(): SemanticRuntimeProjectInputHost;
+  /**
+   * Optional on a validation view only. Sample one contiguous run of
+   * pull-only siblings, never a cache for a subsequent host call. Check
+   * policy and cancellation for every descriptor before observing the
+   * directory. Null declines the entire call without running any checks.
+   */
+  sampleSiblingExistence?(
+    directory: string,
+    files: readonly string[],
+    check: (index: number) => boolean,
+  ): readonly boolean[] | null;
   /** A separate opt-in for fresh listings during one synchronous discovery
    * walk. Never return an earlier validation or another walk's view. */
   createDiscoveryView?(): SemanticRuntimeProjectInputHost;
@@ -333,6 +344,70 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     return {
       isCurrent: false, currentRevision: `event:${this.authority.currentEventSequence}`, changedFacets: [this.kind],
     };
+  }
+
+  /** @internal Validate a sealed answer in receipt order. Only adjacent
+   * scalar existence pulls can share a physical observation. The caller
+   * retains the enclosing event fence and every distinct read key. */
+  static validateOrdered(
+    reads: readonly SemanticRuntimeProjectInputRead[],
+    changed: (read: SemanticRuntimeProjectInputRead, facets: readonly string[]) => void,
+  ): void {
+    const scope = new ComputationReadValidationScope();
+    for (let i = 0; i < reads.length;) {
+      const run = reads[i]!.siblingRun(reads, i, scope);
+      if (run?.answers != null) {
+        for (const found of run.answers) {
+          const item = reads[i++]!;
+          if (item.value !== found) changed(item, [item.kind]);
+        }
+      } else {
+        // Even if a host declines, scan each run only once.
+        const end = i + (run?.length ?? 1);
+        while (i < end) {
+          const item = reads[i++]!;
+          const validation = item.validateObservedValue(scope);
+          if (!validation.isCurrent) changed(item, validation.changedFacets);
+        }
+      }
+    }
+  }
+
+  private siblingRun(
+    reads: readonly SemanticRuntimeProjectInputRead[],
+    start: number,
+    scope: ComputationReadValidationScope,
+  ): { readonly length: number; readonly answers: readonly boolean[] | null } | null {
+    if (this.descriptor.kind !== SemanticRuntimeProjectInputReadKind.FileExistence
+      || this.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated) return null;
+    const view = this.authority.currentValidationView(scope);
+    if (!view?.sampleSiblingExistence) return null;
+    const directory = path.dirname(this.descriptor.fileName);
+    const files = [this.descriptor.fileName];
+    // Keep cancellation responsive even when every lookup must fall back
+    // to the scalar host after the last checkpoint of this run.
+    for (let index = start + 1; index < reads.length && files.length < 128; index++) {
+      const read = reads[index]!;
+      if (read.descriptor.kind !== SemanticRuntimeProjectInputReadKind.FileExistence
+        || read.authority !== this.authority
+        || read.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated
+        || path.dirname(read.descriptor.fileName) !== directory) break;
+      files.push(read.descriptor.fileName);
+    }
+    // Small groups seldom repay a typed listing, especially on Windows.
+    if (files.length < 10) return { length: files.length, answers: null };
+    let checked = 0;
+    const answers = view.sampleSiblingExistence(directory, files, index => {
+      if (index !== checked || index >= files.length) throw new Error('Out-of-order file-existence observation.');
+      checked++;
+      const read = reads[start + index]!;
+      const current = this.authority.currentnessForRead(read.descriptor);
+      return current.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated;
+    });
+    if (answers == null ? checked !== 0 : answers.length !== files.length || checked !== files.length) {
+      throw new Error('Incomplete file-existence observation.');
+    }
+    return { length: files.length, answers };
   }
 
   /** Once the caller has checked its required witness, pull only mutable defaults or changes of evidence. */
@@ -1269,12 +1344,18 @@ export class SemanticRuntimeProjectInputAuthority {
   /** @internal Scoped to this authority, the exact proof and its event generation. */
   hostForValidation(scope: ComputationReadValidationScope): SemanticRuntimeProjectInputHost {
     if (!this.host.createValidationView) return this.host;
-    const previous = this.validationViews.get(scope);
+    const existing = this.currentValidationView(scope);
+    if (existing) return existing;
     const sequence = this.currentEventSequence;
-    if (previous?.sequence === sequence) return previous.view;
     const view = this.host.createValidationView();
     this.validationViews.set(scope, { sequence, view });
     return view;
+  }
+
+  /** @internal Never open a view early or ask a different proof to lend one. */
+  currentValidationView(scope: ComputationReadValidationScope): SemanticRuntimeProjectInputHost | undefined {
+    const previous = this.validationViews.get(scope);
+    return previous?.sequence === this.currentEventSequence ? previous.view : undefined;
   }
 
   /** Number of exact file-value event watermarks not yet subsumed by a broad structural watermark. */

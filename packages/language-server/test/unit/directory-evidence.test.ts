@@ -9,6 +9,7 @@ import {
   SemanticSourceWorldCurrentnessKind,
 } from "@aurelia-ls/semantic-runtime";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
+import { DirectoryEvidence } from "../../src/runtime/directory-evidence.js";
 import { OpenDocumentSourceTextOverlay } from "../../src/runtime/open-document-source-text-overlay.js";
 import { WatchedFileValues } from "../../src/runtime/watched-file-values.js";
 
@@ -76,6 +77,81 @@ test("a listing cannot stand in for the later directory check after a folder mov
   fs.renameSync(views, file("moved"));
   expect(proof.fileExists(file("views/edit.html"))).toBe(true);
   expect(proof.directoryExists(views)).toBe(false);
+});
+
+test("sibling sampling follows every checkpoint and never borrows a previous directory proof", () => {
+  const { rootDir, host, overlay, file, checkpoint } = fixture();
+  const group = Array.from({ length: 10 }, (_, i) => file("alternative-" + i + ".ts"));
+  fs.writeFileSync(group[0]!, "");
+  const view = host.createValidationView();
+  expect(view.readDirectory(rootDir)).toEqual(["alternative-0.ts"]);
+  const listing = vi.spyOn(DirectoryEvidence, "siblings");
+  try {
+    checkpoint.mockClear();
+    checkpoint.mockImplementation(() => {
+      if (checkpoint.mock.calls.length === group.length) {
+        fs.unlinkSync(group[0]!);
+        fs.writeFileSync(group[1]!, "");
+      }
+    });
+    const check = vi.fn(() => true);
+    const observe = () => view.sampleSiblingExistence!(rootDir, group, check);
+    expect(observe()).toEqual(group.map((_, i) => i === 1));
+    expect(listing).toHaveBeenCalledOnce();
+    expect(check.mock.calls).toEqual(group.map((_, i) => [i]));
+    expect(checkpoint).toHaveBeenCalledTimes(group.length);
+    checkpoint.mockReset();
+    fs.unlinkSync(group[1]!);
+    expect(observe()).toEqual(group.map(() => false));
+    expect(listing).toHaveBeenCalledTimes(2);
+    listing.mockClear();
+    check.mockReturnValueOnce(false); // policy switched to a different owner
+    expect(observe()).toEqual(group.map(() => false));
+    vi.spyOn(overlay, "fileExists").mockReturnValueOnce(true);
+    expect(observe()).toEqual(group.map((_, i) => i === 0));
+    checkpoint.mockImplementationOnce(() => { throw new Error("cancel"); });
+    expect(observe).toThrow("cancel");
+    expect(listing).not.toHaveBeenCalled();
+    check.mockClear();
+    view.fileExists = () => true;
+    expect(observe()).toBeNull();
+    expect(check).not.toHaveBeenCalled();
+  } finally {
+    listing.mockRestore();
+  }
+});
+
+test("declines an oversized directory and refuses to infer absence across ambiguous names", () => {
+  const { rootDir, file } = fixture();
+  fs.writeFileSync(file("café.ts"), "");
+  expect(DirectoryEvidence.siblings(rootDir, 10)?.fileExists(file("alternative.ts"))).toBeUndefined();
+  for (let i = 0; i < 40; i++) fs.writeFileSync(file("extra-" + i + ".ts"), "");
+  expect(DirectoryEvidence.siblings(rootDir, 10)).toBeUndefined();
+});
+
+test("a moved directory link cannot lend the original target's positive answer", () => {
+  const { file, host } = fixture();
+  const first = file("first"), replacement = file("replacement"), alias = file("alias");
+  fs.mkdirSync(first);
+  fs.mkdirSync(replacement);
+  const link = (target: string) => fs.symlinkSync(target, alias, process.platform === "win32" ? "junction" : "dir");
+  link(first);
+  const group = Array.from({ length: 10 }, (_, i) => path.join(alias, "alternative-" + i + ".ts"));
+  fs.writeFileSync(group[0]!, "");
+  const read = fs.Dir.prototype.readSync;
+  const replacementRead = vi.spyOn(fs.Dir.prototype, "readSync").mockImplementationOnce(function (this: fs.Dir) {
+    const row = read.call(this);
+    fs.unlinkSync(alias);
+    link(replacement);
+    return row;
+  });
+  try {
+    expect(host.createValidationView().sampleSiblingExistence!(alias, group, () => true))
+      .toEqual(group.map(() => false));
+    expect(replacementRead).toHaveBeenCalled();
+  } finally {
+    replacementRead.mockRestore();
+  }
 });
 
 test("one live listing proves child misses and ordinary non-directories, never the next proof", () => {

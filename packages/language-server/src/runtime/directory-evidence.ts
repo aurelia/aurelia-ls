@@ -1,4 +1,4 @@
-import { accessSync, constants, readdirSync } from "node:fs";
+import { accessSync, constants, opendirSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import path from "node:path";
 
 /** Evidence for one synchronous validation only. A listing is not a
@@ -17,17 +17,59 @@ export class DirectoryEvidence {
       return undefined;
     }
     const names: string[] = [];
+    this.index(directory, entries, names);
+    return names.sort((left, right) => left.localeCompare(right));
+  }
+
+  /** A large directory must not turn a few existence checks into an
+   * unbounded walk. Never reuse this listing outside the current run. */
+  static siblings(directory: string, count: number): DirectoryEvidence | undefined {
+    if (isUncPath(directory)) return undefined;
+    const limit = Math.min(512, 4 * count);
+    const entries: Dirent[] = [];
+    try {
+      // Pin the physical path for this observation only. A junction can
+      // switch and return while a stream is open; do not sample its
+      // temporary target between two matching parent observations.
+      const target = realpathSync.native(directory);
+      if (isUncPath(target)) return undefined;
+      const before = statSync(target, { bigint: true });
+      if (!before.isDirectory() || before.ino === 0n) return undefined;
+      const stream = opendirSync(target, { bufferSize: limit + 1 });
+      try {
+        for (;;) {
+          const entry = stream.readSync();
+          if (!entry) break;
+          if (entries.length >= limit) return undefined;
+          entries.push(entry);
+        }
+      } finally {
+        stream.closeSync();
+      }
+      // Ordinary directory identity changes can veto the observation.
+      // Metadata is never positive or negative evidence for a child.
+      const after = statSync(directory, { bigint: true });
+      if (before.dev !== after.dev || before.ino !== after.ino
+        || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) return undefined;
+    } catch {
+      return undefined;
+    }
+    const evidence = new DirectoryEvidence();
+    evidence.index(directory, entries);
+    return evidence;
+  }
+
+  private index(directory: string, entries: readonly Dirent[], names?: string[]): void {
     const present = new Set<string>();
     const files = new Set<string>();
-    let complete = !directory.startsWith("\\\\") && !directory.startsWith("//");
+    let complete = !isUncPath(directory);
     for (const entry of entries) {
-      names.push(entry.name);
+      names?.push(entry.name);
       if (!ordinaryName(entry.name)) complete = false;
       present.add(entry.name.toLowerCase());
       if (entry.isFile()) files.add(entry.name);
     }
     this.#listings.set(directory, complete ? { present, files } : null);
-    return names.sort((left, right) => left.localeCompare(right));
   }
 
   /** Existence only, never evidence of readability or a particular real path. */
@@ -60,6 +102,10 @@ interface Listing {
   readonly present: ReadonlySet<string>;
   readonly files: ReadonlySet<string>;
   searchable?: boolean;
+}
+
+function isUncPath(directory: string): boolean {
+  return directory.startsWith("\\\\") || directory.startsWith("//");
 }
 
 function canSearch(directory: string): boolean {

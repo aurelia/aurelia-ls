@@ -11,6 +11,7 @@ import {
   SemanticRuntimeProjectInputChange,
   SemanticRuntimeProjectInputChangeKind,
   SemanticRuntimeProjectInputCurrentnessMode as Mode,
+  SemanticRuntimeProjectInputRead,
   type SemanticRuntimeProjectInputReadCurrentness,
   type SemanticRuntimeProjectInputHost,
   SemanticRuntimeProjectInputReadKind,
@@ -50,6 +51,60 @@ function observeAll(host: SemanticRuntimeProjectInputHost) {
 function changed(fileName: string) {
   return new SemanticRuntimeProjectInputChange(SemanticRuntimeProjectInputChangeKind.FileValue, fileName);
 }
+
+describe('Ordered answer validation', () => {
+  test('validates each sibling and reports exact changes in order, even when the host declines a run', () => {
+    const root = path.join(project.rootDir, 'alternatives');
+    const names = Array.from({ length: 265 }, (_, i) =>
+      path.join(root, 'candidate-' + String(i).padStart(3, '0') + '.ts').replaceAll('\\', '/'));
+    const present = new Set<string>();
+    const { host, policy } = fixture();
+    const scalar = vi.fn((name: string) => present.has(name));
+    const groups: number[] = [];
+    let decline = false;
+    const view = (): SemanticRuntimeProjectInputHost => ({
+      ...host,
+      fileExists: scalar,
+      sampleSiblingExistence(_directory, files, check) {
+        groups.push(files.length);
+        if (decline) return null;
+        return files.map((name, i) => {
+          expect(check(i)).toBe(true);
+          return present.has(name);
+        });
+      },
+    });
+    const authority = new SemanticRuntimeProjectInputAuthority(
+      { ...host, fileExists: scalar, createValidationView: view }, { authorityForRead: policy },
+    );
+    const generation = authority.capture(project);
+    generation.host.readFile(file); // the ordinary first pull establishes this proof's view
+    for (const name of names) generation.host.fileExists(name);
+    const receipt = generation.readRegisteredInputs();
+    const verify = (count: number) => {
+      scalar.mockClear();
+      policy.mockClear();
+      groups.length = 0;
+      const failures: string[] = [];
+      SemanticRuntimeProjectInputRead.validateOrdered(receipt, (read, facets) => {
+        expect(facets).toEqual([SemanticRuntimeProjectInputReadKind.FileExistence]);
+        failures.push(read.readKey);
+      });
+      expect(policy).toHaveBeenCalledTimes(receipt.length);
+      expect(groups).toEqual([128, 128]); // leave the last nine probes scalar
+      expect(scalar).toHaveBeenCalledTimes(count);
+      expect(failures).toEqual(receipt.filter(read =>
+        'fileName' in read.descriptor && present.has(read.descriptor.fileName)).map(read => read.readKey));
+    };
+    verify(9);
+    for (const i of [1, 150, 264]) present.add(names[i]!);
+    verify(9);
+    decline = true;
+    verify(names.length);
+    present.clear();
+    verify(names.length);
+  });
+});
 
 describe('Existing project-input handoff', () => {
   test('nominal lookup neither admits a new owner nor pulls, replaces or revives an existing one', () => {
