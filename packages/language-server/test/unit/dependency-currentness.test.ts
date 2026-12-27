@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   DocumentDiagnosticReportKind,
   FileChangeType,
+  LSPErrorCodes,
   type DidChangeWatchedFilesParams,
   type CancellationToken,
   type DocumentDiagnosticParams,
@@ -15,7 +16,10 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { createServerContext } from "../../src/context.js";
 import { registerDiagnosticHandlers } from "../../src/handlers/diagnostics.js";
+import { handleHover } from "../../src/handlers/features.js";
 import { readLifecycleSupportSnapshot, registerLifecycleHandlers, shutdownLifecycle } from "../../src/handlers/lifecycle.js";
+import { runSemanticRuntimeDocumentRequest } from "../../src/handlers/request-guard.js";
+import type { SemanticRuntimeLspOperation } from "../../src/runtime/semantic-runtime-session.js";
 
 const temporaryRoots: string[] = [];
 
@@ -26,6 +30,65 @@ afterEach(() => {
 });
 
 describe("language-server dependency currentness", () => {
+  test("a changed dependency cannot split a foreground projection or replay the reader's effects", async () => {
+    const root = fs.realpathSync.native(createWorkspace());
+    const source = path.join(root, "shared/app-state.ts");
+    const file = path.join(root, "src/app.html");
+    const uri = pathToFileURL(file).href;
+    const html = TextDocument.create(uri, "html", 1, fs.readFileSync(file, "utf8"));
+    const position = html.positionAt(html.getText().indexOf("required") + 2);
+    const save = (type: "string" | "number") => {
+      fs.writeFileSync(source, `export interface AppState { required: ${type}; }\n`);
+      fs.utimesSync(source, 1_000_000_000, 1_000_000_000);
+    };
+    save("string");
+    let diagnostics!: DiagnosticHandler;
+    const logger = { log: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    const ctx = createServerContext({
+      connection: {
+        languages: { diagnostics: { on(handler: DiagnosticHandler) { diagnostics = handler; } } },
+      } as never,
+      documents: { get: (key: string) => key === uri ? html : undefined, all: () => [html] } as never,
+      logger,
+    });
+    ctx.configureWorkspace(pathToFileURL(root).href);
+    registerDiagnosticHandlers(ctx);
+    const card = (op: SemanticRuntimeLspOperation) => handleHover(ctx, { textDocument: { uri }, position }, op);
+    const read = (callback: typeof card) => runSemanticRuntimeDocumentRequest(
+      ctx, "hover", token, uri, () => null, callback, { requireExactProjectOwner: true },
+    );
+    const project = vi.fn(async (op: SemanticRuntimeLspOperation) => {
+      op.deferEffect({ kind: "log", level: "info", message: "mapped" });
+      return card(op);
+    });
+    try {
+      const first = await diagnostics({ textDocument: { uri } }, token);
+      expect(first).toMatchObject({ kind: "full", items: [] });
+
+      // The hidden dependency changed before the first distinct query. No watcher or editor notification.
+      save("number");
+      expect(await read(project)).toMatchObject({ contents: { value: expect.stringContaining("number") } });
+      expect(project).toHaveBeenCalledOnce();
+      expect(logger.info.mock.calls).toEqual([["mapped"]]);
+
+      // Now the first answer is already part of this operation. A second lookup may not silently
+      // replace it, nor may the first lookup's effect escape when the combined projection is stale.
+      const mixed = vi.fn(async (op: SemanticRuntimeLspOperation) => {
+        await project(op);
+        save("string");
+        return card(op);
+      });
+      await expect(read(mixed)).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
+      expect(mixed).toHaveBeenCalledOnce();
+      expect(logger.info.mock.calls).toEqual([["mapped"]]);
+
+      expect(await read(project)).toMatchObject({ contents: { value: expect.stringContaining("string") } });
+      expect(project).toHaveBeenCalledTimes(3);
+      expect(logger.info.mock.calls).toEqual([["mapped"], ["mapped"]]);
+      expect(logger.error).not.toHaveBeenCalled();
+    } finally { await ctx.semanticRuntime.dispose(); }
+  }, 30_000);
+
   test("repeated closed inputs leave requests and diagnostics alone until a contradictory pull", async () => {
     const root = fs.realpathSync.native(createWorkspace());
     const config = path.join(root, "tsconfig.json");
