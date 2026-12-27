@@ -155,8 +155,9 @@ test('a dormant local lookup cannot authorize a script plan that leaves a peer s
   f.save('buyer/quote.ts', fields);
   f.save('buyer/card.html', "<b>${quote['coupon']}</b>");
   f.save('seller/app.ts', app.replace('@model/quote', '../buyer/quote'));
-  f.save('seller/card.ts', card.replace('@model/quote', '../buyer/quote').replace('unused = 0;', "discount = 'Promo';")
-    + '\nexport function readSku(item: Quote) { return item.sku; }');
+  const sharedCard = card.replace('@model/quote', '../buyer/quote').replace('unused = 0;', "discount = 'Promo';");
+  const used = sharedCard + '\nexport function readSku(item: Quote) { return item.sku; }';
+  f.save('seller/card.ts', sharedCard);
   f.save('seller/card.html', '<span with.bind="quote">${discount}</span>');
   const runtime = await createSemanticRuntime({ workspaceRoot: f.root });
   const ask = (name?: string) => runtime.answerAppQuery({
@@ -165,11 +166,23 @@ test('a dormant local lookup cannot authorize a script plan that leaves a peer s
   try {
     expect(await ask()).toMatchObject(guard);
     expect(await ask('identifier')).toMatchObject(guard);
+    f.save('seller/card.ts', used);
+    const start = used.lastIndexOf('sku');
+    const scriptVeto = {
+      coverage: 'open', value: {
+        status: 'not-available', reason: 'typescript-related-source-not-editable', edits: [],
+        blockingSource: { path: 'seller/card.ts', start, end: start + 3 },
+      },
+    };
+    expect(await ask()).toMatchObject(scriptVeto);
+    expect(await ask('identifier')).toMatchObject(scriptVeto);
     expect((await ask('coupon')).value).toMatchObject({ reason: 'name-conflict', edits: [] });
     expect((await ask('discount')).value).toMatchObject({ reason: 'incomplete-template-coverage', edits: [] });
     // The local receiver alone still has a possible destination. Removing
     // the peer template read does not remove its separate TypeScript use.
     f.save('seller/card.html', '<p>Preview</p>');
+    expect(await ask('identifier')).toMatchObject(scriptVeto);
+    f.save('seller/card.ts', sharedCard);
     const scripts = await ask('identifier');
     expect(scripts).toMatchObject(guard);
     expect(scripts.value).toHaveProperty('checkedPeerTemplates', true);
@@ -179,6 +192,43 @@ test('a dormant local lookup cannot authorize a script plan that leaves a peer s
     expect(local.status).toBe('available');
     expect(local.edits.map(edit => edit.source?.path)).toEqual(['buyer/quote.ts']);
     expect(local).not.toHaveProperty('guardedNativeRename');
+  } finally { runtime.retireWorkspaceIncarnation(); f.dispose(); }
+}, 120_000);
+
+test('only an actual peer script use vetoes native rename, not the import or a namesake', async () => {
+  const f = fixture();
+  f.save('buyer/quote.ts', fields);
+  f.save('buyer/card.html', '<p>Preview</p>');
+  const other = '\ninterface Other { sku: string }\nexport function readSku(item: Other) { return item.sku; }';
+  const separate = app.replace('@model/quote', '../buyer/quote') + other;
+  const shared = separate.replace('item: Other', 'item: Quote');
+  f.save('seller/app.ts', separate);
+  const runtime = await createSemanticRuntime({ workspaceRoot: f.root });
+  const ask = (newName?: string, retainDormantListeners?: true) => runtime.answerAppQuery({
+    ...f.query('quote.ts', fields, 'sku', newName), retainDormantListeners,
+  });
+  try {
+    const unrelated = await ask('identifier', true);
+    expect(unrelated.value).toMatchObject({ reason: 'no-aurelia-references', edits: [], checkedPeerTemplates: true });
+    expect(unrelated.value).not.toHaveProperty('guardedNativeRename');
+    f.save('seller/app.ts', shared);
+    expect(receipt(unrelated)!.isCurrent()).toBe(false);
+    for (const name of [undefined, 'identifier']) {
+      const standard = await ask(name);
+      expect(standard.value).toMatchObject({ reason: 'no-aurelia-references', edits: [] });
+      expect(standard.value).not.toHaveProperty('checkedPeerTemplates');
+      const editor = await ask(name, true);
+      const start = shared.lastIndexOf('sku');
+      expect(editor).toMatchObject({
+        coverage: 'open', value: {
+          reason: 'typescript-related-source-not-editable', edits: [],
+          blockingSource: { path: 'seller/app.ts', start, end: start + 3 },
+        },
+      });
+      expect(editor.value).not.toHaveProperty('guardedNativeRename');
+    }
+    f.save('seller/app.ts', separate);
+    expect((await ask('identifier', true)).value).toMatchObject({ reason: 'no-aurelia-references', edits: [] });
   } finally { runtime.retireWorkspaceIncarnation(); f.dispose(); }
 }, 120_000);
 

@@ -18,7 +18,8 @@ import type { SemanticRuntimeAnalysisReceiptBuilder } from './analysis-receipt.j
 import { readSemanticTemplateDocumentOwnership } from './app-topology.js';
 import type { SemanticSourceReference } from './source-reference.js';
 
-export type PeerRenameLimit = 'shared' | 'incomplete' | 'guarded-native' | 'checked';
+export type PeerRenameLimit = 'shared' | 'incomplete' | 'guarded-native' | 'checked'
+  | { readonly scriptUse: SemanticSourceReference };
 
 export interface PeerTemplateMember {
   readonly selectedMemberName: string;
@@ -74,7 +75,9 @@ export function peerRenameLimit(
       // A possible destination is not an edit veto. A later project may
       // still have a real reference or be unable to prove coverage.
       if (read === 'shared' || read === 'incomplete') return read;
-      if (read === 'guarded-native' || !review) review = read;
+      if (read && (!review || review === 'checked' || (review === 'guarded-native' && typeof read === 'object'))) {
+        review = read;
+      }
     } finally {
       // Both a negative import search and a positive overlap belong to this
       // answer (and to any enclosing batch). No peer app is retained.

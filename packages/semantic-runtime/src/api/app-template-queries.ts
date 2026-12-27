@@ -988,7 +988,10 @@ export class SemanticAppTemplateQueries {
     context: TemplateReferenceContext | TypeScriptReferenceContext,
     activeSource: SemanticSourceReference | null,
     member?: PeerTemplateMember,
-  ): { refusal: SemanticRuntimeAnswer<SemanticTemplateRenameResult> | null; peer?: 'checked' | 'guarded-native' } {
+  ): {
+    refusal: SemanticRuntimeAnswer<SemanticTemplateRenameResult> | null;
+    peer?: Exclude<PeerRenameLimit, 'shared' | 'incomplete'>;
+  } {
     const limit = this.peerRenameLimit?.([
       context.targetSource,
       ...('observedTargetSources' in context ? context.observedTargetSources : []),
@@ -996,7 +999,7 @@ export class SemanticAppTemplateQueries {
       ...context.bindableConventionCallbackTargetSources,
     ], member);
     if (!limit) return { refusal: null };
-    if (limit === 'guarded-native' || limit === 'checked') return { refusal: null, peer: limit };
+    if (limit !== 'shared' && limit !== 'incomplete') return { refusal: null, peer: limit };
     return { refusal: templateRenameUnavailable(
       limit === 'shared' ? SemanticTemplateRenameUnavailableReason.SharedTemplateTargets
         : SemanticTemplateRenameUnavailableReason.IncompleteTemplateCoverage,
@@ -1015,9 +1018,11 @@ export class SemanticAppTemplateQueries {
     if (this.referenceCoverageLimit() || this.emission.project.projectConfiguration.unappliedSourceScope) return 'incomplete';
     const file = semanticSourceReferenceHostPath(this.workspaceRootDir, member.targetSource);
     if (!file || !this.emission.typeSystem.readProgramSourceFileByHostPath(file)) return 'incomplete';
+    const related = member.retainDormantListeners
+      ? typeScriptRelatedMemberFamilyRead(this.emission, member.targetSource) : undefined;
     const rows = this.referenceRowsForTarget(
       member.selectedMemberName, member.targetSource, member.observedTargetSources, null, null, false,
-      this.templateRuntimeExpressionAccessSites(member.newName ?? undefined),
+      this.templateRuntimeExpressionAccessSites(member.newName ?? undefined), related,
     );
     if (rows.templateUsageRows.length) return 'shared';
     if (rows.referenceBlocker || rows.candidateRows.length) return 'incomplete';
@@ -1026,6 +1031,14 @@ export class SemanticAppTemplateQueries {
       [], 'member', member.observedTargetSources,
     )) return 'incomplete';
     if (!member.retainDormantListeners) return null;
+    // Native TypeScript can omit a closed peer script. Its Program includes
+    // the imported owner's declaration too; only an actual peer-owned site
+    // of this symbol family is evidence against delegation.
+    const project = this.emission.project;
+    const use = related?.family?.references.find(site => project.sourceOwnership.admissionForHostPath(site.fileName));
+    if (use) return {
+      scriptUse: sourceReferenceForProjectTypeScriptSpan(project, use.fileName, use.start, use.end, use.sourceFileRole),
+    };
     return templateReceiverRenameRisk(
       this.store, this.emission, member.selectedMemberName, member.targetSource, member.observedTargetSources,
     ) ? 'guarded-native' : 'checked';
@@ -1109,13 +1122,22 @@ export class SemanticAppTemplateQueries {
       || risk === 'unresolved'
     );
     const guarded = peer === 'guarded-native' || risk === 'outer' || retainReceiver;
-    const nativeHandoff = () => templateRenameUnavailable(
-      SemanticTemplateRenameUnavailableReason.NoAureliaReferences,
-      `No proven Aurelia references participate in the TypeScript symbol family for ${placeholder}.`,
-      context.selectedMemberName, context.targetSource, context.activeSource,
-      SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Complete,
-      { guardedNativeRename: guarded || undefined, checkedPeerTemplates: peer && true },
-    );
+    const nativeHandoff = () => {
+      if (typeof peer === 'object') return templateRenameUnavailable(
+        SemanticTemplateRenameUnavailableReason.TypeScriptRelatedSourceNotEditable,
+        `Another Aurelia project uses '${placeholder}' in a script. Native rename can leave that reference unchanged when the file is closed.`,
+        placeholder, context.targetSource, context.activeSource,
+        SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
+        { blockingSource: peer.scriptUse },
+      );
+      return templateRenameUnavailable(
+        SemanticTemplateRenameUnavailableReason.NoAureliaReferences,
+        `No proven Aurelia references participate in the TypeScript symbol family for ${placeholder}.`,
+        placeholder, context.targetSource, context.activeSource,
+        SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Complete,
+        { guardedNativeRename: guarded || undefined, checkedPeerTemplates: peer && true },
+      );
+    };
     if (scriptOnly && !retainReceiver) {
       // No current reads of the old name doesn't mean a native edit is safe:
       // a previously absent member can become the target of an untouched read.
