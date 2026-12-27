@@ -150,6 +150,38 @@ test('a possible capture in the first peer never masks an actual use in a later 
   } finally { runtime.retireWorkspaceIncarnation(); f.dispose(); }
 }, 120_000);
 
+test('a dormant local lookup cannot authorize a script plan that leaves a peer script behind', async () => {
+  const f = fixture();
+  f.save('buyer/quote.ts', fields);
+  f.save('buyer/card.html', "<b>${quote['coupon']}</b>");
+  f.save('seller/app.ts', app.replace('@model/quote', '../buyer/quote'));
+  f.save('seller/card.ts', card.replace('@model/quote', '../buyer/quote').replace('unused = 0;', "discount = 'Promo';")
+    + '\nexport function readSku(item: Quote) { return item.sku; }');
+  f.save('seller/card.html', '<span with.bind="quote">${discount}</span>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: f.root });
+  const ask = (name?: string) => runtime.answerAppQuery({
+    ...f.query('quote.ts', fields, 'sku', name), retainDormantListeners: true,
+  });
+  try {
+    expect(await ask()).toMatchObject(guard);
+    expect(await ask('identifier')).toMatchObject(guard);
+    expect((await ask('coupon')).value).toMatchObject({ reason: 'name-conflict', edits: [] });
+    expect((await ask('discount')).value).toMatchObject({ reason: 'incomplete-template-coverage', edits: [] });
+    // The local receiver alone still has a possible destination. Removing
+    // the peer template read does not remove its separate TypeScript use.
+    f.save('seller/card.html', '<p>Preview</p>');
+    const scripts = await ask('identifier');
+    expect(scripts).toMatchObject(guard);
+    expect(scripts.value).toHaveProperty('checkedPeerTemplates', true);
+    f.save('seller/app.ts', app);
+    f.save('seller/card.ts', card);
+    const local = (await ask('identifier')).value as SemanticTemplateRenameResult;
+    expect(local.status).toBe('available');
+    expect(local.edits.map(edit => edit.source?.path)).toEqual(['buyer/quote.ts']);
+    expect(local).not.toHaveProperty('guardedNativeRename');
+  } finally { runtime.retireWorkspaceIncarnation(); f.dispose(); }
+}, 120_000);
+
 test('sibling usage is a rename input, not another app to construct or a claim on all peers', async () => {
   const f = fixture();
   const runtime = await createSemanticRuntime({ workspaceRoot: f.root });

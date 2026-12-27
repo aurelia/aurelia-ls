@@ -1108,6 +1108,14 @@ export class SemanticAppTemplateQueries {
       effects.dependencyReceiver || conditionalListenerReceiver(this.store, this.emission, placeholder, owns)
       || risk === 'unresolved'
     );
+    const guarded = peer === 'guarded-native' || risk === 'outer' || retainReceiver;
+    const nativeHandoff = () => templateRenameUnavailable(
+      SemanticTemplateRenameUnavailableReason.NoAureliaReferences,
+      `No proven Aurelia references participate in the TypeScript symbol family for ${placeholder}.`,
+      context.selectedMemberName, context.targetSource, context.activeSource,
+      SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Complete,
+      { guardedNativeRename: guarded || undefined, checkedPeerTemplates: peer && true },
+    );
     if (scriptOnly && !retainReceiver) {
       // No current reads of the old name doesn't mean a native edit is safe:
       // a previously absent member can become the target of an untouched read.
@@ -1119,20 +1127,10 @@ export class SemanticAppTemplateQueries {
           SemanticTemplateRenameUnavailableReason.NameConflict, conflict, placeholder, context.targetSource, context.activeSource,
         );
       }
-      const guarded = peer === 'guarded-native' || risk === 'outer';
       if (guarded && this.emission.project.projectConfiguration.unappliedSourceScope) {
         return this.unappliedScopeRefusal(context, context.activeSource);
       }
-      return templateRenameUnavailable(
-        SemanticTemplateRenameUnavailableReason.NoAureliaReferences,
-        `No proven Aurelia references participate in the TypeScript symbol family for ${placeholder}.`,
-        context.selectedMemberName,
-        context.targetSource,
-        context.activeSource,
-        SemanticTemplateRenameStatus.NotAvailable,
-        SemanticRuntimeAnswerCoverage.Complete,
-        { guardedNativeRename: guarded || undefined, checkedPeerTemplates: peer && true },
-      );
+      return nativeHandoff();
     }
 
     // Keep unrelated script-only symbols with their native provider.
@@ -1188,7 +1186,12 @@ export class SemanticAppTemplateQueries {
       );
     }
 
+    // A dormant local receiver still needs the ordinary selection and
+    // destination vetoes, but its project-local TS plan can miss a peer's
+    // script uses. Keep the provider decision, not those partial edits.
+    const nativeOnly = scriptOnly && peer != null;
     if (newName == null) {
+      if (nativeOnly) return nativeHandoff();
       return answer(
         SemanticRuntimeAnswerResult.Answered,
         `Cross-domain rename is available for ${placeholder}.`,
@@ -1236,6 +1239,7 @@ export class SemanticAppTemplateQueries {
     if (conflict != null) return templateRenameUnavailable(
       SemanticTemplateRenameUnavailableReason.NameConflict, conflict, placeholder, context.targetSource, context.activeSource,
     );
+    if (nativeOnly) return nativeHandoff();
 
     return answer(
       SemanticRuntimeAnswerResult.Answered,
