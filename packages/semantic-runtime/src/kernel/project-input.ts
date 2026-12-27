@@ -146,6 +146,27 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
     depth?: number,
   ): readonly string[] {
     this.beforeHostOperation?.();
+    // sys.readDirectory can do a whole recursive search between two
+    // cancellation checks. On the pinned Node compiler, run that same
+    // matcher and poll before it resolves each directory, including links.
+    // These hooks are not public API; fall back to the ordinary call on
+    // other compilers. Never catch a cancellation or publish a partial glob.
+    if (this.beforeHostOperation && ts.version.startsWith('6.0.')) {
+      type Entries = (directory: string) => unknown;
+      type Match = (
+        root: string, extensions: readonly string[], excludes: readonly string[], includes: readonly string[],
+        caseSensitive: boolean, cwd: string, depth: number | undefined, entries: Entries, realpath: (path: string) => string,
+      ) => string[];
+      const { matchFiles } = ts as typeof ts & { matchFiles?: Match };
+      const { realpath, getAccessibleFileSystemEntries } = ts.sys as ts.System & { getAccessibleFileSystemEntries?: Entries };
+      if (typeof matchFiles === 'function' && typeof getAccessibleFileSystemEntries === 'function' && typeof realpath === 'function') {
+        return matchFiles(rootDir, extensions, excludes, includes, ts.sys.useCaseSensitiveFileNames,
+          process.cwd(), depth, getAccessibleFileSystemEntries, directory => {
+            this.beforeHostOperation?.();
+            return realpath(directory);
+          });
+      }
+    }
     return ts.sys.readDirectory(rootDir, extensions, excludes, includes, depth);
   }
 }
