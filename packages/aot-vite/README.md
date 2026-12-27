@@ -209,6 +209,8 @@ compiler inputs (including selected resource scripts in `node_modules`),
 convention companions, selected runtime styles and template assets.
 For missing targets not yet observable by Rolldown, it watches the closest
 parent and wakes the build via one private temporary file, removed on close.
+A directory appearing or disappearing at that exact path also wakes the
+build, since it can block a configuration or manifest lookup.
 
 Keep the build's own output out of source discovery. For example, with
 `build.outDir: 'shipping'` the next build must not watch the last bundle

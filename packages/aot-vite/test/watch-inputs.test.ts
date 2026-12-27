@@ -85,6 +85,23 @@ describe("AOT negative watch inputs", () => {
     expect(observed).toEqual([signal]);
   });
 
+  it("wakes when a directory starts or stops occupying a watched manifest path", async () => {
+    const locator = join(root, "package.json");
+    inputs.add(locator);
+    const signal = observed[0]!;
+    const read = () => readFileSync(signal, "utf8");
+    mkdirSync(locator);
+    await vi.waitFor(() => expect(read()).toBe("1"), { timeout: 5000 });
+    begin();
+    inputs.add(locator);
+    expect(observed).toEqual([signal]);
+    writeFileSync(join(locator, "unrelated"), "");
+    await new Promise(resolve => setTimeout(resolve, 200));
+    expect(read()).toBe("1");
+    rmSync(locator, { recursive: true });
+    await vi.waitFor(() => expect(read()).toBe("2"), { timeout: 5000 });
+  });
+
   it("observes only the selected package link, including restoration after a failed open", async () => {
     const modules = join(root, "node_modules/@dispatch");
     const link = join(modules, "shift");
@@ -179,11 +196,12 @@ describe("AOT negative watch inputs", () => {
     expect(readFileSync(signal, "utf8")).toBe("1");
   });
 
-  it("observes creation between the negative read and subscription, without another filesystem event", async () => {
+  it.each(["file", "directory"])("observes %s creation between the negative read and subscription, without another event", async kind => {
     const file = join(root, "late.html");
     const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
     vi.mocked(watch).mockImplementationOnce(((...args: Parameters<typeof watch>) => {
-      writeFileSync(file, "created during setup");
+      if (kind === "directory") mkdirSync(file);
+      else writeFileSync(file, "created during setup");
       return actual.watch(...args);
     }) as typeof watch);
     inputs.add(file);

@@ -30,7 +30,7 @@ export function watchResourceResolution(
     add(candidate);
     // Vite can keep returning the old cached target on the next watch cycle
     // even though a clean build will take the newly created file instead.
-    if (index < selected && isFile(candidate)) {
+    if (index < selected && inputKind(candidate) === "file") {
       throw new AotViteError("AOT_VITE_SOURCE_AUTHORITY",
         `Cannot verify resource '${specifier}' from '${importer}' in watch mode. Vite resolved '${resolved}' despite earlier candidate '${candidate}'. Use an explicit source extension or remove the ambiguity.`,
         importer);
@@ -55,7 +55,7 @@ export function runtimeStyleInputs(html: string, options?: AotConventionOptions)
     }
     for (const file of [stem + ".module" + suffix, stem + suffix]) {
       files.add(file);
-      if (!isFile(file)) continue;
+      if (inputKind(file) !== "file") continue;
       if (effective.useProcessedFilePairFilename) {
         files.add(join(dirname(file), basename(file, extname(file)) + ".css"));
       }
@@ -75,7 +75,7 @@ export function runtimeStyleInputs(html: string, options?: AotConventionOptions)
  */
 export class WatchInputs {
   readonly #files = new Set<string>();
-  readonly #missing = new Set<string>();
+  readonly #missing = new Map<string, "absent" | "directory">();
   readonly #links = new Map<string, string | undefined>();
   readonly #active = new Set<string>();
   readonly #parents = new Map<string, { watcher: FSWatcher; names: Set<string> }>();
@@ -112,8 +112,9 @@ export class WatchInputs {
       this.#active.add(locator);
       if (!this.#links.has(locator)) this.#observeLink(locator);
     }
-    if (!isFile(absolute)) {
-      this.#observeMissing(absolute);
+    const kind = inputKind(absolute);
+    if (kind !== "file") {
+      this.#observeMissing(absolute, kind);
       return;
     }
     this.#addWatchFile(absolute);
@@ -126,7 +127,8 @@ export class WatchInputs {
     const companions = /\.html$/iu.test(local) ? [".ts", ".js"] : /\.[jt]sx?$/iu.test(local) ? [".html"] : [];
     for (const extension of companions) {
       const candidate = absolute.slice(0, absolute.lastIndexOf(".")) + extension;
-      if (!isFile(candidate)) this.#observeMissing(candidate);
+      const companion = inputKind(candidate);
+      if (companion !== "file") this.#observeMissing(candidate, companion);
     }
   }
 
@@ -148,12 +150,14 @@ export class WatchInputs {
     if (this.#links.get(link) !== targetOf(link)) this.#changed();
   }
 
-  #observeMissing(file: string): void {
+  #observeMissing(file: string, kind: "absent" | "directory"): void {
+    if (this.#missing.has(file)) return;
     this.#armSignal();
-    this.#missing.add(file);
+    this.#missing.set(file, kind);
     this.#observeParent(file);
-    // The file may already have appeared between add() and fs.watch().
-    if (isFile(file)) this.#changed();
+    // A directory can also occupy a manifest or configuration locator.
+    // Close the gap between the initial stat and installing fs.watch().
+    if (inputKind(file) !== kind) this.#changed();
   }
 
   #observeParent(file: string): void {
@@ -203,9 +207,9 @@ export class WatchInputs {
           this.#observeParent(link);
           if (target !== targetOf(link)) wake = true;
         }
-        for (const file of this.#missing) {
+        for (const [file, kind] of this.#missing) {
           this.#observeParent(file);
-          if (isFile(file)) {
+          if (inputKind(file) !== kind) {
             wake = true;
             break;
           }
@@ -258,6 +262,7 @@ function targetOf(link: string): string | undefined {
   }
 }
 
-function isFile(path: string): boolean {
-  return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
+function inputKind(path: string): "file" | "directory" | "absent" {
+  const entry = statSync(path, { throwIfNoEntry: false });
+  return entry?.isFile() ? "file" : entry?.isDirectory() ? "directory" : "absent";
 }
