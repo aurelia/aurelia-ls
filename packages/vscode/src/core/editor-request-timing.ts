@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { CancellationToken } from "vscode";
+import type { CancellationToken, CodeActionTriggerKind } from "vscode";
 import type { Middleware } from "vscode-languageclient/node";
 import {
   isEditorReadMethod,
@@ -10,6 +10,8 @@ import {
 
 const MAX_READS = 48;
 const MAX_ATTEMPTS = 3;
+// VS Code's provider context (not a keybinding or an attribution to a person).
+const actionTriggers = { 1: "invoke", 2: "automatic" } as const satisfies Record<CodeActionTriggerKind, string>;
 type Wait = "confirmation" | "passive" | "inactive" | "forwarding" | "retry" | "watch" | "admission" | "authoring";
 type Outcome = "pending" | "cancelled" | "withdrawn" | "rejected" | "empty" | "returned";
 
@@ -39,6 +41,8 @@ interface Read {
   readonly workspace: string;
   readonly method: EditorReadMethod;
   readonly origin: "provider" | "facade" | "request";
+  readonly codeActionTrigger?: typeof actionTriggers[CodeActionTriggerKind] | "unknown";
+  codeActionCount?: number;
   readonly start: number;
   readonly attempts: Attempt[];
   readonly waits: Partial<Record<Wait, number>>;
@@ -130,9 +134,9 @@ export class EditorRequestTimings {
   }
 
   #run<T>(workspace: string, method: EditorReadMethod, origin: Read["origin"], token: CancellationToken | undefined,
-    run: () => T): T {
+    run: () => T, codeActionTrigger?: Read["codeActionTrigger"]): T {
     if (this.#disposed) return run();
-    const read: Read = { ordinal: ++this.#ordinal, workspace, method, origin, start: now(),
+    const read: Read = { ordinal: ++this.#ordinal, workspace, method, origin, codeActionTrigger, start: now(),
       attempts: [], waits: {}, omitted: 0, outcome: "pending" };
     if (this.#rows.length === MAX_READS) {
       // Prefer to retain the waiting request even under decoration churn.
@@ -146,6 +150,9 @@ export class EditorRequestTimings {
       read.end = now();
       read.outcome = token?.isCancellationRequested ? "cancelled"
         : read.withdrawal ? "withdrawn" : failed ? "rejected" : result == null ? "empty" : "returned";
+      if (codeActionTrigger && read.outcome === "returned" && Array.isArray(result)) {
+        read.codeActionCount = result.length;
+      }
     }));
   }
 
@@ -158,7 +165,7 @@ export class EditorRequestTimings {
   /** Wrap the whole provider at its outer edge and the dispatch at its
    * inner edge. Capture the issuer before a different read drains a queue. */
   wrap(workspace: string, middleware: Middleware): Middleware {
-    const { sendRequest, provideHover, provideCompletionItem, provideDiagnostics, provideDefinition,
+    const { sendRequest, provideHover, provideCompletionItem, provideCodeActions, provideDiagnostics, provideDefinition,
       provideReferences, provideDocumentHighlights, provideInlayHints, provideFoldingRanges, provideDocumentSemanticTokens } = middleware;
     const wrapped: Middleware = { ...middleware };
     const provider = <T>(method: EditorReadMethod, token: CancellationToken, run: () => T) =>
@@ -173,6 +180,16 @@ export class EditorRequestTimings {
       provider("textDocument/references", t, () => provideReferences(d, p, c, t, timeConversion(next)));
     if (provideCompletionItem) wrapped.provideCompletionItem = (d, p, c, t, next) =>
       provider("textDocument/completion", t, () => provideCompletionItem(d, p, c, t, timeConversion(next)));
+    // Code actions normally have no provider middleware. Tap the SDK's
+    // existing result, never resolve an action or retry a withdrawn offer.
+    wrapped.provideCodeActions = (d, r, c, t, next) => {
+      const kind = c?.triggerKind;
+      const trigger = typeof kind === "number" && Object.hasOwn(actionTriggers, kind) ? actionTriggers[kind] : "unknown";
+      return this.#run(workspace, "textDocument/codeAction", "provider", t, () => {
+        const timed = timeConversion(next);
+        return provideCodeActions ? provideCodeActions(d, r, c, t, timed) : timed(d, r, c, t);
+      }, trigger);
+    };
     if (provideDocumentHighlights) wrapped.provideDocumentHighlights = (d, p, t, next) =>
       provider("textDocument/documentHighlight", t, () => provideDocumentHighlights(d, p, t, timeConversion(next)));
     if (provideInlayHints) wrapped.provideInlayHints = (d, range, t, next) =>
@@ -267,6 +284,7 @@ export class EditorRequestTimings {
   snapshot(identifyWorkspace: (workspace: string) => string, at = now()) {
     const recent = this.#rows.map(read => ({
       logicalRequest: read.ordinal, workspaceId: identifyWorkspace(read.workspace), method: read.method, origin: read.origin,
+      ...(read.codeActionTrigger && { codeActionTrigger: read.codeActionTrigger }),
       ...projectRead(read, at),
     }));
     return { maximumReads: MAX_READS, omittedReads: this.#ordinal - recent.length, recent };
@@ -278,6 +296,7 @@ function projectRead(read: Read, at: number) {
   const end = read.end ?? at;
   return {
     outcome: read.end == null ? "pending" : read.outcome,
+    ...(read.codeActionCount != null && { codeActionCount: read.codeActionCount }),
     ...(read.servedBy != null && read.outcome === "returned" && !read.attempts.length && { servedBy: read.servedBy }),
     ...(read.outcome === "withdrawn" && { withdrawal: read.withdrawal }),
     issuedAgoMs: ms(at - read.start), elapsedMs: ms(end - read.start),

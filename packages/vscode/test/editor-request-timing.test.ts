@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Middleware } from "vscode-languageclient/node";
-import { CancellationToken, createMessageConnection } from "vscode-jsonrpc/node";
+import { CancellationToken, CancellationTokenSource, createMessageConnection } from "vscode-jsonrpc/node";
 import { afterEach, expect, test, vi } from "vitest";
 import {
   isAdmissionProgress, isWorkerTimingEnvelope, readWorkerRequestTiming, WORKER_REQUEST_SCHEMA,
@@ -83,6 +83,65 @@ test("folding and full-token timings follow the provider through conversion", as
     method, origin: "provider", outcome: "withdrawn", waitsMs: { inactive: expect.any(Number) },
     providerTailMs: expect.any(Number), attempts: [{ attempt: 1 }],
   })));
+});
+
+test("code-action timing distinguishes invocation from automatic offers and cancellation after a successful handler", async () => {
+  let time = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => time);
+  const h = new EditorRequestTimings();
+  const wrapped = h.wrap(secret, passthrough);
+  const method = "textDocument/codeAction";
+  const doc = {} as never, range = {} as never;
+  const action = { title: secret, command: secret };
+  const cancel = new CancellationTokenSource();
+  const posts: number[] = [];
+  const run = (triggerKind: number, id: number, cancellation?: CancellationTokenSource) => {
+    let original!: Promise<typeof action[] | null>;
+    const request = wrapped.provideCodeActions!(doc, range, { triggerKind, diagnostics: [], only: undefined },
+      cancellation?.token ?? token, (_d, _r, context, t) => original = (async () => {
+        await wrapped.sendRequest!(method, { context }, t, async () => {
+          posts.push(id);
+          h.posted(3, id, method);
+          time += 25;
+          h.observed(3, { aureliaWorkerRequest: WORKER_REQUEST_SCHEMA, requestId: id, state: "finished",
+            sequence: id, handlerOutcome: "succeeded", elapsedMs: 20, phases: { handler: 18 } });
+          return [action] as never;
+        });
+        time += 8;
+        cancellation?.cancel();
+        return t.isCancellationRequested ? null : triggerKind === 1 ? [action] : [];
+      })());
+    expect(request).toBe(original);
+    return request;
+  };
+  try {
+    expect(await run(1, 41, cancel)).toBeNull();
+    expect(await run(2, 42)).toEqual([]);
+    expect(await run(1, 43)).toEqual([action]);
+    expect(posts).toEqual([41, 42, 43]);
+    const report = rows(h);
+    expect(report).toMatchObject([
+      { method, origin: "provider", codeActionTrigger: "invoke", outcome: "cancelled", providerTailMs: 8,
+        attempts: [{ handlerOutcome: "succeeded", rpcOutcome: "resolved", replyToSdkMs: 8 }] },
+      { method, origin: "provider", codeActionTrigger: "automatic", outcome: "returned", codeActionCount: 0 },
+      { method, origin: "provider", codeActionTrigger: "invoke", outcome: "returned", codeActionCount: 1 },
+    ]);
+    expect(report[0]).not.toHaveProperty("codeActionCount");
+    expect(JSON.stringify(report)).not.toContain("SecretMember");
+  } finally { cancel.dispose(); }
+});
+
+test("an existing action provider can decline before the wire without leaking context or invoking resolve", () => {
+  const h = new EditorRequestTimings();
+  const next = vi.fn(), resolveCodeAction = vi.fn();
+  const wrapped = h.wrap(secret, { ...passthrough, provideCodeActions: () => null, resolveCodeAction });
+  expect(wrapped.provideCodeActions!({} as never, {} as never,
+    { triggerKind: secret as never, diagnostics: [], only: undefined }, token, next)).toBeNull();
+  expect(next).not.toHaveBeenCalled();
+  expect(wrapped.resolveCodeAction).toBe(resolveCodeAction);
+  expect(resolveCodeAction).not.toHaveBeenCalled();
+  expect(rows(h)).toMatchObject([{ codeActionTrigger: "unknown", outcome: "empty", attempts: [] }]);
+  expect(JSON.stringify(rows(h))).not.toContain("SecretMember");
 });
 
 test("records a withdrawn attempt without labelling its successful retry as withdrawn", async () => {
