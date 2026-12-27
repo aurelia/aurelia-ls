@@ -124,7 +124,9 @@ export class EditorReadWindow {
     const queue = uri ? this.#inactive : this.#passive;
     const stop = beginReadWait(uri ? "inactive" : "passive");
     return new Promise<T>(resolve => {
-      let stopOffering: (() => void) | undefined;
+      // Registration can synchronously resume the waiter before it
+      // returns a cleanup function. The callback must see an empty slot.
+      let stopOffering: (() => void) | undefined = undefined;
       // Another provider's release or a visibility event can drain this
       // queue. The resumed request must still run in its own delivery,
       // timing and retry context, not the context of whoever woke it.
