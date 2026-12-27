@@ -77,6 +77,7 @@ import type { SemanticBuildProfile, SemanticBuildProfileRequest } from './build-
 import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import {
   AureliaAppWorldProjectComputationService,
+  type AureliaAppWorldProjectComputationResult,
   type AureliaAppWorldProjectGeneration,
   type AureliaTemplateOwnershipGeneration,
 } from '../configuration/app-analysis-computation.js';
@@ -2017,7 +2018,10 @@ export class SemanticRuntime {
         return { ...app, canonicalRequest, plan: { ...plan, documentDemand: { ...demand, previousDiagnostics } } };
       }
     }
-    if (!compact || !editorTopology || app.cachedApp
+    // A cold inventory needs the complete mounted compiler, not a rendered
+    // application. A review can consume an already admitted catalog only
+    // when the configuration excludes every candidate, even suppressed ones.
+    if ((!compact && !inventory && !projectReview) || !editorTopology || app.cachedApp
       // Leave valid but incompatible shapes to normal app replacement.
       // A revoked incumbent after editing is *not* such an app.
       || [...this.appsByCacheKey.values()].some(candidate =>
@@ -2027,6 +2031,13 @@ export class SemanticRuntime {
     const previous = this.appAnalysisComputations.authorityFor(plan.project.projectKey).ownership();
     const ownership = previous?.readCommittedEmission().matchesProject(plan.project)
       && previous.isCurrent(cachePreflightValidationScope) ? previous : null;
+    if (inventory || projectReview) {
+      const current = ownership?.readCommittedEmission();
+      if (current && !current.mountedCatalog) return { ...app, canonicalRequest };
+      if (projectReview && (!current || !configurationExcludesAnalysisLimitations(
+        current.preTemplate.configuration.readConfiguration(), this.workspace.store,
+      ))) return { ...app, canonicalRequest };
+    }
     if (ownership) this.lastProjectUse.set(ownership, ++this.projectUseOrdinal);
     return { ...app, canonicalRequest, ownership };
   }
@@ -2273,22 +2284,58 @@ export class SemanticRuntime {
       },
       (transaction) => {
         if (compiler !== undefined) {
-          return projectOwnership(observeSemanticRuntimePhase('compact-ownership', () => {
+          const compact = observeSemanticRuntimePhase('compact-ownership', () => {
             if (compiler == null) {
-              compiler = this.replaceProject(plan, transaction.token,
-                () => this.appAnalysisComputations.publishOwnership(plan.project, plan));
+              const published = this.replaceProject(plan, transaction.token,
+                () => this.appAnalysisComputations.publishCompilerProjection(plan.project, plan,
+                  canonicalRequest.kind !== SemanticAppQueryKind.ResourceInventory ? 'ownership' : {
+                    // A possible project finding needs ordinary project evidence,
+                    // even if its display policy would suppress the last row.
+                    acceptsInventory: configuration =>
+                      configurationExcludesAnalysisLimitations(configuration, this.workspace.store),
+                  }));
+              if ('commit' in published) {
+                openedApp = this.acceptApp(plan, published);
+                return null;
+              }
+              compiler = published;
               this.retireStaleCachedApps(plan.project.projectKey, QueryClaimDisposalReason.AppEpochDisposed);
               this.lastProjectUse.set(compiler, ++this.projectUseOrdinal);
             }
-            const { preTemplate, compiledDefinitions } = compiler.readCommittedEmission();
-            const value = readComponentTemplateOwnership(this.workspace.store, preTemplate, compiledDefinitions);
+            const issuer = compiler.readCommittedEmission();
+            const query = semanticAppQueryCatalogShape(canonicalRequest);
+            const page = catalogRow.supportsPaging ? bindSemanticRuntimePageInput(
+              query.page,
+              semanticAppQueryPageScope(plan.project.projectKey, `${this.pageIncarnation}|${compiler.key}`, query),
+              request.pagePolicy ?? null,
+            ) : undefined;
+            let response: SemanticRuntimeAnswer<unknown>;
+            switch (query.kind) {
+              case SemanticAppQueryKind.ResourceInventory:
+                response = readSemanticResourceInventory(issuer, this.workspace.store, page, false, true);
+                break;
+              case SemanticAppQueryKind.AnalysisLimitations:
+                // Admitted by routedAppPreflight only after ruling out every candidate.
+                response = analysisLimitationsAnswer(plan.project, projectSemanticAnalysisLimitations(
+                  [], plan.project.projectConfiguration.findingPolicy, () => null,
+                ), page);
+                break;
+              case SemanticAppQueryKind.TemplateDocumentOwnership:
+                response = ownershipAnswer(readComponentTemplateOwnership(
+                  this.workspace.store, issuer.preTemplate, issuer.compiledDefinitions,
+                ));
+                break;
+              default:
+                throw new Error(`Unsupported compiler-only query '${query.kind}'.`);
+            }
             return withAnswerAppAnalysisShape(
-              withSemanticAppQueryContinuations(canonicalRequest, ownershipAnswer(value), catalogRow),
+              withSemanticAppQueryContinuations(query, response, catalogRow),
               plan.analysisDepth, plan.applicationEntrypointPolicy, plan.templateAnalysisBreadth,
             );
-          }));
+          });
+          if (compact) return projectOwnership(compact);
         }
-        const app = this.openPlannedApp(plan, transaction, cachePreflight);
+        const app = openedApp ?? this.openPlannedApp(plan, transaction, cachePreflight);
         openedApp = app;
         return projectOwnership(app.answerRoutedQuery({
           ...canonicalRequest,
@@ -2902,11 +2949,7 @@ export class SemanticRuntime {
       throw new Error('A cache preflight may only be reused for the exact app-open plan that produced it.');
     }
     const transactionToken = transaction?.token;
-    const {
-      project, analysisDepth, applicationEntrypointPolicy, templateAnalysisBreadth, includeAuthoringTemplates,
-      includeCompilerOccurrencePrecedents, authoringTemplateLimit,
-      nominatedEntry, conventionTransformAdmissionsIdentityKey,
-    } = plan;
+    const { project } = plan;
     if (
       cachePreflight != null
       && (transactionToken == null || !this.isAnalysisTransactionTokenActive(transactionToken))
@@ -2939,6 +2982,15 @@ export class SemanticRuntime {
       }
       return attempt.commit();
     });
+    return this.acceptApp(plan, result);
+  }
+
+  private acceptApp(plan: SemanticAppOpenPlan, result: AureliaAppWorldProjectComputationResult): SemanticApp {
+    const {
+      project, analysisDepth, applicationEntrypointPolicy, templateAnalysisBreadth, includeAuthoringTemplates,
+      includeCompilerOccurrencePrecedents, authoringTemplateLimit,
+      nominatedEntry, conventionTransformAdmissionsIdentityKey,
+    } = plan;
     if (result.commit.state !== ComputationCommitState.Committed || result.committedGeneration == null) {
       throw computationCommitCurrentnessError(
         result.commit,
@@ -3896,6 +3948,34 @@ function openSeamStaticEvaluationOriginKinds(
   row: SemanticOpenSeamSiteRow,
 ): readonly string[] {
   return [...new Set(row.staticEvaluationOrigins.map((origin) => origin.kind))].sort();
+}
+
+function analysisLimitationsAnswer(
+  project: ProjectBootFrame,
+  projection: ReturnType<typeof projectSemanticAnalysisLimitations>,
+  page?: SemanticRuntimePageInput,
+): SemanticRuntimeAnswer<SemanticAnalysisLimitationsResult> {
+  const paged = pageRows(projection.rows, page);
+  const resultWithoutRows = {
+    projectKey: project.projectKey,
+    policyFile: {
+      filePath: project.projectConfiguration.filePath,
+      exists: project.projectConfiguration.exists,
+    },
+    effectivePolicies: projection.effectivePolicies,
+    candidateCount: projection.candidateCount,
+    suppressedCandidateCount: projection.suppressedCandidateCount,
+  };
+  return answer(
+    SemanticRuntimeAnswerResult.Answered,
+    `Returned ${paged.rows.length} of ${projection.rows.length} configured analysis limitation finding(s) from ${projection.candidateCount} unique authored candidate(s).`,
+    {
+      ...resultWithoutRows,
+      displayText: analysisLimitationsDisplayText(resultWithoutRows, paged.rows, projection.rows.length),
+      rows: paged.rows,
+    },
+    { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
+  );
 }
 
 function analysisLimitationsDisplayText(
@@ -5337,27 +5417,7 @@ export class SemanticApp {
       return claimed;
     }
     const projection = this.projectAnalysisLimitations(sourceFile);
-    const paged = pageRows(projection.rows, page);
-    const resultWithoutRows = {
-      projectKey: this.project.projectKey,
-      policyFile: {
-        filePath: this.project.projectConfiguration.filePath,
-        exists: this.project.projectConfiguration.exists,
-      },
-      effectivePolicies: projection.effectivePolicies,
-      candidateCount: projection.candidateCount,
-      suppressedCandidateCount: projection.suppressedCandidateCount,
-    };
-    return answer(
-      SemanticRuntimeAnswerResult.Answered,
-      `Returned ${paged.rows.length} of ${projection.rows.length} configured analysis limitation finding(s) from ${projection.candidateCount} unique authored candidate(s).`,
-      {
-        ...resultWithoutRows,
-        displayText: analysisLimitationsDisplayText(resultWithoutRows, paged.rows, projection.rows.length),
-        rows: paged.rows,
-      },
-      { ...COMPLETE_COLLECTION_ANSWER_OPTIONS, page: paged.page },
-    );
+    return analysisLimitationsAnswer(this.project, projection, page);
   }
 
   private projectAnalysisLimitations(
@@ -7399,7 +7459,7 @@ function routedAnswerReuseKey(
     || semanticAppQueryCatalogRow(query.kind).supportsPaging)) {
     return key;
   }
-  const owner = preflight.cachedApp?.analysisGenerationReference;
+  const owner = preflight.cachedApp?.analysisGenerationReference ?? preflight.ownership;
   return JSON.stringify([key, owner?.computationId, owner?.runSequence]);
 }
 

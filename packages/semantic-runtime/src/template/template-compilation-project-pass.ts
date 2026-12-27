@@ -696,6 +696,25 @@ interface TemplateRuntimeSchedule {
   readonly groups: readonly (readonly TemplateResourceCompilationEmission[])[];
 }
 
+/** The complete compiler schedule has the same first-match order as
+ * unpruned runtime analysis. A project inventory must not include
+ * supplemental worlds or depend on a template runtime child container. */
+export function mountedCompilerCatalog(
+  frontDoor: TemplateCompilationFrontDoorEmission,
+  order: readonly TemplateResourceCompilationEmission[],
+) {
+  const { cohortPlan } = frontDoor.plan;
+  if (frontDoor.authoringCompilations.length || cohortPlan.budgetOmittedTemplateSources.length
+    || order.length !== frontDoor.appCompilations.length) return null;
+  const roots = cohortPlan.appRootCompilerWorlds;
+  const containers = new Set(roots.map(world => world.container));
+  if (order.some(row => !containers.has(row.compilerWorld.container))) return null;
+  return {
+    compilations: order,
+    worlds: uniqueCompilerWorlds([...roots, ...order.map(row => row.compilerWorld)]),
+  };
+}
+
 /** Template compilation-front-door result for one app-world composition. */
 export class TemplateCompilationProjectEmission {
   get appWorld(): AureliaAppWorldEmission {
@@ -722,21 +741,9 @@ export class TemplateCompilationProjectEmission {
     ]);
   }
 
-  /** Project inventory uses all mounted compiler worlds in the same first-match
-   * order as an unpruned runtime. It cannot consume a supplemental world. */
   get mountedCatalog() {
     const scope = this.runtimeScope;
-    if (!scope || scope.authoringFiles.length || this.frontDoor.authoringCompilations.length
-      || this.cohortPlan.budgetOmittedTemplateSources.length) return null;
-    const roots = this.cohortPlan.appRootCompilerWorlds;
-    // Visibility checks may consult DI ancestors. Compiler worlds must
-    // inherit an app-root container, not require an omitted runtime child.
-    const containers = new Set(roots.map(world => world.container));
-    if (scope.compilerOrder.some(row => !containers.has(row.compilerWorld.container))) return null;
-    return {
-      compilations: scope.compilerOrder,
-      worlds: uniqueCompilerWorlds([...roots, ...scope.compilerOrder.map(row => row.compilerWorld)]),
-    };
+    return scope && !scope.authoringFiles.length ? mountedCompilerCatalog(this.frontDoor, scope.compilerOrder) : null;
   }
 
   constructor(
@@ -1004,12 +1011,12 @@ export class TemplateCompilationProjectPass {
   }
 
   /** Preserve runtime join order on the non-elided path without rendering or binding. */
-  ownershipDefinitions(
+  ownershipOrder(
     frontDoor: TemplateCompilationFrontDoorEmission,
     definitions: ResourceDefinitionIndex,
-  ): readonly CustomElementDefinition[] {
+  ): readonly TemplateResourceCompilationEmission[] {
     return runtimeAnalysisCohorts(frontDoor.appCompilations).flatMap(cohort =>
-      this.scheduleCohort(cohort, frontDoor.plan, definitions).groups.flatMap(group => group.map(row => row.definition)),
+      this.scheduleCohort(cohort, frontDoor.plan, definitions).groups.flat(),
     );
   }
 

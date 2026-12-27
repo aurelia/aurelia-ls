@@ -31,14 +31,18 @@ function openSession(projectInputAuthority?: SemanticRuntimeProjectInputAuthorit
   return session;
 }
 
-function inventory(
-  runtime: ManagedSemanticWorkspaceRuntimeReadFacade,
-  cursor: string | null = null,
-  size = 8,
-  includeTypeSurfaces = false,
-) {
-  return runtime.answerAppQuery({
+async function reader(session: ManagedSemanticWorkspaceSession, mode: 'editor' | 'implicit') {
+  const projectKey = mode === 'editor'
+    ? await session.run(({ runtime }) => runtime.projectCandidates('default-app', 'lsp-cursor').value[0]!.projectKey)
+    : undefined;
+  return (
+    runtime: ManagedSemanticWorkspaceRuntimeReadFacade,
+    cursor: string | null = null,
+    size = 8,
+    includeTypeSurfaces = false,
+  ) => runtime.answerAppQuery({
     kind: SemanticAppQueryKind.ResourceInventory,
+    ...(projectKey == null ? {} : { projectKey }),
     templateAnalysisBreadth: 'resource-local',
     includeTypeSurfaces,
     page: { size, cursor },
@@ -47,10 +51,15 @@ function inventory(
   }) as Promise<SemanticRuntimeAnswer<SemanticResourceInventoryResult>>;
 }
 
-test('prepares inventory once per managed drain, not once per page or retained app', async () => {
+test.each(['implicit', 'editor'] as const)('prepares %s inventory once per managed drain, not once per page or retained app', async mode => {
   const session = openSession();
+  const inventory = await reader(session, mode);
   const full = await session.run(({ runtime }) => inventory(runtime, null, 500));
   expect(full.value.completeness.localTemplates).toBeGreaterThan(0);
+  const retained = session.tryAnalysisCacheOverview({}, ({ value }) => ({
+    compiler: value.compactOwnershipCount, app: value.cachedAppCount,
+  }));
+  expect(retained).toEqual(mode === 'editor' ? { compiler: 1, app: 0 } : { compiler: 0, app: 1 });
   const headers = vi.spyOn(ResourceRecognitionProjectResult.prototype, 'readDefinitionHeaders');
   const counts = vi.spyOn(ResourceInventoryBuilder.prototype, 'completeness');
 
@@ -90,7 +99,7 @@ test('prepares inventory once per managed drain, not once per page or retained a
   expect(counts).toHaveBeenCalledTimes(4);
 }, 60_000);
 
-test('a prepared order does not confer cursor authority or eliminate page currentness checks', async () => {
+test.each(['implicit', 'editor'] as const)('a prepared %s order does not confer cursor authority or eliminate page currentness checks', async mode => {
   const source = path.join(workspaceRoot, 'src/main.ts');
   const changedText = readFileSync(source, 'utf8') + '\nexport const changed = true;\n';
   let changed = false;
@@ -98,6 +107,7 @@ test('a prepared order does not confer cursor authority or eliminate page curren
     readFile: file => changed && path.resolve(file) === source ? changedText : undefined,
     fileExists: file => changed && path.resolve(file) === source ? true : undefined,
   })));
+  const inventory = await reader(session, mode);
   await session.run(async ({ runtime }) => {
     const start = await inventory(runtime);
     const mismatched = await inventory(runtime, start.page!.nextCursor, 8, true);

@@ -113,6 +113,32 @@ test('editor inventory covers the complete compiler order and open visibility wi
   try {
     const first = await runtime.answerAppQuery(inventory(key, 3)) as ProjectCatalog;
     const complete = await runtime.answerAppQuery(inventory(key)) as ProjectCatalog;
+    const cold = authority.ownership()!;
+    expect(authority.current()).toBeNull();
+    expect(cold.emission.mountedCatalog).not.toBeNull();
+    const coldRows = [...first.value.rows];
+    let remaining = first.page!.nextCursor;
+    expect(remaining).toBeTruthy();
+    while (remaining != null) {
+      const page = await runtime.answerAppQuery(inventory(key, 3, remaining)) as ProjectCatalog;
+      expect(page.result).toBe('answered');
+      expect(page.value.completeness).toEqual(complete.value.completeness);
+      coldRows.push(...page.value.rows);
+      remaining = page.page!.nextCursor;
+    }
+    expect(coldRows).toEqual(complete.value.rows);
+    const coldReview = await runtime.answerAppQuery(projectReview(key));
+    expect(authority.ownership()).toBe(cold);
+    // Keep an independent unpruned inventory as the control, not a
+    // round-trip comparison of two views of the same compiler-only answer.
+    const ordinary = await runtime.answerAppQuery({ ...inventory(key), inquiryProfile: 'mcp-orientation' });
+    expect(ordinary.value).toEqual(complete.value);
+    expect(ordinary.coverage).toBe(complete.coverage);
+    expect((await runtime.answerAppQuery(projectReview(key))).value).toEqual(coldReview.value);
+    expect(cold.isAdmitted()).toBe(false);
+    expect(await runtime.answerAppQuery(inventory(key, 3, first.page!.nextCursor))).toMatchObject({
+      result: 'invalid', page: { cursorProblem: { kind: 'stale' } },
+    });
     const full = authority.current()!.emission.templates;
     const order = full.resources.map(resource => resource.compilation.localKey);
     const worlds = full.compilerWorlds.map(world => world.world.productHandle);
@@ -189,6 +215,40 @@ test('a configured service and its inherited dialog metadata survive catalog rea
     }
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 90_000);
+
+test('a silent peer edit retires a cold catalog, its cursor and its no-finding proof before any editor opens', async () => {
+  const { root, save, dispose } = panels('mounted');
+  const peer = readFileSync(path.join(root, 'west.ts'), 'utf8');
+  const entry = [
+    "import { Aurelia, StandardConfiguration } from '@aurelia/runtime-html';",
+    'declare const plugins: readonly unknown[];',
+    'new Aurelia().register(StandardConfiguration, ...plugins);',
+  ].join('\n');
+  save('other.ts', entry.replace('...plugins', '...[]     '));
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const key = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(key);
+  try {
+    const first = await runtime.answerAppQuery(inventory(key, 3));
+    const cold = authority.ownership()!;
+    expect(first.page?.nextCursor).toBeTruthy();
+    expect(await runtime.answerAppQuery(projectReview(key))).toMatchObject({ value: { candidateCount: 0 } });
+    expect(authority.ownership()).toBe(cold);
+    save('west.ts', peer.replace('west-panel', 'west-edits'));
+    const next = await runtime.answerAppQuery(inventory(key, 3, first.page!.nextCursor));
+    expect(next).toMatchObject({ result: 'invalid', page: { cursorProblem: { kind: 'stale' } } });
+    expect(cold.isAdmitted()).toBe(false);
+    const changed = await runtime.answerAppQuery(inventory(key)) as ProjectCatalog;
+    expect(changed.value.rows.some(row => row.name === 'west-edits')).toBe(true);
+    expect(changed.value.rows.some(row => row.name === 'west-panel')).toBe(false);
+    const replacement = authority.ownership()!;
+    save('other.ts', entry);
+    expect(await runtime.answerAppQuery(projectReview(key))).toMatchObject({ value: { candidateCount: 1 } });
+    expect(replacement.isAdmitted()).toBe(false);
+    expect(authority.current()!.emission.templates.runtimeScope).toBeNull();
+    expect((await runtime.answerAppQuery(inventory(key))).value).toEqual(changed.value);
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
 
 test('a supplemental authoring world cannot leak a standalone local declaration into project inventory', async () => {
   const { root, north, diagnostic, save, dispose } = panels('standalone');
@@ -307,12 +367,19 @@ test.each(['off', 'warning'])('a spread outside the active component still needs
   const projectKey = runtime.workspace.projects[0]!.projectKey;
   const authority = runtime.appAnalysisComputations.authorityFor(projectKey);
   try {
+    await runtime.answerAppQuery(inventory(projectKey));
+    const cold = authority.current()!;
+    expect(authority.ownership()).toBeNull();
+    const coldReview = await runtime.answerAppQuery(projectReview(projectKey));
+    expect(authority.current()).toBe(cold);
+    expect(authority.current()!.emission.templates.runtimeScope).toBeNull();
     await runtime.answerAppQuery(hover(north));
     const previous = authority.current()!;
     expect(previous.emission.templates.runtimeScope?.files).toHaveLength(1);
     await runtime.answerAppQuery(inventory(projectKey));
     expect(authority.current()).toBe(previous);
     const review = await runtime.answerAppQuery(projectReview(projectKey));
+    expect(coldReview.value).toEqual(review.value);
     expect(previous.isAdmitted()).toBe(false);
     expect(authority.current()!.emission.templates.runtimeScope).toBeNull();
     expect(review).toMatchObject({

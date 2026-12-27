@@ -118,6 +118,7 @@ import {
 } from '../telemetry/phase.js';
 import {
   TemplateCompilationProjectPass,
+  mountedCompilerCatalog,
   templateCompilerReadRebaserForFrontDoor,
   type TemplateCompilationFrontDoorEmission,
   type TemplateCompilationProjectPlan,
@@ -578,14 +579,25 @@ export class AureliaAppWorldProjectEmission {
   }
 }
 
+/** Only an untyped mounted inventory can use a compiler catalog. Its
+ * consumer decides whether configuration also requires ordinary app work. */
+export type CompilerProjection = 'ownership' | {
+  readonly acceptsInventory: (configuration: ConfigurationKernelEmission) => boolean;
+};
+
 /** Compiler-only incumbent. No expression world, runtime analysis or post-template
  * product exists, so this cannot fulfill an app request. */
 export class AureliaTemplateOwnershipEmission {
+  readonly compiledDefinitions;
+
   constructor(
     readonly preTemplate: AureliaAppWorldPreTemplateEmission,
     readonly frontDoor: TemplateCompilationFrontDoorEmission | null,
-    readonly compiledDefinitions: ReturnType<TemplateCompilationProjectPass['ownershipDefinitions']>,
-  ) {}
+    order: ReturnType<TemplateCompilationProjectPass['ownershipOrder']>,
+    readonly mountedCatalog: ReturnType<typeof mountedCompilerCatalog> = null,
+  ) {
+    this.compiledDefinitions = Object.freeze(order.map(row => row.definition));
+  }
 
   get project(): ProjectBootFrame { return this.preTemplate.project; }
 
@@ -655,18 +667,30 @@ export class AureliaAppWorldProjectPass {
     this.conventionTransformAdmissions = options.conventionTransformAdmissions ?? [];
   }
 
-  constructOwnership(): AureliaTemplateOwnershipEmission {
+  constructCompilerProjection(projection: CompilerProjection): AureliaTemplateOwnershipEmission | AureliaAppWorldProjectEmission {
     const pass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
     const { preTemplate } = this.prepareCompiler(pass);
     const { templatePlan, resourceIndex } = preTemplate;
-    const inputs = this.project.inputGeneration.createReadScope('template-ownership');
-    const exact = observeSemanticRuntimePhase('ownership-sources', () =>
-      this.project.inputGeneration.withReadScope(inputs, () =>
-        pass.verifyOwnershipSources(this.project, templatePlan, resourceIndex)));
-    for (const read of inputs.readRegisteredInputs()) this.publication.observe(read);
-    if (exact) return new AureliaTemplateOwnershipEmission(preTemplate, null, []);
+    // Sources alone cannot prove recursive local definitions or compiler
+    // visibility. Conversely, plain ownership doesn't have to compile them.
+    if (projection === 'ownership') {
+      const inputs = this.project.inputGeneration.createReadScope('template-ownership');
+      const exact = observeSemanticRuntimePhase('ownership-sources', () =>
+        this.project.inputGeneration.withReadScope(inputs, () =>
+          pass.verifyOwnershipSources(this.project, templatePlan, resourceIndex)));
+      for (const read of inputs.readRegisteredInputs()) this.publication.observe(read);
+      if (exact) return new AureliaTemplateOwnershipEmission(preTemplate, null, []);
+    }
     const frontDoor = pass.compileFrontDoors(templatePlan, this.project);
-    return new AureliaTemplateOwnershipEmission(preTemplate, frontDoor, pass.ownershipDefinitions(frontDoor, resourceIndex));
+    const order = pass.ownershipOrder(frontDoor, resourceIndex);
+    if (projection === 'ownership') return new AureliaTemplateOwnershipEmission(preTemplate, frontDoor, order);
+    const catalog = mountedCompilerCatalog(frontDoor, order);
+    if (catalog && order.length && projection.acceptsInventory(preTemplate.configuration.readConfiguration())) {
+      return new AureliaTemplateOwnershipEmission(preTemplate, frontDoor, order, catalog);
+    }
+    // Nothing to elide, an incomplete schedule, or an incompatible
+    // configuration. Finish the same run without publishing a prefix.
+    return observeSemanticRuntimePhase('app-construction', () => this.finishApplication(pass, preTemplate, frontDoor));
   }
 
   private prepareCompiler(templatePass: TemplateCompilationProjectPass): {
@@ -771,14 +795,6 @@ export class AureliaAppWorldProjectPass {
   }
 
   private constructApplication(): AureliaAppWorldProjectEmission {
-    const templateRuntimeLocus = new AureliaAppAnalysisPhaseLocus(
-      this.project.projectKey,
-      AureliaAppAnalysisPhase.TemplateRuntime,
-    );
-    const postTemplateLocus = new AureliaAppAnalysisPhaseLocus(
-      this.project.projectKey,
-      AureliaAppAnalysisPhase.PostTemplate,
-    );
     const templatePass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
     const prepared = this.prepareCompiler(templatePass);
     const preTemplate = this.prepareAuthoring(templatePass, prepared.preTemplate);
@@ -788,6 +804,22 @@ export class AureliaAppWorldProjectPass {
       this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.incumbent.templates.frontDoor
         : this.ownership?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.ownership.frontDoor : null,
       prepared.installed ? preTemplate.appTemplatePlan.cohortPlan : null,
+    );
+    return this.finishApplication(templatePass, preTemplate, frontDoor);
+  }
+
+  private finishApplication(
+    templatePass: TemplateCompilationProjectPass,
+    preTemplate: AureliaAppWorldPreTemplateEmission,
+    frontDoor: TemplateCompilationFrontDoorEmission,
+  ): AureliaAppWorldProjectEmission {
+    const templateRuntimeLocus = new AureliaAppAnalysisPhaseLocus(
+      this.project.projectKey,
+      AureliaAppAnalysisPhase.TemplateRuntime,
+    );
+    const postTemplateLocus = new AureliaAppAnalysisPhaseLocus(
+      this.project.projectKey,
+      AureliaAppAnalysisPhase.PostTemplate,
     );
     const carriedTemplateRuntime = this.prepareCarriedTemplateRuntime(templatePass, preTemplate, frontDoor);
     const templates = carriedTemplateRuntime != null

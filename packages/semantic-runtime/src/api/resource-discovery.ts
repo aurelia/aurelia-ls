@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
+import type { AureliaAppWorldProjectEmission, AureliaTemplateOwnershipEmission } from '../configuration/app-world-project-pass.js';
 import {
   semanticSourceReferenceHostPath,
 } from '../boot/source-ownership.js';
@@ -174,6 +174,8 @@ interface ResourceInventoryProjection {
 }
 
 /** @internal Finalized emission facts only. Never retain the builder's projected rows, sources or type surfaces. */
+export type ResourceInventoryIssuer = AureliaAppWorldProjectEmission | AureliaTemplateOwnershipEmission;
+
 export interface PreparedResourceInventory {
   readonly orderedCandidates: readonly ResourceInventoryCandidate[];
   readonly completeness: SemanticResourceInventoryCompleteness;
@@ -195,13 +197,16 @@ interface TypeScriptResourceIdentityBasis {
 
 /** Project the selected app's resource definitions and effective compiler catalogs without leaking kernel handles. */
 export function readSemanticResourceInventory(
-  emission: AureliaAppWorldProjectEmission,
+  emission: ResourceInventoryIssuer,
   store: KernelStore,
   page?: SemanticRuntimePageInput,
   includeTypeSurfaces = false,
   useMountedCatalog = false,
 ): SemanticRuntimeAnswer<SemanticResourceInventoryResult> {
-  const mounted = useMountedCatalog && !includeTypeSurfaces ? emission.templates.mountedCatalog : null;
+  const mounted = useMountedCatalog && !includeTypeSurfaces
+    ? 'templates' in emission ? emission.templates.mountedCatalog : emission.mountedCatalog
+    : null;
+  if (!mounted && !('templates' in emission)) throw new Error('Resource inventory requires a complete compiler catalog.');
   const projection = new ResourceInventoryBuilder(emission, store, includeTypeSurfaces, mounted).read(page);
   const coverage = resourceInventoryCoverage(
     projection.completeness,
@@ -413,11 +418,16 @@ export class ResourceInventoryBuilder {
   private collected = false;
 
   constructor(
-    private readonly emission: AureliaAppWorldProjectEmission,
+    private readonly emission: ResourceInventoryIssuer,
     private readonly store: KernelStore,
     private readonly includeTypeSurfaces: boolean,
     private readonly mounted?: AureliaAppWorldProjectEmission['templates']['mountedCatalog'],
   ) {}
+
+  private get runtimeTemplates() {
+    if (!('templates' in this.emission)) throw new Error('A compiler-only inventory cannot authorize runtime reads.');
+    return this.emission.templates;
+  }
 
   read(page?: SemanticRuntimePageInput): ResourceInventoryProjection {
     // Consume a single prepared order, never a previous answer. The ordinary page scope still validates
@@ -438,7 +448,7 @@ export class ResourceInventoryBuilder {
           'resource-inventory',
           this.emission.project.projectKey,
           this.emission.project.inputGeneration.revision,
-          this.emission.analysisDepth,
+          this.emission.preTemplate.analysisDepth,
           this.includeTypeSurfaces,
           orderedCandidates.map((candidate) => this.projectionBasisFor(candidate).orderingKey),
         ],
@@ -484,7 +494,7 @@ export class ResourceInventoryBuilder {
   }
 
   private readProjectDefinitions(): void {
-    for (const definition of this.emission.resources.readDefinitions()) {
+    for (const definition of this.emission.preTemplate.resources.readDefinitions()) {
       if (!isInventoryKind(taxonomyResourceKindForDefinition(definition))) {
         this.rememberExcludedDefinition(definition);
         continue;
@@ -494,7 +504,7 @@ export class ResourceInventoryBuilder {
   }
 
   private readConfiguredBuiltIns(): void {
-    const configured = this.emission.appWorld.configuredResources.catalogEmission;
+    const configured = this.emission.preTemplate.appWorld.configuredResources.catalogEmission;
     const catalogsByProduct = new Map(configured.catalogs.map((catalog) => [catalog.productHandle, catalog]));
     for (const builtIn of configured.resources) {
       const catalog = catalogsByProduct.get(builtIn.catalogProductHandle);
@@ -514,9 +524,8 @@ export class ResourceInventoryBuilder {
   }
 
   private readCompiledDefinitions(): void {
-    const templates = this.emission.templates;
     const compilations = this.mounted?.compilations
-      ?? [...templates.resources, ...templates.authoringResources].map(resource => resource.compilation);
+      ?? [...this.runtimeTemplates.resources, ...this.runtimeTemplates.authoringResources].map(resource => resource.compilation);
     for (const compilation of compilations) {
       const { definition } = compilation;
       if (!isInventoryKind(taxonomyResourceKindForDefinition(definition))) {
@@ -531,7 +540,7 @@ export class ResourceInventoryBuilder {
   }
 
   private readProjectHeaders(): void {
-    for (const header of this.emission.resources.readDefinitionHeaders()) {
+    for (const header of this.emission.preTemplate.resources.readDefinitionHeaders()) {
       if (!isInventoryKind(header.resourceKind)) {
         this.rememberExcludedHeader(header);
         continue;
@@ -545,7 +554,7 @@ export class ResourceInventoryBuilder {
   }
 
   private readCompilerVisibility(): void {
-    for (const compilerWorld of this.mounted?.worlds ?? this.emission.templates.compilerWorlds) {
+    for (const compilerWorld of this.mounted?.worlds ?? this.runtimeTemplates.compilerWorlds) {
       for (const syntaxResource of compilerWorld.resourceScope.syntaxResources) {
         this.excludedCompilerSyntax.add(internalResourceKey(syntaxResource));
       }
@@ -773,7 +782,7 @@ export class ResourceInventoryBuilder {
       localTemplates: this.candidates.filter((candidate) => candidate.localOwnerHandle != null).length,
       excludedCompilerSyntax: this.excludedCompilerSyntax.size,
       unnamedDefinitions: this.unnamedDefinitions,
-      unresolvedModules: this.emission.resources.readUnresolvedModules().length,
+      unresolvedModules: this.emission.preTemplate.resources.readUnresolvedModules().length,
       openVisibility: this.openVisibilityCount(),
     };
   }
@@ -781,12 +790,12 @@ export class ResourceInventoryBuilder {
   private openVisibilityCount(): number {
     const openResourceCandidates = this.candidates.filter((candidate) => candidate.hasOpenVisibility).length;
     const containerIdentityHandles = new Set<IdentityHandle>();
-    for (const appRoot of this.emission.appWorld.configuration.appRoots) {
+    for (const appRoot of this.emission.preTemplate.appWorld.configuration.appRoots) {
       if (appRoot.container.identityHandle != null) {
         containerIdentityHandles.add(appRoot.container.identityHandle);
       }
     }
-    for (const compilerWorld of this.mounted?.worlds ?? this.emission.templates.compilerWorlds) {
+    for (const compilerWorld of this.mounted?.worlds ?? this.runtimeTemplates.compilerWorlds) {
       containerIdentityHandles.add(compilerWorld.container.identityHandle);
     }
     const blockers = resourceHidingRegistrationOpenSeamsForContainers(this.emission, containerIdentityHandles);
@@ -1050,14 +1059,14 @@ export class ResourceInventoryBuilder {
     const source = sources.implementation ?? sources.declaration ?? sources.publicName;
     const packageOrigin = declarationIdentity?.moduleKey == null
       ? null
-      : this.emission.evaluation.packageOriginForModuleKey(declarationIdentity.moduleKey)
-        ?? this.emission.resources.templatePackageOrigin(declarationIdentity.moduleKey);
+      : this.emission.preTemplate.evaluation.packageOriginForModuleKey(declarationIdentity.moduleKey)
+        ?? this.emission.preTemplate.resources.templatePackageOrigin(declarationIdentity.moduleKey);
     const sourceHostPath = semanticSourceReferenceHostPath(this.emission.project.workspaceRootDir, source);
     const authoritativePackageOrigin = packageOrigin
       ?? (sourceHostPath == null
         ? null
-        : this.emission.evaluation.packageOriginForModuleKey(sourceHostPath)
-          ?? this.emission.resources.templatePackageOrigin(sourceHostPath));
+        : this.emission.preTemplate.evaluation.packageOriginForModuleKey(sourceHostPath)
+          ?? this.emission.preTemplate.resources.templatePackageOrigin(sourceHostPath));
     const belongsToAuthoredProject = authoritativePackageOrigin == null
       ? sourceHostPath != null && this.emission.project.authoredSources.contains(sourceHostPath)
       : authoritativePackageOrigin.sourceScope === ResolvedEvaluationModuleSourceScope.AuthoredProject;
@@ -1192,10 +1201,9 @@ export class ResourceInventoryBuilder {
       throw new Error(`Resource inventory definition candidate '${candidate.internalKey}' has no source projection.`);
     }
     const projection = readResourceDefinitionCoreProjection(
-      this.emission,
+      this.includeTypeSurfaces ? this.runtimeTemplates.expressionWorld.projector : null,
       this.store,
       definition,
-      this.includeTypeSurfaces,
       sources,
     );
     this.definitionProjections.set(candidate, projection);
@@ -1238,13 +1246,13 @@ export class ResourceInventoryBuilder {
 }
 
 function resourceHidingRegistrationOpenSeamsForContainers(
-  emission: AureliaAppWorldProjectEmission,
+  emission: ResourceInventoryIssuer,
   containerIdentityHandles: Iterable<IdentityHandle>,
 ) {
   return registrationHidingOpenSeamsForContainers(
-    emission.appWorld.diWorld,
-    emission.appWorld.configuration.openSeamScopes,
-    emission.containerChainFacts,
+    emission.preTemplate.appWorld.diWorld,
+    emission.preTemplate.appWorld.configuration.openSeamScopes,
+    'templates' in emission ? emission.containerChainFacts : emission.preTemplate.appWorld.containerChainFacts,
     containerIdentityHandles,
     registrationOpenSeamCanHideResource,
   );

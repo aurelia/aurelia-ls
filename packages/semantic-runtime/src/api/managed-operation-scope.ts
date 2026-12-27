@@ -1,11 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isProxy } from 'node:util/types';
 
-import type { AureliaAppWorldProjectEmission } from '../configuration/app-world-project-pass.js';
 import type { KernelStore } from '../kernel/store.js';
 import type { SemanticRuntimeAppQueryRequest } from './contracts.js';
 import type { ManagedSemanticWorkspaceSession } from './managed-workspace-session.js';
-import type { PreparedResourceInventory } from './resource-discovery.js';
+import type { PreparedResourceInventory, ResourceInventoryIssuer } from './resource-discovery.js';
 
 const scopes = new AsyncLocalStorage<ManagedSemanticWorkspaceOperationScope>();
 
@@ -31,7 +30,7 @@ function plainFields(value: object, allowed: ReadonlySet<string>): boolean {
 export class ManagedSemanticWorkspaceOperationScope {
   readonly parent = ManagedSemanticWorkspaceOperationScope.current();
   active = true;
-  resourceInventory?: WeakMap<AureliaAppWorldProjectEmission, PreparedResourceInventory>;
+  resourceInventory?: WeakMap<ResourceInventoryIssuer, PreparedResourceInventory>;
   private firstRead = true;
   private enteringRequest?: unknown;
 

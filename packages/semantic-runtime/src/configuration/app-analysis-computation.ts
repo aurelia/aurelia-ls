@@ -44,8 +44,9 @@ import {
 } from '../resources/resource-convention-transform-admission.js';
 import {
   AureliaAppWorldProjectPass,
+  AureliaAppWorldProjectEmission,
+  type CompilerProjection,
   type AureliaTemplateOwnershipEmission,
-  type AureliaAppWorldProjectEmission,
   type AureliaAppWorldProjectOptions,
 } from './app-world-project-pass.js';
 import { aureliaAppProjectEvaluationProfile } from './aurelia-project-evaluation.js';
@@ -419,11 +420,17 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     );
   }
 
-  publishOwnership(
+  publishCompilerProjection(
     project: ProjectBootFrame,
     options: AureliaAppWorldProjectOptions,
-  ): AureliaTemplateOwnershipGeneration {
-    const { run, authority, candidate } = this.build(project, options, pass => pass.constructOwnership());
+    projection: CompilerProjection,
+  ): AureliaTemplateOwnershipGeneration | AureliaAppWorldProjectComputationResult {
+    const { run, authority, locus, candidate } = this.build(project, options, pass => pass.constructCompilerProjection(projection));
+    if (candidate instanceof AureliaAppWorldProjectEmission) {
+      return new AureliaAppWorldProjectComputationAttempt(
+        run, authority, () => this.typeSystemProjects.compactProgramSources(), locus, candidate,
+      ).commit();
+    }
     return observeAppCommit(run, () => {
       const commit = run.commit();
       if (commit.state !== ComputationCommitState.Committed) {

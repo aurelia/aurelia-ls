@@ -122,10 +122,9 @@ function resourceDefinitionRow(
 ): SemanticResourceDefinitionRow {
   const definition = candidate.definition;
   const core = readResourceDefinitionCoreProjection(
-    emission,
+    emission.templates.expressionWorld.projector,
     store,
     definition,
-    true,
     candidate.sourceProjection,
   );
   return {
@@ -182,10 +181,9 @@ function resourceDefinitionRow(
  * surface and the broader watches, issues, dependencies, and template metadata without re-deriving the common facts.
  */
 export function readResourceDefinitionCoreProjection(
-  emission: AureliaAppWorldProjectEmission,
+  projector: CheckerTypeProjector | null,
   store: KernelStore,
   definition: FullResourceDefinition,
-  includeTypeSurfaces: boolean,
   sources: ResourceDefinitionSourceProjection = readResourceDefinitionSourceProjection(store, definition),
 ): ResourceDefinitionCoreProjection {
   return {
@@ -195,8 +193,7 @@ export function readResourceDefinitionCoreProjection(
           definition.bindables,
           definition.target,
           store,
-          emission.templates.expressionWorld.projector,
-          includeTypeSurfaces,
+          projector,
         )
       : [],
     declarationModes: declarationModesForDefinition(definition),
@@ -370,8 +367,7 @@ function bindableRows(
   bindables: readonly BindableDefinition[],
   target: FullResourceDefinition['target'],
   store: KernelStore,
-  projector: CheckerTypeProjector,
-  includeTypeSurfaces = true,
+  projector: CheckerTypeProjector | null,
 ): readonly SemanticResourceDefinitionBindableRow[] {
   return bindables
     .map((bindable): SemanticResourceDefinitionBindableRow => ({
@@ -379,9 +375,7 @@ function bindableRows(
       attribute: bindable.attribute,
       callback: bindable.callback,
       mode: bindable.mode,
-      ...projectBindableDefinitionSurface(store, projector, bindable, target, {
-        includeTypeSurface: includeTypeSurfaces,
-      }),
+      ...projectBindableDefinitionSurface(store, projector, bindable, target),
       ...projectBindableDefinitionSources(store, bindable),
     }))
     .sort((left, right) => left.name.localeCompare(right.name));

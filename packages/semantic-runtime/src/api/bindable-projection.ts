@@ -43,25 +43,20 @@ export interface SemanticBindableDefinitionSourceProjection {
   readonly nullableSource: SemanticSourceReference | null;
 }
 
-export interface SemanticBindableDefinitionSurfaceOptions {
-  /** Spend query-local checker work for the bindable value surface. Defaults to true for explicit definition reads. */
-  readonly includeTypeSurface?: boolean;
-}
-
-/** Project the semantic bindable contract shared by resource and cursor inquiries. */
+/** The untyped compiler inventory has no checker-expression world. Only
+ * callers supplying a projector can ask for its bindable value surface. */
 export function projectBindableDefinitionSurface(
   store: KernelStore,
-  projector: CheckerTypeProjector,
+  projector: CheckerTypeProjector | null,
   bindable: BindableDefinition,
   ownerTarget: ResourceTargetReference | null,
-  options: SemanticBindableDefinitionSurfaceOptions = {},
 ): SemanticBindableDefinitionSurfaceProjection {
   return {
     attributeOrigin: bindable.attributeOrigin,
     setterKind: bindable.set.kind,
     setterTargetName: bindable.set.target?.localName ?? null,
     nullable: bindable.set.nullable,
-    ...(options.includeTypeSurface === false
+    ...(projector == null
       ? emptyBindableTypeSurface()
       : projectBindableTypeSurface(store, projector, bindable, ownerTarget)),
   };
