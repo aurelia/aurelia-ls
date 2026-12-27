@@ -184,13 +184,18 @@ export class TypeSystemProjectGeneration implements ComputationRead {
   constructor(
     private readonly owner: TypeSystemProjectAuthority,
     readonly computationAuthority: ComputationGenerationAuthority,
-    readonly project: ProjectBootFrame,
+    private projectFrame: ProjectBootFrame,
     private readonly evaluationSources: TypeSystemEvaluationSourceRead,
     private typeSystem: TypeSystemProject,
     readonly programSourceBorrowerKey: string,
   ) {
-    this.readKey = `type-system-project-generation:${project.projectKey}`;
-    this.observedRevision = `${project.observedRevision}:${evaluationSources.observedRevision}:${computationAuthority.key}`;
+    this.readKey = `type-system-project-generation:${projectFrame.projectKey}`;
+    this.observedRevision = `${projectFrame.observedRevision}:${evaluationSources.observedRevision}:${computationAuthority.key}`;
+  }
+
+  /** Current validation frame, not the Program's original construction frame. */
+  get project(): ProjectBootFrame {
+    return this.projectFrame;
   }
 
   isCurrent(scope?: ComputationReadValidationScope): boolean {
@@ -227,14 +232,17 @@ export class TypeSystemProjectGeneration implements ComputationRead {
     if (scope == null) {
       return new ComputationReadValidationScope().validate(this);
     }
-    const generationAdmitted = this.owner.isAdmitted(this);
-    const invalidInputs = generationAdmitted
+    const frame = this.project;
+    const admitted = this.owner.isAdmitted(this) && frame.inputGeneration.isCurrent();
+    const invalidInputs = admitted
       ? scope.validateAll([
           ...this.project.readRegisteredInputs(),
           this.evaluationSources,
           ...this.typeSystem.readRegisteredInputs(),
         ]).filter((validation) => !validation.isCurrent)
       : [];
+    const generationAdmitted = admitted && this.project === frame
+      && frame.inputGeneration.isCurrent() && this.owner.isAdmitted(this);
     const isCurrent = generationAdmitted && invalidInputs.length === 0;
     return {
       isCurrent,
@@ -264,14 +272,15 @@ export class TypeSystemProjectGeneration implements ComputationRead {
       project.projectKey !== this.project.projectKey
       || project.observedRevision !== this.project.observedRevision
       || !this.owner.isAdmitted(this)
-      || !this.project.readRegisteredInputs().every((read) => validationScope.validate(read).isCurrent)
+      || !project.readRegisteredInputs().every((read) => validationScope.validate(read).isCurrent)
     ) {
       return false;
     }
     const snapshot = this.evaluationSources.matchingSnapshot(evaluation, validationScope);
     if (snapshot == null) return false;
     const current = this.typeSystem.tryRebaseCurrentInputGeneration(project.inputGeneration, snapshot, validationScope);
-    if (current == null) return false;
+    if (current == null || !project.inputGeneration.isCurrent() || !this.owner.isAdmitted(this)) return false;
+    this.projectFrame = project;
     this.typeSystem = current;
     this.evaluationSources.rebaseTo(evaluation);
     return true;

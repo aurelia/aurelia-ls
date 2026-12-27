@@ -316,6 +316,12 @@ describe('app analysis computation', () => {
     expect(second.emission.typeSystem.program).toBe(firstProgram);
     expect(second.emission.typeSystem.checker).toBe(firstChecker);
     expect(second.emission.profile.typeSystemAcquisition.kind).toBe(TypeSystemProjectAcquisitionKind.Reused);
+    // The evaluator may already have proved the same config leaves in a
+    // whole-app proof. A standalone checker must not need that ordering.
+    const rebased = second.emission.preTemplate.typeSystemGeneration;
+    expect(rebased.isCurrent()).toBe(true);
+    expect(rebased.readProject().program).toBe(firstProgram);
+    expect(rebased.project.inputGeneration).toBe(second.project.inputGeneration);
     expect(diagnostics).toContainEqual(expect.objectContaining({
       phase: 'semantic',
       source: expect.objectContaining({ fileName: expect.stringContaining('main.ts') }),
@@ -331,6 +337,8 @@ describe('app analysis computation', () => {
       readFileSync(mainFileName, 'utf8'),
       'export const checkerEpochTwo = true;',
     ].join('\n'));
+    expect(rebased.isCurrent()).toBe(false);
+    expect(() => rebased.readProject()).toThrow(SemanticRuntimeAnalysisCurrentnessError);
     projectInputAuthority.advance();
     const third = await runtime.openApp({
       projectKey: first.project.projectKey,
@@ -339,6 +347,7 @@ describe('app analysis computation', () => {
 
     expect(third.emission.typeSystem.program).not.toBe(firstProgram);
     expect(third.emission.typeSystem.checker).not.toBe(firstChecker);
+    expect(rebased.isCurrent()).toBe(false);
     expect(third.emission.profile.typeSystemAcquisition.kind).toBe(TypeSystemProjectAcquisitionKind.Computed);
     expect(third.emission.typeSystem.readRegisteredInputs().every((read) => read.validate().isCurrent)).toBe(true);
   }, 60_000);
