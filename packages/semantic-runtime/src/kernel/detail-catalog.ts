@@ -9,6 +9,7 @@ export class DetailCatalog<
   // handle rejoins at the end on re-add, without shifting every surviving detail.
   private readonly entriesByHandle = new Map<THandle, TEntry>();
   private readonly handlesByDetailKind = new Map<string, Set<THandle>>();
+  private highestLifetime = -1;
   private readonly lifetimeOrdinalByHandle = new Map<THandle, number>();
   private readonly mutationOrdinalByHandle = new Map<THandle, number>();
 
@@ -27,7 +28,7 @@ export class DetailCatalog<
     }
     const detailKind = this.detailKindForEntry(entry);
     this.entriesByHandle.set(handle, entry);
-    this.lifetimeOrdinalByHandle.set(handle, lifetimeOrdinal);
+    this.setLifetime(handle, lifetimeOrdinal);
     this.mutationOrdinalByHandle.set(handle, this.allocateMutationOrdinal());
     let handles = this.handlesByDetailKind.get(detailKind);
     if (handles === undefined) {
@@ -73,7 +74,15 @@ export class DetailCatalog<
   }
 
   promoteLifetimeOrdinal(handle: THandle, lifetimeOrdinal: number): void {
+    this.setLifetime(handle, lifetimeOrdinal);
+  }
+
+  private setLifetime(handle: THandle, lifetimeOrdinal: number): void {
     this.lifetimeOrdinalByHandle.set(handle, lifetimeOrdinal);
+    // A conservative upper bound survives removal. Both direct insertion and
+    // promotion can receive a lifetime not allocated by this catalog.
+    this.highestLifetime = typeof lifetimeOrdinal === 'number'
+      ? Math.max(this.highestLifetime, lifetimeOrdinal) : Infinity;
   }
 
   get size(): number {
@@ -105,6 +114,7 @@ export class DetailCatalog<
   }
 
   removeAtOrAfterLifetime(marker: number): number {
+    if (typeof marker === 'number' && marker > this.highestLifetime) return 0;
     let removed = 0;
     for (const handle of [...this.entriesByHandle.keys()].reverse()) {
       if ((this.lifetimeOrdinalByHandle.get(handle) ?? -1) >= marker && this.remove(handle) != null) {

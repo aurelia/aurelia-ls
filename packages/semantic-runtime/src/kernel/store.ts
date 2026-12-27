@@ -484,6 +484,9 @@ export class KernelStore {
   private computationLifecycle: KernelStoreComputationLifecycle | null = null;
   private handleCharacterCount = 0;
   private nextLifetimeOrdinal = 0;
+  // Replacement can inherit a younger foreign lifetime without allocating one here.
+  private highestPublicationLifetime = -1;
+  private readonly issuedMarkers = new WeakSet<KernelStoreLifetimeMarker>();
   private nextMutationOrdinal = 0;
   private mutationPhase = KernelStoreMutationPhase.Idle;
   readonly hotDetails: HotDetailCatalog;
@@ -919,6 +922,7 @@ export class KernelStore {
         this.removeRecord(handle);
       }
       if (lifetimeOrdinal != null) {
+        this.highestPublicationLifetime = Math.max(this.highestPublicationLifetime, lifetimeOrdinal);
         for (const record of recordsToAdd) {
           this.add(record, lifetimeOrdinal);
         }
@@ -2262,7 +2266,9 @@ export class KernelStore {
   }
 
   markLifetime(): KernelStoreLifetimeMarker {
-    return { nextLifetimeOrdinal: this.nextLifetimeOrdinal };
+    const marker = { nextLifetimeOrdinal: this.nextLifetimeOrdinal };
+    this.issuedMarkers.add(marker);
+    return marker;
   }
 
   markObservation(): KernelStoreObservationMarker {
@@ -2432,7 +2438,15 @@ export class KernelStore {
     this.assertStoreMutationAllowed('dispose a kernel lifetime');
     const productDetails = this.productDetails.removeAtOrAfterLifetime(marker.nextLifetimeOrdinal);
     const hotDetails = this.hotDetails.removeAtOrAfterLifetime(marker.nextLifetimeOrdinal);
-    const { records, handleCharacters } = this.disposeRecords(
+    // Projection-only answers commonly leave every lifetime untouched. A caller
+    // may also supply a structural marker or redefine its field as an accessor;
+    // only skip enumeration for a known data value beyond all assigned lifetimes.
+    // Run revocation and sidecar notices below are required even with zero rows.
+    const boundary: unknown = this.issuedMarkers.has(marker)
+      ? Object.getOwnPropertyDescriptor(marker, 'nextLifetimeOrdinal')?.value : undefined;
+    const empty = typeof boundary === 'number' && boundary >= this.nextLifetimeOrdinal
+      && boundary > this.highestPublicationLifetime;
+    const { records, handleCharacters } = empty ? { records: 0, handleCharacters: 0 } : this.disposeRecords(
       handle => (this.recordLifetimeOrdinalByHandle.get(handle) ?? -1) >= marker.nextLifetimeOrdinal,
     );
     const summary = { records, productDetails, hotDetails, handleCharacters };
