@@ -354,7 +354,7 @@ export class AureliaLanguageClient {
   readonly #admissions = new WeakMap<LanguageClient, {
     intent: LifecycleIntent; until: number; confirmed: boolean;
   }>();
-  #hoverInterest?: CancellationTokenSource;
+  #editorInterest?: CancellationTokenSource;
   // A global request dominates later topology-only requests until one current
   // pass completes, so watcher churn cannot narrow away a workspace/policy change.
   #pendingGlobalReconciliation = false;
@@ -762,19 +762,19 @@ export class AureliaLanguageClient {
 
   #installLifecycleListeners(lifecycle: Disposable[]): void {
     // A provider can outlive an editor switch, even when the user comes
-    // back to the same buffer. Revoke only the option to wait for admission.
-    const revokeHover = () => {
-      const previous = this.#hoverInterest;
-      this.#hoverInterest = undefined;
+    // back to the same buffer. Revoke the option to wait or ask again.
+    const revokeInterest = () => {
+      const previous = this.#editorInterest;
+      this.#editorInterest = undefined;
       previous?.cancel();
       previous?.dispose();
     };
-    lifecycle.push({ dispose: revokeHover });
-    lifecycle.push(this.#vscode.window.onDidChangeActiveTextEditor(revokeHover));
+    lifecycle.push({ dispose: revokeInterest });
+    lifecycle.push(this.#vscode.window.onDidChangeActiveTextEditor(revokeInterest));
     lifecycle.push(this.#vscode.workspace.onDidChangeConfiguration(event => {
       const uri = this.#vscode.window.activeTextEditor?.document.uri;
-      if (this.#hoverInterest && uri && (event.affectsConfiguration("aurelia.routerComparison", uri)
-        || event.affectsConfiguration("aurelia.activationMode", uri))) revokeHover();
+      if (this.#editorInterest && uri && (event.affectsConfiguration("aurelia.routerComparison", uri)
+        || event.affectsConfiguration("aurelia.activationMode", uri))) revokeInterest();
     }));
     if (this.#vscode.languages?.onDidChangeDiagnostics) {
       lifecycle.push(this.#vscode.languages.onDidChangeDiagnostics(event => {
@@ -1685,9 +1685,9 @@ export class AureliaLanguageClient {
           || this.#isDisabledUri(document.uri)) return;
         return published;
       },
-      hoverInterest: (document: TextDocument) => {
+      editorInterest: (document: TextDocument) => {
         if (!this.#acceptingLifecycleRequests || this.#vscode.window.activeTextEditor?.document !== document) return;
-        return (this.#hoverInterest ??= new this.#vscode.CancellationTokenSource()).token;
+        return (this.#editorInterest ??= new this.#vscode.CancellationTokenSource()).token;
       },
       get initialConfirmation() {
         return restartControl.settleInitialPulls ? admissionReady : undefined;

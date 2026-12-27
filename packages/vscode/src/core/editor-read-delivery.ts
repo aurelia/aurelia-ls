@@ -18,6 +18,7 @@ interface Target {
   readonly current: () => boolean;
   readonly retired?: () => boolean;
   readonly hoverInterest?: CancellationToken;
+  readonly activeCompletion?: () => boolean;
   readonly onStale?: () => never;
   readonly onAccepted?: (current: () => boolean) => void;
 }
@@ -37,6 +38,12 @@ interface Attempt {
 // by a potentially shared cancellation token or exposing them on the wire.
 const invocation = new AsyncLocalStorage<Attempt>();
 
+function hasSuggestions(value: unknown): boolean {
+  if (Array.isArray(value)) return value.length !== 0;
+  return value != null && typeof value === "object" && "items" in value
+    && Array.isArray(value.items) && value.items.length !== 0;
+}
+
 /** One connection's synchronized buffers. A revision advances *before* the
  * SDK has ordered the notification on the connection. In particular a
  * second read at that revision can still overtake a pending didChange. */
@@ -49,6 +56,8 @@ export class EditorReadDelivery {
   readonly #waiters = new Set<() => void>();
   readonly #admissions = new Set<() => void>();
   #pending = 0;
+  #cleanOpen?: WeakRef<object>;
+  #preview?: number;
 
   constructor(private readonly contextualRevision: () => number, private readonly watches?: WatchImpact) {}
 
@@ -57,8 +66,10 @@ export class EditorReadDelivery {
     for (const cancel of this.#admissions) cancel();
   }
 
-  async forward(key: string, incremental: boolean, send: () => Promise<void>): Promise<void> {
+  async forward(key: string, kind: "open" | "change" | "close", send: () => Promise<void>, cleanScript?: object): Promise<void> {
     const revision = ++this.#revision;
+    this.#preview = kind === "close" && cleanScript && this.#cleanOpen?.deref() === cleanScript ? revision : undefined;
+    this.#cleanOpen = kind === "open" && cleanScript ? new WeakRef(cleanScript) : undefined;
     for (const cancel of this.#admissions) cancel();
     const input = this.#inputs.get(key) ?? { pending: 0, settled: 0, failed: false };
     this.#inputs.set(key, input);
@@ -71,7 +82,8 @@ export class EditorReadDelivery {
     } finally {
       // Another delta, or completion of an older open out of order, cannot
       // restore a missed base. Require a fresh full open or close on this URI.
-      input.failed = !sent || revision < input.settled || (incremental && input.failed);
+      input.failed = !sent || revision < input.settled || (kind === "change" && input.failed);
+      if (input.failed) this.#cleanOpen = this.#preview = undefined;
       input.settled = Math.max(input.settled, revision);
       if (--input.pending === 0 && !input.failed) this.#inputs.delete(key);
       if (--this.#pending === 0) for (const release of this.#waiters) release();
@@ -160,7 +172,7 @@ export class EditorReadDelivery {
     }
     let recovering = false;
     const current = () => !token?.isCancellationRequested && target.current()
-      && (!recovering || !target.hoverInterest?.isCancellationRequested);
+      && (!recovering || (!target.hoverInterest?.isCancellationRequested && target.activeCompletion?.() !== false));
     const hover = method === "textDocument/hover" && target.language != null && TEMPLATE_LANGUAGE_IDS.has(target.language);
     for (let attempt = 0; ; attempt++) {
       if (this.#pending) {
@@ -242,7 +254,17 @@ export class EditorReadDelivery {
         return value;
       }
       const reason = sync !== this.#revision ? "input-changed" : "watch-changed";
-      if (value == null || !hover || attempt || turn.contextual) return withdraw(reason);
+      if (value == null || attempt || turn.contextual) return withdraw(reason);
+      if (!hover) {
+        // Ctrl+Space can open and immediately close the declaration under
+        // the pointer. Even a clean preview may transfer newer bytes. Ask
+        // once more only for the same live invocation, never reuse the list.
+        // A clean open leaves the contextual revision alone; close adds one.
+        if (!target.activeCompletion?.() || !token || !hasSuggestions(value) || this.#inputs.size
+          || this.#preview !== sync + 2 || this.contextualRevision() !== context + 1
+          || (since != null && watches?.changed(since))) return withdraw(reason);
+        recovering = true;
+      }
       markReadWithdrawal(reason);
     }
   }

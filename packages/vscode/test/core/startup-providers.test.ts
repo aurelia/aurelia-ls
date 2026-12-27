@@ -9,11 +9,12 @@ const selector = [{ scheme: "file", language: "html", pattern: { baseUri: "file:
 const completions = "textDocument/completion";
 const completionProvider = { triggerCharacters: ["<", " ", ".", ":", "@", "$", "{"] };
 
-function fixture(method = "textDocument/hover") {
+function fixture(method = "textDocument/hover", editorInterest?: CancellationTokenSource) {
   const { vscode, recorded } = createVscodeApi({
     openDocuments: [{ uri, languageId: "html", text: "<page/>" }],
   });
   const document = Object.assign(vscode.workspace.textDocuments[0]!, { version: 1, isClosed: false });
+  Object.assign(vscode, { CompletionTriggerKind: { Invoke: 0 } });
   const client = { clientOptions: { documentSelector: selector } };
   const feature = {
     registrationType: { method },
@@ -28,6 +29,7 @@ function fixture(method = "textDocument/hover") {
   const startup = vi.fn(() => ready);
   const middleware = createMiddleware(vscode as never, {} as never, {
     client, startingProvider: startup, currentIncarnation: () => published ? 1 : null,
+    editorInterest: () => editorInterest?.token,
   } as never);
   const deliver = vi.fn(async () => ({ contents: "current" }));
   const hover = (token = new CancellationTokenSource()) =>
@@ -47,7 +49,8 @@ function fixture(method = "textDocument/hover") {
     published = accepted;
     release(accepted);
   }
-  return { document, client, feature, wrapped, startup, initialize, publish, hover, deliver, recorded, complete, items };
+  return { document, client, feature, wrapped, startup, initialize, publish, hover, deliver, recorded, complete, items,
+    middleware, vscode };
 }
 
 test("the built-in selector and provider are installed once and survive ordinary confirmation", async () => {
@@ -177,3 +180,53 @@ test.each(["replacement", "edit", "superseded", "cancelled"] as const)(
     source.dispose();
   },
 );
+
+test.each([
+  "preview", "again", "later-switch", "dirty", "different", "held", "change", "target", "retired", "cancel",
+  "away", "automatic", "inactive", "failed", "empty",
+] as const)("invoked completion crossing a declaration preview: %s", async mode => {
+  const interest = new CancellationTokenSource(), caller = new CancellationTokenSource();
+  const h = fixture(completions, mode === "inactive" ? undefined : interest);
+  h.initialize();
+  h.wrapped.initialize({ completionProvider }, selector);
+  h.publish();
+  const owner = {
+    ...h.document, uri: h.vscode.Uri.parse("file:///west/src/app.ts"), languageId: "typescript", isDirty: mode === "dirty",
+  };
+  const send = async () => {};
+  const preview = async () => {
+    const source = mode === "target" ? h.document : owner;
+    if (mode === "target") await h.middleware.didClose!(source as never, send);
+    if (mode === "failed") {
+      await expect(h.middleware.didOpen!(source as never, async () => { throw new Error("offline"); })).rejects.toThrow("offline");
+    } else await h.middleware.didOpen!(source as never, send);
+    if (mode === "change") await h.middleware.didChange!({
+      document: source, contentChanges: [{ text: "new" }],
+    } as never, send);
+    if (mode !== "held" && mode !== "target") {
+      await h.middleware.didClose!((mode === "different" ? { ...source } : source) as never, send);
+    }
+  };
+  const stale = mode === "empty" ? [] : [{ label: "oldValue" }];
+  const fresh = [{ label: "currentValue" }];
+  let attempts = 0;
+  const read = async () => {
+    if (++attempts === 1) {
+      await preview();
+      if (mode === "cancel") caller.cancel();
+      if (mode === "away") interest.cancel();
+      if (mode === "retired") retireStartupProviders(h.client);
+      return stale;
+    }
+    if (mode === "again") await preview();
+    if (mode === "later-switch") interest.cancel();
+    return fresh;
+  };
+  const answer = await h.middleware.provideCompletionItem!(h.document as never, {} as never,
+    { triggerKind: mode === "automatic" ? 1 : 0, triggerCharacter: mode === "automatic" ? "." : undefined }, caller.token, read);
+  expect(attempts).toBe(["preview", "again", "later-switch"].includes(mode) ? 2 : 1);
+  expect(answer).toBe(mode === "preview" ? fresh : null);
+  h.wrapped.clear();
+  caller.dispose();
+  interest.dispose();
+});

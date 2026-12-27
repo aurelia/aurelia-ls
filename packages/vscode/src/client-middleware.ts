@@ -22,7 +22,7 @@ import {
 import { AureliaCommand } from "./product-contract.js";
 import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
-import { hasSynchronizedLanguage, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
+import { hasSynchronizedLanguage, SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import { EditorReadDelivery } from "./core/editor-read-delivery.js";
 import { activeOwnershipRead } from "./core/active-template-ownership.js";
 import { startupMember, startupRegistration, watchStartupGesture } from "./core/startup-providers.js";
@@ -60,7 +60,7 @@ type MiddlewareLanguageClient = {
   readonly client: MiddlewareRawClient | undefined;
   readonly watches?: WatchImpact;
   readonly templateActivity?: TemplateActivity;
-  hoverInterest?(document: TextDocument): CancellationToken | undefined;
+  editorInterest?(document: TextDocument): CancellationToken | undefined;
   readonly initialConfirmation?: Promise<boolean> | undefined;
   startingProvider?(document: TextDocument): Promise<boolean> | undefined;
   /** Exact active server-process incarnation for this client and optional source URI. */
@@ -96,26 +96,33 @@ export function createMiddleware(
     if (active != null) incarnation = active;
     return delivery;
   };
-  function forward(document: TextDocument, incremental: boolean, send: () => Promise<void>) {
+  function forward(document: TextDocument, kind: "open" | "change" | "close", send: () => Promise<void>) {
     const key = document?.uri.toString();
     const raw = client.client;
     // A folder's coarse SDK selector can also match a child workspace.
     if (key && raw && client.currentIncarnation(raw) != null && client.currentIncarnation(raw, key) == null) return send();
-    return currentDelivery().forward(key, incremental, send);
+    const cleanScript = document?.isDirty === false && SCRIPT_LANGUAGE_IDS.has(document.languageId) ? document : undefined;
+    return currentDelivery().forward(key, kind, send, cleanScript);
   }
   function deliver<T>(method: string, document: TextDocument, token: CancellationToken, read: () => T | PromiseLike<T>,
-    completionPosition?: Position) {
+    completionPosition?: Position, invoked = false) {
     const key = document.uri.toString();
     // A withdrawn token projection is cancellation, not a successful empty
     // token list. Folding providers can signal non-participation with null.
     const onStale = method === "textDocument/semanticTokens/full"
       ? () => { throw new vscode.CancellationError(); } : undefined;
-    const hoverInterest = method === "textDocument/hover" ? client.hoverInterest?.(document) : undefined;
+    const interest = method === "textDocument/hover" || (invoked && TEMPLATE_LANGUAGE_IDS.has(document.languageId))
+      ? client.editorInterest?.(document) : undefined;
+    const hoverInterest = method === "textDocument/hover" ? interest : undefined;
+    const raw = client.client;
+    const lease = raw && startupRegistration(raw, method);
+    const activeCompletion = invoked && interest && raw && lease
+      ? () => !interest.isCancellationRequested && startupRegistration(raw, method) === lease : undefined;
     const capture = () => ({
-      ...captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document), onStale, hoverInterest,
+      ...captureEditorTarget(vscode, client, { textDocument: { uri: key } }, document), onStale, hoverInterest, activeCompletion,
     });
     const target = capture();
-    const registration = target.raw && target.incarnation == null ? startupRegistration(target.raw, method) : undefined;
+    const registration = target.incarnation == null ? lease : undefined;
     const early = registration && TEMPLATE_LANGUAGE_IDS.has(document.languageId)
       && (method === "textDocument/hover" || startupMember(document, completionPosition)) ? registration : undefined;
     if (registration?.starting && !early) return Promise.resolve(null);
@@ -164,7 +171,7 @@ export function createMiddleware(
     provideCompletionItem: (doc, pos, context, token, next) =>
       deliver("textDocument/completion", doc, token, () => providers.provideCompletionItem
         ? providers.provideCompletionItem(doc, pos, context, token, next)
-        : next(doc, pos, context, token), pos),
+        : next(doc, pos, context, token), pos, context.triggerKind === vscode.CompletionTriggerKind?.Invoke),
     provideDocumentHighlights: (doc, pos, token, next) =>
       deliver("textDocument/documentHighlight", doc, token, () => next(doc, pos, token)),
     provideInlayHints: (doc, range, token, next) =>
@@ -187,19 +194,19 @@ export function createMiddleware(
       )) inputRevision++;
       // Even a clean open can transfer a *newer* disk value during a read.
       // A subsequent watcher can legitimately skip that now-open source.
-      return forward(document, false, () => next(document));
+      return forward(document, "open", () => next(document));
     },
     didChange: (event, next) => {
       if (!event.contentChanges.length) return next(event);
       outsideWatchBatches++;
       inputRevision++;
-      return forward(event.document, true, () => next(event));
+      return forward(event.document, "change", () => next(event));
     },
     didClose: (document, next) => {
       outsideWatchBatches++;
       inputRevision++;
       presentationLifetimes.set(document, (presentationLifetimes.get(document) ?? 0) + 1);
-      return forward(document, false, () => next(document));
+      return forward(document, "close", () => next(document));
     },
     workspace: {
       didChangeWatchedFile: async (event, next) => {
