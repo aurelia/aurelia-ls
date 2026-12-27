@@ -52,7 +52,17 @@ export class BuildInputs {
     const authored = new Set(project.sourceFiles.map(source => canonicalTypeSystemPath(path.resolve(project.rootDir, source.path))));
     const configuration = new Set(project.compilerOptions.readRegisteredInputs().map(read => read.readKey));
     const files = new Set<string>();
-    for (const { descriptor, readKey, observedRevision, value } of project.inputGeneration.readRegisteredInputs()) {
+    const reads = project.inputGeneration.readRegisteredInputs();
+    // Linked-source fallback requires an unoccupied declaration output.
+    // Keep that two-part probe, not ordinary TS declaration search misses.
+    const declarationLocators = new Set<string>();
+    for (const { descriptor } of reads) {
+      if (descriptor.kind === Read.DirectoryExistence && /\.d\.[cm]?ts$/iu.test(descriptor.directoryName)) {
+        declarationLocators.add(canonicalTypeSystemPath(descriptor.directoryName));
+      }
+    }
+    const fileMisses = new Map<string, Pick<Fact, 'scope' | 'compare'>>();
+    for (const { descriptor, readKey, observedRevision, value } of reads) {
       let scope: Fact['scope'] = 'resolution';
       let compare: Fact['compare'] = 'exact';
       switch (descriptor.kind) {
@@ -62,17 +72,14 @@ export class BuildInputs {
             && canonicalTypeSystemPath(descriptor.fileName) !== canonicalTypeSystemPath(value)
             && canonicalTypeSystemPath(descriptor.fileName).includes('/node_modules/')) files.add(descriptor.fileName);
           break;
-        case Read.DirectoryExistence:
-          if (value !== false || !canonicalTypeSystemPath(descriptor.directoryName).split('/').includes('node_modules')) continue;
-          compare = 'negative-probe';
-          break;
         case Read.FileContent:
         case Read.FileExistence: {
           const file = canonicalTypeSystemPath(descriptor.fileName);
           const installed = file.includes('/node_modules/');
           const operand = descriptor.kind === Read.FileContent && selected.has(file);
           if (operand && typeof value === 'string') this.#sources.set(file, value);
-          const resolution = file.endsWith('/package.json')
+          const miss = descriptor.kind === Read.FileExistence && value === false;
+          const resolution = file.endsWith('/package.json') || (miss && declarationLocators.has(file))
             || (installed && descriptor.kind === Read.FileExistence && /\.[cm]?js$/u.test(file));
           // Discovery probes every entry. Only admitted files, local negative
           // reads and actual configuration dependencies need subscriptions.
@@ -86,15 +93,29 @@ export class BuildInputs {
             // new child misses. Ignore those for reuse, but keep a watched
             // local or config manifest as a dependency in its own right.
             if (!watched && (value == null || value === false)) compare = 'negative-probe';
-            break;
+          } else {
+            if (!watched) continue;
+            scope = operand ? 'compiler' : 'project';
+            if (typeof value === 'string') compare = 'text';
           }
-          if (!watched) continue;
-          scope = operand ? 'compiler' : 'project';
-          if (typeof value === 'string') compare = 'text';
+          if (miss) fileMisses.set(file, { scope, compare });
           break;
         }
         default: continue;
       }
+      this.#facts.push({ descriptor, readKey, observedRevision, scope, compare });
+    }
+    // SR can test both file and directory presence at one locator. A
+    // directory there can block fallback even though no file supplies text.
+    // Pair only retained misses, not every directory probed by discovery.
+    for (const { descriptor, readKey, observedRevision, value } of reads) {
+      if (descriptor.kind !== Read.DirectoryExistence) continue;
+      const directory = canonicalTypeSystemPath(descriptor.directoryName);
+      const miss = fileMisses.get(directory);
+      const packageSearch = value === false && directory.split('/').includes('node_modules');
+      if (!miss && !packageSearch) continue;
+      const scope = packageSearch ? 'resolution' : miss!.scope;
+      const compare = value === true ? 'exact' : miss?.compare ?? 'negative-probe';
       this.#facts.push({ descriptor, readKey, observedRevision, scope, compare });
     }
     if (this.#sources.size !== selected.size) {

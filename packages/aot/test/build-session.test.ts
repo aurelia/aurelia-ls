@@ -1,4 +1,4 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -23,6 +23,8 @@ describe('repeated semantic AOT builds', () => {
         const host = project.inputGeneration.host;
         const first = new BuildInputs(project);
         expect(host.readFile(installed)).toBeUndefined();
+        expect(host.fileExists(installed)).toBe(false);
+        expect(host.directoryExists(installed)).toBe(false);
         const searched = new BuildInputs(project);
         expect(searched.revisionExceptTextOf(view)).toBe(first.revisionExceptTextOf(view));
         expect(host.fileExists(local)).toBe(false);
@@ -39,6 +41,57 @@ describe('repeated semantic AOT builds', () => {
       await rm(root, { force: true, recursive: true });
     }
   });
+
+  it('rechecks the vacant declaration output used for linked-source fallback', async () => {
+    const workspace = await mkdtemp(path.resolve(import.meta.dirname, '../.aot-link-'));
+    const root = path.join(workspace, 'app');
+    const kit = path.join(workspace, 'toolkit');
+    const link = path.join(root, 'node_modules/toolkit');
+    const declaration = path.join(link, 'dist/types/index.d.ts');
+    const source = path.join(kit, 'src/index.ts');
+    try {
+      await mkdir(path.dirname(link), { recursive: true });
+      await mkdir(path.dirname(source), { recursive: true });
+      await symlink(kit, link, 'junction');
+      await mkdir(path.dirname(declaration), { recursive: true });
+      await writeFile(path.join(kit, 'package.json'), JSON.stringify({
+        name: 'toolkit', version: '1.0.0', type: 'module',
+        exports: { '.': { types: './dist/types/index.d.ts', import: './dist/esm/index.js' } },
+      }));
+      await writeFile(path.join(kit, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { rootDir: 'src', declarationDir: 'dist/types' },
+      }));
+      await writeFile(source, "export const message = 'linked';");
+      await writeFile(path.join(root, 'tsconfig.json'), JSON.stringify({
+        compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler' }, include: ['src'],
+      }));
+      await mkdir(path.join(root, 'src'));
+      await writeFile(path.join(root, 'src/main.ts'), [
+        "import Aurelia, { customElement } from 'aurelia';",
+        "import { message } from 'toolkit';",
+        "@customElement({ name: 'my-app', template: '<p>${caption}</p>' }) class App { caption = message; }",
+        "Aurelia.app(App).start();",
+      ].join('\n'));
+      const provider = new SemanticAotArtifactProvider();
+      const missing = await provider.openBuild({ ...options, root });
+      expect(missing.watchFiles.map(file => path.normalize(file))).toContain(await realpath(source));
+      await mkdir(declaration);
+      expect(missing.isCurrent()).toBe(false);
+      const occupied = await provider.openBuild({ ...options, root });
+      expect(occupied.watchFiles.map(file => path.normalize(file))).not.toContain(await realpath(source));
+      await rm(declaration, { recursive: true });
+      expect(occupied.isCurrent()).toBe(false);
+      expect(path.normalize(occupied.staleCompilerInput()!)).toBe(declaration);
+      expect(missing.isCurrent()).toBe(true);
+      await writeFile(declaration, 'export declare const message: string;');
+      expect(missing.isCurrent()).toBe(false);
+      expect(await realpath(missing.staleCompilerInput()!)).toBe(await realpath(declaration));
+      missing.close();
+      occupied.close();
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  }, 45_000);
 
   it('keeps installed compiler operands in the watch and reuse boundary, not the whole package', async () => {
     const root = await mkdtemp(path.join(tmpdir(), 'aot-installed-'));

@@ -92,7 +92,10 @@ selected compiler source, even a resource shipped as JavaScript in `node_modules
 file reads, missing-file probes, declarations and configuration dependencies. `onWatchFile` lets the adapter
 register inputs even when compilation is refused. Before publishing, call `session.isCurrent()` to recheck
 those files and the package resolution evidence consumed during analysis: manifest reads, real paths,
-missing dependency directories and JS entry existence probes. One-shot builds can check the narrower
+missing dependency directories and JS entry existence probes. When analysis also checked for a directory
+at a missing file path, a directory there is distinct from absence: for example, it can block fallback
+to an ancestor's `package.json` or prevent a missing declaration output from resolving to linked
+source. One-shot builds can check the narrower
 `session.staleCompilerInput()` for a changed compiler source or resolution input. Neither check scans
 installed packages or adds directory watches. Restart after changing dependencies or the toolchain.
 The adapter still owns new source membership and asset events.

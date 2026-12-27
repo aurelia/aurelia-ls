@@ -45,6 +45,35 @@ async function application(decorator = false) {
 }
 
 describe('compiled root hot text', () => {
+  it('distinguishes an occupied locator from a missing file even when neither supplies text', async () => {
+    const { open, source, sourcePath } = await application();
+    const root = path.resolve(path.dirname(sourcePath), '..');
+    const config = path.join(root, 'aurelia.project.json');
+    const local = path.join(root, 'src/package.json');
+    const installed = path.join(root, 'node_modules/typescript/package.json');
+    await mkdir(path.dirname(installed), { recursive: true });
+    const missing = await open(source);
+    const signature = missing.hotTemplateFor({ sourcePath })!.signature;
+    const watched = missing.watchFiles.map(file => path.normalize(file));
+    expect(watched).toEqual(expect.arrayContaining([config, local]));
+    expect(watched).not.toContain(installed);
+    for (const locator of [config, local, installed]) {
+      await mkdir(locator);
+      expect(missing.isCurrent(), locator).toBe(false);
+      if (locator !== config) expect(path.normalize(missing.staleCompilerInput()!)).toBe(locator);
+      const occupied = await open(source);
+      expect(occupied.isCurrent(), locator).toBe(true);
+      expect(occupied.sameInputsExceptTextOf(missing, { sourcePath }), locator).toBe(false);
+      expect(occupied.hotTemplateFor({ sourcePath })?.signature, locator).not.toBe(signature);
+      await rm(locator, { recursive: true });
+      expect(occupied.isCurrent(), locator).toBe(false);
+      if (locator !== config) expect(path.normalize(occupied.staleCompilerInput()!)).toBe(locator);
+      expect(missing.isCurrent(), locator).toBe(true);
+      occupied.close();
+    }
+    missing.close();
+  }, 45_000);
+
   it('distinguishes a first-save optimizer cache from a newly resolved package', async () => {
     const { open, source, sourcePath } = await application();
     const root = path.resolve(path.dirname(sourcePath), '..');
