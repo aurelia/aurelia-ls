@@ -6,6 +6,8 @@ import {
   type ExtensionHostObservation,
 } from "../../../out/extension-host-observation.js";
 import { ResourceExplorerProvider } from "../../../out/features/views/resource-explorer.js";
+import { LspFacade } from "../../../out/core/lsp-facade.js";
+import { ClientLogger } from "../../../out/log.js";
 import { reviewAnalysisLimitations } from "../../../out/features/analysis-limitations/review.js";
 import { AureliaCommand } from "../../../out/product-contract.js";
 import type { VscodeApi } from "../../../out/vscode-api.js";
@@ -2239,6 +2241,57 @@ describe("ResourceExplorerProvider", () => {
     expect(partial.label).toBe("No reliable Aurelia resource rows were discovered in app");
     expect(partial.contextValue).toBe("resourceProjectIssue");
     expect(harness.provider.retryWorkspaceFor(partial)).toBe("file:///repo");
+  });
+
+  test.each([
+    ["resource-library-authoring", "current", "Aurelia resource library", "resource library"],
+    ["resource-library-authoring", "older", "No Aurelia app to list", "no app to list"],
+    ["resource-library-authoring", "partial", "No Aurelia app to list", "no app to list"],
+    ["resource-library-authoring", "missing", "No Aurelia app to list", "no app to list"],
+    ["aurelia-package-inspection", "current", "No Aurelia app to list", "no app to list"],
+    [null, "current", "No Aurelia project was discovered", "no Aurelia project"],
+  ] as const)("describes the empty app selection for %s with %s workspace evidence", async (
+    analysisKind, evidence, label, description,
+  ) => {
+    const sendRequest = vi.fn(async () => ({ fingerprint: "current", projects: [] }));
+    const session = {
+      workspace: workspace("file:///widgets"),
+      client: { sendRequest },
+      incarnation: 1,
+      status: evidence === "missing" ? null : {
+        answer: evidence === "partial" ? { ...completeAnswer, coverage: "open" } : completeAnswer,
+        fingerprint: evidence === "older" ? "older" : "current",
+        projectAnalysisScope: "first-aurelia",
+        projectAnalysisCounts: analysisKind == null ? [] : [{ analysisKind, count: 1 }],
+      },
+    };
+    const facade = new LspFacade({
+      sessions: [session],
+      onDidChangeSessions: () => ({ dispose() {} }),
+    } as never, new ClientLogger({ debug: vi.fn(), warn: vi.fn() } as never));
+    const inventory = await facade.getResourceInventory();
+    facade.dispose();
+    expect(sendRequest).toHaveBeenCalledTimes(1);
+    const single = createHarness(async () => inventory);
+    await single.provider.refresh();
+    const [notice] = await roots(single.provider);
+    expect(notice?.label).toBe(label);
+    expect(notice?.contextValue).toBe("resourceInfo");
+    if (description === "resource library") {
+      expect(notice?.accessibilityLabel).toContain("app resources");
+      expect(notice?.tooltip).toContain("library");
+    }
+
+    const app = response([readyProject([resource({ identityKey: "card", name: "order-card" })])]);
+    const mixed = createHarness(async () => ({ workspaces: [...app.workspaces, ...inventory!.workspaces] }));
+    await mixed.provider.refresh();
+    const tree = await roots(mixed.provider);
+    const widgets = findNode(tree, "widgets");
+    expect(widgets?.description).toBe(description);
+    expect(widgets?.accessibilityLabel).toContain("Workspace folder widgets");
+    expect(widgets?.accessibilityLabel).toContain(description);
+    expect(widgets?.children?.[0]?.label).toBe(label);
+    expect(findNode(tree, "order-card")).toBeDefined();
   });
 
   test("keeps a complete answered empty result distinct from partial and refusal states", async () => {

@@ -20,6 +20,7 @@ import type {
   SourceOwnershipOwner,
   SourceOwnershipResponse,
   TemplateResourceAvailabilityResponse,
+  WorkspaceStatusResponse,
 } from "@aurelia-ls/language-server/protocol";
 
 export type {
@@ -59,6 +60,8 @@ export type ResourceInventoryWorkspaceSnapshot = AureliaWorkspaceIdentity & (
   | {
       readonly status: "ready";
       readonly response: ResourceInventoryResponse;
+      /** An empty app selection can still have a current Aurelia project witness. */
+      readonly projectAnalysisCounts?: WorkspaceStatusResponse["projectAnalysisCounts"];
     }
   | {
       readonly status: "error";

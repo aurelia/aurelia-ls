@@ -244,6 +244,29 @@ function projectUnits(response: ResourceInventorySnapshot): readonly ProjectUnit
   return units;
 }
 
+function emptyAppSelection(workspace: ResourceInventoryWorkspaceSnapshot) {
+  const counts = workspace.status === "ready" ? workspace.projectAnalysisCounts : undefined;
+  if (counts?.some(row => row.analysisKind === "resource-library-authoring" && row.count > 0)) {
+    return {
+      description: "resource library",
+      label: "Aurelia resource library",
+      detail: "Aurelia resource library. This view lists app resources. Open a template to inspect bindings or jump to its component.",
+    };
+  }
+  if (counts?.every(row => row.analysisKind === "outside-aurelia" || row.count === 0)) {
+    return {
+      description: "no Aurelia project",
+      label: "No Aurelia project was discovered",
+      detail: "No admitted Aurelia project is currently available in this workspace.",
+    };
+  }
+  return {
+    description: "no app to list",
+    label: "No Aurelia app to list",
+    detail: "Aurelia Resources has no default app to list for this folder.",
+  };
+}
+
 function projectRootNode(
   unit: ProjectUnit,
   label: string,
@@ -266,7 +289,7 @@ function projectRootNode(
     : failed
     ? statefulDescription("resources could not be loaded", states)
     : result == null
-      ? statefulDescription("no Aurelia project", states)
+      ? statefulDescription(emptyAppSelection(unit.workspace).description, states)
       : projectCountDescription(resourceCount, projectResultIncomplete(result), states);
   const status = analysisLimitation?.kind === "current-limited"
     ? `${baseDescription} · analysis limited`
@@ -277,8 +300,9 @@ function projectRootNode(
   const description = hidden ? `${hidden.short} · ${status}` : status;
   const issueKind = projectIssueKind(unit, staleWorkspaceKeys);
   const iconColorId = projectStatusColorId(unit, staleWorkspaceKeys);
+  const heading = result == null ? `Workspace folder ${label}` : `Aurelia project ${label}`;
   const accessibilityLabel = [
-    `Aurelia project ${label}`,
+    heading,
     hidden?.detail,
     status,
     `root ${rootContext}`,
@@ -290,7 +314,7 @@ function projectRootNode(
     description,
     accessibilityLabel,
     tooltip: [
-      `Aurelia project ${label}`,
+      heading,
       failed ? "Resources could not be loaded. Retry or open Aurelia Output for details." : `Root: ${rootContext}`,
       hidden ? `${hidden.detail}.` : null,
     ].filter(Boolean).join("\n"),
@@ -339,10 +363,11 @@ function buildProjectUnitCore(
     )];
   }
   if (unit.result == null) {
+    const empty = emptyAppSelection(unit.workspace);
     const args = [
       `${projectPrefix(unit)}:empty-project`,
-      "No Aurelia project was discovered",
-      "No admitted Aurelia project is currently available in this workspace.",
+      empty.label,
+      empty.detail,
       "info",
     ] as const;
     return [states.includes("out-of-date")

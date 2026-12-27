@@ -186,7 +186,16 @@ export class LspFacade implements Disposable {
           token,
           "read-currentness",
         );
-        return { ...session.workspace, status: "ready" as const, response };
+        // An app inventory can't distinguish a library from an empty workspace.
+        // Use the existing admission evidence only for the same generation.
+        const status = session.status;
+        const counts = response.projects.length === 0 && status != null && status.fingerprint === response.fingerprint
+          && status.answer.result === "answered" && status.answer.coverage === "complete"
+          ? status.projectAnalysisCounts : undefined;
+        return {
+          ...session.workspace, status: "ready" as const, response,
+          ...(counts && { projectAnalysisCounts: counts }),
+        };
       } catch (err) {
         if (err instanceof StaleLanguageClientSessionError || isRequestCancelledError(err)) throw err;
         return { ...session.workspace, status: "error" as const, error: errorMessage(err) };
