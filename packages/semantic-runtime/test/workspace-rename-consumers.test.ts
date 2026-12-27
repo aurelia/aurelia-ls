@@ -24,7 +24,7 @@ const parent = '<price-card quote.bind="active"></price-card>';
 const template = '<b>${quote.code}</b>';
 const model = 'export interface Quote { code: string }';
 
-function fixture() {
+function fixture(projects = ['buyer', 'seller']) {
   const root = mkdtempSync(path.join(tmpdir(), 'shared-card-'));
   const dependency = fileURLToPath(new URL('../node_modules/@aurelia/', import.meta.url)).replaceAll('\\', '/');
   const save = (name: string, value: string) => writeFileSync(path.join(root, name), value);
@@ -34,7 +34,7 @@ function fixture() {
       paths: { '@ui/*': [location], '@model/*': ['./*'], '@aurelia/*': [dependency + '*/dist/types/index.d.ts'] },
     },
   });
-  for (const id of ['buyer', 'seller']) {
+  for (const id of projects) {
     mkdirSync(path.join(root, id));
     save(id + '/app.ts', app);
     save(id + '/app.html', parent);
@@ -45,7 +45,7 @@ function fixture() {
     save(id + '/tsconfig.json', config('./*'));
     save(id + '/package.json', JSON.stringify({ name: id, private: true, dependencies: { '@aurelia/runtime-html': '2.0.0-rc.2' } }));
   }
-  save('package.json', JSON.stringify({ private: true, workspaces: ['buyer', 'seller'] }));
+  save('package.json', JSON.stringify({ private: true, workspaces: projects }));
   const query = (name: string, source: string, member: string, newName?: string): SemanticRuntimeAppQueryRequest => {
     const filePath = path.join(root, 'buyer', name);
     const offset = source.lastIndexOf(member) + 1;
@@ -62,6 +62,93 @@ function fixture() {
 }
 
 const refused = { coverage: 'open', value: { status: 'not-available', reason: 'shared-template-targets', edits: [] } };
+
+const fields = 'export interface Quote { code: string; sku: string }';
+const guard = {
+  selection: 'exact', coverage: 'complete',
+  value: {
+    status: 'not-available', reason: 'no-aurelia-references', guardedNativeRename: true,
+    placeholder: 'sku', selectedMemberName: 'sku',
+    templateReferenceCount: 0, typeScriptReferenceCount: 0, candidateRows: [], edits: [],
+    activeSource: { path: 'buyer/quote.ts', start: fields.indexOf('sku'), end: fields.indexOf('sku') + 3 },
+    targetSource: { path: 'buyer/quote.ts' },
+  },
+};
+
+test.each(['buyer', 'seller'])('guard only implicit capture of the %s outer binding until native submit', async id => {
+  const f = fixture();
+  const peer = id !== 'buyer';
+  const outer = peer ? "discount = 'Promo';" : "discount() { return 'Promo'; }";
+  const name = peer ? 'discount' : 'discount()';
+  const implicit = template + '<span with.bind="quote">${' + name + '}</span>';
+  f.save('buyer/quote.ts', fields);
+  f.save('buyer/card.html', '<b>Preview</b>');
+  f.save(id + '/card.ts', card.replace('@model/quote', peer ? '../buyer/quote' : '@model/quote')
+    .replace('unused = 0;', outer));
+  if (peer) f.save('seller/app.ts', app.replace('@model/quote', '../buyer/quote'));
+  f.save(id + '/card.html', implicit);
+  const runtime = await createSemanticRuntime({ workspaceRoot: f.root });
+  const ask = (newName?: string, retainDormantListeners?: true) => runtime.answerAppQuery({
+    ...f.query('quote.ts', fields, 'sku', newName), retainDormantListeners,
+  });
+  try {
+    const ordinary = await ask();
+    expect(ordinary.value).not.toHaveProperty('guardedNativeRename');
+    expect(ordinary.value).not.toHaveProperty('checkedPeerTemplates');
+    expect(await ask(undefined, true)).toMatchObject(guard);
+    const safe = await ask('identifier', true);
+    expect(safe).toMatchObject(guard);
+    if (peer) expect(safe.value).toHaveProperty('checkedPeerTemplates', true);
+    else expect(safe.value).not.toHaveProperty('checkedPeerTemplates');
+    const captured = await ask('discount', true);
+    expect(captured.value).toMatchObject({
+      status: 'not-available', reason: peer ? 'incomplete-template-coverage' : 'name-conflict', edits: [],
+    });
+    expect(captured.value).not.toHaveProperty('guardedNativeRename');
+    // The same lookup through an explicit ancestor cannot land on Quote.
+    f.save(id + '/card.html', implicit.replace('${discount', '${$parent.discount'));
+    expect(receipt(safe)!.isCurrent()).toBe(false);
+    for (const proposal of [undefined, 'discount']) {
+      const explicit = await ask(proposal, true);
+      expect(explicit.value).toMatchObject({ reason: 'no-aurelia-references', edits: [] });
+      expect(explicit.value).not.toHaveProperty('guardedNativeRename');
+      if (peer) expect(explicit.value).toHaveProperty('checkedPeerTemplates', true);
+    }
+    f.save(id + '/card.html', implicit);
+    expect(await ask(undefined, true)).toMatchObject(guard);
+    if (peer) {
+      // The receiving component still imports the shared declaration, but
+      // this binding now supplies an independent model to the template.
+      f.save('seller/app.ts', app);
+      const separate = await ask(undefined, true);
+      expect(separate.value).toHaveProperty('checkedPeerTemplates', true);
+      expect(separate.value).not.toHaveProperty('guardedNativeRename');
+    }
+  } finally { runtime.retireWorkspaceIncarnation(); f.dispose(); }
+}, 120_000);
+
+test('a possible capture in the first peer never masks an actual use in a later project', async () => {
+  const f = fixture(['buyer', 'seller', 'vendor']);
+  f.save('buyer/quote.ts', fields);
+  f.save('buyer/card.html', '<b>Preview</b>');
+  const sharedCard = card.replace('@model/quote', '../buyer/quote').replace('unused = 0;', "discount = 'Promo';");
+  f.save('seller/card.ts', sharedCard);
+  f.save('seller/app.ts', app.replace('@model/quote', '../buyer/quote'));
+  f.save('seller/card.html', '<span with.bind="quote">${discount}</span>');
+  f.save('vendor/card.ts', sharedCard);
+  f.save('vendor/app.ts', app.replace('@model/quote', '../buyer/quote'));
+  f.save('vendor/card.html', '<b>${quote.sku}</b>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: f.root });
+  try {
+    const input = { ...f.query('quote.ts', fields, 'sku'), retainDormantListeners: true as const };
+    const used = await runtime.answerAppQuery(input);
+    expect(used).toMatchObject(refused);
+    expect(used.value).not.toHaveProperty('guardedNativeRename');
+    f.save('vendor/card.html', template);
+    expect(receipt(used)!.isCurrent()).toBe(false);
+    expect(await runtime.answerAppQuery(input)).toMatchObject(guard);
+  } finally { runtime.retireWorkspaceIncarnation(); f.dispose(); }
+}, 120_000);
 
 test('sibling usage is a rename input, not another app to construct or a claim on all peers', async () => {
   const f = fixture();

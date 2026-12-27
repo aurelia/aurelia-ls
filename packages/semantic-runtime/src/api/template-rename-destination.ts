@@ -56,29 +56,60 @@ function receiverOwnsMember(
     || unionContainsMember(emission.project, owner.carrier, oldName, owns);
 }
 
-/** Some editors select the provider before a new name exists. An unresolved
- * read on the selected receiver can acquire a target even if the script
- * member has no template references yet. Keep that decision until submit. */
-export function templateReceiverNeedsRenameCheck(
+/** A read in a peer can name the same declaration through another project
+ * root. Use the same exact identities before and after the name is known. */
+function changedSources(
+  emission: AureliaAppWorldProjectEmission,
+  sources: readonly (SemanticSourceReference | null)[],
+) {
+  const sourceKey = (source: SemanticSourceReference | null) => {
+    const exact = semanticExactSourceReference(source);
+    const file = semanticSourceReferenceHostPath(emission.project.workspaceRootDir, exact);
+    return file == null || exact?.start == null || exact.end == null
+      ? null
+      : `${canonicalTypeSystemPath(file)}@${exact.start}..${exact.end}`;
+  };
+  const changed = new Set(sources.map(sourceKey).filter(key => key != null));
+  return (source: SemanticSourceReference | null) => {
+    const key = sourceKey(source);
+    return key != null && changed.has(key);
+  };
+}
+
+/** Some editors select the provider before a new name exists. Keep existing
+ * unresolved receiver plans, and distinguish an exact outer read which may
+ * be captured but doesn't itself require an Aurelia edit. */
+export function templateReceiverRenameRisk(
   store: KernelStore, emission: AureliaAppWorldProjectEmission, oldName: string,
-  owns: (source: SemanticSourceReference | null) => boolean,
-): boolean {
+  target: SemanticSourceReference, relatedDeclarations: readonly SemanticSourceReference[],
+): 'unresolved' | 'outer' | null {
+  const owns = changedSources(emission, [target, ...relatedDeclarations]);
   const access = new CheckerTypeShapeAccess(store, emission.templates.expressionWorld.projector);
   const ownsSlot = selectedScopeSlot(store, emission, access, oldName, owns);
+  const arrows = new Map<ProductHandle, readonly ArrowFunction[]>();
+  let outer = false;
   for (const resource of [...emission.templates.resources, ...emission.templates.authoringResources]) {
     for (const resolution of resourceLocalRuntimeBindingExpressionAccessResolutions(store, resource)) {
-      if (resolution.targetResolution === RuntimeExpressionAccessTargetResolution.Exact
-        || resolution.targetResolution === RuntimeExpressionAccessTargetResolution.Finite) continue;
+      const resolved = resolution.targetResolution === RuntimeExpressionAccessTargetResolution.Exact
+        || resolution.targetResolution === RuntimeExpressionAccessTargetResolution.Finite;
       const node = resolution.occurrence.expression;
       if (node.$kind === 'AccessMember' || node.$kind === 'CallMember' || node.$kind === 'AccessKeyed') {
-        if (receiverOwnsMember(store, emission, access, resolution.receiverTypeProductHandle, oldName, owns)) return true;
+        if (!resolved && receiverOwnsMember(store, emission, access, resolution.receiverTypeProductHandle, oldName, owns)) return 'unresolved';
       } else if ((node.$kind === 'AccessScope' || node.$kind === 'CallScope') && resolution.scopeProductHandle != null) {
         const scope = store.readProductDetail(ConfigurationProductDetails.BindingScope, resolution.scopeProductHandle);
-        if (scope && scopeBindingMayChange(access, scope, oldName, node.name.name, resolution.authoredScopeAncestor ?? 0, false, ownsSlot)) return true;
+        if (!scope || !scopeBindingMayChange(access, scope, oldName, node.name.name, resolution.authoredScopeAncestor ?? 0, false, ownsSlot)) continue;
+        if (!resolved) return 'unresolved';
+        if (node.authoredScopePath == null && (resolution.callbackScopeDepth ?? 0) > 0) {
+          const source = semanticExactSourceReference(describeAddress(store,
+            resolution.nameSourceAddressHandle ?? resolution.sourceAddressHandle));
+          if (source && renamedArrowParameterWins(store, arrows, resolution.expressionProductHandle,
+            source, oldName, node.name.name, owns) === false) continue;
+        }
+        outer = true;
       }
     }
   }
-  return false;
+  return outer ? 'outer' : null;
 }
 
 /**
@@ -96,18 +127,7 @@ export function templateRenameDestinationConflict(
   relatedDeclarations: readonly SemanticSourceReference[] = [],
 ): string | null {
   if (oldName === newName) return null;
-  const sourceKey = (source: SemanticSourceReference | null) => {
-    const exact = semanticExactSourceReference(source);
-    const file = semanticSourceReferenceHostPath(emission.project.workspaceRootDir, exact);
-    return file == null || exact?.start == null || exact.end == null
-      ? null
-      : `${canonicalTypeSystemPath(file)}@${exact.start}..${exact.end}`;
-  };
-  const changed = new Set([target, ...relatedDeclarations, ...edits.map(edit => edit.source)].map(sourceKey).filter(key => key != null));
-  const isChanged = (source: SemanticSourceReference | null) => {
-    const key = sourceKey(source);
-    return key != null && changed.has(key);
-  };
+  const isChanged = changedSources(emission, [target, ...relatedDeclarations, ...edits.map(edit => edit.source)]);
   const attributeConflict = bindableAttributeConflict(store, emission, oldName, newName, surface, isChanged);
   if (attributeConflict != null || surface === 'attribute') return attributeConflict;
   const arrows = new Map<ProductHandle, readonly ArrowFunction[]>();

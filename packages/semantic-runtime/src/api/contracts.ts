@@ -967,8 +967,8 @@ export interface SemanticAppQuery {
   readonly newName?: string | null;
   /** Editors choosing a rename provider before the user supplies a name
    * can retain a checked TS-only plan for a conditional listener or an
-   * unresolved template lookup on the receiver. This neither edits the
-   * untouched text nor turns it into a reference. */
+   * unresolved template lookup on the receiver, or guard native submit
+   * against capture of an untouched read. Neither turns it into a reference. */
   readonly retainDormantListeners?: true;
   /** Family-owned locus for observed-dependency row and summary queries. */
   readonly observedDependencyLocus?: SemanticObservedDependencyLocus | null;
@@ -5484,6 +5484,11 @@ export interface SemanticTemplateRenameResult {
   readonly displayText: string;
   readonly status: SemanticTemplateRenameStatus | `${SemanticTemplateRenameStatus}`;
   readonly reason: SemanticTemplateRenameUnavailableReason | `${SemanticTemplateRenameUnavailableReason}` | null;
+  /** Editor-only: keep this native selection through submit. A proposed name can
+   * capture an untouched template read even though Aurelia has no edits. */
+  readonly guardedNativeRename?: true;
+  /** Editor-only: a native handoff depends on inspecting another project's templates. */
+  readonly checkedPeerTemplates?: true;
   /** Specific, owner-reported qualification for a refusal; never infer one from the error text. */
   readonly editBlocker?: 'resource-declaration-not-editable' | SemanticTemplateReferencesResult['editBlocker'];
   /** Known cause of a refusal (including capture of an untouched dependency), distinct from the initiating cursor. */

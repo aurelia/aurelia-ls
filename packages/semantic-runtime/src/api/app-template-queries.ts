@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { templateBindingCounts } from './binding-projections.js';
 import type { PeerRenameLimit, PeerTemplateMember } from './template-rename-workspace.js';
-import { templateReceiverNeedsRenameCheck, templateRenameDestinationConflict } from './template-rename-destination.js';
+import { templateReceiverRenameRisk, templateRenameDestinationConflict } from './template-rename-destination.js';
 import { declarationSourcesForSymbol, sharedMemberOutsideRename } from './template-rename-member.js';
 import { attributeRenameUseConflict, resourceRenameDestinationConflict } from './resource-rename-destination.js';
 import { incompleteExpressionReads } from './incomplete-expression-reads.js';
@@ -598,7 +598,7 @@ export class SemanticAppTemplateQueries {
       );
     }
 
-    const shared = this.workspaceRenameRefusal(context, activeSource);
+    const { refusal: shared } = this.workspaceRenameReview(context, activeSource);
     if (shared) return shared;
 
     if (newName == null) {
@@ -984,19 +984,20 @@ export class SemanticAppTemplateQueries {
     });
   }
 
-  private workspaceRenameRefusal(
+  private workspaceRenameReview(
     context: TemplateReferenceContext | TypeScriptReferenceContext,
     activeSource: SemanticSourceReference | null,
     member?: PeerTemplateMember,
-  ): SemanticRuntimeAnswer<SemanticTemplateRenameResult> | null {
+  ): { refusal: SemanticRuntimeAnswer<SemanticTemplateRenameResult> | null; peer?: 'checked' | 'guarded-native' } {
     const limit = this.peerRenameLimit?.([
       context.targetSource,
       ...('observedTargetSources' in context ? context.observedTargetSources : []),
       ...context.templateUsageRows.map(row => row.source),
       ...context.bindableConventionCallbackTargetSources,
     ], member);
-    if (!limit) return null;
-    return templateRenameUnavailable(
+    if (!limit) return { refusal: null };
+    if (limit === 'guarded-native' || limit === 'checked') return { refusal: null, peer: limit };
+    return { refusal: templateRenameUnavailable(
       limit === 'shared' ? SemanticTemplateRenameUnavailableReason.SharedTemplateTargets
         : SemanticTemplateRenameUnavailableReason.IncompleteTemplateCoverage,
       limit === 'shared'
@@ -1005,7 +1006,7 @@ export class SemanticAppTemplateQueries {
       context.selectedMemberName, context.targetSource, activeSource,
       SemanticTemplateRenameStatus.NotAvailable, SemanticRuntimeAnswerCoverage.Open,
       { templateReferenceCount: context.templateUsageRows.length },
-    );
+    ) };
   }
 
   /** Do not turn a source import or same-name spelling into a reference.
@@ -1024,7 +1025,10 @@ export class SemanticAppTemplateQueries {
       this.store, this.emission, member.selectedMemberName, member.newName, member.targetSource,
       [], 'member', member.observedTargetSources,
     )) return 'incomplete';
-    return null;
+    if (!member.retainDormantListeners) return null;
+    return templateReceiverRenameRisk(
+      this.store, this.emission, member.selectedMemberName, member.targetSource, member.observedTargetSources,
+    ) ? 'guarded-native' : 'checked';
   }
 
   templateRenameFromTypeScript(
@@ -1085,20 +1089,24 @@ export class SemanticAppTemplateQueries {
     }
 
     const scriptOnly = context.templateUsageRows.length === 0 && callbackFamilyReads.length === 0 && !effects.participates;
-    const shared = this.workspaceRenameRefusal(
+    const { refusal: shared, peer } = this.workspaceRenameReview(
       context, context.activeSource, scriptOnly && !context.bindable ? {
         selectedMemberName: context.selectedMemberName,
         targetSource: context.targetSource,
         observedTargetSources: context.observedTargetSources,
         newName,
+        retainDormantListeners: query.retainDormantListeners,
       } : undefined,
     );
     if (shared) return shared;
     const owns = (source: SemanticSourceReference | null) =>
       context.observedTargetSources.some(target => sourceReferencesMatchExactSpan(source, target));
+    const risk = scriptOnly && query.retainDormantListeners
+      ? templateReceiverRenameRisk(this.store, this.emission, placeholder, context.targetSource, context.observedTargetSources)
+      : null;
     const retainReceiver = scriptOnly && query.retainDormantListeners && (
       effects.dependencyReceiver || conditionalListenerReceiver(this.store, this.emission, placeholder, owns)
-      || templateReceiverNeedsRenameCheck(this.store, this.emission, placeholder, owns)
+      || risk === 'unresolved'
     );
     if (scriptOnly && !retainReceiver) {
       // No current reads of the old name doesn't mean a native edit is safe:
@@ -1111,12 +1119,19 @@ export class SemanticAppTemplateQueries {
           SemanticTemplateRenameUnavailableReason.NameConflict, conflict, placeholder, context.targetSource, context.activeSource,
         );
       }
+      const guarded = peer === 'guarded-native' || risk === 'outer';
+      if (guarded && this.emission.project.projectConfiguration.unappliedSourceScope) {
+        return this.unappliedScopeRefusal(context, context.activeSource);
+      }
       return templateRenameUnavailable(
         SemanticTemplateRenameUnavailableReason.NoAureliaReferences,
         `No proven Aurelia references participate in the TypeScript symbol family for ${placeholder}.`,
         context.selectedMemberName,
         context.targetSource,
         context.activeSource,
+        SemanticTemplateRenameStatus.NotAvailable,
+        SemanticRuntimeAnswerCoverage.Complete,
+        { guardedNativeRename: guarded || undefined, checkedPeerTemplates: peer && true },
       );
     }
 
@@ -3266,6 +3281,8 @@ function templateRenameUnavailable(
   status: SemanticTemplateRenameStatus = SemanticTemplateRenameStatus.NotAvailable,
   coverage: SemanticRuntimeAnswerCoverage = SemanticRuntimeAnswerCoverage.Complete,
   evidence: {
+    readonly guardedNativeRename?: true;
+    readonly checkedPeerTemplates?: true;
     readonly editBlocker?: SemanticTemplateRenameResult['editBlocker'];
     readonly blockingSource?: SemanticSourceReference | null;
     readonly candidateRows?: readonly SemanticTemplateReferenceRow[];
@@ -3280,6 +3297,8 @@ function templateRenameUnavailable(
       displayText: summary,
       status,
       reason,
+      ...(evidence.guardedNativeRename && { guardedNativeRename: true as const }),
+      ...(evidence.checkedPeerTemplates && { checkedPeerTemplates: true as const }),
       ...(evidence.editBlocker == null ? {} : { editBlocker: evidence.editBlocker }),
       ...(evidence.blockingSource == null ? {} : { blockingSource: evidence.blockingSource }),
       selectedMemberName,

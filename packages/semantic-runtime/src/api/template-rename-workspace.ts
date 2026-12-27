@@ -18,13 +18,14 @@ import type { SemanticRuntimeAnalysisReceiptBuilder } from './analysis-receipt.j
 import { readSemanticTemplateDocumentOwnership } from './app-topology.js';
 import type { SemanticSourceReference } from './source-reference.js';
 
-export type PeerRenameLimit = 'shared' | 'incomplete';
+export type PeerRenameLimit = 'shared' | 'incomplete' | 'guarded-native' | 'checked';
 
 export interface PeerTemplateMember {
   readonly selectedMemberName: string;
   readonly targetSource: SemanticSourceReference;
   readonly observedTargetSources: readonly SemanticSourceReference[];
   readonly newName: string | null;
+  readonly retainDormantListeners?: true;
 }
 
 /**
@@ -56,6 +57,7 @@ export function peerRenameLimit(
     if (file && targets.has(canonicalTypeSystemPath(file))) add(component.targetDeclarationSource);
   }
 
+  let review: PeerRenameLimit | null = null;
   for (const boot of workspace.projects) {
     if (boot.projectKey === emission.project.projectKey) continue;
     const project = boot.forInputGeneration(workspace.projectInputAuthority.capture(boot));
@@ -69,7 +71,10 @@ export function peerRenameLimit(
         && analysisKind !== SemanticProjectAnalysisKind.ResourceLibraryAuthoring) continue;
       if (limit === 'incomplete' || !inspect) return limit;
       const read = inspect(project.projectKey);
-      if (read) return read;
+      // A possible destination is not an edit veto. A later project may
+      // still have a real reference or be unable to prove coverage.
+      if (read === 'shared' || read === 'incomplete') return read;
+      if (read === 'guarded-native' || !review) review = read;
     } finally {
       // Both a negative import search and a positive overlap belong to this
       // answer (and to any enclosing batch). No peer app is retained.
@@ -79,14 +84,14 @@ export function peerRenameLimit(
       receipt.observeProjectInputReads(scope.readRegisteredInputs());
     }
   }
-  return null;
+  return review;
 }
 
 function reachesRenameSource(
   project: ProjectBootFrame,
   scope: SemanticRuntimeProjectInputReadScope,
   targets: ReadonlySet<string>,
-): PeerRenameLimit | null {
+): 'shared' | 'incomplete' | null {
   const { host } = scope;
   const { compilerOptions } = project;
   const modules = new ProjectModuleResolver(
