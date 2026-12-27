@@ -2,7 +2,6 @@ import {
   readFileSync,
   readdirSync,
   realpathSync,
-  statSync,
 } from 'node:fs';
 import path from 'node:path';
 
@@ -19,7 +18,7 @@ import {
   type GenerationAuthority,
   type GenerationCurrentnessWitness,
 } from './generation-authority.js';
-import { directoryInputView, diskFileExists } from './directory-evidence.js';
+import { directoryInputView, diskDirectoryExists, diskFileExists } from './directory-evidence.js';
 import { decodeSourceText, sourceTextContentRevision } from './source-text.js';
 
 /** Optional non-filesystem source values layered over the host filesystem, such as open editor documents. */
@@ -128,11 +127,7 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
 
   directoryExists(directoryName: string): boolean {
     this.beforeHostOperation?.();
-    try {
-      return statSync(directoryName, { throwIfNoEntry: false })?.isDirectory() === true;
-    } catch {
-      return false;
-    }
+    return diskDirectoryExists(directoryName);
   }
 
   realpath(fileName: string): string {

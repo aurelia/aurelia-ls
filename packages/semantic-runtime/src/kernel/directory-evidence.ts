@@ -12,6 +12,14 @@ export function diskFileExists(file: string): boolean {
   }
 }
 
+export function diskDirectoryExists(directory: string): boolean {
+  try {
+    return statSync(directory, { throwIfNoEntry: false })?.isDirectory() === true;
+  } catch {
+    return false;
+  }
+}
+
 /** Evidence for one synchronous validation only. A listing is not a
  * source-membership decision. Keep links, non-ordinary names and uncertain
  * filesystems on the normal path; an editor overlay always takes precedence. */
@@ -72,25 +80,40 @@ export class DirectoryEvidence {
 
   private index(directory: string, entries: readonly Dirent[], names?: string[]): void {
     const present = new Set<string>();
-    const files = new Set<string>();
+    const kinds = new Map<string, "file" | "directory">();
     let complete = !isUncPath(directory);
     for (const entry of entries) {
       names?.push(entry.name);
       if (!ordinaryName(entry.name)) complete = false;
       present.add(entry.name.toLowerCase());
-      if (entry.isFile()) files.add(entry.name);
+      if (entry.isFile()) kinds.set(entry.name, "file");
+      // Only a new sibling sample (no names sink) can attest to the
+      // directory kind. An earlier directory-entries read cannot.
+      else if (!names && entry.isDirectory()) kinds.set(entry.name, "directory");
     }
-    this.#listings.set(directory, complete ? { present, files } : null);
+    this.#listings.set(directory, complete ? { present, kinds } : null);
   }
 
   /** Existence only, never evidence of readability or a particular real path. */
   fileExists(file: string): boolean | undefined {
+    return this.lookup(file, "file");
+  }
+
+  /** Only a fresh sibling sample can supply a positive directory answer.
+   * Never infer that a folder still exists from an earlier walk through it. */
+  directoryExists(directory: string): boolean | undefined {
+    return this.lookup(directory, "directory");
+  }
+
+  private lookup(file: string, kind: "file" | "directory"): boolean | undefined {
     const parent = path.dirname(file);
     const listing = this.#listings.get(parent);
     if (!listing) return undefined;
     const leaf = path.basename(file);
     if (!ordinaryName(leaf) || (process.permission && !process.permission.has("fs.read", file))) return undefined;
-    if (listing.files.has(leaf)) {
+    const type = listing.kinds.get(leaf);
+    if (type !== undefined) {
+      if (type !== kind) return false;
       // POSIX directory read permission does not imply search permission.
       // A Windows reparse point is deliberately not treated as a file.
       listing.searchable ??= canSearch(parent);
@@ -105,13 +128,13 @@ export class DirectoryEvidence {
 
   isOrdinaryFile(file: string): boolean {
     return (!process.permission || process.permission.has("fs.read", file))
-      && this.#listings.get(path.dirname(file))?.files.has(path.basename(file)) === true;
+      && this.#listings.get(path.dirname(file))?.kinds.get(path.basename(file)) === "file";
   }
 }
 
 interface Listing {
   readonly present: ReadonlySet<string>;
-  readonly files: ReadonlySet<string>;
+  readonly kinds: ReadonlyMap<string, "file" | "directory">;
   searchable?: boolean;
 }
 
@@ -153,22 +176,56 @@ export function directoryInputView(
     checkpoint?.();
     return observeExistence(file, overlay?.fileExists(file) ?? found);
   };
+  const scalarDirectory = (directory: string) => {
+    if (!directories.isOrdinaryFile(directory)) return host.directoryExists(directory);
+    checkpoint?.();
+    return false;
+  };
   const view: SemanticRuntimeProjectInputHost = {
     readDirectory: directory => {
       checkpoint?.();
       return directories.read(directory) ?? host.readDirectory(directory);
     },
-    directoryExists: directory => {
-      if (!directories.isOrdinaryFile(directory)) return host.directoryExists(directory);
-      checkpoint?.();
-      return false;
-    },
+    directoryExists: scalarDirectory,
     fileExists: scalar,
     readFile: file => host.readFile(file),
     realpath: file => host.realpath(file),
     matchFiles: (...args) => host.matchFiles(...args),
   };
   if (use === "discovery") return view;
+  view.sampleDirectoryExistence = (paths, check) => {
+    if (scalarDirectory !== view.directoryExists || host.directoryExists !== prototype.directoryExists) return null;
+    // Sorted receipts interleave children of each folder with its siblings.
+    // Keep the walk's existing ordinary-file negatives; only count paths
+    // that would otherwise each require a stat.
+    const groups = new Map<string, { count: number; sample?: DirectoryEvidence | null }>();
+    let useful = false;
+    for (const file of paths) {
+      if (directories.isOrdinaryFile(file)) continue;
+      const parent = path.dirname(file);
+      const group = groups.get(parent);
+      if (!group) groups.set(parent, { count: 1 });
+      else if (++group.count >= 10) useful = true;
+    }
+    if (!useful) return null;
+    let eligible = true;
+    for (let index = 0; index < paths.length; index++) {
+      if (!check(index)) eligible = false;
+      checkpoint?.();
+    }
+    return paths.map(file => {
+      if (!eligible) return diskDirectoryExists(file);
+      const parent = path.dirname(file);
+      const group = groups.get(parent);
+      if (!group || group.count < 10) {
+        return !directories.isOrdinaryFile(file) && diskDirectoryExists(file);
+      }
+      // The fresh sample supersedes even earlier file-type negatives at
+      // this parent. A failed sample must fall back to a live stat.
+      if (group.sample === undefined) group.sample = DirectoryEvidence.siblings(parent, group.count) ?? null;
+      return group.sample?.directoryExists(file) ?? diskDirectoryExists(file);
+    });
+  };
   view.sampleSiblingExistence = (directory, files, check) => {
     if (scalar !== view.fileExists || host.fileExists !== prototype.fileExists) return null;
     // No app callbacks after the start of this one physical sample.

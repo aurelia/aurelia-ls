@@ -145,6 +145,45 @@ test("a moved directory link cannot lend the original target's positive answer",
   }
 });
 
+test("a directory sample follows the last checkpoint and resolves links, overrides and policy changes", () => {
+  const { host, rootDir, file, checkpoint } = fixture();
+  const paths = Array.from({ length: 10 }, (_, i) => file("alternative-" + i));
+  fs.mkdirSync(paths[0]!);
+  fs.mkdirSync(file("target"));
+  fs.symlinkSync(file("target"), paths[2]!, process.platform === "win32" ? "junction" : "dir");
+  fs.writeFileSync(paths[3]!, "");
+  const view = host.createValidationView();
+  expect(view.readDirectory(rootDir)).toContain("alternative-0");
+  // Use real folders rather than the earlier file-type negatives for the
+  // threshold. The ordinary file remains interleaved in this same proof.
+  paths.push(file("alternative-10"));
+  checkpoint.mockClear();
+  checkpoint.mockImplementation(() => {
+    if (checkpoint.mock.calls.length === paths.length) {
+      fs.rmdirSync(paths[0]!);
+      fs.mkdirSync(paths[1]!);
+      fs.unlinkSync(paths[3]!);
+      fs.mkdirSync(paths[3]!);
+    }
+  });
+  const check = vi.fn(() => true);
+  const observe = () => view.sampleDirectoryExistence!(paths, check);
+  expect(observe()).toEqual(paths.map((_, i) => i === 1 || i === 2 || i === 3));
+  expect(check.mock.calls).toEqual(paths.map((_, i) => [i]));
+  expect(checkpoint).toHaveBeenCalledTimes(paths.length);
+  checkpoint.mockReset();
+  fs.rmdirSync(file("target"));
+  expect(observe()).toEqual(paths.map((_, i) => i === 1 || i === 3));
+  check.mockReturnValueOnce(false);
+  expect(observe()).toEqual(paths.map((_, i) => i === 1 || i === 3));
+  checkpoint.mockImplementationOnce(() => { throw new Error("cancel"); });
+  expect(observe).toThrow("cancel");
+  check.mockClear();
+  view.directoryExists = () => true;
+  expect(observe()).toBeNull();
+  expect(check).not.toHaveBeenCalled();
+});
+
 test("one live listing proves child misses and ordinary non-directories, never the next proof", () => {
   const { rootDir, host, file, checkpoint } = fixture();
   const source = file("page.ts");

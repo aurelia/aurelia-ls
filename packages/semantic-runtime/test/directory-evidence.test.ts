@@ -126,3 +126,27 @@ test('a directory does not shadow a later module, including scalar and grouped f
   fs.mkdirSync(candidate);
   expect(changed()).toEqual([]);
 });
+
+test('a source-world check samples one parent across interleaved folders and their source files', () => {
+  const { rootDir, file } = fixture();
+  fs.writeFileSync(file('aurelia.project.json'), '{"version":1}');
+  for (let i = 0; i < 12; i++) {
+    fs.mkdirSync(file('area-' + i));
+    fs.writeFileSync(file('area-' + i + '/index.ts'), '');
+  }
+  const world = resolveSemanticSourceWorld({ rootDir });
+  const sample = vi.spyOn(DirectoryEvidence, 'siblings');
+  expect(world.receipt.validate().isCurrent).toBe(true);
+  expect(sample).toHaveBeenCalledOnce();
+  expect(sample.mock.calls[0]![1]).toBe(12);
+  fs.unlinkSync(file('area-8/index.ts'));
+  fs.rmdirSync(file('area-8'));
+  fs.writeFileSync(file('area-8'), '');
+  const changed = world.receipt.validate();
+  expect(changed.changedReadKeys).toEqual(expect.arrayContaining([
+    expect.stringMatching(/directory-existence:.*\/area-8$/),
+    expect.stringMatching(/file-existence:.*\/area-8\/index.ts$/),
+  ]));
+  expect(world.resolveCurrent().sourceWorld.projects[0]?.sourceFiles.map(row => row.path))
+    .not.toContain('area-8/index.ts');
+});
