@@ -10,6 +10,7 @@ import {
   type SemanticProjectShape,
 } from '../boot/project-shape.js';
 import { safeIsDirectory } from '../boot/host-files.js';
+import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
 import {
   SemanticRuntimeProjectInputAuthority,
   SemanticRuntimeProjectInputRead,
@@ -520,6 +521,7 @@ import {
   SemanticRuntimeAnalysisLifetimeAuthority,
   type SemanticRuntimeAnalysisReceipt,
   SemanticRuntimeAnalysisReceiptBuilder,
+  rejectedInputProof,
   semanticRuntimeAnalysisReceiptFor,
 } from './analysis-receipt.js';
 import type { SemanticAnswerTransaction } from './analysis-answer-transaction.js';
@@ -598,6 +600,15 @@ interface SemanticAppCachePreflight {
   readonly usingWiderGraph: boolean;
   /** Presence selects the standalone compact compiler product, even on a miss. */
   readonly ownership?: AureliaTemplateOwnershipGeneration | null;
+}
+
+interface RoutedAppPreflight extends SemanticAppCachePreflight {
+  readonly canonicalRequest: SemanticRuntimeAppQueryRequest;
+}
+
+interface CursorProposal extends RoutedAppPreflight {
+  readonly cachedApp: SemanticApp;
+  readonly cacheKey: string;
 }
 
 type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references';
@@ -683,6 +694,7 @@ export class SemanticRuntime {
   }>();
   private readonly appsByCacheKey = new Map<string, SemanticApp>();
   private readonly lastDocumentByGeneration = new WeakMap<ComputationGenerationReference, string>();
+  private readonly diagnosticPlans = new WeakMap<SemanticApp, SemanticAppOpenPlan>();
   // Only previously answered diagnostics, not the set of open editors.
   // Neither the old inputs nor any document or app is kept alive here.
   private readonly diagnosticDemand = new Map<string, {
@@ -1847,6 +1859,8 @@ export class SemanticRuntime {
   }
 
   async answerAppQuery(request: SemanticRuntimeAppQueryRequest): Promise<SemanticRuntimeAnswer<unknown>> {
+    const cursor = ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)?.takeFirstCursor(request);
+    if (cursor) request = cursor;
     const catalogRow = semanticAppQueryCatalogRow(request.kind);
     const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(
       request.inquiryProfile ?? defaultInquiryProfileForRoutedAppQuery(request),
@@ -1857,7 +1871,7 @@ export class SemanticRuntime {
       const result = this.answerWorkspaceQuery(query, refusal, inquiryProfile, request.pagePolicy ?? null, null);
       return refusal ? result : projectSemanticAppQueryContinuations(query, result);
     }
-    if (!isAppWorldFreeAppQuery(request)) return this.answerAppWorldQuery(request, catalogRow, inquiryProfile);
+    if (!isAppWorldFreeAppQuery(request)) return this.answerAppWorldQuery(request, catalogRow, inquiryProfile, cursor != null);
 
     const plan = this.planOpenApp({
       projectKey: request.projectKey,
@@ -2108,18 +2122,91 @@ export class SemanticRuntime {
     demands.files.set(subject, new WeakRef(token));
   }
 
+  /** Reuse a previous document selection, never an answer or a previous
+   * validation. No new project, app or template may be acquired on this path. */
+  private cursorProposal(request: SemanticRuntimeAppQueryRequest): CursorProposal | null {
+    if (request.kind !== SemanticAppQueryKind.TemplateCursorInfo || request.inquiryProfile !== 'lsp-cursor'
+      || request.appRetention !== 'retain-app' || request.includeAuthoringTemplates !== true
+      || request.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation || request.projectKey != null
+      || request.templateAnalysisBreadth != null && request.templateAnalysisBreadth !== SemanticTemplateAnalysisBreadth.ResourceLocal
+      || request.applicationEntrypointPolicy != null && request.applicationEntrypointPolicy !== SemanticApplicationEntrypointPolicy.RequireSingleGraph
+      || request.telemetry != null || request.routerComparison != null || request.sourceFilePath == null
+      || request.sourceFilePath !== request.cursor?.filePath || !request.sourceFilePath.endsWith('.html')
+      || this.activeAnalysisTransactions.size || this.activePlanningReadCollectors.length) return null;
+
+    const source = normalizeSourceFilePathOption(request.sourceFilePath);
+    if (!source) return null;
+    const project = this.selectProjectForSourceFile(source);
+    const input = this.workspace.projectInputAuthority.admittedProject(project);
+    if (!input) return null;
+    for (const [cacheKey, app] of this.appsByCacheKey) {
+      const plan = this.diagnosticPlans.get(app);
+      if (!plan?.documentDemand || plan.project.inputGeneration !== input
+        || plan.project.sourceFiles !== project.sourceFiles) continue;
+      const admitted = this.appAnalysisComputations.authorityFor(project.projectKey).committed();
+      if (!admitted?.currentnessWitness.isCurrent()
+        || admitted.computationAuthority !== app.analysisGenerationReference) return null;
+      const canonicalRequest = canonicalizeRuntimeAppQueryRequest(plan.project, request);
+      if (editorTemplateSubject(plan, canonicalRequest) !== plan.documentDemand.subject) return null;
+      return { cachedApp: app, cacheKey, plan, canonicalRequest, usingWiderGraph: cacheKey !== appCacheKey(plan) };
+    }
+    return null;
+  }
+
   private answerAppWorldQuery(
     request: SemanticRuntimeAppQueryRequest,
     catalogRow: SemanticAppQueryCatalogRow,
     inquiryProfile: SemanticRuntimeInquiryProfile,
+    managedEntry = false,
   ): SemanticRuntimeAnswer<unknown> {
     assertCompatibleRoutedAppRetention(request);
     const routedAnswerStartedAt = request.telemetry == null ? null : performance.now();
     const typeSystemDependencyCacheClearPolicy = normalizeTypeSystemDependencyCacheClearPolicy(
       typeSystemDependencyCacheClearPolicyForRoutedQuery(request, inquiryProfile),
     );
-    const cachePreflight = observeSemanticRuntimePhase('app-preflight', () =>
-      this.routedAppPreflight(request, catalogRow, inquiryProfile));
+    const acquire = () => this.routedAppPreflight(request, catalogRow, inquiryProfile);
+    const preflight = observeSemanticRuntimePhase('app-preflight', () => {
+      const proposal = managedEntry ? this.cursorProposal(request) : null;
+      return proposal ? { proposal } : { ordinary: acquire() };
+    });
+    const answer = (plan: RoutedAppPreflight, coverage?: AnalysisClaimInputs['requireInputCoverage']) =>
+      this.answerRoutedPreflight(request, catalogRow, inquiryProfile, routedAnswerStartedAt,
+        typeSystemDependencyCacheClearPolicy, plan, coverage);
+    if (!preflight.proposal) return answer(preflight.ordinary);
+
+    const candidate = preflight.proposal;
+    const generation = candidate.plan.project.inputGeneration;
+    let checking: SemanticRuntimeAnalysisReceipt | undefined;
+    try {
+      const trial = generation.tryReadExisting(probe => answer(candidate, receipt => {
+        probe.requireCoveredBy(receipt.projectInputReads);
+        checking = receipt;
+      }));
+      if (trial != null) {
+        if (this.appsByCacheKey.get(candidate.cacheKey) === candidate.cachedApp) {
+          this.cachedAppHit(candidate.cacheKey, candidate.cachedApp);
+        }
+        return trial.value;
+      }
+    } catch (error) {
+      if (!checking || !generation.isCurrent() || !rejectedInputProof(checking, error)) throw error;
+    }
+    // Nothing reached the caller. A changed input can require a different
+    // workspace, not just another app. Never reacquire across that boundary
+    // or repeat a completion observer, mapper or consumer callback.
+    ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)!.requireCurrentForReacquisition();
+    return answer(acquire());
+  }
+
+  private answerRoutedPreflight(
+    request: SemanticRuntimeAppQueryRequest,
+    catalogRow: SemanticAppQueryCatalogRow,
+    inquiryProfile: SemanticRuntimeInquiryProfile,
+    routedAnswerStartedAt: number | null,
+    typeSystemDependencyCacheClearPolicy: SemanticTypeSystemDependencyCacheClearPolicy,
+    cachePreflight: RoutedAppPreflight,
+    requireInputCoverage?: AnalysisClaimInputs['requireInputCoverage'],
+  ): SemanticRuntimeAnswer<unknown> {
     const plan = cachePreflight.plan;
     const cachedBefore = cachePreflight.cachedApp;
     const disposeApp = shouldDisposeAppAfterRoutedQuery(request, inquiryProfile)
@@ -2151,6 +2238,7 @@ export class SemanticRuntime {
         queryKind: canonicalRequest.kind,
         queryKey: semanticRuntimeRoutedAppQueryKey(canonicalRequest, plan),
         responsePolicyKey: classifyOwnership ? JSON.stringify(['ownership-analysis', policyKey]) : policyKey,
+        requireInputCoverage,
         locusKey: semanticAppQueryLocusKey(plan.project.projectKey, canonicalRequest),
         epochKeys: semanticRuntimeRoutedAppQueryEpochKeys(
           this.workspace.workspaceKey,
@@ -2207,6 +2295,9 @@ export class SemanticRuntime {
         || result.selection === SemanticRuntimeAnswerSelection.NotApplicable)) {
       this.lastDocumentByGeneration.set(app.analysisGenerationReference, plan.documentDemand.subject);
       if (canonicalRequest.kind === SemanticAppQueryKind.AppDiagnostics && inquiryProfile === 'lsp-diagnostics') {
+        if (plan.planningReads.length === 0 && plan.analysisDepth === SemanticAppAnalysisDepth.BindingObservation) {
+          this.diagnosticPlans.set(app, { ...plan, telemetry: null });
+        }
         this.rememberDiagnostic(plan.project, plan.documentDemand.subject, app, cachedBefore != null);
       }
     }

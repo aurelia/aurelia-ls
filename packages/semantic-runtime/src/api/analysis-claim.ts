@@ -28,6 +28,8 @@ export interface AnalysisClaimInputs {
   readonly readComputationGenerations?: () => readonly ComputationGenerationReference[];
   readonly additionalReads?: () => readonly SemanticRuntimeProjectInputRead[];
   readonly signal?: AbortSignal;
+  /** Before a fresh root lease can validate, it must cover every provisional read. */
+  readonly requireInputCoverage?: (receipt: SemanticRuntimeAnalysisReceipt) => void;
   readonly shouldReuseRetainedAnswer?: () => boolean;
   readonly disposeAnswerSideEffects?: (transaction: SemanticAnswerTransaction) => QueryClaimAnswerDisposalSummary | null;
 }
@@ -74,9 +76,20 @@ export function answerAnalysisClaim<T>(
   const boundary: QueryClaimAnswerBoundary = {
     answerTransaction,
     requiredAnswerLeaseKind: SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND,
-    shouldReuseRetainedAnswer: inputs.shouldReuseRetainedAnswer,
+    // An optimistic first read has to seal its own root proof. Retained
+    // answers use a different protocol that does not invoke sealAnswerLease.
+    shouldReuseRetainedAnswer: inputs.requireInputCoverage ? () => false : inputs.shouldReuseRetainedAnswer,
     composeRetainedAnswerLease: lease => runtime.composeRetainedAnalysisReceipt(builder, requireAnalysisReceipt(lease)),
-    sealAnswerLease: seal,
+    sealAnswerLease: inputs.requireInputCoverage == null ? seal : () => {
+      const receipt = seal();
+      try {
+        inputs.requireInputCoverage!(receipt);
+        return receipt;
+      } catch (error) {
+        receipt.dispose();
+        throw error;
+      }
+    },
     observeAnswerLease: lease => {
       delivery.receipt = transaction.observeReceipt(builder, requireAnalysisReceipt(lease));
     },

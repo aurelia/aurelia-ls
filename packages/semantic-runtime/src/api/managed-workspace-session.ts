@@ -465,14 +465,18 @@ export class ManagedSemanticWorkspaceSession {
     // The reader is already pinned. Setup failures must let a queued writer drain too.
     try {
       const receiptBuilder = incarnation.runtime.createAnalysisReceiptBuilder();
+      const operationScope = new ManagedSemanticWorkspaceOperationScope(this, incarnation.runtime.workspace.store, () => {
+        const stale = this.observeIncarnationCurrentness(incarnation);
+        if (stale != null) throw sourceWorldStaleError(stale);
+      });
       const context = new ManagedSemanticWorkspaceOperationContextScope(
         incarnation.runtime,
         receiptBuilder,
         incarnation.sourceWorld.sourceWorldRevision,
+        operationScope,
       );
       let result!: TResult;
       try {
-        const operationScope = new ManagedSemanticWorkspaceOperationScope(this, incarnation.runtime.workspace.store);
         try {
           let callbackFailure: unknown;
           let callbackFailed = false;
@@ -809,6 +813,7 @@ class ManagedSemanticWorkspaceOperationContextScope implements ManagedSemanticWo
     runtime: SemanticRuntime,
     private readonly receiptBuilder: SemanticRuntimeAnalysisReceiptBuilder,
     readonly sourceWorldRevision: string,
+    private readonly operationScope: ManagedSemanticWorkspaceOperationScope,
   ) {
     const projects = runtime.workspace.projects;
     this.hasProject = projectKey => {
@@ -817,6 +822,7 @@ class ManagedSemanticWorkspaceOperationContextScope implements ManagedSemanticWo
     };
     this.runtime = managedSemanticWorkspaceRuntimeReadFacade(
       runtime,
+      operationScope,
       (action) => this.requireOpen(action),
       (result) => this.observeRuntimeCallResult(result),
     );
@@ -834,6 +840,7 @@ class ManagedSemanticWorkspaceOperationContextScope implements ManagedSemanticWo
       );
     }
     this.receiptBuilder.observeReceipt(receipt);
+    this.operationScope.composedEarlierAnswer();
     return answer;
   };
 
@@ -845,7 +852,9 @@ class ManagedSemanticWorkspaceOperationContextScope implements ManagedSemanticWo
   readonly tryAbsorbReceipt = (receipt: ManagedSemanticWorkspaceOperationReceipt): boolean => {
     this.requireOpen('absorb a retained operation receipt');
     const analysisReceipt = managedSemanticWorkspaceAnalysisReceipts.get(receipt);
-    return analysisReceipt != null && this.receiptBuilder.tryObserveReceipt(analysisReceipt);
+    if (analysisReceipt == null || !this.receiptBuilder.tryObserveReceipt(analysisReceipt)) return false;
+    this.operationScope.composedEarlierAnswer();
+    return true;
   };
 
   close(): void {
@@ -1117,6 +1126,7 @@ const managedRuntimeReadPropertySet = new Set<PropertyKey>(MANAGED_RUNTIME_READ_
 
 function managedSemanticWorkspaceRuntimeReadFacade(
   runtime: SemanticRuntime,
+  operationScope: ManagedSemanticWorkspaceOperationScope,
   requireOpen: (action: string) => void,
   observeResult: (result: unknown) => unknown,
 ): ManagedSemanticWorkspaceRuntimeReadFacade {
@@ -1126,7 +1136,11 @@ function managedSemanticWorkspaceRuntimeReadFacade(
     Object.defineProperty(target, property, {
       value: (...args: unknown[]): unknown => {
         requireOpen(`call runtime method '${property}'`);
-        return observeResult(Reflect.apply(method, runtime, args));
+        const invoke = () => Reflect.apply(method, runtime, args);
+        // The editor's boot-only ownership prelude has no app inputs or
+        // app generation. Its own receipt remains in the operation proof.
+        return observeResult(property === 'authoredSourceOwnership' ? invoke()
+          : operationScope.invokeRead(property === 'answerAppQuery' ? args[0] : undefined, invoke));
       },
       enumerable: true,
       configurable: false,

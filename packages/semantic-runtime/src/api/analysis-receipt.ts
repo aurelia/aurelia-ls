@@ -31,6 +31,14 @@ import {
 
 export const SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND = 'semantic-runtime-analysis-receipt/1' as const;
 
+// Only this receipt's own negative validation may retire an unissued
+// proposal. A nested call or host callback can throw the same error class.
+const inputFailures = new WeakMap<SemanticRuntimeAnalysisReceipt, SemanticRuntimeAnalysisCurrentnessError>();
+
+export function rejectedInputProof(receipt: SemanticRuntimeAnalysisReceipt, error: unknown): boolean {
+  return error != null && inputFailures.get(receipt) === error;
+}
+
 /** Opaque graph leases also need to be genuine runtime receipts before we can compose their reads. */
 export function requireAnalysisReceipt(lease: QueryClaimAnswerLease): SemanticRuntimeAnalysisReceipt {
   if (!(lease instanceof SemanticRuntimeAnalysisReceipt)) {
@@ -210,7 +218,7 @@ export class SemanticRuntimeAnalysisReceipt implements QueryClaimAnswerLease {
       return;
     }
     const runtimeIncarnationChanged = !validation.runtimeIncarnationCurrent;
-    throw new SemanticRuntimeAnalysisCurrentnessError({
+    const failure = new SemanticRuntimeAnalysisCurrentnessError({
       message: runtimeIncarnationChanged
         ? `Query answer lease '${this.kind}' belongs to a semantic-runtime incarnation that is no longer current.`
         : `Query answer lease '${this.kind}' has analysis inputs that are no longer current.`,
@@ -225,6 +233,8 @@ export class SemanticRuntimeAnalysisReceipt implements QueryClaimAnswerLease {
       changedFacets: validation.changedFacets,
       changedSemanticFactKeys: validation.changedSemanticFactKeys,
     });
+    if (!runtimeIncarnationChanged && validation.changedReadKeys.length) inputFailures.set(this, failure);
+    throw failure;
   }
 
   /** Independent proof for an answer envelope or enclosing operation; ownership never aliases the graph lease. */
