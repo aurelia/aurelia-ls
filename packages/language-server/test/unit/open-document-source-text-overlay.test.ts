@@ -81,6 +81,40 @@ afterEach(() => {
 });
 
 describe("OpenDocumentSourceTextOverlay", () => {
+  test("existence continuity is one direct script presentation, not a path or a version", () => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "editor-grant-")));
+    temporaryRoots.push(root);
+    const file = path.join(root, "page.ts");
+    fs.writeFileSync(file, "disk");
+    const uris = new WorkspaceDocumentUris();
+    uris.configure(pathToFileURL(root).href);
+    const store = new DirectDocumentStore();
+    const overlay = new OpenDocumentSourceTextOverlay(store, uris);
+    const document = TextDocument.create(uris.uriForHostPath(file), "typescript", 1, "draft");
+    const grant = () => overlay.authorityForRead({ kind: SemanticRuntimeProjectInputReadKind.FileExistence, fileName: file });
+    store.add(document);
+    const first = grant();
+    expect(first?.mode).toBe(SemanticRuntimeProjectInputCurrentnessMode.PushObserved);
+    expect(grant()).toBe(first);
+    store.add(TextDocument.update(document, [{ text: "draft" }], 2));
+    const next = grant();
+    expect(next).not.toBe(first);
+    store.remove(document.uri);
+    expect(grant()).toBeNull();
+    store.add(document);
+    const reopened = grant();
+    expect(reopened).not.toBe(next);
+    expect(grant()).toBe(reopened);
+    const alias = document.uri.replace("page.ts", "%70age.ts");
+    store.add(TextDocument.create(alias, "typescript", 2, "other draft"));
+    expect(grant()).not.toBe(reopened);
+    store.remove(alias);
+    expect(grant()).not.toBe(reopened);
+    const before = grant();
+    overlay.reindexOpenDocuments();
+    expect(grant()).not.toBe(before);
+  });
+
   test("diagnostic demand belongs only to one still-open, unchanged template presentation", () => {
     const root = path.resolve("workspace/open-document-overlay");
     const file = path.join(root, "app.html");

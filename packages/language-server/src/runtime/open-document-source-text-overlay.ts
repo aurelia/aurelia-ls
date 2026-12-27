@@ -4,6 +4,7 @@ import type { TextDocument } from "vscode-languageserver-textdocument";
 import type { Position } from "vscode-languageserver/node";
 import {
   maybeImperativeNavigationTarget,
+  SemanticRuntimeProjectInputAuthority,
   SemanticRuntimeProjectInputCurrentnessMode,
   SemanticRuntimeProjectInputReadKind,
   type SemanticRuntimeProjectInputCurrentnessPolicy,
@@ -29,6 +30,7 @@ export type OpenTextDocumentListener = (
 interface IndexedOpenDocument {
   readonly document: TextDocument;
   readonly identity: object;
+  existence?: ReturnType<typeof SemanticRuntimeProjectInputAuthority.fileExistenceGrant>;
   readonly canonicalKey: string;
   readonly directLeaf: string | null;
   /** Pin the link at open: a later junction replacement must not move this buffer's edits. */
@@ -120,6 +122,7 @@ export class OpenDocumentSourceTextOverlay implements
   /** Reproject the bounded open set after the workspace URI space changes. */
   reindexOpenDocuments(): void {
     const previous = new Map(this.documentsByUri);
+    for (const indexed of previous.values()) revokeExistence(indexed);
     this.documentsByUri.clear();
     this.documentsByCanonicalKey.clear();
     this.directLeafCounts.clear();
@@ -339,9 +342,21 @@ export class OpenDocumentSourceTextOverlay implements
     // preserveSymlinks or a paths mapping can make the locator itself the checker's
     // identity. A junction can move without a document event even for a direct hit.
     const direct = this.openDocumentForFileName(descriptor.fileName);
-    return direct == null || this.pins.get(direct)?.linked || !isAnalyzedSourceDocumentUri(descriptor.fileName)
-      ? null
-      : { mode: SemanticRuntimeProjectInputCurrentnessMode.PushObserved } as const;
+    if (direct == null || this.pins.get(direct)?.linked || !isAnalyzedSourceDocumentUri(descriptor.fileName)) return null;
+    const mode = SemanticRuntimeProjectInputCurrentnessMode.PushObserved;
+    if (descriptor.kind === SemanticRuntimeProjectInputReadKind.FileExistence && !isTemplateDocument(direct)) {
+      const indexed = this.documentsByUri.get(direct.uri);
+      if (indexed?.document === direct && indexed.physical?.workspacePath != null && !this.isShared(indexed)) {
+        // A silent link replacement cannot inherit a previously direct grant.
+        const source = workspacePhysicalSource(this.documentUris, descriptor.fileName);
+        if (source?.key === indexed.physical.key && !source.linked) {
+          indexed.existence ??= SemanticRuntimeProjectInputAuthority.fileExistenceGrant();
+          return indexed.existence.currentness;
+        }
+        revokeExistence(indexed);
+      }
+    }
+    return { mode } as const;
   }
 
   /** Revalidate a pinned link without changing which file the draft belongs to. */
@@ -397,6 +412,7 @@ export class OpenDocumentSourceTextOverlay implements
     if (physical?.workspacePath != null) {
       let linked = this.physicalDocuments.get(physical.key);
       if (linked == null) this.physicalDocuments.set(physical.key, linked = new Set());
+      for (const alias of linked) revokeExistence(alias);
       linked.add(indexed);
       countLeaf(this.physicalLeafCounts, physical.leaf, 1);
     }
@@ -409,6 +425,7 @@ export class OpenDocumentSourceTextOverlay implements
       });
       return;
     }
+    for (const alias of bucket.aliases.values()) revokeExistence(alias);
     bucket.aliases.set(document.uri, indexed);
     bucket.current = indexed;
   }
@@ -416,6 +433,7 @@ export class OpenDocumentSourceTextOverlay implements
   private close(uri: string): void {
     const indexed = this.documentsByUri.get(uri);
     if (indexed == null) return;
+    revokeExistence(indexed);
     this.documentsByUri.delete(uri);
     if (indexed.directLeaf != null) countLeaf(this.directLeafCounts, indexed.directLeaf, -1);
     const physical = indexed.physical;
@@ -465,6 +483,11 @@ function workspacePhysicalSource(
 export function linkedWorkspaceTarget(uris: WorkspaceDocumentUris, fileName: string): string | null {
   const target = workspacePhysicalSource(uris, fileName)?.workspacePath;
   return target != null && !uris.sameDocument(target, fileName) ? target : null;
+}
+
+function revokeExistence(indexed: IndexedOpenDocument): void {
+  indexed.existence?.revoke();
+  indexed.existence = undefined;
 }
 
 function latestOpenDocument(

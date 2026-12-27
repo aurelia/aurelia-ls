@@ -277,6 +277,10 @@ const PUSH_OBSERVED_CURRENTNESS: SemanticRuntimeProjectInputPushObservedCurrentn
   mode: SemanticRuntimeProjectInputCurrentnessMode.PushObserved,
 });
 
+// A grant is the exact push classification issued to one owner. It contains
+// no editor reference or callback. A revoked grant can never become current.
+const existenceGrants = new WeakMap<SemanticRuntimeProjectInputPushObservedCurrentness, boolean>();
+
 /** Exact positive or negative host read retained by one project-input generation. */
 export class SemanticRuntimeProjectInputRead implements ComputationRead {
   readonly domain = 'project-input';
@@ -359,21 +363,37 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
   /**
    * @internal A retained checker can contribute the old sample after an exact
    * rebase. Keep the current, actually borrowed observation in that one case.
-   * Both represent the same mutable pull and still require live validation.
+   * This selects evidence; it never replaces live validation.
    */
-  canReplaceSupersededPull(next: SemanticRuntimeProjectInputRead): boolean {
+  canReplaceSupersededObservation(next: SemanticRuntimeProjectInputRead): boolean {
     return this !== next
       && this.authority === next.authority
       && this.capturedOwner != null && this.capturedOwner === next.capturedOwner
-      && this.currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated
-      && next.currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated
       && inputProbes.get(this.currentnessWitness)?.borrowed.has(this) === true
       && this.currentnessWitness.isCurrent() && !next.currentnessWitness.isCurrent()
       && this.readKey === next.readKey && this.observedRevision === next.observedRevision
       && descriptorPath(this.descriptor) === descriptorPath(next.descriptor)
       && sameProjectInputReadDescriptor(this.descriptor, next.descriptor)
       && sameProjectInputReadValue(this.value, next.value)
-      && !this.authority.mayHaveChanged(next.descriptor, next.observedEventSequence);
+      && !this.authority.mayHaveChanged(next.descriptor, next.observedEventSequence)
+      && this.sameObservationOwner(next);
+  }
+
+  private sameObservationOwner(next: SemanticRuntimeProjectInputRead): boolean {
+    const current = this.currentnessAuthority;
+    const previous = next.currentnessAuthority;
+    if (current.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated) {
+      return previous.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated;
+    }
+    // Ordinary file-value events need not affect existence. They *do*
+    // prevent us from assuming an editor's old and new grants are one.
+    return this.descriptor.kind === SemanticRuntimeProjectInputReadKind.FileExistence && this.value === true
+      && current.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
+      && previous.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved
+      && current === previous && existenceGrants.get(current) === true
+      && !this.authority.mayHaveChanged(projectInputFileDescriptor(
+        SemanticRuntimeProjectInputReadKind.FileContent, this.descriptor.fileName,
+      ), next.observedEventSequence);
   }
 
   /** Re-capture this exact input under a specific current project generation. */
@@ -1142,6 +1162,17 @@ export class SemanticRuntimeProjectInputAuthority {
   private readonly workspaces = new Map<string, InputGenerationSlot<SemanticRuntimeWorkspaceInputGeneration>>();
   private events = new ProjectInputEvents();
 
+  /**
+   * Issue a host-owned grant for a single positive file-existence observation.
+   * Revoke on any edit or change of ownership, including ambiguity, even if
+   * bytes still match. This supplements, never replaces, ordinary events.
+   */
+  static fileExistenceGrant() {
+    const currentness = Object.freeze({ ...PUSH_OBSERVED_CURRENTNESS });
+    existenceGrants.set(currentness, true);
+    return { currentness, revoke: () => { existenceGrants.set(currentness, false); } };
+  }
+
   constructor(
     /** Uncaptured host used for workspace topology before project generations exist. */
     readonly host: SemanticRuntimeProjectInputHost = nodeSemanticRuntimeProjectInputHost,
@@ -1537,7 +1568,7 @@ function normalizeProjectInputReadCurrentness(
     case SemanticRuntimeProjectInputCurrentnessMode.PullValidated:
       return PULL_VALIDATED_CURRENTNESS;
     case SemanticRuntimeProjectInputCurrentnessMode.PushObserved:
-      return PUSH_OBSERVED_CURRENTNESS;
+      return existenceGrants.has(currentness) ? currentness : PUSH_OBSERVED_CURRENTNESS;
     case SemanticRuntimeProjectInputCurrentnessMode.SessionSnapshot: {
       const snapshotIdentity = currentness.snapshotIdentity;
       if (typeof snapshotIdentity !== 'string' || snapshotIdentity.trim().length === 0) {
@@ -1561,6 +1592,9 @@ function sameProjectInputReadCurrentness(
 ): boolean {
   if (left.mode !== right.mode) {
     return false;
+  }
+  if (left.mode === SemanticRuntimeProjectInputCurrentnessMode.PushObserved) {
+    return left === right && existenceGrants.get(left) !== false;
   }
   return left.mode !== SemanticRuntimeProjectInputCurrentnessMode.SessionSnapshot
     || right.mode === SemanticRuntimeProjectInputCurrentnessMode.SessionSnapshot

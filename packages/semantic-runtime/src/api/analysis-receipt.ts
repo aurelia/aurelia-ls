@@ -307,7 +307,7 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
       // An unchanged checker may predate the current HTML inputs. Its sealed
       // history must not displace a live, exactly equivalent observation
       // borrowed by this proposal. Keep ordinary receipt composition unchanged.
-      if (!fromCommittedGeneration || existing == null || existing === read || !existing.canReplaceSupersededPull(read)) {
+      if (!fromCommittedGeneration || existing == null || existing === read || !existing.canReplaceSupersededObservation(read)) {
         this.projectInputReadsByKey.set(read.readKey, read);
       }
       this.mutationOrdinal += 1;

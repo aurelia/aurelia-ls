@@ -161,19 +161,19 @@ describe('Existing project-input handoff', () => {
     current.host.readFile(file);
     const receipt = current.readRegisteredInputs();
     const loan = receipt[0]!;
-    expect(loan.canReplaceSupersededPull(original)).toBe(false);
+    expect(loan.canReplaceSupersededObservation(original)).toBe(false);
     expect(current.tryReadExisting(probe => {
-      expect(loan.canReplaceSupersededPull(original)).toBe(false);
+      expect(loan.canReplaceSupersededObservation(original)).toBe(false);
       current.host.readFile(file);
-      expect(loan.canReplaceSupersededPull(original)).toBe(true);
+      expect(loan.canReplaceSupersededObservation(original)).toBe(true);
       // Same bytes, same key, but not a committed observation of this owner.
       for (const read of [operation, ...[side, peer, foreign, differentRoot].flatMap(o => o.readRegisteredInputs())]) {
         expect(read.readKey).toBe(loan.readKey);
         expect(read.observedRevision).toBe(loan.observedRevision);
-        expect(loan.canReplaceSupersededPull(read)).toBe(false);
+        expect(loan.canReplaceSupersededObservation(read)).toBe(false);
       }
       probe.requireCoveredBy(receipt);
-      return loan.canReplaceSupersededPull(original);
+      return loan.canReplaceSupersededObservation(original);
     })).toEqual({ value: false });
   });
 
@@ -191,11 +191,42 @@ describe('Existing project-input handoff', () => {
     const reads = current.readRegisteredInputs();
     expect(current.tryReadExisting(probe => {
       for (const read of reads) current.observeScopedRead(read);
-      expect(reads[0]!.canReplaceSupersededPull(content!)).toBe(false);
-      expect(reads[1]!.canReplaceSupersededPull(exists!)).toBe(true);
-      expect(reads[2]!.canReplaceSupersededPull(alias!)).toBe(false);
+      expect(reads[0]!.canReplaceSupersededObservation(content!)).toBe(false);
+      expect(reads[1]!.canReplaceSupersededObservation(exists!)).toBe(true);
+      expect(reads[2]!.canReplaceSupersededObservation(alias!)).toBe(false);
       probe.requireCoveredBy(reads);
     })).not.toBeNull();
+  });
+
+  test('only a live, same-owner existence grant survives a checker rebase across an unrelated event', () => {
+    for (const change of ['template', 'source', 'replace', 'withdraw', 'negative', 'broad']) {
+      const { host } = fixture();
+      const first = SemanticRuntimeProjectInputAuthority.fileExistenceGrant();
+      let owner = first;
+      const authority = new SemanticRuntimeProjectInputAuthority(host, { authorityForRead: () => owner.currentness });
+      const old = authority.capture(project);
+      const name = change === 'negative' ? missing : file;
+      old.host.fileExists(name);
+      const prior = old.readRegisteredInputs()[0]!;
+      authority.advance(change === 'broad' ? null : [
+        changed(change === 'source' ? file : path.join(project.rootDir, 'leaf.html')),
+      ]);
+      if (change === 'replace') owner = SemanticRuntimeProjectInputAuthority.fileExistenceGrant();
+      const current = authority.capture(project);
+      current.host.fileExists(name);
+      const reads = current.readRegisteredInputs();
+      expect(current.tryReadExisting(probe => {
+        current.host.fileExists(name);
+        if (change === 'withdraw') first.revoke();
+        expect(reads[0]!.canReplaceSupersededObservation(prior), change).toBe(change === 'template');
+        probe.requireCoveredBy(reads);
+      })).not.toBeNull();
+      // Even if a caller holds onto an expired grant, a fresh proof must
+      // consult the actual host, not the historical observation.
+      owner.revoke();
+      vi.spyOn(host, 'fileExists').mockReturnValue(change === 'negative');
+      expect(reads[0]!.validateObservedValue().isCurrent).toBe(false);
+    }
   });
 
   test('an active loan cannot replace changed bytes or carry policy evidence between generations', () => {
@@ -224,7 +255,7 @@ describe('Existing project-input handoff', () => {
       expect(current.tryReadExisting(probe => {
         current.host.readFile(file);
         const reads = current.readRegisteredInputs();
-        expect(reads[0]!.canReplaceSupersededPull(oldRead)).toBe(false);
+        expect(reads[0]!.canReplaceSupersededObservation(oldRead)).toBe(false);
         probe.requireCoveredBy(reads);
       })).not.toBeNull();
     }
