@@ -5,6 +5,7 @@ import { untilContextCancellation } from "./context-readiness.js";
 import { beginReadWait, markReadWithdrawal, type ReadWithdrawal } from "./editor-request-timing.js";
 import type { WatchImpact } from "./watch-impact.js";
 import { isContentModifiedError } from "./lsp-facade.js";
+import { StartupOwnership } from "./startup-ownership.js";
 
 // Bound waiting for local forwarding, not CPU work in the server.
 const SEND_WAIT_MS = 1_000;
@@ -40,6 +41,7 @@ const invocation = new AsyncLocalStorage<Attempt>();
  * SDK has ordered the notification on the connection. In particular a
  * second read at that revision can still overtake a pending didChange. */
 export class EditorReadDelivery {
+  readonly startup = new StartupOwnership();
   #revision = 0;
   #uncertain = 0;
   readonly #connection = Symbol();

@@ -12,7 +12,7 @@ interface WaitingSources {
   readonly current: () => boolean;
   readonly accept: (result: RelatedFileSourcesResponse) => boolean;
   readonly observe: () => void;
-  offered: boolean;
+  offered?: symbol;
 }
 
 /**
@@ -38,7 +38,7 @@ export class RelatedSourceHandoff {
     if (!current()) return;
     return <T>(accept: (answer: T) => boolean) => {
       const read: WaitingSources = {
-        document, previousResultId: request?.previousResultId, offered: false,
+        document, previousResultId: request?.previousResultId,
         current: () => this.#pending === read && !token.isCancellationRequested && current(),
         // The SDK's generic middleware doesn't narrow T by request method.
         accept: result => accept(result as T),
@@ -51,11 +51,13 @@ export class RelatedSourceHandoff {
 
   send<P, R>(active: ActiveTemplateOwnership, params: P, send: (params: P) => Promise<R>): Promise<R> {
     const read = this.#pending;
-    if (!read || read.offered || active.document !== read.document || !read.current()
+    // A timed-out startup attempt can be replaced exactly once. The keys
+    // must still be parked under their own original lease and deadline.
+    if (!read || (read.offered && read.offered !== active.replaces) || active.document !== read.document || !read.current()
       || active.token.isCancellationRequested || this.vscode.window.activeTextEditor?.document !== active.document) {
       return send(params);
     }
-    read.offered = true;
+    read.offered = active.turn;
     const documentVersion = read.document.version;
     const response = send({ ...params, relatedSources: { documentVersion, previousResultId: read.previousResultId } });
     // Observe the guarded answer before release of the active turn can send
@@ -64,7 +66,7 @@ export class RelatedSourceHandoff {
     void response.then(value => {
       const owner = value as SourceOwnershipResponse | null;
       const result = owner?.relatedSources;
-      if (owner?.templateOwned !== true || owner.owners?.length !== 1 || owner.owners[0]?.role !== "template"
+      if (read.offered !== active.turn || owner?.templateOwned !== true || owner.owners?.length !== 1 || owner.owners[0]?.role !== "template"
         || result?.documentVersion !== documentVersion || typeof result.resultId !== "string" || !result.resultId
         || (result.uris === null ? result.resultId !== read.previousResultId
           : !Array.isArray(result.uris) || result.uris.some(uri => typeof uri !== "string"))

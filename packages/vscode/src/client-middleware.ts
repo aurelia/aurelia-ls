@@ -11,6 +11,7 @@ import {
   type ActiveNavigationProjection,
   type ActiveFormProjection,
   type HoverPolicy,
+  type RelatedFileSourcesParams,
   type TemplateCodeActionResolveRefusalKind,
 } from "@aurelia-ls/language-server/protocol";
 import {
@@ -27,7 +28,7 @@ import { activeOwnershipRead } from "./core/active-template-ownership.js";
 import { RelatedSourceHandoff } from "./core/related-source-handoff.js";
 import type { WatchImpact } from "./core/watch-impact.js";
 import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
-import { EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
+import { discoveryDeadline, EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
 import { untilContextCancellation } from "./core/context-readiness.js";
 import { sameDocumentUri } from "./core/uri-identity.js";
 import { unsynchronizedInput } from "./features/project-inputs.js";
@@ -393,13 +394,38 @@ function contextualRequests(
       || ("aureliaFormWrite" in value && value.aureliaFormWrite === true));
   return (type, params, token, next) => {
     const method = typeof type === "string" ? type : type.method;
+    if (method === "textDocument/hover" || method === "textDocument/diagnostic"
+      || method === AureliaProtocolRequest.ResourceInventory || method === AureliaProtocolRequest.AnalysisLimitations) {
+      const post = next;
+      next = (request, values, cancellation) => {
+        const startup = delivery().startup;
+        const reply = post(request, values, cancellation);
+        startup.issued(method, values, cancellation, reply);
+        return reply;
+      };
+    }
+    if (method === AureliaProtocolRequest.RelatedFileSources && token) {
+      const uris = (params as RelatedFileSourcesParams | undefined)?.sourceUris;
+      const doc = vscode.window?.activeTextEditor?.document;
+      const end = discoveryDeadline();
+      if (end != null && doc && TEMPLATE_LANGUAGE_IDS.has(doc.languageId) && Array.isArray(uris)
+        && uris.length === 1 && uris[0] === doc.uri.toString()) {
+        const key = doc.uri.toString();
+        const target = captureEditorTarget(vscode, client, { textDocument: { uri: key } }, doc);
+        const current = () => performance.now() < end && target.current() && vscode.window.activeTextEditor?.document === doc;
+        return delivery().startup.run(vscode, key, token, current, wire =>
+          observe ? observe(type, params, wire, next) : next(type, params, wire));
+      }
+    }
     if (method === AureliaProtocolRequest.SourceOwnership) {
       const active = activeOwnershipRead(params, token);
       if (active) {
         const key = active.document.uri.toString();
         const target = captureEditorTarget(vscode, client, { textDocument: { uri: key } }, active.document);
-        const dispatch = () => observe ? observe(type, params, token, next) : next(type, params, token);
         const current = () => target.current() && vscode.window.activeTextEditor?.document === active.document;
+        const reads = delivery();
+        const dispatch = () => reads.startup.run(vscode, key, active.token, current, wire =>
+          observe ? observe(type, params, wire, next) : next(type, params, wire), active);
         // The facade owns the retry budget. Never turn a withdrawn owner into
         // an authoritative "not owned", or retry an unrelated background read.
         const stale = () => new ResponseError(
@@ -410,7 +436,7 @@ function contextualRequests(
           markReadWithdrawal(target.retired() ? "session" : "presentation");
           return Promise.reject(stale());
         }
-        return delivery().read(method, {
+        return reads.read(method, {
           ...target, key, current, onAccepted: check => active.accept(check),
         }, token, dispatch).then(value => {
           if (value == null) throw stale();

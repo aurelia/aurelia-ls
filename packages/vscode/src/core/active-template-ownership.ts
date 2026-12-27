@@ -10,7 +10,13 @@ export class ActiveTemplateOwnership {
   #reading = false;
   #current?: () => boolean;
 
-  constructor(readonly document: TextDocument, readonly token: CancellationToken) {}
+  readonly turn = Symbol();
+  yielded = false;
+
+  constructor(
+    readonly document: TextDocument, readonly token: CancellationToken,
+    readonly startup = false, readonly replaces?: symbol,
+  ) {}
 
   async run<T>(send: () => Promise<T>): Promise<T> {
     this.#reading = true;

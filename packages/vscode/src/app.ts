@@ -221,12 +221,12 @@ export class ClientApp {
     }
   }
 
-  #queueContextTransition(ctx: ClientContext, retry = false): Promise<void> {
+  #queueContextTransition(ctx: ClientContext, retry = false, replaces?: symbol): Promise<void> {
     const request = ++this.#contextRequest;
     this.#cancelContextRequest();
     const cancellation = new ctx.vscode.CancellationTokenSource();
     this.#contextCancellation = cancellation;
-    const transition = this.#resolveContextTransition(ctx, request, cancellation, retry);
+    const transition = this.#resolveContextTransition(ctx, request, cancellation, retry, replaces);
     const settled = transition.catch((error) => {
       if (this.#ctx !== ctx && isContextCancellation(error)) return;
       ctx.logger.warn(`[client] context transition failed: ${errorMessage(error)}`);
@@ -261,12 +261,12 @@ export class ClientApp {
     }
   }
 
-  #scheduleContextReadinessRetry(ctx: ClientContext, request: number): void {
+  #scheduleContextReadinessRetry(ctx: ClientContext, request: number, replaces?: symbol): void {
     if (this.#contextReadinessRetry != null) return;
     this.#contextReadinessRetry = setTimeout(() => {
       this.#contextReadinessRetry = null;
       if (this.#ctx === ctx && this.#contextRequest === request) {
-        void this.#queueContextTransition(ctx, true);
+        void this.#queueContextTransition(ctx, true, replaces);
       }
     }, INITIAL_CONTEXT_RETRY_DELAY_MS);
   }
@@ -276,6 +276,7 @@ export class ClientApp {
     request: number,
     cancellation: CancellationTokenSource,
     retry: boolean,
+    replaces?: symbol,
   ): Promise<void> {
     const active = ctx.languageClient.hasSessions;
     const document = ctx.vscode.window.activeTextEditor?.document;
@@ -321,11 +322,11 @@ export class ClientApp {
         if (this.#contextCancellation !== cancellation || this.#ctx !== ctx) return;
         this.#ownershipReadinessChecked.set(session.client, session.incarnation);
         this.#cancelContextRequest();
-        this.#scheduleContextReadinessRetry(ctx, request);
+        this.#scheduleContextReadinessRetry(ctx, request, activeRead?.turn);
         ctx.logger.warn("[client] initial document ownership timed out; retrying once");
       }, INITIAL_CONTEXT_READINESS_TIMEOUT_MS);
       try {
-        activeRead = new ActiveTemplateOwnership(document, cancellation.token);
+        activeRead = new ActiveTemplateOwnership(document, cancellation.token, needsReadiness, replaces);
         ownership = await untilContextCancellation(
           activeRead.run(() => ctx.lsp.getSourceOwnership(uri, cancellation.token)),
           cancellation.token,

@@ -10,13 +10,13 @@ import {
 
 const MAX_READS = 48;
 const MAX_ATTEMPTS = 3;
-type Wait = "confirmation" | "passive" | "inactive" | "forwarding" | "retry" | "watch" | "admission";
+type Wait = "confirmation" | "passive" | "inactive" | "forwarding" | "retry" | "watch" | "admission" | "authoring";
 type Outcome = "pending" | "cancelled" | "withdrawn" | "rejected" | "empty" | "returned";
 
 // Classify the guard, never its input: no URI, configuration value, message or error.
 const withdrawalReasons = [
   "presentation", "session", "policy", "context", "input-changed", "input-uncertain",
-  "watch-changed", "watch-uncertain", "watch-pending", "stale-result", "other",
+  "watch-changed", "watch-uncertain", "watch-pending", "stale-result", "authoring", "other",
 ] as const;
 export type ReadWithdrawal = typeof withdrawalReasons[number];
 

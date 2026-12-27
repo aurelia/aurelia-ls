@@ -18,6 +18,12 @@ export function withDiscoveryDeadline<T>(request: () => Promise<T>): Promise<T> 
   return discovery.run({ deadline: performance.now() + MAX_QUEUE_WAIT_MS, attempted: false }, request);
 }
 
+/** Re-entering the same discovery call can only use its remaining time. */
+export function discoveryDeadline(): number | undefined {
+  const pending = discovery.getStore();
+  return pending?.attempted ? pending.deadline : undefined;
+}
+
 type Turn = "normal" | "foreground" | "inactive";
 type WhileWaiting<T> = (offer: (answer: T) => boolean) => () => void;
 interface Waiter {

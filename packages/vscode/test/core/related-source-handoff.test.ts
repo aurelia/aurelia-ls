@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { CancellationTokenSource, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import { createMiddleware } from "../../out/client-middleware.js";
 import { ActiveTemplateOwnership } from "../../out/core/active-template-ownership.js";
@@ -47,8 +47,8 @@ function fixture() {
   return {
     calls, doc, primary, secondary, release, snapshot,
     respond: (read: typeof reply) => { reply = read; },
-    current: () => new ActiveTemplateOwnership(doc as never, primary.token)
-      .run(() => facade.getSourceOwnership(uri, primary.token)),
+    current: (active = new ActiveTemplateOwnership(doc as never, primary.token)) =>
+      active.run(() => facade.getSourceOwnership(uri, active.token)),
     ordinary: () => facade.getSourceOwnership(uri, primary.token),
     read: (sourceUris = [uri], previous?: string) =>
       facade.getRelatedFileSources(session as never, secondary.token, previous, sourceUris),
@@ -63,6 +63,40 @@ function fixture() {
 }
 
 describe("visible Related sources at active ownership handoff", () => {
+  test.each(["same", "other", "edit", "expired"] as const)(
+    "only the exact startup replacement can carry a still parked key: %s", async kind => {
+      vi.useFakeTimers();
+      const h = fixture();
+      const replacement = new CancellationTokenSource();
+      let finish!: () => void;
+      const first = new Promise<void>(resolve => { finish = resolve; });
+      try {
+        const queued = h.read([uri], "previous");
+        const prior = new ActiveTemplateOwnership(h.doc as never, h.primary.token, true);
+        h.respond(async () => { await first; return { ...answer, relatedSources: { resultId: "obsolete", uris: [], documentVersion: 1 } }; });
+        const old = expect(h.current(prior)).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+        h.primary.cancel(); // Startup timer expired; Worker response not yet delivered.
+        if (kind === "edit") h.doc.version++;
+        if (kind === "expired") await vi.advanceTimersByTimeAsync(60_000);
+        const next = new ActiveTemplateOwnership(h.doc as never, replacement.token, false,
+          kind === "other" ? Symbol() : prior.turn);
+        h.respond(async () => ({ ...answer, relatedSources: { ...paired, documentVersion: 1 } }));
+        expect(await h.current(next)).toMatchObject(answer);
+        finish();
+        await old;
+        h.release();
+        expect(await queued).toEqual(kind === "same" ? paired : fallback);
+        const offers = h.calls.filter(c => c.method === owner).map(c => c.requested?.previousResultId);
+        expect(offers).toEqual(["previous", kind === "same" ? "previous" : undefined]);
+      } finally {
+        finish();
+        replacement.dispose();
+        await h.dispose();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   test("answers both real readers in one owner turn without inventing a second attempt", async () => {
     const h = fixture();
     try {

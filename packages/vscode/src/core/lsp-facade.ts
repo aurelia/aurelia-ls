@@ -1,5 +1,6 @@
 import type { CancellationToken, Disposable, WorkspaceEdit } from "vscode";
 import { withDiscoveryDeadline } from "./editor-read-window.js";
+import { activeOwnershipRead } from "./active-template-ownership.js";
 import type { EditorRequestTimings } from "./editor-request-timing.js";
 import { LSPErrorCodes, type PrepareRenameParams, type RenameParams } from "vscode-languageserver-protocol";
 import {
@@ -720,6 +721,7 @@ export class LspFacade implements Disposable {
     const rename = method === "textDocument/prepareRename" || method === "textDocument/rename"
       || method === AureliaProtocolRequest.RenameFromTypeScript;
     const context = rename ? { method } : { method, workspace: session.workspace.uri };
+    const owner = method === AureliaProtocolRequest.SourceOwnership ? activeOwnershipRead(params, token) : undefined;
     for (let attempt = 0; ; attempt += 1) {
       this.#assertSessionCurrent(session);
       const started = performance.now();
@@ -749,7 +751,7 @@ export class LspFacade implements Disposable {
         const requestCancelled = isRequestCancelledError(error);
         if (
           retryPolicy === "read-currentness"
-          && attempt < READ_CURRENTNESS_RETRY_LIMIT
+          && attempt + (owner?.yielded ? 1 : 0) < READ_CURRENTNESS_RETRY_LIMIT
           && !token?.isCancellationRequested
           && (isContentModifiedError(error) || requestCancelled)
         ) {
