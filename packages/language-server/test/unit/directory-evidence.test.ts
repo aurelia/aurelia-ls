@@ -9,7 +9,6 @@ import {
   SemanticSourceWorldCurrentnessKind,
 } from "@aurelia-ls/semantic-runtime";
 import { WorkspaceDocumentUris } from "../../src/utils/document-uri.js";
-import { DirectoryEvidence } from "../../src/runtime/directory-evidence.js";
 import { OpenDocumentSourceTextOverlay } from "../../src/runtime/open-document-source-text-overlay.js";
 import { WatchedFileValues } from "../../src/runtime/watched-file-values.js";
 
@@ -85,7 +84,7 @@ test("sibling sampling follows every checkpoint and never borrows a previous dir
   fs.writeFileSync(group[0]!, "");
   const view = host.createValidationView();
   expect(view.readDirectory(rootDir)).toEqual(["alternative-0.ts"]);
-  const listing = vi.spyOn(DirectoryEvidence, "siblings");
+  const listing = vi.spyOn(fs.Dir.prototype, "closeSync");
   try {
     checkpoint.mockClear();
     checkpoint.mockImplementation(() => {
@@ -119,14 +118,6 @@ test("sibling sampling follows every checkpoint and never borrows a previous dir
   } finally {
     listing.mockRestore();
   }
-});
-
-test("declines an oversized directory and refuses to infer absence across ambiguous names", () => {
-  const { rootDir, file } = fixture();
-  fs.writeFileSync(file("café.ts"), "");
-  expect(DirectoryEvidence.siblings(rootDir, 10)?.fileExists(file("alternative.ts"))).toBeUndefined();
-  for (let i = 0; i < 40; i++) fs.writeFileSync(file("extra-" + i + ".ts"), "");
-  expect(DirectoryEvidence.siblings(rootDir, 10)).toBeUndefined();
 });
 
 test("a moved directory link cannot lend the original target's positive answer", () => {

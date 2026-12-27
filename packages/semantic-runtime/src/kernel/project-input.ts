@@ -20,6 +20,7 @@ import {
   type GenerationAuthority,
   type GenerationCurrentnessWitness,
 } from './generation-authority.js';
+import { directoryInputView } from './directory-evidence.js';
 import { decodeSourceText, sourceTextContentRevision } from './source-text.js';
 
 /** Optional non-filesystem source values layered over the host filesystem, such as open editor documents. */
@@ -73,6 +74,16 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
     private readonly sourceTextOverlay: SemanticRuntimeSourceTextOverlay | null = null,
     private readonly beforeHostOperation: (() => void) | null = null,
   ) {}
+
+  /** @internal Explicit opt-in only. A custom file system may override any
+   * host method; inheriting this class must not opt it into disk listings. */
+  protected directoryView(
+    use: 'discovery' | 'validation',
+    prototype: SemanticRuntimeProjectInputHost = NodeSemanticRuntimeProjectInputHost.prototype,
+    observeExistence: (file: string, found: boolean) => boolean = (_file, found) => found,
+  ): SemanticRuntimeProjectInputHost {
+    return directoryInputView(this, use, this.sourceTextOverlay, this.beforeHostOperation, prototype, observeExistence);
+  }
 
   readFile(fileName: string): string | undefined {
     this.beforeHostOperation?.();
@@ -139,7 +150,19 @@ export class NodeSemanticRuntimeProjectInputHost implements SemanticRuntimeProje
   }
 }
 
-export const nodeSemanticRuntimeProjectInputHost = new NodeSemanticRuntimeProjectInputHost();
+// Only the built-in disk owner and explicitly participating hosts can lend
+// a listing. Never reuse a discovery view for another walk or a validation.
+class DiskProjectInputHost extends NodeSemanticRuntimeProjectInputHost {
+  createDiscoveryView(): SemanticRuntimeProjectInputHost {
+    return this.directoryView('discovery');
+  }
+
+  createValidationView(): SemanticRuntimeProjectInputHost {
+    return this.directoryView('validation');
+  }
+}
+
+export const nodeSemanticRuntimeProjectInputHost = new DiskProjectInputHost();
 
 /** Stable boot-level project identity used to capture a source/config generation. */
 export interface SemanticRuntimeProjectInputScope {
@@ -1264,6 +1287,8 @@ class ProjectInputEvents {
 
 /** Runtime-owned authority for capturing coherent project source/config generations. */
 export class SemanticRuntimeProjectInputAuthority {
+  /** Uncaptured host used for workspace topology before project generations exist. */
+  readonly host: SemanticRuntimeProjectInputHost;
   private readonly validationViews = new WeakMap<ComputationReadValidationScope, {
     readonly sequence: number;
     readonly view: SemanticRuntimeProjectInputHost;
@@ -1284,11 +1309,14 @@ export class SemanticRuntimeProjectInputAuthority {
   }
 
   constructor(
-    /** Uncaptured host used for workspace topology before project generations exist. */
-    readonly host: SemanticRuntimeProjectInputHost = nodeSemanticRuntimeProjectInputHost,
+    host?: SemanticRuntimeProjectInputHost,
     /** Exact-read evidence supplied by the host; every unclassified mutable read remains pull-validated. */
     readonly currentnessPolicy: SemanticRuntimeProjectInputCurrentnessPolicy | null = null,
-  ) {}
+  ) {
+    // A caller-supplied policy may run code between physical observations.
+    // Leave it on the scalar path unless its own host explicitly opts in.
+    this.host = host ?? (currentnessPolicy == null ? nodeSemanticRuntimeProjectInputHost : new NodeSemanticRuntimeProjectInputHost());
+  }
 
   /**
    * @internal Share host observations, never a project-key namespace. Both private and supplied hosts use

@@ -1,5 +1,6 @@
-import { accessSync, constants, opendirSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
+import { existsSync, accessSync, constants, opendirSync, readdirSync, realpathSync, statSync, type Dirent } from "node:fs";
 import path from "node:path";
+import type { SemanticRuntimeProjectInputHost, SemanticRuntimeSourceTextOverlay } from "./project-input.js";
 
 /** Evidence for one synchronous validation only. A listing is not a
  * source-membership decision. Keep links, non-ordinary names and uncertain
@@ -123,4 +124,56 @@ function ordinaryName(name: string): boolean {
   return /^[a-z0-9._@ -]+$/i.test(name)
     && !/[. ]$/.test(name)
     && !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(name);
+}
+
+/** A short-lived physical sample for the default disk host or a host explicitly
+ * opting in. Use the owning host for every fallback and watcher observation. */
+export function directoryInputView(
+  host: SemanticRuntimeProjectInputHost,
+  use: "discovery" | "validation",
+  overlay: SemanticRuntimeSourceTextOverlay | null,
+  checkpoint: (() => void) | null,
+  prototype: SemanticRuntimeProjectInputHost,
+  observeExistence: (file: string, found: boolean) => boolean,
+): SemanticRuntimeProjectInputHost {
+  const directories = new DirectoryEvidence();
+  const scalar = (file: string) => {
+    const found = directories.fileExists(file);
+    if (found === undefined) return host.fileExists(file);
+    checkpoint?.();
+    return observeExistence(file, overlay?.fileExists(file) ?? found);
+  };
+  const view: SemanticRuntimeProjectInputHost = {
+    readDirectory: directory => {
+      checkpoint?.();
+      return directories.read(directory) ?? host.readDirectory(directory);
+    },
+    directoryExists: directory => {
+      if (!directories.isOrdinaryFile(directory)) return host.directoryExists(directory);
+      checkpoint?.();
+      return false;
+    },
+    fileExists: scalar,
+    readFile: file => host.readFile(file),
+    realpath: file => host.realpath(file),
+    matchFiles: (...args) => host.matchFiles(...args),
+  };
+  if (use === "discovery") return view;
+  view.sampleSiblingExistence = (directory, files, check) => {
+    if (scalar !== view.fileExists || host.fileExists !== prototype.fileExists) return null;
+    // No app callbacks after the start of this one physical sample.
+    // A late change at even the last checkpoint precedes the listing.
+    let eligible = true;
+    for (let index = 0; index < files.length; index++) {
+      if (!check(index)) eligible = false;
+      checkpoint?.();
+    }
+    const overlays = files.map(file => overlay?.fileExists(file));
+    const evidence = eligible && overlays.every(value => value === undefined)
+      ? DirectoryEvidence.siblings(directory, files.length) : undefined;
+    return files.map((file, i) => observeExistence(
+      file, overlays[i] ?? evidence?.fileExists(file) ?? existsSync(file),
+    ));
+  };
+  return view;
 }

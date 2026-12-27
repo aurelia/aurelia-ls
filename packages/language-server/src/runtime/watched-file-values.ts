@@ -1,7 +1,6 @@
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { canonicalTypeSystemPath, NodeSemanticRuntimeProjectInputHost, type SemanticRuntimeProjectInputHost } from "@aurelia-ls/semantic-runtime";
-import { DirectoryEvidence } from "./directory-evidence.js";
 import type { WorkspaceDocumentUris } from "../utils/document-uri.js";
 import type { OpenDocumentSourceTextOverlay } from "./open-document-source-text-overlay.js";
 
@@ -33,7 +32,7 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
   constructor(
     private readonly uris: WorkspaceDocumentUris,
     private readonly overlay: OpenDocumentSourceTextOverlay,
-    private readonly checkpoint?: () => void,
+    checkpoint?: () => void,
   ) {
     super(overlay, checkpoint);
   }
@@ -41,54 +40,11 @@ export class WatchedFileValues extends NodeSemanticRuntimeProjectInputHost {
   // Discovery and each validation get their own synchronous view, including
   // separate views for admission and delivery of the very first answer.
   createDiscoveryView(): SemanticRuntimeProjectInputHost {
-    return this.directoryView("discovery");
+    return this.directoryView("discovery", WatchedFileValues.prototype, (file, found) => this.observeExistence(file, found));
   }
 
   createValidationView(): SemanticRuntimeProjectInputHost {
-    return this.directoryView("validation");
-  }
-
-  private directoryView(use: "discovery" | "validation"): SemanticRuntimeProjectInputHost {
-    const directories = new DirectoryEvidence();
-    const scalar = (file: string) => {
-      const found = directories.fileExists(file);
-      if (found === undefined) return this.fileExists(file);
-      this.checkpoint?.();
-      return this.observeExistence(file, this.overlay.fileExists(file) ?? found);
-    };
-    const view: SemanticRuntimeProjectInputHost = {
-      readDirectory: directory => {
-        this.checkpoint?.();
-        return directories.read(directory) ?? this.readDirectory(directory);
-      },
-      directoryExists: directory => {
-        if (!directories.isOrdinaryFile(directory)) return this.directoryExists(directory);
-        this.checkpoint?.();
-        return false;
-      },
-      fileExists: scalar,
-      readFile: file => this.readFile(file),
-      realpath: file => this.realpath(file),
-      matchFiles: (...args) => this.matchFiles(...args),
-    };
-    if (use === "discovery") return view;
-    view.sampleSiblingExistence = (directory, files, check) => {
-      if (scalar !== view.fileExists || this.fileExists !== WatchedFileValues.prototype.fileExists) return null;
-      // No app callbacks after the start of this one physical sample.
-      // A late change at even the last checkpoint precedes the listing.
-      let eligible = true;
-      for (let index = 0; index < files.length; index++) {
-        if (!check(index)) eligible = false;
-        this.checkpoint?.();
-      }
-      const overlays = files.map(file => this.overlay.fileExists(file));
-      const evidence = eligible && overlays.every(value => value === undefined)
-        ? DirectoryEvidence.siblings(directory, files.length) : undefined;
-      return files.map((file, i) => this.observeExistence(
-        file, overlays[i] ?? evidence?.fileExists(file) ?? existsSync(file),
-      ));
-    };
-    return view;
+    return this.directoryView("validation", WatchedFileValues.prototype, (file, found) => this.observeExistence(file, found));
   }
 
   override readFile(fileName: string): string | undefined {
