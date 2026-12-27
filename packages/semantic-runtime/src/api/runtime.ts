@@ -1877,16 +1877,20 @@ export class SemanticRuntime {
 
   /** @internal Only the hover presenter can consume a declaration in place
    * of the full cursor. All other consumers request the latter directly. */
-  async templateHover(
+  templateHover(
     request: SemanticRuntimeAppQueryRequest,
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateHoverDeclaration | SemanticTemplateCursorInfoResult>> {
-    if (request.kind !== SemanticAppQueryKind.TemplateCursorInfo) throw new Error('Hover requires a template cursor.');
-    return this.routeAppQuery(request, true) as SemanticRuntimeAnswer<SemanticTemplateHoverDeclaration | SemanticTemplateCursorInfoResult>;
+    // Admission belongs to this synchronous facade call; defer neither the
+    // read nor its proof, but report a rejected request like answerAppQuery.
+    return new Promise(resolve => {
+      resolve(this.routeAppQuery(request, true) as SemanticRuntimeAnswer<SemanticTemplateHoverDeclaration | SemanticTemplateCursorInfoResult>);
+    });
   }
 
   private routeAppQuery(request: SemanticRuntimeAppQueryRequest, hover: boolean): SemanticRuntimeAnswer<unknown> {
     const cursor = ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)?.takeFirstCursor(request);
     if (cursor) request = cursor;
+    if (hover && request.kind !== SemanticAppQueryKind.TemplateCursorInfo) throw new Error('Hover requires a template cursor.');
     const catalogRow = semanticAppQueryCatalogRow(request.kind);
     const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(
       request.inquiryProfile ?? defaultInquiryProfileForRoutedAppQuery(request),
