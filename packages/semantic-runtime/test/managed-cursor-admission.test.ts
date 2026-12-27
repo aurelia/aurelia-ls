@@ -1,3 +1,4 @@
+import { readFileSync, utimesSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { ManagedSemanticWorkspaceSession, type ManagedSemanticWorkspaceOperationContext } from '../src/api/managed-workspace-session.js';
@@ -29,6 +30,39 @@ function document() {
   } as const;
   return { ...app, diagnostic, hover };
 }
+
+test('a second position before diagnostics borrows only the selected app and proves its own dependencies', async () => {
+  const app = document();
+  const script = path.join(app.root, 'app.ts');
+  const template = '<p>${count} ${total}</p>';
+  const owner = readFileSync(script, 'utf8').replace('count = 2;', "count = 2; total = 'A';");
+  const save = (text: string) => {
+    app.save('app.ts', text);
+    utimesSync(script, 1700000000, 1700000000);
+  };
+  app.save('app.html', template);
+  save(owner);
+  const session = new ManagedSemanticWorkspaceSession({ workspaceRoot: app.root });
+  const inspect = (name: string) => session.run(ctx => {
+    const offset = template.indexOf(name) + 1;
+    return ctx.runtime.answerAppQuery({
+      ...app.hover, cursor: { ...app.hover.cursor, character: offset, offset },
+    });
+  });
+  const probe = vi.spyOn(SemanticRuntimeProjectInputGeneration.prototype, 'tryReadExisting');
+  try {
+    expect((await inspect('count')).value).toMatchObject({ selectedMember: { name: 'count', typeDisplay: 'number' } });
+    expect(probe).not.toHaveBeenCalled();
+    expect((await inspect('total')).value).toMatchObject({ selectedMember: { name: 'total', typeDisplay: 'string' } });
+    expect(probe).toHaveBeenCalledOnce();
+    expect(probe.mock.results[0]?.value).toBeTruthy();
+
+    save(owner.replace("'A'", '100'));
+    expect((await inspect('total')).value).toMatchObject({ selectedMember: { name: 'total', typeDisplay: 'number' } });
+    expect(probe).toHaveBeenCalledTimes(2);
+  } finally { probe.mockRestore(); await session.dispose(); app.dispose(); }
+}, 60_000);
+
 
 test('a successful managed cursor read protects its app in the idle project budget', async () => {
   const first = document(), other = document();

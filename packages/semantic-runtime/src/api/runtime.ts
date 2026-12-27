@@ -697,6 +697,8 @@ export class SemanticRuntime {
   private readonly appsByCacheKey = new Map<string, SemanticApp>();
   private readonly lastDocumentByGeneration = new WeakMap<ComputationGenerationReference, string>();
   private readonly diagnosticPlans = new WeakMap<SemanticApp, SemanticAppOpenPlan>();
+  // One previous full cursor can precede Problems. Do not displace a diagnosed sibling.
+  private readonly cursorPlans = new WeakMap<SemanticApp, SemanticAppOpenPlan>();
   // Only previously answered diagnostics, not the set of open editors.
   // Neither the old inputs nor any document or app is kept alive here.
   private readonly diagnosticDemand = new Map<string, {
@@ -2158,15 +2160,16 @@ export class SemanticRuntime {
     const input = this.workspace.projectInputAuthority.admittedProject(project);
     if (!input) return null;
     for (const [cacheKey, app] of this.appsByCacheKey) {
-      const plan = this.diagnosticPlans.get(app);
-      if (!plan?.documentDemand || plan.project.inputGeneration !== input
-        || plan.project.sourceFiles !== project.sourceFiles) continue;
-      const admitted = this.appAnalysisComputations.authorityFor(project.projectKey).committed();
-      if (!admitted?.currentnessWitness.isCurrent()
-        || admitted.computationAuthority !== app.analysisGenerationReference) return null;
-      const canonicalRequest = canonicalizeRuntimeAppQueryRequest(plan.project, request);
-      if (editorTemplateSubject(plan, canonicalRequest) !== plan.documentDemand.subject) return null;
-      return { cachedApp: app, cacheKey, plan, canonicalRequest, usingWiderGraph: cacheKey !== appCacheKey(plan) };
+      for (const plan of [this.diagnosticPlans.get(app), this.cursorPlans.get(app)]) {
+        if (!plan?.documentDemand || plan.project.inputGeneration !== input
+          || plan.project.sourceFiles !== project.sourceFiles) continue;
+        const admitted = this.appAnalysisComputations.authorityFor(project.projectKey).committed();
+        if (!admitted?.currentnessWitness.isCurrent()
+          || admitted.computationAuthority !== app.analysisGenerationReference) return null;
+        const canonicalRequest = canonicalizeRuntimeAppQueryRequest(plan.project, request);
+        if (editorTemplateSubject(plan, canonicalRequest) !== plan.documentDemand.subject) continue;
+        return { cachedApp: app, cacheKey, plan, canonicalRequest, usingWiderGraph: cacheKey !== appCacheKey(plan) };
+      }
     }
     return null;
   }
@@ -2189,7 +2192,7 @@ export class SemanticRuntime {
     });
     const answer = (plan: RoutedAppPreflight, coverage?: AnalysisClaimInputs['requireInputCoverage']) =>
       this.answerRoutedPreflight(request, catalogRow, inquiryProfile, routedAnswerStartedAt,
-        typeSystemDependencyCacheClearPolicy, plan, coverage);
+        typeSystemDependencyCacheClearPolicy, plan, managedEntry, coverage);
     if (!preflight.proposal) return answer(preflight.ordinary);
 
     const candidate = preflight.proposal;
@@ -2223,6 +2226,7 @@ export class SemanticRuntime {
     routedAnswerStartedAt: number | null,
     typeSystemDependencyCacheClearPolicy: SemanticTypeSystemDependencyCacheClearPolicy,
     cachePreflight: RoutedAppPreflight,
+    managedEntry: boolean,
     requireInputCoverage?: AnalysisClaimInputs['requireInputCoverage'],
   ): SemanticRuntimeAnswer<unknown> {
     const plan = cachePreflight.plan;
@@ -2353,6 +2357,9 @@ export class SemanticRuntime {
           this.diagnosticPlans.set(app, { ...plan, telemetry: null });
         }
         this.rememberDiagnostic(plan.project, plan.documentDemand.subject, app, cachedBefore != null);
+      } else if (managedEntry && !requireInputCoverage && canonicalRequest.kind === SemanticAppQueryKind.TemplateCursorInfo
+        && plan.planningReads.length === 0 && plan.analysisDepth === SemanticAppAnalysisDepth.BindingObservation) {
+        this.cursorPlans.set(app, { ...plan, telemetry: null });
       }
     }
     const profiled = routedAnswerStartedAt == null || routedPreflightCompletedAt == null
