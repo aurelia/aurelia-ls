@@ -60,6 +60,7 @@ import {
   runtimeAttributeName,
   runtimeElementResourceName,
   semanticExactSourceReference,
+  SemanticRuntimeAnswerCoverage,
   SemanticRuntimeAnswerResult,
   SemanticRuntimeAnswerSelection,
 } from "@aurelia-ls/semantic-runtime";
@@ -72,6 +73,7 @@ import {
   typeScriptDiagnosticEvidenceKey,
   templateCodeActionResolveRefusalFromValue,
   type FrameworkCapabilityExplanationParams,
+  type GuardedNativeRename,
   type RenameCandidateLocation,
   type RenamePreparation,
   type ProtocolWorkspaceEdit,
@@ -3667,10 +3669,15 @@ export function mapSemanticRuntimeTemplatePrepareRename(
     readonly originDocument: TextDocument;
   },
 ): RenamePreparation | null {
-  if (answer.value.status !== "available" || answer.value.placeholder == null) {
-    return null;
-  }
-  const source = semanticExactSourceReference(answer.value.activeSource);
+  return answer.value.status === "available" ? renamePreparation(answer.value, options) : null;
+}
+
+function renamePreparation(
+  value: SemanticTemplateRenameResult,
+  options: { readonly documentUris: WorkspaceDocumentUris; readonly originDocument: TextDocument },
+): (RenamePreparation & { selectionKey: string }) | null {
+  if (value.placeholder == null) return null;
+  const source = semanticExactSourceReference(value.activeSource);
   if (source == null) {
     return null;
   }
@@ -3683,8 +3690,44 @@ export function mapSemanticRuntimeTemplatePrepareRename(
   }
   const range = semanticSourceRangeForDocument(source, options.originDocument);
   return range == null ? null : {
-    range, placeholder: answer.value.placeholder, selectionKey: renameSelectionKey(answer.value),
+    range, placeholder: value.placeholder, selectionKey: renameSelectionKey(value),
   };
+}
+
+/** A native-only guard must describe the actual token on both calls. Never
+ * invent a range from the word under the cursor or a key from the name alone. */
+export function mapGuardedNativeRename(
+  answer: SemanticRuntimeAnswer<SemanticTemplateRenameResult>,
+  lookupDocument: LookupReadableDocumentFn,
+  options: {
+    readonly documentUris: WorkspaceDocumentUris;
+    readonly originDocument: TextDocument;
+    readonly position: Position;
+  },
+): GuardedNativeRename | null {
+  const { value } = answer;
+  if (!value.guardedNativeRename || answer.result !== SemanticRuntimeAnswerResult.Answered
+    || answer.selection !== SemanticRuntimeAnswerSelection.Exact || answer.coverage !== SemanticRuntimeAnswerCoverage.Complete
+    || value.status !== "not-available" || value.reason !== "no-aurelia-references"
+    || value.templateReferenceCount !== 0 || value.typeScriptReferenceCount !== 0
+    || value.edits.length || value.candidateRows.length) return null;
+
+  const prepared = renamePreparation(value, options);
+  if (!prepared || !prepared.placeholder || prepared.placeholder !== value.selectedMemberName) return null;
+  const { originDocument, documentUris, position } = options;
+  const { start, end } = prepared.range;
+  if (start.line !== end.line || position.line !== start.line
+    || position.character < start.character || position.character > end.character
+    || originDocument.getText(prepared.range) !== prepared.placeholder) return null;
+
+  // The target may be a declaration in another file, or contain the
+  // quotes around a key. Its exact source span also participates in the key.
+  const target = semanticExactSourceReference(value.targetSource);
+  const uri = target && semanticSourceReferenceUri(target, documentUris);
+  if (!target || !uri) return null;
+  const document = documentUris.sameDocument(uri, originDocument.uri) ? originDocument : lookupDocument(uri);
+  const span = document && semanticSourceRangeForDocument(target, document);
+  return document && span && document.getText(span).length ? prepared : null;
 }
 
 /** A complete WorkspaceEdit or the reasons no edit may be applied. */

@@ -44,7 +44,7 @@ export async function renameRefusalEvidence(
 export async function editInputProblem(
   ctx: EditSourceContext,
   operation: SemanticRuntimeLspOperation,
-  scope: { readonly origin: string } | { readonly projectKey: string },
+  scope: { readonly origin: string; readonly includePeers?: boolean } | { readonly projectKey: string },
 ): Promise<string | null> {
   const inputs = ctx.presentations.editBlockers();
   if (!inputs.length) return null;
@@ -52,9 +52,13 @@ export async function editInputProblem(
     ? [scope] : (await operation.authoredSourceOwnership(scope.origin)).value.owners;
   if (owners.length !== 1) return "The selected source does not have a unique Aurelia project.";
   const projectKey = owners[0]!.projectKey;
+  // The negative answer can depend on peer templates without enumerating
+  // those readers. The authoring project alone cannot settle competing
+  // presentations of an input read by another project.
+  const includePeers = "origin" in scope && scope.includePeers;
   for (const { sourceUri, editorUri, reason } of inputs) {
     const membership = await operation.authoredSourceOwnership(sourceUri);
-    if (membership.value.owners.some(owner => owner.projectKey === projectKey)) {
+    if (membership.value.owners.some(owner => includePeers || owner.projectKey === projectKey)) {
       if (reason === "retargeted") {
         return `The link to ${editorUri} changed while the file was open. Preserve your draft and reopen the file before editing.`;
       }

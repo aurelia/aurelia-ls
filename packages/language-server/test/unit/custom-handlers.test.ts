@@ -57,6 +57,7 @@ function createMockContext(overrides: Record<string, unknown> = {}) {
     lookupDocumentSnapshot: vi.fn(() => null),
     workspaceRoot,
     documentUris: testWorkspaceDocumentUris(workspaceRoot),
+    presentations: { editBlockers: () => [] },
     documents: {
       all: vi.fn(() => []),
     },
@@ -759,6 +760,59 @@ describe("handleRenameFromTs", () => {
       typeScriptReferenceCount: 0,
       candidateCount: 0,
     });
+    expect(result).not.toHaveProperty("guardedNativeRename");
+  });
+
+  test("a native handoff requires an exact current selection and a readable declaration on both calls", async () => {
+    const text = "/* 📦 */ item.serial";
+    const doc = TextDocument.create(renameTypeScriptUri, "typescript", 1, text);
+    const ctx = createMockContext({
+      workspaceRoot: renameWorkspaceRoot,
+      ensureProgramDocument: () => doc,
+      lookupText: (uri: string) => uri.endsWith("/model.ts") ? "type Row = { 'serial': number }" : null,
+    });
+    const active = {
+      kind: "source-span-address", path: "src/app.ts", label: "serial",
+      start: text.indexOf("serial"), end: text.length,
+    };
+    const target = { ...active, path: "src/model.ts", start: 13, end: 21 };
+    const value = {
+      status: "not-available", reason: "no-aurelia-references", guardedNativeRename: true,
+      selectedMemberName: "serial", placeholder: "serial", activeSource: active, targetSource: target,
+      edits: [], candidateRows: [], templateReferenceCount: 0, typeScriptReferenceCount: 0,
+    };
+    const ask = (patch = {}, newName?: string, character = active.start + 1, coverage = "complete") => {
+      ctx.semanticRuntime.templateRenameFromTypeScript.mockResolvedValue({
+        schemaVersion: "0.2", result: "answered", selection: "exact", coverage, summary: "native only",
+        value: { ...value, ...patch, displayText: "native only" }, page: null,
+      });
+      return handleRenameFromTs(ctx as never, {
+        uri: doc.uri, position: { line: 0, character }, newName,
+      }, createContextTestOperation(ctx));
+    };
+    const first = await ask();
+    expect(first).toMatchObject({
+      status: "not-applicable", reason: "no-aurelia-references",
+      guardedNativeRename: {
+        placeholder: "serial", selectionKey: expect.stringMatching(/^[a-f0-9]{64}$/u),
+        range: { start: doc.positionAt(active.start), end: doc.positionAt(active.end) },
+      },
+    });
+    expect(await ask({}, "updated")).toEqual(first);
+    expect(first).not.toHaveProperty("workspaceEdit");
+    const invalid = { status: "blocked", reason: "prepare-mapping-failed" };
+    for (const patch of [
+      { activeSource: { ...active, path: target.path } },
+      { activeSource: { ...active, end: active.end - 1 } },
+      { targetSource: null }, { targetSource: { ...target, path: "src/missing.ts" } },
+      { targetSource: { ...target, end: target.start } }, { targetSource: { ...target, end: 99 } },
+      { placeholder: "wrong" }, { selectedMemberName: "wrong" }, { typeScriptReferenceCount: 1 },
+    ]) {
+      expect(await ask(patch)).toMatchObject(invalid);
+      expect(await ask(patch, "updated")).toMatchObject(invalid);
+    }
+    expect(await ask({}, "updated", 0)).toMatchObject(invalid);
+    expect(await ask({}, "updated", active.start, "open")).toMatchObject(invalid);
   });
 
   test("refuses candidate-bearing propagation with exact authored locations", async () => {

@@ -2107,6 +2107,9 @@ export type RenamePreparation = {
   selectionKey?: string;
 };
 
+/** Keep this selection until the proposed native name is checked. Not an edit plan. */
+export type GuardedNativeRename = RenamePreparation & { selectionKey: string };
+
 export type RenameFromTsResponse = RenamePreparation & {
   status: "available";
   message: string;
@@ -2125,6 +2128,7 @@ export type RenameFromTsResponse = RenamePreparation & {
 } | {
   status: "not-applicable";
   reason: string;
+  guardedNativeRename?: GuardedNativeRename;
   message: string;
   templateReferenceCount: number;
   typeScriptReferenceCount: number;

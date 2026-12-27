@@ -103,6 +103,7 @@ import {
   mapAnalysisLimitationItem,
 } from "../mapping/analysis-limitations.js";
 import {
+  mapGuardedNativeRename,
   mapSemanticRuntimeTemplateRenameCandidates,
   mapSemanticRuntimeTemplatePrepareRename,
   mapSemanticRuntimeTemplateRenameEdit,
@@ -799,7 +800,7 @@ export async function handleRenameFromTs(
   params: RenameFromTsParams,
   operation: SemanticRuntimeLspOperation,
 ): Promise<RenameFromTsResponse> {
-  if (!params?.uri || !params.position || (params.newName != null && typeof params.newName !== "string")) {
+  if (!params?.uri || !protocolPositionIsValid(params.position) || (params.newName != null && typeof params.newName !== "string")) {
     return renameFromTsBlocked("invalid-request", "Aurelia cross-domain rename requires a URI and position, with an optional new name.");
   }
 
@@ -841,6 +842,13 @@ export async function handleRenameFromTs(
       candidates,
     );
   }
+  const guardedNativeRename = answer.value.guardedNativeRename
+    ? mapGuardedNativeRename(answer, uri => operation.documents.lookupReadableDocument(uri), {
+      documentUris: ctx.documentUris, originDocument: doc, position: params.position,
+    }) : undefined;
+  if (guardedNativeRename === null) {
+    return renameFromTsBlocked("prepare-mapping-failed", "Aurelia could not verify the native rename selection.");
+  }
   if (answer.value.status !== "available") {
     const reason = answer.value.reason ?? answer.value.status;
     const message = answer.value.displayText || answer.summary;
@@ -850,9 +858,17 @@ export async function handleRenameFromTs(
       message: `[renameFromTs] cross-domain rename declined for ${sourcePath}: ${reason}`,
     });
     if (reason === "no-aurelia-references" || reason === "no-source-backed-member") {
+      // A newer presentation can hide even the lookup that would have
+      // required a guard. Check the scope that established the negative,
+      // not just whether the winning draft still shows a capture risk.
+      const problem = await editInputProblem(ctx, operation, {
+        origin: params.uri, includePeers: answer.value.checkedPeerTemplates,
+      });
+      if (problem) return renameFromTsBlocked("ambiguous-input", problem);
       return {
         status: "not-applicable",
         reason,
+        ...(guardedNativeRename && { guardedNativeRename }),
         message,
         templateReferenceCount,
         typeScriptReferenceCount,
@@ -1209,8 +1225,7 @@ export function registerCustomHandlers(ctx: ServerContext): void {
         if (answer.status === "success") {
           const reason = await renameTargetProblem(ctx, guard, params.uri, answer.workspaceEdit);
           if (reason) return renameFromTsBlocked("target-unavailable", reason);
-        } else if (answer.status === "available" || answer.status === "not-applicable") {
-          // A negative finding can authorize native TypeScript fallback too.
+        } else if (answer.status === "available") {
           const reason = await editInputProblem(ctx, guard, { origin: params.uri });
           if (reason) return renameFromTsBlocked("ambiguous-input", reason);
         }

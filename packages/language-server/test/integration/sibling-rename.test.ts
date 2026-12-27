@@ -113,11 +113,17 @@ test.each([
       if (sharing === "peer-only") {
         // The second project reads App.serial, never Shipment.serial.
         const nativeOnly = async (field: string) => {
-          for (const name of [undefined, "numbering"]) {
-            expect(await script(model, field, name)).toMatchObject({
-              status: "not-applicable", reason: "no-aurelia-references", candidateCount: 0,
-            });
-          }
+          const prepared = await script(model, field);
+          expect(prepared).toMatchObject({
+            status: "not-applicable", reason: "no-aurelia-references", candidateCount: 0,
+            guardedNativeRename: {
+              range: select(model, field).range, placeholder: field,
+              selectionKey: expect.stringMatching(/^[a-f0-9]{64}$/u),
+            },
+          });
+          const safe = await script(model, field, "numbering");
+          expect(safe).toEqual(prepared);
+          expect(safe).not.toHaveProperty("workspaceEdit");
         };
         await nativeOnly("serial");
         // A new name can capture an untouched outer read in the peer's with-scope.
@@ -128,6 +134,19 @@ test.each([
         const conflict = await script(model, "serial", "discount");
         expect(conflict).toMatchObject({ status: "blocked", reason: "incomplete-template-coverage" });
         expect(conflict).not.toHaveProperty("workspaceEdit");
+        // An ordinary TS member with no such receiver needs no interception.
+        const independent = await script(source(owner, "app.ts"), "debugCount");
+        expect(independent).toMatchObject({ status: "not-applicable", reason: "no-aurelia-references" });
+        expect(independent).not.toHaveProperty("guardedNativeRename");
+        // A competing URI for the same peer view can hide both the capture
+        // and the only use of bay. Neither absence licenses a native rename.
+        const duplicate = uri(reader).replace("queue.html", "%71ueue.html");
+        openDocument(connection, duplicate, "html", "<p>Preview</p>");
+        await refuseScript(model, "serial", "blocked", "ambiguous-input");
+        await refuseScript(model, "bay", "blocked", "ambiguous-input");
+        expect(await script(source(owner, "app.ts"), "debugCount")).toEqual(independent);
+        await connection.sendNotification("textDocument/didClose", { textDocument: { uri: duplicate } });
+        await nativeOnly("serial");
         // An unsaved edit in the other project reverses the two decisions.
         // Rechecking just this script or the disk copy of the peer is insufficient.
         const open = documents.get(uri(reader))!;
