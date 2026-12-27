@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import { describe, expect, test, vi } from 'vitest';
 
+import { SemanticSourceWorldInputReceipt } from '../src/boot/source-world.js';
 import {
   type ExistingProjectInputProbe,
   NodeSemanticRuntimeProjectInputHost,
@@ -53,6 +54,63 @@ function changed(fileName: string) {
 }
 
 describe('Ordered answer validation', () => {
+  test('directory runs recheck every nested locator without borrowing a file sample or an earlier proof', () => {
+    const { host, policy } = fixture();
+    const names = Array.from({ length: 130 }, (_, i) =>
+      path.join(project.rootDir, 'child-' + Math.floor(i / 2), i % 2 ? 'nested' : ''));
+    const absent = new Set<string>();
+    const scalar = vi.fn((name: string) => !absent.has(path.normalize(name)));
+    const files = vi.fn(() => null);
+    const groups: string[][] = [];
+    let decline = false;
+    let atLastCheck: (() => void) | undefined;
+    const view = (): SemanticRuntimeProjectInputHost => ({
+      ...host, directoryExists: scalar, sampleSiblingExistence: files,
+      sampleDirectoryExistence(directories, check) {
+        if (decline) return null;
+        groups.push([...directories]);
+        directories.forEach((_, i) => { expect(check(i)).toBe(true); });
+        atLastCheck?.();
+        return directories.map(name => !absent.has(path.normalize(name)));
+      },
+    });
+    const authority = new SemanticRuntimeProjectInputAuthority(
+      { ...host, createValidationView: view }, { authorityForRead: policy },
+    );
+    const generation = authority.capture(project);
+    generation.host.readDirectory(project.rootDir);
+    for (const name of names) {
+      generation.host.directoryExists(name);
+      generation.host.fileExists(path.join(project.rootDir, path.relative(project.rootDir, name).replaceAll(path.sep, '-')));
+    }
+    const receipt = new SemanticSourceWorldInputReceipt(authority, generation.readRegisteredInputs());
+    const directories = receipt.reads.filter(read => read.kind === SemanticRuntimeProjectInputReadKind.DirectoryExistence);
+    const paths = directories.map(read => ('directoryName' in read.descriptor ? read.descriptor.directoryName : ''));
+    policy.mockClear();
+    expect(receipt.validate().isCurrent).toBe(true);
+    expect(policy).toHaveBeenCalledTimes(receipt.reads.length);
+    expect(groups).toEqual([paths.slice(0, 128)]);
+    expect(scalar).toHaveBeenCalledTimes(2);
+    expect(files).not.toHaveBeenCalled(); // discovery has already pulled actual directory listings
+    atLastCheck = () => { absent.add(path.normalize(paths[4]!)); };
+    absent.add(path.normalize(paths[128]!));
+    const stale = {
+      isCurrent: false, changedReadKeys: [directories[4]!.readKey, directories[128]!.readKey].sort(),
+      changedFacets: ['directory-existence'],
+    };
+    expect(receipt.validate()).toEqual(stale);
+    decline = true;
+    scalar.mockClear();
+    expect(receipt.validate()).toEqual(stale);
+    expect(scalar).toHaveBeenCalledTimes(names.length);
+    decline = false;
+    absent.clear();
+    atLastCheck = () => { authority.advance(); };
+    expect(receipt.validate().changedReadKeys).toEqual(receipt.reads.map(read => read.readKey).sort());
+    atLastCheck = undefined;
+    expect(receipt.validate().isCurrent).toBe(true);
+  });
+
   test('validates each sibling and reports exact changes in order, even when the host declines a run', () => {
     const root = path.join(project.rootDir, 'alternatives');
     const names = Array.from({ length: 265 }, (_, i) =>

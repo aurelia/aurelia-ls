@@ -50,6 +50,12 @@ export interface SemanticRuntimeProjectInputHost {
     files: readonly string[],
     check: (index: number) => boolean,
   ): readonly boolean[] | null;
+  /** A bounded run of directory tests, possibly including several parents.
+   * Check in order before sampling. Decline the entire run before any check. */
+  sampleDirectoryExistence?(
+    directories: readonly string[],
+    check: (index: number) => boolean,
+  ): readonly boolean[] | null;
   /** A separate opt-in for fresh listings during one synchronous discovery
    * walk. Never return an earlier validation or another walk's view. */
   createDiscoveryView?(): SemanticRuntimeProjectInputHost;
@@ -390,16 +396,21 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     };
   }
 
-  /** @internal Validate a sealed answer in receipt order. Only adjacent
+  /** @internal Validate a sealed receipt in order. Only adjacent
    * scalar existence pulls can share a physical observation. The caller
    * retains the enclosing event fence and every distinct read key. */
   static validateOrdered(
     reads: readonly SemanticRuntimeProjectInputRead[],
     changed: (read: SemanticRuntimeProjectInputRead, facets: readonly string[]) => void,
+    use: 'answer' | 'source-world' = 'answer',
   ): void {
     const scope = new ComputationReadValidationScope();
     for (let i = 0; i < reads.length;) {
-      const run = reads[i]!.siblingRun(reads, i, scope);
+      // Discovery already has directory listings for the ordinary file
+      // checks. Do not ask for a second listing for file alternatives.
+      const first = reads[i]!;
+      const run = use === 'source-world' && first.kind === SemanticRuntimeProjectInputReadKind.FileExistence
+        ? null : first.existenceRun(reads, i, scope);
       if (run?.answers != null) {
         for (const found of run.answers) {
           const item = reads[i++]!;
@@ -417,41 +428,47 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     }
   }
 
-  private siblingRun(
+  private existenceRun(
     reads: readonly SemanticRuntimeProjectInputRead[],
     start: number,
     scope: ComputationReadValidationScope,
   ): { readonly length: number; readonly answers: readonly boolean[] | null } | null {
-    if (this.descriptor.kind !== SemanticRuntimeProjectInputReadKind.FileExistence
+    const kind = this.descriptor.kind;
+    if ((kind !== SemanticRuntimeProjectInputReadKind.FileExistence
+      && kind !== SemanticRuntimeProjectInputReadKind.DirectoryExistence)
       || this.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated) return null;
     const view = this.authority.currentValidationView(scope);
-    if (!view?.sampleSiblingExistence) return null;
-    const directory = path.dirname(this.descriptor.fileName);
-    const files = [this.descriptor.fileName];
+    const file = kind === SemanticRuntimeProjectInputReadKind.FileExistence;
+    if (!view || (file ? !view.sampleSiblingExistence : !view.sampleDirectoryExistence)) return null;
+    const first = descriptorPath(this.descriptor);
+    const directory = path.dirname(first);
+    const paths = [first];
     // Keep cancellation responsive even when every lookup must fall back
     // to the scalar host after the last checkpoint of this run.
-    for (let index = start + 1; index < reads.length && files.length < 128; index++) {
+    for (let index = start + 1; index < reads.length && paths.length < 128; index++) {
       const read = reads[index]!;
-      if (read.descriptor.kind !== SemanticRuntimeProjectInputReadKind.FileExistence
-        || read.authority !== this.authority
+      if (read.kind !== kind || read.authority !== this.authority
         || read.currentnessAuthority.mode !== SemanticRuntimeProjectInputCurrentnessMode.PullValidated
-        || path.dirname(read.descriptor.fileName) !== directory) break;
-      files.push(read.descriptor.fileName);
+        || (file && path.dirname(descriptorPath(read.descriptor)) !== directory)) break;
+      paths.push(descriptorPath(read.descriptor));
     }
     // Small groups seldom repay a typed listing, especially on Windows.
-    if (files.length < 10) return { length: files.length, answers: null };
+    if (paths.length < 10) return { length: paths.length, answers: null };
     let checked = 0;
-    const answers = view.sampleSiblingExistence(directory, files, index => {
-      if (index !== checked || index >= files.length) throw new Error('Out-of-order file-existence observation.');
+    const check = (index: number) => {
+      if (index !== checked || index >= paths.length) throw new Error('Out-of-order existence observation.');
       checked++;
       const read = reads[start + index]!;
       const current = this.authority.currentnessForRead(read.descriptor);
       return current.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated;
-    });
-    if (answers == null ? checked !== 0 : answers.length !== files.length || checked !== files.length) {
-      throw new Error('Incomplete file-existence observation.');
+    };
+    const answers = file
+      ? view.sampleSiblingExistence!(directory, paths, check)
+      : view.sampleDirectoryExistence!(paths, check);
+    if (answers == null ? checked !== 0 : answers.length !== paths.length || checked !== paths.length) {
+      throw new Error('Incomplete existence observation.');
     }
-    return { length: files.length, answers };
+    return { length: paths.length, answers };
   }
 
   /** Once the caller has checked its required witness, pull only mutable defaults or changes of evidence. */

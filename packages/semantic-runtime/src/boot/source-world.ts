@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { ComputationReadValidationScope } from '../kernel/computation-lifecycle.js';
 
 import type {
   SourceFileRole,
@@ -123,16 +122,10 @@ export class SemanticSourceWorldInputReceipt {
     const eventSequence = this.projectInputAuthority.currentEventSequence;
     const changedReadKeys = new Set<string>();
     const changedFacets = new Set<string>();
-    const scope = new ComputationReadValidationScope();
-    for (const read of this.reads) {
-      const validation = read.validateObservedValue(scope);
-      if (!validation.isCurrent) {
-        changedReadKeys.add(read.readKey);
-        for (const facet of validation.changedFacets) {
-          changedFacets.add(facet);
-        }
-      }
-    }
+    SemanticRuntimeProjectInputRead.validateOrdered(this.reads, (read, facets) => {
+      changedReadKeys.add(read.readKey);
+      for (const facet of facets) changedFacets.add(facet);
+    }, 'source-world');
     if (this.projectInputAuthority.currentEventSequence !== eventSequence) {
       for (const read of this.reads) {
         if (this.projectInputAuthority.mayHaveChanged(read.descriptor, eventSequence)) {
