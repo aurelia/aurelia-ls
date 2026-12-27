@@ -34,6 +34,7 @@ import { untilContextCancellation } from "./core/context-readiness.js";
 import { sameDocumentUri } from "./core/uri-identity.js";
 import { unsynchronizedInput } from "./features/project-inputs.js";
 import type { VscodeApi } from "./vscode-api.js";
+import type { TemplateActivity } from "./template-activity.js";
 import type { NativeTypeScriptProblemOwnership } from "./native-typescript-problem-ownership.js";
 import {
   globalActivationTopologyOwner,
@@ -58,6 +59,7 @@ type MiddlewareRawClient = {
 type MiddlewareLanguageClient = {
   readonly client: MiddlewareRawClient | undefined;
   readonly watches?: WatchImpact;
+  readonly templateActivity?: TemplateActivity;
   hoverInterest?(document: TextDocument): CancellationToken | undefined;
   readonly initialConfirmation?: Promise<boolean> | undefined;
   startingHover?(document: TextDocument): Promise<boolean> | undefined;
@@ -120,6 +122,7 @@ export function createMiddleware(
     const pending = early ? client.startingHover?.(document)
       : registration?.starting ? undefined : client.initialConfirmation;
     const gesture = pending && early ? watchStartupGesture(vscode, early, document, token, hoverInterest) : undefined;
+    let endHover: (() => void) | undefined;
     const confirm = target.incarnation == null && pending ? async () => {
       const stop = beginReadWait("confirmation");
       try {
@@ -127,7 +130,9 @@ export function createMiddleware(
         const accepted = await untilContextCancellation(pending, gesture?.token ?? token).catch(() => false);
         if (!accepted || !target.sameBuffer()) return null;
         const live = capture();
-        return { ...live, key, current: () => live.current() && (!gesture || gesture.current()) };
+        const current = () => live.current() && (!gesture || gesture.current());
+        if (hoverInterest) endHover = client.templateActivity?.hover(document, gesture?.token ?? token, hoverInterest, current);
+        return { ...live, key, current };
       } finally {
         stop?.();
       }
@@ -137,7 +142,14 @@ export function createMiddleware(
       if (onStale && !token?.isCancellationRequested) return Promise.reject(new vscode.CancellationError());
       return Promise.resolve(null);
     }
+    if (!confirm && hoverInterest) endHover = client.templateActivity?.hover(document, token, hoverInterest, target.current);
     const result = currentDelivery().read(method, { ...target, key }, token, read, confirm);
+    // Observe the whole invocation, not individual retries. Return the original
+    // promise without an extra async step after delivery's final currency check.
+    if (hoverInterest) {
+      const finish = () => endHover?.();
+      void result.then(finish, finish);
+    }
     if (gesture) void result.then(gesture.dispose, gesture.dispose);
     return result;
   }

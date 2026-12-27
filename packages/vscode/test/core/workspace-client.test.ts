@@ -1169,6 +1169,65 @@ describe("AureliaLanguageClient workspace ownership", () => {
     },
   );
 
+  test.each(["answer", "rejection", "switch", "edit", "stop"] as const)(
+    "hover feedback follows one admitted provider invocation, including %s", async outcome => {
+      vi.useFakeTimers();
+      const root = "file:///work/project";
+      const { vscode, recorded } = createVscodeApi({
+        workspaceFolders: [{ name: "app", uri: root }],
+        files: { [root + "/package.json"]: JSON.stringify({ dependencies: { aurelia: "latest" } }) },
+        openDocuments: [{ uri: root + "/view.html", languageId: "html", text: "<page/>" }],
+      });
+      const document = Object.assign(vscode.workspace.textDocuments[0]!, { version: 1 });
+      recorded.fireActiveTextEditorChanged({ document });
+      const status = deferred<WorkspaceStatusResponse>();
+      const harness = createClientHarness(new Map(), { workspaceStatus: () => status.promise });
+      const manager = createManager(vscode, harness);
+      const result = deferred<void>();
+      const visible = () => recorded.statusItems.filter(s => !s.disposed && s.visible).map(s => s.text);
+      const answer = { contents: "Page" };
+      const next = vi.fn(async () => {
+        await result.promise;
+        if (outcome === "rejection") throw new Error("provider failed");
+        return answer;
+      });
+      try {
+        const opening = manager.start(stubExtensionContext(vscode));
+        await vi.advanceTimersByTimeAsync(0);
+        const read = harness.clients[0]!.options.middleware!.provideHover!(
+          document as never, {} as never, testCancellationToken().token as never, next as never,
+        );
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(next).not.toHaveBeenCalled();
+        expect(visible()).toEqual(["$(loading~spin) Starting Aurelia…"]);
+        status.resolve(workspaceStatus("app-world"));
+        await opening;
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(visible()).toEqual(["Aurelia hover pending…"]);
+        if (outcome === "switch") {
+          recorded.fireActiveTextEditorChanged(undefined);
+          recorded.fireActiveTextEditorChanged({ document });
+        }
+        if (outcome === "edit") {
+          document.version++;
+          recorded.fireDocumentChanged(document);
+        }
+        if (outcome === "stop") await manager.stop();
+        if (outcome !== "answer" && outcome !== "rejection") expect(visible()).toEqual([]);
+        result.resolve();
+        if (outcome === "rejection") await expect(read).rejects.toThrow("provider failed");
+        else expect(await read).toBe(outcome === "answer" || outcome === "switch" ? answer : null);
+        expect(visible()).toEqual([]);
+        expect(next).toHaveBeenCalledOnce();
+      } finally {
+        result.resolve();
+        status.resolve(workspaceStatus("app-world"));
+        await manager.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
   test.each(["activation-preflight", "project-root-hints"])("bounds a stalled %s without claiming it or stranding the sibling", async phase => {
     vi.useFakeTimers();
     const { vscode } = twoWorkspaceApi();

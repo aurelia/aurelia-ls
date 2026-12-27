@@ -35,7 +35,7 @@ import type {
 import type { AureliaWorkspaceIdentity } from "./types.js";
 import { createMiddleware } from "./client-middleware.js";
 import { retireStartupHover } from "./core/startup-hover.js";
-import { startTemplateStatus } from "./template-startup-status.js";
+import { TemplateActivity } from "./template-activity.js";
 import { WatchImpact } from "./core/watch-impact.js";
 import {
   emitExtensionHostObservation,
@@ -334,6 +334,7 @@ export class AureliaLanguageClient {
   readonly #createClient: LanguageClientFactory;
   readonly #supportReport: SupportReportService | undefined;
   readonly #admission = new AdmissionTrace();
+  readonly #templateActivity: TemplateActivity;
   readonly #nativeProblemOwnership = new WeakMap<LanguageClient, NativeTypeScriptProblemOwnership>();
   #context: ExtensionContext | null = null;
   #serverModule: Promise<string> | null = null;
@@ -389,6 +390,7 @@ export class AureliaLanguageClient {
     this.#supportReport = options.supportReport;
     this.#sessionsChanged = new vscode.EventEmitter<readonly AureliaLanguageClientSession[]>();
     this.onDidChangeSessions = this.#sessionsChanged.event;
+    this.#templateActivity = new TemplateActivity(vscode, this.onDidChangeSessions);
   }
 
   get sessions(): readonly AureliaLanguageClientSession[] {
@@ -1341,7 +1343,7 @@ export class AureliaLanguageClient {
       }
       if (session == null) {
         let recoveryStartFailed = false;
-        const status = startTemplateStatus(this.#vscode, admission.folder, excludedFolders);
+        const status = this.#templateActivity.starting(admission.folder, excludedFolders);
         try {
           session = await this.#createStartedSession(
             admission,
@@ -1675,6 +1677,7 @@ export class AureliaLanguageClient {
     const isRetiring = () => restartControl.retiring;
     const middlewareClient = {
       watches: restartControl.watches,
+      templateActivity: this.#templateActivity,
       startingHover: (document: TextDocument) => {
         if (!restartControl.settleInitialPulls || !this.#isCurrentLifecycle(intent)
           || !workspaceFolderContainsUri(admission.folder, document.uri)
