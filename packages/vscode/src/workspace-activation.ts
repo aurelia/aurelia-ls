@@ -83,6 +83,24 @@ export class WorkspaceActivationTopology {
       && !this.isDisabled(folder.uri)
     ));
   }
+
+  /** A parent and its descendants compete for one client; two disjoint
+   * roots can discover evidence independently, even during cold startup. */
+  openingGroups(active?: Uri): readonly (readonly WorkspaceFolder[])[] {
+    const groups: WorkspaceFolder[][] = [];
+    for (const folder of orderWorkspaceFolders(this.folders)) {
+      if (this.isDisabled(folder.uri)) continue;
+      const family = groups.find(group => workspaceFolderContainsUri(group[0]!, folder.uri));
+      if (family) family.push(folder);
+      else groups.push([folder]);
+    }
+    // A restored document can choose a search slot, not a session owner.
+    if (active && !this.isDisabled(active)) {
+      const selected = groups.findIndex(group => workspaceFolderContainsUri(group[0]!, active));
+      if (selected > 0) groups.unshift(groups.splice(selected, 1)[0]!);
+    }
+    return groups;
+  }
 }
 
 export function readWorkspaceActivationTopology(vscode: VscodeApi): WorkspaceActivationTopology {

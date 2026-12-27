@@ -73,43 +73,43 @@ interface FinishedStep extends AdmissionStep {
 
 const recentLimit = 32;
 
-/** The manager serializes admissions, including recovery. Track the step being
- * awaited even before there is a client or a session to ask for a snapshot.
+/** Session publication is serial but the opening searches may overlap.
+ * Keep the oldest live step visible until its own operation settles.
  * Never retain raw error objects, arbitrary response data or document paths.
  */
 export class AdmissionTrace {
-  #current: AdmissionStep | null = null;
-  #preflight?: ActivationTrace;
+  readonly #active = new Map<AdmissionStep, ActivationTrace | undefined>();
   readonly #recent: FinishedStep[] = [];
 
   begin(workspaceUri: string, generation: number, reason: AdmissionReason, phase: AdmissionPhase, attempt = 1,
     preflight?: ActivationTrace) {
     const step = { workspaceUri, generation, reason, phase, attempt, started: Date.now() };
-    this.#current = step;
-    this.#preflight = preflight;
+    this.#active.set(step, preflight);
     return (outcome: Outcome): void => {
-      this.#current = null;
-      this.#preflight = undefined;
+      if (!this.#active.delete(step)) return;
       if (this.#recent.length === recentLimit) this.#recent.shift();
       this.#recent.push({ ...step, outcome, elapsedMs: elapsed(step), preflight: preflight?.snapshot() });
     };
   }
 
   snapshot(identify: AureliaSupportIdentityProjector) {
-    const sample = (step: AdmissionStep | FinishedStep) => Object.freeze({
-      workspaceId: identify("workspace", step.workspaceUri),
-      generation: step.generation,
-      phase: step.phase,
-      reason: step.reason,
-      attempt: step.attempt,
-      elapsedMs: "elapsedMs" in step ? step.elapsedMs : elapsed(step),
-      outcome: "outcome" in step ? step.outcome : "pending" as const,
-      ...("outcome" in step
-        ? step.preflight && { preflight: step.preflight }
-        : this.#preflight && { preflight: this.#preflight.snapshot() }),
-    });
+    const sample = (step: AdmissionStep | FinishedStep) => {
+      const preflight = "outcome" in step ? step.preflight : this.#active.get(step)?.snapshot();
+      return Object.freeze({
+        workspaceId: identify("workspace", step.workspaceUri),
+        generation: step.generation,
+        phase: step.phase,
+        reason: step.reason,
+        attempt: step.attempt,
+        elapsedMs: "elapsedMs" in step ? step.elapsedMs : elapsed(step),
+        outcome: "outcome" in step ? step.outcome : "pending" as const,
+        ...(preflight && { preflight }),
+      });
+    };
+    const [current, ...concurrent] = Array.from(this.#active.keys(), sample);
     return Object.freeze({
-      current: this.#current == null ? null : sample(this.#current),
+      current: current ?? null,
+      ...(concurrent.length && { concurrent: Object.freeze(concurrent) }),
       recent: Object.freeze(this.#recent.map(sample)),
     });
   }

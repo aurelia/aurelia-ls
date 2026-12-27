@@ -1007,6 +1007,139 @@ describe("AureliaLanguageClient workspace ownership", () => {
     } finally { await manager.stop(); vi.useRealTimers(); }
   });
 
+  test.each(["finish", "reconcile", "stop", "restart"] as const)(
+    "a healthy disjoint folder serves the editor during a stalled opening search: %s", async outcome => {
+      vi.useFakeTimers();
+      const { vscode } = twoWorkspaceApi();
+      const held = deferred<void>();
+      const search = vscode.workspace.findFiles;
+      const find = vi.spyOn(vscode.workspace, "findFiles").mockImplementationOnce(async (...args) => {
+        await held.promise;
+        return search(...args);
+      });
+      const activating = deferred<void>();
+      const harness = createClientHarness(new Map(), {
+        async workspaceStatus(_workspace, index) {
+          if (index === 0) await activating.promise;
+          return workspaceStatus("app-world");
+        },
+      });
+      const manager = createManager(vscode, harness);
+      const facade = new LspFacade(manager, createTestServices(vscode as unknown as VscodeApi).logger);
+      const east = "file:///work/b/card.html";
+      const west = "file:///work/a/card.html";
+      try {
+        const opening = manager.start(stubExtensionContext(vscode));
+        await vi.advanceTimersByTimeAsync(1);
+        expect(find).toHaveBeenCalledTimes(2);
+        expect(manager.supportState((_, uri) => uri).admission).toMatchObject({
+          current: { workspaceId: "file:///work/a", phase: "activation-preflight", preflight: { stage: "search" } },
+          concurrent: [{ workspaceId: "file:///work/b", phase: "workspace-status" }],
+        });
+        activating.resolve();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(manager.semanticSessionStateForUri(west)).toBe(AureliaSemanticSessionState.Transitioning);
+        expect(manager.semanticSessionStateForUri(east)).toBe(AureliaSemanticSessionState.Active);
+        expect(await facade.getSourceOwnership(east)).toMatchObject({ sourceUri: east, templateOwned: true });
+        expect(await facade.getSourceOwnership(west)).toBeNull();
+        const published = manager.clientForUri(east);
+        expect(published).toBe(harness.clients[0]!.raw);
+        if (outcome === "stop") await manager.stop();
+        if (outcome === "reconcile") await manager.reconcile();
+        if (outcome === "restart") {
+          harness.clients[0]!.transitionState(CLIENT_STATE.Stopped);
+          harness.clients[0]!.transitionState(CLIENT_STATE.Starting);
+          harness.clients[0]!.transitionState(CLIENT_STATE.Running);
+        }
+        held.resolve();
+        await opening;
+        await vi.advanceTimersByTimeAsync(0);
+        if (outcome === "finish" || outcome === "restart") {
+          expect(manager.clientForUri(east)).toBe(published);
+          expect(await facade.getSourceOwnership(west)).toMatchObject({ sourceUri: west, templateOwned: true });
+          expect(harness.clients[0]!.stop).not.toHaveBeenCalled();
+          expect(manager.sessionForUri(east)?.incarnation).toBe(outcome === "restart" ? 2 : 1);
+        } else {
+          expect(find.mock.calls[0]![3]?.isCancellationRequested).toBe(true);
+          expect(harness.clients[0]!.stop).toHaveBeenCalledOnce();
+          expect(manager.clientForUri(east)).not.toBe(published);
+        }
+        expect(manager.sessions.map(s => s.workspace.name)).toEqual(outcome === "stop" ? [] : ["a", "b"]);
+        expect(manager.supportState(kind => kind).admission.current).toBeNull();
+      } finally {
+        held.resolve();
+        activating.resolve();
+        facade.dispose();
+        await manager.stop();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  test("opening searches are bounded and a nested project cannot race its parent for ownership", async () => {
+    vi.useFakeTimers();
+    const folders = ["a", "a/ui", "b", "c", "off"];
+    const root = (name: string) => "file:///work/" + name;
+    const { vscode } = createVscodeApi({
+      workspaceFolders: folders.map(name => ({ name, uri: root(name) })),
+      workspaceConfiguration: { [root("off")]: { "aurelia.activationMode": "off" } },
+      files: Object.fromEntries(folders.map(name => [root(name) + "/package.json", '{"dependencies":{"aurelia":"latest"}}'])),
+    });
+    const a = deferred<void>(), b = deferred<void>();
+    const search = vscode.workspace.findFiles;
+    const issued: string[] = [];
+    vscode.workspace.findFiles = async (...args) => {
+      const folder = (args[0] as InstanceType<typeof vscode.RelativePattern>).baseUri.toString();
+      issued.push(folder);
+      if (folder === root("a")) await a.promise;
+      if (folder === root("b")) await b.promise;
+      return search(...args);
+    };
+    const harness = createClientHarness(new Map(), { workspaceStatus: () => workspaceStatus("app-world") });
+    const manager = createManager(vscode, harness);
+    try {
+      const opening = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(issued).toEqual([root("a"), root("b")]);
+      b.resolve();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(issued).toEqual([root("a"), root("b"), root("c")]);
+      expect(manager.sessions.map(s => s.workspace.name)).toEqual(["b", "c"]);
+      expect(manager.clientForUri(root("a/ui"))).toBeUndefined();
+      a.resolve();
+      await opening;
+      expect(issued).toEqual([root("a"), root("b"), root("c"), root("a/ui")]);
+      expect(manager.clientForUri(root("a/ui"))).toBe(manager.clientForUri(root("a")));
+      expect(manager.sessions.map(s => s.workspace.name)).toEqual(["a", "b", "c"]);
+      expect(harness.clients).toHaveLength(3);
+    } finally { a.resolve(); b.resolve(); await manager.stop(); vi.useRealTimers(); }
+  });
+
+  test("a restored active project is not queued behind two other stalled searches", async () => {
+    vi.useFakeTimers();
+    const active = "file:///work/third";
+    const { vscode } = createVscodeApi({
+      workspaceFolders: ["a", "b", "third"].map(name => ({ name, uri: "file:///work/" + name })),
+      files: { [active + "/package.json"]: '{"dependencies":{"aurelia":"latest"}}' },
+      openDocuments: [{ uri: active + "/app.html", text: "<p>check</p>", languageId: "html" }],
+    });
+    vscode.window.activeTextEditor = { document: vscode.workspace.textDocuments[0]! };
+    const find = vscode.workspace.findFiles;
+    vscode.workspace.findFiles = (...args) =>
+      (args[0] as InstanceType<typeof vscode.RelativePattern>).baseUri.toString() === active
+        ? find(...args) : new Promise<never>(() => {});
+    const harness = createClientHarness(new Map([[active, workspaceStatus("app-world")]]));
+    const manager = createManager(vscode, harness);
+    try {
+      const start = manager.start(stubExtensionContext(vscode));
+      await vi.advanceTimersByTimeAsync(1);
+      expect(manager.sessions.map(s => s.workspace.name)).toEqual(["third"]);
+      await manager.stop();
+      await start;
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { await manager.stop(); vi.useRealTimers(); }
+  });
+
   test.each(["activation-preflight", "project-root-hints"])("bounds a stalled %s without claiming it or stranding the sibling", async phase => {
     vi.useFakeTimers();
     const { vscode } = twoWorkspaceApi();
@@ -2688,22 +2821,27 @@ describe("AureliaLanguageClient workspace ownership", () => {
     await manager.stop();
   });
 
-  test.each(["a", "b"])("finishes admitting both roots when a config change in %s interrupts startup", async changed => {
+  test.each(["published", "confirming"])("finishes admitting both roots when a config change in the %s root interrupts startup", async changed => {
     const { vscode, recorded } = twoWorkspaceApi();
-    const config = vscode.Uri.parse(`file:///work/${changed}/aurelia.project.json`);
-    recorded.setFile(config.toString(), JSON.stringify({ version: 1 }));
+    for (const root of ["a", "b"]) recorded.setFile(`file:///work/${root}/aurelia.project.json`, JSON.stringify({ version: 1 }));
     const second = deferred<WorkspaceStatusResponse>();
     const status = workspaceStatus("app-world");
     const harness = createClientHarness(new Map(), {
-      workspaceStatus: (uri, _request, client) =>
-        uri === "file:///work/b" && client === 1 ? second.promise : status,
+      workspaceStatus: (_uri, _request, client) => client === 1 ? second.promise : status,
     });
     const manager = createManager(vscode, harness);
     const lifecycle = () => manager.supportState(kind => kind).lifecycle;
     try {
       const starting = manager.start(stubExtensionContext(vscode));
       await vi.waitFor(() => expect(harness.clients[1]?.sendRequest).toHaveBeenCalledOnce());
-      expect(manager.sessions.map(session => session.workspace.name)).toEqual(["a"]);
+      // Disjoint searches do not have a fixed winner. Exercise both sides
+      // of the publication boundary, regardless of folder order.
+      const [published, confirming] = harness.clients;
+      expect(published!.workspaceUri).not.toBe(confirming!.workspaceUri);
+      expect(manager.sessions.map(session => session.client)).toEqual([published!.raw]);
+      const target = changed === "published" ? published! : confirming!;
+      const config = vscode.Uri.parse(`${target.workspaceUri}/aurelia.project.json`);
+      recorded.setFile(config.toString(), JSON.stringify({ version: 2 }));
 
       // The watcher must finish the interrupted startup without an explicit
       // manager.reconcile(), which would itself request all roots.

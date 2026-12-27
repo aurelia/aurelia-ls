@@ -1099,18 +1099,13 @@ export class AureliaLanguageClient {
     }
   }
 
-  async #admitSessions(
-    reconfirmExisting: boolean,
+  async #discoverAdmissions(
+    folders: readonly WorkspaceFolder[],
+    topology: ReturnType<typeof readWorkspaceActivationTopology>,
+    previousSessions: ReadonlyMap<string, AureliaLanguageClientSession>,
     intent: LifecycleIntent,
-    scope: ReconcileScope | null,
     reason: AdmissionReason,
-  ): Promise<void> {
-    const previousSessions = new Map(this.#sessions);
-    const allFolders = this.#vscode.workspace.workspaceFolders ?? [];
-    const folders = scope == null
-      ? allFolders
-      : allFolders.filter((folder) => scope.workspaceKeys.has(workspaceFolderKey(folder)));
-    const topology = readWorkspaceActivationTopology(this.#vscode);
+  ): Promise<WorkspaceActivationAdmission[] | null> {
     const admissions: WorkspaceActivationAdmission[] = [];
 
     for (const folder of folders) {
@@ -1130,7 +1125,7 @@ export class AureliaLanguageClient {
             }),
             { preflight },
           );
-          if (result.status === "invalidated") return;
+          if (result.status === "invalidated") return null;
           completed = true;
           admission = result.value;
         } catch (error) {
@@ -1147,7 +1142,7 @@ export class AureliaLanguageClient {
           cancellation.dispose();
         }
       }
-      if (!this.#isCurrentLifecycle(intent)) return;
+      if (!this.#isCurrentLifecycle(intent)) return null;
       if (admission != null) {
         this.#pendingAdmissionKeys.add(key);
         admissions.push(admission);
@@ -1164,6 +1159,30 @@ export class AureliaLanguageClient {
         this.#pendingAdmissionKeys.delete(key);
       }
     }
+    return admissions;
+  }
+
+  async #admitSessions(
+    reconfirmExisting: boolean,
+    intent: LifecycleIntent,
+    scope: ReconcileScope | null,
+    reason: AdmissionReason,
+  ): Promise<void> {
+    const previousSessions = new Map(this.#sessions);
+    const topology = readWorkspaceActivationTopology(this.#vscode);
+    const folders = scope == null
+      ? topology.folders
+      : topology.folders.filter(folder => scope.workspaceKeys.has(workspaceFolderKey(folder)));
+    const discover = (group: readonly WorkspaceFolder[]) =>
+      this.#discoverAdmissions(group, topology, previousSessions, intent, reason);
+    // Only the empty first publication can admit before all searches have
+    // settled. Reconciliation needs the entire candidate set to withdraw
+    // previous owners and decide which recovery state to preserve.
+    const groups = reason === "initial" && !scope && !previousSessions.size && !this.#workspaceRecoveries.size
+      ? topology.openingGroups(this.#vscode.window.activeTextEditor?.document.uri) : [];
+    const opening = groups.length > 1 ? readyOpeningAdmissions(groups, discover) : null;
+    const admissions = opening ? [] : await discover(folders);
+    if (!admissions || !this.#isCurrentLifecycle(intent)) return;
 
     const nextSessions = new Map(previousSessions);
     const createdSessions: AureliaLanguageClientSession[] = [];
@@ -1226,7 +1245,11 @@ export class AureliaLanguageClient {
     }
 
     const accepted: WorkspaceActivationAdmission[] = [];
-    for (const admission of orderWorkspaceAdmissions(admissions)) {
+    for await (const admission of opening ?? orderWorkspaceAdmissions(admissions)) {
+      if (!this.#isCurrentLifecycle(intent)) {
+        rollbackCreatedSessions();
+        return;
+      }
       if (accepted.some((owner) => workspaceFolderContainsUri(owner.folder, admission.folder.uri))) {
         continue;
       }
@@ -1443,6 +1466,10 @@ export class AureliaLanguageClient {
       accepted.push(admission);
     }
 
+    if (!this.#isCurrentLifecycle(intent)) {
+      rollbackCreatedSessions();
+      return;
+    }
     const acceptedKeys = new Set(accepted.map((admission) => workspaceFolderKey(admission.folder)));
     for (const session of [...nextSessions.values()]) {
       if (scope != null && !scope.workspaceKeys.has(session.workspace.key)) continue;
@@ -2136,6 +2163,11 @@ export class AureliaLanguageClient {
   }
 
   #retireSession(session: AureliaLanguageClientSession): Promise<void> {
+    // Shutdown can finish retiring an early publication before the
+    // interrupted opening pass reaches its rollback.
+    if (this.#clientRestartControls.get(session.client)?.retiring) {
+      return this.#retirements.get(session.client) ?? Promise.resolve();
+    }
     this.#latestTopologyByClient.delete(session.client);
     this.#disposeClientStateObservation(session.client);
     disposeWatchers(session.fileEvents, this.#logger, session.workspace.uri);
@@ -2478,6 +2510,27 @@ function languageClientStateLabel(
       return "start-failed";
     default:
       return "unknown";
+  }
+}
+
+/** Allow one discovery to make progress beside a blocked provider without
+ * starting a file search per workspace at once. Only the admission loop
+ * starts clients, publishes sessions or rolls back a superseded pass. */
+async function* readyOpeningAdmissions(
+  groups: readonly (readonly WorkspaceFolder[])[],
+  discover: (group: readonly WorkspaceFolder[]) => Promise<WorkspaceActivationAdmission[] | null>,
+) {
+  const pending = new Map<number, Promise<{ index: number; candidates: WorkspaceActivationAdmission[] | null }>>();
+  let next = 0;
+  while (pending.size || next < groups.length) {
+    while (pending.size < 2 && next < groups.length) {
+      const index = next++;
+      pending.set(index, discover(groups[index]!).then(candidates => ({ index, candidates })));
+    }
+    const { index, candidates } = await Promise.race(pending.values());
+    pending.delete(index);
+    if (candidates == null) return;
+    yield* orderWorkspaceAdmissions(candidates);
   }
 }
 
