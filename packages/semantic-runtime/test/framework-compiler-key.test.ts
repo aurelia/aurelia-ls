@@ -169,3 +169,43 @@ test('a replaced import or a shadowed name no longer establishes a split key', a
   put(file, source);
   expect((await read()).issues).toHaveLength(1);
 }, 60_000);
+
+test.each([false, true])('a full app after document completion agrees about compiler variant drift (%s)', async drift => {
+  const { workspaceRoot, put, file } = await keys();
+  const filePath = path.join(workspaceRoot, 'src/app.html');
+  const html = '<p>${line.total}</p>';
+  const offset = html.indexOf('total') + 1;
+  put('src/app.html', html);
+  put('src/view.d.ts', "declare module '*.html' { const text: string; export default text; }");
+  put(file, `
+    import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customElement({ name: 'other-line', template: '<let gate_code.bind="gate"></let>' })
+    class Other { gate = 'x'; }
+    @customElement({ name: 'demo-app', template })
+    class App { line = { total: 25 }; }
+    new Aurelia().register(StandardConfiguration, Other).app({ host: document.body, component: App }).start();
+  `);
+  // Discover the newly added HTML in a fresh source generation.
+  const runtime = await createSemanticRuntime({ workspaceRoot, projectDiscovery: 'single-root' });
+  onTestFinished(() => runtime.retireWorkspaceIncarnation());
+  const query = {
+    sourceFilePath: filePath, includeAuthoringTemplates: true, analysisDepth: 'binding-observation',
+    templateAnalysisBreadth: 'resource-local',
+  } as const;
+  const menu = await runtime.answerAppQuery({
+    ...query, kind: 'template-completions', inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    cursor: { filePath, line: 0, character: offset, offset },
+  });
+  expect(menu.result).toBe('answered');
+  expect(runtime.sessionAnalysisCacheOverview().value.cachedApps).toMatchObject([{ runtimeTemplateFileCount: 1 }]);
+  if (drift) put('node_modules/@aurelia/template-compiler/dist/cjs/index.dev.cjs', '// different development file');
+  const { emission } = await runtime.openApp(query);
+  expect(emission.templates.runtimeScope).toBeNull();
+  expect(frameworkInstallation(emission.framework).variantIssues).toBe(Number(drift));
+  expect(frameworkInstallation(emission.appWorld.framework!.project).variantIssues).toBe(Number(drift));
+  for (const resource of emission.templates.resources) {
+    const rules = resource.compilation.compilerWorld.frameworkRules!;
+    expect(Boolean(rules.find(row => row.id === 'let-underscores')!.unverifiedTarget)).toBe(drift);
+  }
+}, 60_000);
