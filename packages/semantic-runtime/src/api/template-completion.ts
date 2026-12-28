@@ -136,6 +136,7 @@ import {
 } from '../template/runtime-dom-name.js';
 import { TypeSystemHotDetails, TypeSystemProductDetails } from '../type-system/product-details.js';
 import {
+  observeOverlayDiagnosticInputs,
   readTypeSystemOverlayDiagnostics,
   type TypeSystemOverlayDiagnostic,
 } from '../type-system/diagnostics.js';
@@ -304,6 +305,14 @@ type TemplateCompilationLane = SemanticTemplateCompilationRow['compilationLane']
 const templateOverlayCheckers = new WeakMap<AureliaAppWorldProjectEmission, {
   result: TemplateOverlayChecker;
   reads: readonly SemanticRuntimeProjectInputRead[];
+  // One document, scoped to this exact app emission. Never a cursor answer or delivery permission.
+  lastDocument?: {
+    readonly store: KernelStore;
+    readonly root: string;
+    readonly path: string;
+    readonly reads: readonly SemanticRuntimeProjectInputRead[];
+    readonly scan: ReturnType<typeof collectTemplateDiagnostics>;
+  };
 }>();
 
 interface TemplateDiagnosticExpectedValueType {
@@ -492,7 +501,6 @@ export function readSemanticTemplateCursorInfo(
   const read = readTemplateCursorInfoValue(
     store,
     workspaceRootDir,
-    projectRootDir,
     emission,
     readContext,
     includeHandles,
@@ -587,7 +595,6 @@ function ownerContext(
 function readTemplateCursorInfoValue(
   store: KernelStore,
   workspaceRootDir: string,
-  projectRootDir: string,
   emission: AureliaAppWorldProjectEmission,
   readContext: TemplateCompletionReadContext,
   includeHandles: boolean,
@@ -670,10 +677,9 @@ function readTemplateCursorInfoValue(
     : undefined;
   const diagnostics = cursorOffset == null
     ? []
-    : scanTemplateDiagnostics(
+    : documentDiagnostics(
         store,
         workspaceRootDir,
-        projectRootDir,
         emission,
         { filePath: readContext.locus.cursor.filePath },
         includeHandles,
@@ -694,7 +700,9 @@ function readTemplateCursorInfoValue(
       emission.project.projectKey,
       cursorOffset,
       // Identity handles stay internal here and prove which router-owned AppDiagnostic replaces each template proxy.
-      readRouterIssueRows(emission, store, true).map(routerAppDiagnosticRow),
+      diagnostics.some(row => row.diagnosticKind === 'router-framework-error')
+        ? readRouterIssueRows(emission, store, true).map(routerAppDiagnosticRow)
+        : [],
     ),
   };
 }
@@ -836,8 +844,10 @@ function nullableExactDiagnosticSourcesMatch(
     : semanticTemplateCursorSourcesMatchExactly(left, right);
 }
 
+type CursorFacts = Omit<SemanticTemplateCursorInfoResult, 'displayText' | 'diagnostics' | 'diagnosticPresentation'>;
+
 function withCursorDiagnosticPresentation(
-  value: SemanticTemplateCursorInfoResult,
+  value: CursorFacts,
   diagnostics: readonly SemanticTemplateDiagnosticRow[],
   projectKey: string,
   cursorOffset: number | null,
@@ -850,11 +860,11 @@ function withCursorDiagnosticPresentation(
     cursorOffset,
     appDiagnosticReplacements,
   );
-  return cursorInfoWithDiagnosticPresentation(
-    value,
-    compact.diagnostics,
-    compact.diagnosticPresentation,
-  );
+  // Only the rows under this cursor escape the private document scan.
+  // Don't copy every suggestion and source span in a noisy document.
+  const projected = compact.diagnostics.length ? structuredClone(compact) : compact;
+  const next = { ...value, ...projected };
+  return { ...next, displayText: semanticTemplateCursorInfoDisplayText(next) };
 }
 
 /**
@@ -944,22 +954,6 @@ export function semanticTemplateCursorDiagnosticPresentation(
     };
   }
   return { diagnostics: compact.diagnostics, diagnosticPresentation: null };
-}
-
-function cursorInfoWithDiagnosticPresentation(
-  value: SemanticTemplateCursorInfoResult,
-  diagnostics: readonly SemanticTemplateCursorDiagnosticRow[],
-  diagnosticPresentation: SemanticTemplateCursorDiagnosticPresentation | null,
-): SemanticTemplateCursorInfoResult {
-  const nextValue = {
-    ...value,
-    diagnostics,
-    diagnosticPresentation,
-  };
-  return {
-    ...nextValue,
-    displayText: semanticTemplateCursorInfoDisplayText(nextValue),
-  };
 }
 
 interface CursorPresentedDiagnosticCandidate {
@@ -1600,7 +1594,62 @@ export function scanTemplateDiagnostics(
   includeHandles: boolean,
   diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined = SemanticDiagnosticProjectionPolicy.TypeProjection,
 ) {
+  const scan = documentDiagnostics(store, workspaceRootDir, emission, sourceFile, includeHandles, diagnosticProjection);
+  // Only retained rows need isolation from file and action consumers.
+  if (scan.rows.length && templateOverlayCheckers.get(emission)?.lastDocument?.scan === scan) {
+    return { ...scan, rows: structuredClone(scan.rows) };
+  }
+  return scan;
+}
+
+// Keep raw results inside the scan/presentation boundary. Every request
+// still owns admission, diagnostic grouping, paging and final validation.
+function documentDiagnostics(
+  store: KernelStore,
+  workspaceRootDir: string,
+  emission: AureliaAppWorldProjectEmission,
+  sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
+  includeHandles: boolean,
+  diagnosticProjection: SemanticDiagnosticProjectionPolicy | `${SemanticDiagnosticProjectionPolicy}` | null | undefined = SemanticDiagnosticProjectionPolicy.TypeProjection,
+) {
   const projectionPolicy = normalizeSemanticDiagnosticProjectionPolicy(diagnosticProjection);
+  if (sourceFile == null || includeHandles || projectionPolicy !== SemanticDiagnosticProjectionPolicy.TypeProjection
+    || !semanticAppAnalysisDepthSatisfies(emission.analysisDepth, SemanticAppAnalysisDepth.BindingObservation)) {
+    return collectTemplateDiagnostics(store, workspaceRootDir, emission, sourceFile, includeHandles, projectionPolicy);
+  }
+
+  const generation = emission.project.inputGeneration;
+  const overlay = templateOverlayCheckers.get(emission);
+  const previous = overlay?.lastDocument;
+  if (overlay && previous && previous.path === sourceFile.filePath && previous.store === store && previous.root === workspaceRootDir) {
+    generation.requireCurrent();
+    for (const read of previous.reads) generation.observeScopedRead(read);
+    // Another origin may have extended the shared overlay checker's scope.
+    if (overlay.result.typeSystem) observeOverlayDiagnosticInputs(overlay.result.typeSystem);
+    return previous.scan;
+  }
+
+  const scope = generation.createReadScope('document-diagnostics');
+  const scan = generation.withReadScope(scope, () =>
+    collectTemplateDiagnostics(store, workspaceRootDir, emission, sourceFile, false, projectionPolicy));
+  const owner = templateOverlayCheckers.get(emission);
+  if (owner && scan.selections.length) {
+    owner.lastDocument = {
+      store, root: workspaceRootDir, path: sourceFile.filePath,
+      reads: scope.readRegisteredInputs(), scan,
+    };
+  }
+  return scan;
+}
+
+function collectTemplateDiagnostics(
+  store: KernelStore,
+  workspaceRootDir: string,
+  emission: AureliaAppWorldProjectEmission,
+  sourceFile: SemanticRuntimeSourceFileInput | null | undefined,
+  includeHandles: boolean,
+  projectionPolicy: SemanticDiagnosticProjectionPolicy,
+) {
   const selections = templateDiagnosticSelectionsForSource(store, emission, sourceFile);
   const context = templateDiagnosticsScanContext(store, workspaceRootDir, emission, includeHandles, selections);
   const htmlRecovery = htmlRecoveryDiagnosticProjection(store, selections, sourceFile, context);
@@ -4086,7 +4135,7 @@ function templateCursorInfoResult(
   selectedBindableUsageMode: SemanticTemplateCursorBindableUsageModeFields,
   selectedCall: SemanticTemplateCursorInfoResult['selectedCall'],
   uncertain: ReturnType<typeof uncertainBindingAtCursor> = null,
-): SemanticTemplateCursorInfoResult {
+): CursorFacts {
   const query = cursorContext.query;
   const html = cursorHtmlRow(store, cursorContext, includeHandles);
   const valueSite = cursorValueSiteRow(store, cursorContext, includeHandles);
@@ -4109,7 +4158,7 @@ function templateCursorInfoResult(
     activeSource,
     includeHandles,
   );
-  const value: Omit<SemanticTemplateCursorInfoResult, 'displayText'> = {
+  return {
     siteKind: query.siteKind,
     activeSource,
     expressionFrontier: cursorContext.expressionFrontier == null
@@ -4144,10 +4193,6 @@ function templateCursorInfoResult(
       selectedMember,
     ),
     memberOwnerType,
-    diagnostics: diagnosticsForCursor(store, selection, cursorContext, {
-      html, valueSite, selectedMemberName, selectedMember, memberOwnerType, missingInputs,
-    }),
-    diagnosticPresentation: null,
     ...(includeHandles ? {
       handles: {
         activeSourceAddressHandle: cursorActiveSourceAddressHandle(
@@ -4159,10 +4204,6 @@ function templateCursorInfoResult(
         ),
       },
     } : {}),
-  };
-  return {
-    displayText: semanticTemplateCursorInfoDisplayText(value),
-    ...value,
   };
 }
 

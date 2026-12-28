@@ -160,6 +160,15 @@ export function readTypeSystemProjectSourceDiagnostics(
   return result;
 }
 
+/** Reuse the shared checker's resolution evidence even on a document hit. */
+export function observeOverlayDiagnosticInputs(typeSystem: TypeSystemProject): void {
+  const cache = overlayDiagnosticsByProject.get(typeSystem);
+  if (cache) {
+    const generation = typeSystem.project.inputGeneration;
+    for (const read of cache.scope.readRegisteredInputs()) generation.observeScopedRead(read);
+  }
+}
+
 /** Keep a single Program with all overlay roots. Only type-check the requested
  * origins; a later project read spends the remainder and retains global order. */
 export function readTypeSystemOverlayDiagnostics(
@@ -178,7 +187,7 @@ export function readTypeSystemOverlayDiagnostics(
   } else {
     // Prior checks can populate the shared checker's resolution caches. A
     // later origin can depend on those host reads without repeating them.
-    for (const read of cache.scope.readRegisteredInputs()) generation.observeScopedRead(read);
+    observeOverlayDiagnosticInputs(typeSystem);
   }
   const { scope, sources, checked } = cache;
   const selected = origins ? sources.filter(source => origins.has(source.originKey)) : sources;
