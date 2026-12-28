@@ -2203,7 +2203,7 @@ describe("SemanticRuntimeLspSession", () => {
     ]);
   });
 
-  test("drains completion candidates beyond the public first page", async () => {
+  test("requests one unpaged completion list beyond the public first page", async () => {
     const fixtureRoot = minimalFixtureRoot();
     const htmlPath = path.join(fixtureRoot, "src/app.html");
     const tsPath = path.join(fixtureRoot, "src/app.ts");
@@ -2221,6 +2221,7 @@ describe("SemanticRuntimeLspSession", () => {
     const htmlDocument = TextDocument.create(htmlUri, "html", 2, htmlText);
     documents.add(htmlDocument);
     documents.add(TextDocument.create(tsUri, "typescript", 2, tsText));
+    const reads = vi.spyOn(SemanticRuntime.prototype, "answerAppQuery");
     const session = createSession(fixtureRoot, documents);
 
     const answer = await session.runRequest(null, (operation) => operation.templateCompletions(
@@ -2229,6 +2230,9 @@ describe("SemanticRuntimeLspSession", () => {
     ));
     const names = answer.value.candidates.map((candidate) => candidate.name);
 
+    const requests = reads.mock.calls.filter(([query]) => query.kind === SemanticAppQueryKind.TemplateCompletions);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.[0].pagePolicy).toEqual({ templateCompletions: "all" });
     expect(answer.page).toBeNull();
     expect(names).toContain("candidate000");
     expect(names).toContain("candidate139");

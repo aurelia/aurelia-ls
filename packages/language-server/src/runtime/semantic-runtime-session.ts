@@ -407,7 +407,7 @@ export async function drainSemanticRuntimePages<
       }
     }
 
-    rows.push(...pageRows);
+    for (const row of pageRows) rows.push(row);
     for (const continuation of answer.continuations ?? []) {
       if (continuation.kind === InquiryContinuationKind.NextPage) {
         continue;
@@ -1330,7 +1330,9 @@ export class SemanticRuntimeLspSession {
         kind: SemanticAppQueryKind.TemplateCompletions,
         sourceFilePath: cursorInput.filePath,
         cursor: cursorInput,
-        page: { size: 100, cursor },
+        // The editor always drains completion. Ask for the full list without a JSON page budget.
+        page: { cursor },
+        pagePolicy: { templateCompletions: "all" },
         inquiryProfile: "lsp-cursor",
         appRetention: "retain-app",
       }) as Promise<SemanticRuntimeAnswer<SemanticTemplateCompletionResult>>,

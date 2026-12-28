@@ -826,6 +826,8 @@ export interface SemanticRuntimePageInput {
  * response budgets without changing semantic answer meaning.
  */
 export interface SemanticRuntimePagePolicy {
+  /** In-process completion list. Explicit paging and row or byte limits take precedence. */
+  readonly templateCompletions?: 'all';
   /** Positive safe-integer row ceiling; null leaves the caller's requested size unbounded. */
   readonly maxSize?: number | null;
   /**

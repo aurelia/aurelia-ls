@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
-import type { SemanticAppDiagnosticsResult, SemanticTemplateCursorInfoResult } from '../src/api/contracts.js';
+import type { SemanticAppDiagnosticsResult, SemanticTemplateCompletionResult, SemanticTemplateCursorInfoResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { routerReviewApp } from './support/router-review-app.js';
 
@@ -111,4 +111,56 @@ test('enumerated diagnostics preserve optional access, weak owners and a unionâ€
     expect((await inspect('caption')).selectedMember).toBeNull();
     expect(store.markObservation()).toEqual(before);
   } finally { close(); }
+}, 60_000);
+
+test('unpaged template candidates preserve ordinary pages, explicit budgets and the other members after a cursor read', async () => {
+  const app = routerReviewApp();
+  const view = '<span>${order.total}</span>';
+  app.save('app.html', view);
+  app.save('app.ts', script);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  const filePath = path.join(app.root, 'app.html');
+  const start = view.indexOf('total');
+  const base = {
+    sourceFilePath: filePath, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    cursor: { filePath, line: 0, character: start, offset: start },
+  } as const;
+  const query = { ...base, kind: 'template-completions' } as const;
+  const all = { templateCompletions: 'all' } as const;
+  try {
+    const read = await runtime.answerAppQuery({
+      ...base, kind: 'template-cursor-info', cursor: { ...base.cursor, character: start + 1, offset: start + 1 },
+    });
+    expect((read.value as SemanticTemplateCursorInfoResult).selectedMember).toMatchObject({
+      name: 'total', typeDisplay: 'number', isReadonly: true, source: { path: 'app.ts' },
+    });
+    const first = await runtime.answerAppQuery({ ...query, page: { size: 1 } });
+    expect(first.page).toMatchObject({ returnedRows: 1, totalRows: 2, exhausted: false });
+    expect(first.page?.nextCursor).toBeTruthy();
+    const list = await runtime.answerAppQuery({ ...query, pagePolicy: all });
+    expect(list.page).toBeNull();
+    const names = (value: unknown) => (value as SemanticTemplateCompletionResult).candidates.map(row => row.name);
+    expect(names(list.value).sort()).toEqual(['caption', 'total']);
+    const second = await runtime.answerAppQuery({
+      ...query, pagePolicy: all, page: { size: 1, cursor: first.page!.nextCursor },
+    });
+    expect(second.page).toMatchObject({ returnedRows: 1, totalRows: 2, exhausted: true });
+    expect([...names(first.value), ...names(second.value)]).toEqual(names(list.value));
+    const ordinary = await runtime.answerAppQuery(query);
+    expect(ordinary.page).toMatchObject({ totalRows: 2, returnedRows: 2 });
+    expect(ordinary.value).toEqual(list.value);
+    const zero = await runtime.answerAppQuery({ ...query, pagePolicy: all, page: { size: 0 } });
+    expect(zero.page).toMatchObject({ returnedRows: 0, totalRows: 2 });
+    for (const bound of [{ maxSize: 1 }, { maxRowsJsonBytes: 1 }]) {
+      const limited = await runtime.answerAppQuery({ ...query, pagePolicy: { ...all, ...bound } });
+      expect(limited.page).toMatchObject({ returnedRows: 1, totalRows: 2, exhausted: false });
+    }
+    const invalid = await runtime.answerAppQuery({ ...query, pagePolicy: all, page: { cursor: 'not-a-cursor' } });
+    expect(invalid.result).toBe('invalid');
+    app.save('app.ts', script.replace('caption: string', 'description: string'));
+    const stale = await runtime.answerAppQuery({ ...query, pagePolicy: all, page: { cursor: first.page!.nextCursor } });
+    expect(stale.page?.cursorProblem?.kind).toBe('stale');
+    const changed = await runtime.answerAppQuery({ ...query, pagePolicy: all });
+    expect(names(changed.value).sort()).toEqual(['description', 'total']);
+  } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 60_000);

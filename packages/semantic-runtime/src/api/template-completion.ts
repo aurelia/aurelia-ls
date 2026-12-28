@@ -176,6 +176,7 @@ import {
   answer as publicAnswer,
   COMPLETE_COLLECTION_ANSWER_OPTIONS,
   pageRows,
+  templateCompletionRows,
 } from './answer-helpers.js';
 import type {
   SemanticRuntimePageInput,
@@ -3848,7 +3849,7 @@ function templateCompletionReadResult(
     const source = candidate.candidateKind === TemplateCompletionCandidateKind.RouterRoute ? routeSource : replacementSource;
     return source == null ? [] : [templateCompletionCandidateRow(candidate, source, includeHandles)];
   });
-  const paged = pageRows(rows, pageInput);
+  const paged = templateCompletionRows(rows, pageInput);
   const missingInputs = [...new Set([
     ...context.cursorContext.missingInputs,
     ...answer.value.missingInputs,
@@ -3965,7 +3966,7 @@ function missingTemplateCompletion(
   missingInputs: readonly string[],
   summary: string,
 ): TemplateCompletionReadResult {
-  const paged = pageRows([], page);
+  const paged = templateCompletionRows([], page);
   return {
     result: SemanticRuntimeAnswerResult.Answered,
     selection: SemanticRuntimeAnswerSelection.Absent,

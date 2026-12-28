@@ -71,6 +71,7 @@ export function semanticRuntimePagePolicyReuseKey(
   return JSON.stringify([
     normalizedPositiveLimit(policy?.maxSize) ?? 'unbounded-size',
     normalizedPositiveLimit(policy?.maxRowsJsonBytes) ?? 'unbounded-bytes',
+    ...(policy?.templateCompletions === 'all' ? ['all-template-completions'] : []),
   ]);
 }
 
@@ -137,6 +138,19 @@ export function answer<TValue>(
 
 export function includeHandles(detail: SemanticRuntimeDetail | `${SemanticRuntimeDetail}`): boolean {
   return detail === SemanticRuntimeDetail.Handles;
+}
+
+/** An in-process consumer can take this already complete array without encoding it to measure a page. */
+export function templateCompletionRows<TRow>(
+  rows: readonly TRow[],
+  page: SemanticRuntimePageInput | undefined,
+) {
+  const policy = page == null ? null : pageScopes.get(page)?.policy;
+  if (policy?.templateCompletions === 'all' && policy.maxSize == null && policy.maxRowsJsonBytes == null
+    && page?.size == null && page?.cursor == null) {
+    return { rows, page: null };
+  }
+  return pageRows(rows, page);
 }
 
 export function pageRows<TRow>(
