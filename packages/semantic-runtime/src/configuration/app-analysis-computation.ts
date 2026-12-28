@@ -355,7 +355,8 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     return retired;
   }
 
-  /** Run the nominal entrypoint boundary without acquiring TypeScript or opening an app-analysis transaction. */
+  /** Check before releasing revoked answers. A miss may lend the exact single-use
+   * replacement proof to the immediately following full acquisition, never a successful validation. */
   requireSupportedApplicationEntrypoints(
     project: ProjectBootFrame,
     policy:
@@ -364,7 +365,7 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
       | null
       | undefined,
     validationScope: ComputationReadValidationScope = new ComputationReadValidationScope(),
-  ): void {
+  ): object | undefined {
     project.requireCurrent();
     const normalizedPolicy = normalizeSemanticApplicationEntrypointPolicy(policy);
     if (normalizedPolicy === SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs) {
@@ -408,13 +409,15 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
       this.projectEvaluations.retireStaleProject(project);
       throw error;
     }
+    return currentProbe?.replacementProof ?? undefined;
   }
 
   prepare(
     project: ProjectBootFrame,
     options: AureliaAppWorldProjectOptions = {},
+    replacementProof?: object,
   ): AureliaAppWorldProjectComputationAttempt {
-    const { run, authority, locus, candidate } = this.build(project, options, pass => pass.constructAndEmit());
+    const { run, authority, locus, candidate } = this.build(project, options, pass => pass.constructAndEmit(), replacementProof);
     return new AureliaAppWorldProjectComputationAttempt(
       run, authority, () => this.typeSystemProjects.compactProgramSources(), locus, candidate,
     );
@@ -446,6 +449,7 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     project: ProjectBootFrame,
     options: AureliaAppWorldProjectOptions,
     construct: (pass: AureliaAppWorldProjectPass) => T,
+    replacementProof?: object,
   ) {
     project.requireCurrent();
     const validationScope = new ComputationReadValidationScope();
@@ -453,6 +457,7 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
       project,
       options.applicationEntrypointPolicy,
       validationScope,
+      replacementProof,
     );
     // The generation's cached preflight describes module evaluation only. An explicit activation adds
     // invocations to a private fork; check that exact overlay without poisoning the baseline for other callers.
@@ -559,6 +564,7 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
       | null
       | undefined,
     validationScope: ComputationReadValidationScope,
+    replacementProof?: object,
   ): StaticProjectEvaluationAccess<null> {
     const normalizedPolicy = normalizeSemanticApplicationEntrypointPolicy(policy);
     let sourcePreflightRead = false;
@@ -581,13 +587,18 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     // preflight read from changing which stale evaluator inputs must be compared during a replacement decision.
     // Keep a failed incumbent probe out of the fresh scope that will own a replacement plus its ambient, convention,
     // and TypeSystem acquisitions. Validation scopes memoize negative generation facts by computation locus.
-    let currentProbe = hasIncumbent
-      ? this.projectEvaluations.probeCurrent(
-          project,
-          aureliaAppProjectEvaluationProfile,
-          new ComputationReadValidationScope(),
-        )
-      : null;
+    // The earlier release check already failed for this evaluator. Do not retry its rebase.
+    // Recheck the source guard below. acquireReplacement consumes the token, checks the
+    // exact project/profile and reacquires on incumbent replacement with a fresh scope.
+    let currentProbe = replacementProof != null
+      ? { access: null, replacementProof }
+      : hasIncumbent
+        ? this.projectEvaluations.probeCurrent(
+            project,
+            aureliaAppProjectEvaluationProfile,
+            new ComputationReadValidationScope(),
+          )
+        : null;
     const current = currentProbe?.access ?? null;
     if (current != null) {
       if (normalizedPolicy !== SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs) {

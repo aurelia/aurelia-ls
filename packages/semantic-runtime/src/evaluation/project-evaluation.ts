@@ -974,14 +974,14 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
       return this.acquire(project, profile, validationScope);
     }
     const started = performance.now();
-    return this.computeReplacement(
-      project,
-      profile,
-      validationScope,
-      authority,
-      this.acquireAmbientGlobals(project, validationScope),
-      started,
-    );
+    const ambient = this.acquireAmbientGlobals(project, validationScope);
+    // A host pull can install a different evaluator before we begin our run.
+    // Do not spend the failed probe against it or lend it the interrupted scope.
+    project.requireCurrent();
+    if (authority.committedGeneration() !== proof.incumbent) {
+      return this.acquire(project, profile);
+    }
+    return this.computeReplacement(project, profile, validationScope, authority, ambient, started);
   }
 
   /** Retire only the stale incumbent authorized by one failed current-generation probe. */

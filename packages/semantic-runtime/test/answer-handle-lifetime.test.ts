@@ -73,9 +73,9 @@ test('planning, evaluator and commit cancellation keep incumbent handles live un
   const store = runtime.workspace.store;
   const prepare = runtime.appAnalysisComputations.prepare.bind(runtime.appAnalysisComputations);
   let arm: 'prepare' | 'commit' | null = null;
-  const run = vi.spyOn(runtime.appAnalysisComputations, 'prepare').mockImplementation((project, plan) => {
+  const run = vi.spyOn(runtime.appAnalysisComputations, 'prepare').mockImplementation((...args) => {
     if (arm === 'prepare') active = new AbortController();
-    const attempt = prepare(project, plan);
+    const attempt = prepare(...args);
     if (arm === 'commit') active = new AbortController();
     return attempt;
   });

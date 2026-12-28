@@ -3127,7 +3127,7 @@ export class SemanticRuntime {
     if (existing != null) {
       return existing;
     }
-    const result = this.replaceProject(plan, transactionToken, () => {
+    const result = this.replaceProject(plan, transactionToken, replacementProof => {
       const demand = plan.documentDemand;
       const attempt = this.appAnalysisComputations.prepare(project, demand ? {
         ...plan,
@@ -3135,7 +3135,7 @@ export class SemanticRuntime {
         previousTemplateDiagnostics: demand.previousDiagnostics,
         authoringTemplateSourceFiles: demand.supplementalSource
           ? [...plan.authoringTemplateSourceFiles, demand.supplementalSource].sort() : plan.authoringTemplateSourceFiles,
-      } : plan);
+      } : plan, replacementProof);
       if (demand?.supplementalSource && !attempt.candidateEmission.templates.runtimeScope) {
         // A standalone sibling can introduce a writer absent from the requested
         // graph. Never publish its broadened selection without a scope proof.
@@ -3205,7 +3205,11 @@ export class SemanticRuntime {
     return this.withInspectionApp(plan, receipt, undefined, 'allow-exact', read);
   };
 
-  private replaceProject<T>(plan: SemanticAppOpenPlan, transactionToken: object | undefined, acquire: () => T): T {
+  private replaceProject<T>(
+    plan: SemanticAppOpenPlan,
+    transactionToken: object | undefined,
+    acquire: (replacementProof?: object) => T,
+  ): T {
     const { project, applicationEntrypointPolicy } = plan;
     try {
       // Acquisition always proves the entrypoint policy. Only pay for an
@@ -3213,8 +3217,9 @@ export class SemanticRuntime {
       // acquisition. A live app widening its demand needs no such mutation.
       const revoked = (app: SemanticApp) =>
         app.project.projectKey === project.projectKey && !app.project.inputGeneration.isCurrent();
+      let replacementProof: object | undefined;
       if ([...this.appsByCacheKey.values()].some(revoked)) {
-        this.appAnalysisComputations.requireSupportedApplicationEntrypoints(project, applicationEntrypointPolicy);
+        replacementProof = this.appAnalysisComputations.requireSupportedApplicationEntrypoints(project, applicationEntrypointPolicy);
         // A replacement may still be cancelled in acquisition, preparation or
         // commit. A shape mismatch alone cannot retire a live app's query
         // targets. Release only irrevocably revoked owners before rebuilding
@@ -3225,7 +3230,7 @@ export class SemanticRuntime {
           }
         }
       }
-      return acquire();
+      return acquire(replacementProof);
     } catch (error) {
       if (isSemanticApplicationEntrypointSelectionRequiredError(error)) {
         const disposed = this.disposeStaleProjectAppEpochsAfterRefusal(
