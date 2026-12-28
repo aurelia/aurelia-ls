@@ -62,14 +62,17 @@ export function selectCheckerTypeMemberInProjection(
   projector: CheckerTypeProjector,
   typeShape: CheckerTypeShape,
   memberName: string,
-  demand: 'presence' | 'declaration',
+  demand: 'presence' | 'declaration' | 'single-declaration',
 ): CheckerTypeMember | 'present' | null {
   if (typeShape.members.length > 0 || checkerTypeShapeIsSyntheticRuntimeArray(typeShape)) {
     return readOrProjectCheckerTypeMembersInProjection(projector, typeShape, typeShape.productHandle)
       .find(member => member.name === memberName) ?? null;
   }
   const request = memberSurfaceRequest(typeShape, typeShape.productHandle);
-  return request == null ? null : projector.selectMember(request, memberName, demand);
+  return request == null ? null : projector.selectMember(
+    request, memberName, demand === 'presence' ? 'presence' : 'declaration',
+    demand === 'single-declaration' ? typeShape : undefined,
+  );
 }
 
 function memberSurfaceRequest(

@@ -261,6 +261,7 @@ export class CheckerTypeProjector {
     input: CheckerTypeProjectionRequest,
     name: string,
     demand: 'presence' | 'declaration',
+    singleOwner?: CheckerTypeShape,
   ): CheckerTypeMember | 'present' | null {
     const { descriptor, canonicalInput, existing } = this.resolveProjection(input);
     if (existing != null) {
@@ -273,6 +274,10 @@ export class CheckerTypeProjector {
     if (symbol == null) return null;
     if (demand === 'presence' && checkerSymbolMemberKind(symbol) !== CheckerTypeMemberKind.IndexSignature) {
       return 'present';
+    }
+    // For a single name borrow the original shape. Never install a truncated enumerable surface.
+    if (singleOwner?.carrier?.type === input.type && singleOwner.carrier.checker === input.checker) {
+      return this.ensureOwnedMember(singleOwner, symbol);
     }
     const projected = this.publishProjection(this.recordsForType(canonicalInput, descriptor));
     return projected.typeShape.members.find(member => member.name === name) ?? null;
@@ -628,9 +633,14 @@ export class CheckerTypeProjector {
     // This surface feeds string-keyed scope slots, lookups and completions.
     // Authored accesses to lexical private members are projected separately.
     const members: CheckerTypeMember[] = [];
+    // A member's pending records are bounded; index the earlier members of this batch.
+    const pending = new Set<string>(records.map(record => record.handle));
+    const additions: KernelStoreRecord[] = [];
     for (const symbol of input.type.getProperties()) {
       if (checkerSymbolHasStringKey(symbol)) {
-        members.push(this.memberForType(input, ownerType, records, symbol));
+        additions.length = 0;
+        members.push(this.memberForType(input, ownerType, additions, symbol, pending));
+        for (const record of additions) records.push(record);
       }
     }
     return members;
@@ -641,6 +651,7 @@ export class CheckerTypeProjector {
     ownerType: CheckerTypeReference,
     records: KernelStoreRecord[],
     symbol: ts.Symbol,
+    pending?: Set<string>,
   ): CheckerTypeMember {
     const declarations = declarationsForCheckerSymbol(symbol);
     const name = symbol.getName();
@@ -652,7 +663,7 @@ export class CheckerTypeProjector {
       declarations,
       SourceSpanRole.Name,
     );
-    appendDeclarationSourceRecords(this.publication, records, declarationSource);
+    appendDeclarationSourceRecords(this.publication, records, declarationSource, pending);
     // A private access can share its display name with both an inherited
     // private slot and a public string key. Prefer the declaration identity
     // over checker-local symbol numbering across Program replacements.

@@ -5123,7 +5123,8 @@ function cursorSelectedMember(
   if (ownerType == null) return null;
   const member = selectCheckerTypeMemberInProjection(
     cursorContext.expressionWorld.projector, ownerType, memberName,
-    demand === 'presence' && ownerType.shapeKind !== CheckerTypeShapeKind.Any ? 'presence' : 'declaration',
+    demand === 'presence' && ownerType.shapeKind !== CheckerTypeShapeKind.Any ? 'presence'
+      : includePresentationMetadata && !includeHandles ? 'single-declaration' : 'declaration',
   );
   if (member === 'present') return member;
   if (
