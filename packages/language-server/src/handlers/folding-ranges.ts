@@ -7,6 +7,7 @@ import type {
   SemanticTemplateFoldingRangeRow,
 } from "@aurelia-ls/semantic-runtime";
 import type { SemanticSourceReference } from "@aurelia-ls/semantic-runtime";
+import { mayHaveTemplateFolds } from "@aurelia-ls/semantic-runtime";
 import type { ServerContext } from "../context.js";
 import {
   semanticSourceOffsetRangeForDocument,
@@ -29,6 +30,12 @@ export async function handleFoldingRanges(
   if (!doc) return null;
   if (!isTemplateDocument(doc)) return null;
 
+  // Ownership and delivery stay guarded. Don't acquire a template runtime
+  // when this exact synchronized source cannot contain an element fold.
+  const view = operation.documents.openDocument(doc.uri) && ctx.presentations.inspect(doc.uri);
+  if (view && !view.shared && !view.issue && view.editor.uri === params.textDocument.uri
+    && view.editor.version === doc.version
+    && !mayHaveTemplateFolds(doc.getText())) return null;
   const answer = await operation.templateFoldingRanges(
     doc,
   );

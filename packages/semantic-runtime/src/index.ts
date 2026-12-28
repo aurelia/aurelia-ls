@@ -33,4 +33,5 @@ export {
 export { maybeImperativeNavigationTarget } from './router/imperative-selection.js';
 export * from './source-plan/index.js';
 export * from './support-state.js';
+export { mayHaveTemplateFolds } from './template/folding-eligibility.js';
 export * from './telemetry/index.js';

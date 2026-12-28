@@ -123,3 +123,60 @@ describe("runtime-backed folding ranges", () => {
     expect(result).toBeNull();
   });
 });
+
+describe("syntactic negatives in an admitted live template", () => {
+  function check(markup: string, issue?: "closed" | "changed" | "alias" | "moved") {
+    const current = TextDocument.create(uri, "html", 3, markup);
+    const context = {
+      ...createMockContext([]),
+      presentations: {
+        inspect: () => ({
+          editor: { uri, version: issue === "changed" ? 4 : 3 },
+          shared: issue === "alias",
+          issue: issue === "moved" ? "retargeted-presentation" : null,
+        }),
+      },
+    };
+    const operation = createTestOperation({
+      documents: {
+        ensureProgramDocument: () => current,
+        openDocument: () => issue === "closed" ? null : current,
+      },
+      templateFoldingRanges: context.templateFoldingRanges,
+    });
+    const result = handleFoldingRanges(context as never, { textDocument: { uri } }, operation);
+    return { result, full: context.templateFoldingRanges };
+  }
+
+  test.each([
+    '<main>📦 ${item.cost}</main>\r\n<aside>Next</aside>\r\n',
+    '<hr>\n<label><input value.bind="amount"></label>',
+    '<p>One</p>\r<!-- next\nline -->\n<p>Two</p>',
+  ])("breaks outside elements need no template runtime: %s", async markup => {
+    const { result, full } = check(markup);
+    expect(await result).toBeNull();
+    expect(full).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    "<p>\r\nnext</p>",
+    '<input\n value="text">',
+    "<my-card/>\n<p>Two</p>",
+    "<div>\n<i>",
+    "<textarea>\nA</textarea>",
+    "<svg>\n<g></g></svg>",
+    '<import from="./card"></import>\n<card></card>',
+    '<require from="./card"></require>\n<card></card>',
+    '<template as-custom-element="a-b"></template>\n<aside></aside>',
+  ])("real candidates, mapped markup and uncertain spans still consult compilation: %s", async markup => {
+    const { result, full } = check(markup);
+    await result;
+    expect(full).toHaveBeenCalledOnce();
+  });
+
+  test.each(["closed", "changed", "alias", "moved"] as const)("retains full authority on %s source", async issue => {
+    const { result, full } = check("<p>x</p>\n<aside>y</aside>", issue);
+    await result;
+    expect(full).toHaveBeenCalledOnce();
+  });
+});
