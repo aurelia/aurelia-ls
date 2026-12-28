@@ -7517,14 +7517,16 @@ function editorTemplateSubject(
     || request.routerComparison != null) return null;
 
   const { kind } = request;
-  const cursor = kind === SemanticAppQueryKind.TemplateCursorInfo;
+  // Completion asks for the same selected binding context, without requesting diagnostics.
+  const completion = kind === SemanticAppQueryKind.TemplateCompletions;
+  const cursor = completion || kind === SemanticAppQueryKind.TemplateCursorInfo;
   const diagnostic = kind === SemanticAppQueryKind.AppDiagnostics || kind === SemanticAppQueryKind.TemplateDiagnostics;
   const decoration = kind === SemanticAppQueryKind.TemplateSemanticTokens
     || kind === SemanticAppQueryKind.TemplateFoldingRanges || kind === SemanticAppQueryKind.TemplateInlayHints;
   if (!cursor && !diagnostic && !decoration) return null;
   if (request.inquiryProfile !== 'lsp-cursor'
     && !(diagnostic && request.inquiryProfile === 'lsp-diagnostics')) return null;
-  if (!decoration && (request.diagnosticProjection !== 'type-projection'
+  if (!decoration && ((!completion && request.diagnosticProjection !== 'type-projection')
     || plan.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation)) return null;
 
   const subject = cursor ? request.cursor?.filePath : request.sourceFile?.filePath;
