@@ -34,7 +34,10 @@ export const SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND = 'semantic-runtime-analysis
 // proposal. A nested call or host callback can throw the same error class.
 const inputFailures = new WeakMap<SemanticRuntimeAnalysisReceipt, SemanticRuntimeAnalysisCurrentnessError>();
 
-export function rejectedInputProof(receipt: SemanticRuntimeAnalysisReceipt, error: unknown): boolean {
+export function rejectedInputProof(
+  receipt: SemanticRuntimeAnalysisReceipt,
+  error: unknown,
+): error is SemanticRuntimeAnalysisCurrentnessError {
   return error != null && inputFailures.get(receipt) === error;
 }
 

@@ -945,6 +945,16 @@ class CapturedSemanticRuntimeProjectInputHost implements SemanticRuntimeProjectI
     return this.readsByKey.get(read.readKey) === read;
   }
 
+  /** A rejected answer suggests where to start, never which values to trust.
+   * Pull this host's own observation afresh. A match proves nothing else. */
+  hasChangedPull(keys: readonly string[]): boolean {
+    for (const key of keys) {
+      const read = this.pullValidatedReadsByKey.get(key);
+      if (read) return !read.validate().isCurrent;
+    }
+    return false;
+  }
+
   validatePullValidatedInScope(validationScope: ComputationReadValidationScope): readonly ComputationReadValidation[] {
     return validationScope.validateAll([...this.pullValidatedReadsByKey.values()]
       .sort((left, right) => left.readKey.localeCompare(right.readKey)));
@@ -1125,6 +1135,11 @@ abstract class SemanticRuntimeInputGeneration implements GenerationAuthority {
 
   readRegisteredInputs(): readonly SemanticRuntimeProjectInputRead[] {
     return this.capturedHost.readAll();
+  }
+
+  /** @internal Negative shortcut for a new capture, not a validation result. */
+  hasChangedPull(keys: readonly string[]): boolean {
+    return this.capturedHost.hasChangedPull(keys);
   }
 
   hasCapturedRead(readKey: string): boolean {
@@ -1594,12 +1609,14 @@ export class SemanticRuntimeProjectInputAuthority {
   capture(
     scope: SemanticRuntimeProjectInputScope,
     validationScope: ComputationReadValidationScope = new ComputationReadValidationScope(),
+    recheck?: readonly string[],
   ): SemanticRuntimeProjectInputGeneration {
     const projectKey = scope.projectKey;
     const current = this.projects.get(projectKey)?.generation;
     if (current != null) inputProbes.delete(current.currentnessWitness);
     return this.acquire(this.projects, projectKey, scope.rootDir, 'project',
-      generation => generation.validate(validationScope).isCurrent, SemanticRuntimeProjectInputGeneration);
+      generation => !(recheck && generation.hasChangedPull(recheck)) && generation.validate(validationScope).isCurrent,
+      SemanticRuntimeProjectInputGeneration);
   }
 
   /** Recheck discovery by exact observation: file events need not retire the workspace lane. */

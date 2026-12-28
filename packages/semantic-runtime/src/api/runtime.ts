@@ -622,6 +622,10 @@ interface MountedCursorProposal {
   readonly selection: MountedSelection;
 }
 
+/** Mutually exclusive named project paths: propose against an incumbent, or
+ * do ordinary acquisition with a hint about the first input to recheck. */
+type NamedProjectPreflight = { readonly incumbent: ProjectBootFrame } | { readonly recheck: readonly string[] };
+
 type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations' | 'editor-inventory';
 
 interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
@@ -1991,15 +1995,14 @@ export class SemanticRuntime {
     ), transaction);
   }
 
-  private routedAppPreflight(
+  private planRoutedApp(
     request: SemanticRuntimeAppQueryRequest,
     catalogRow: SemanticAppQueryCatalogRow,
     inquiryProfile: SemanticRuntimeInquiryProfile,
-  ): SemanticAppCachePreflight & { readonly canonicalRequest: SemanticRuntimeAppQueryRequest } {
-    // Planning capture and compatible-app lookup are one synchronous routed preflight. Share only this exact proof;
-    // retained-query validation and every publication/managed-operation boundary still create fresh scopes.
-    const cachePreflightValidationScope = new ComputationReadValidationScope();
-    const selected = this.planOpenApp({
+    validation?: ComputationReadValidationScope,
+    named?: NamedProjectPreflight,
+  ): SemanticAppOpenPlan {
+    return this.planOpenApp({
       projectKey: request.projectKey,
       sourceFilePath: appQuerySourceFilePath(request),
       analysisDepth: request.analysisDepth ?? routedAppQueryAnalysisDepth(request, catalogRow.minimumAnalysisDepth),
@@ -2015,7 +2018,21 @@ export class SemanticRuntime {
         ...(request.telemetry ?? {}),
         inquiryProfile,
       },
-    }, cachePreflightValidationScope, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request));
+    }, validation, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request), named);
+  }
+
+  private routedAppPreflight(
+    request: SemanticRuntimeAppQueryRequest,
+    catalogRow: SemanticAppQueryCatalogRow,
+    inquiryProfile: SemanticRuntimeInquiryProfile,
+    recheck?: readonly string[],
+  ): SemanticAppCachePreflight & { readonly canonicalRequest: SemanticRuntimeAppQueryRequest } {
+    // Planning capture and compatible-app lookup are one synchronous routed preflight. Share only this exact proof;
+    // retained-query validation and every publication/managed-operation boundary still create fresh scopes.
+    const cachePreflightValidationScope = new ComputationReadValidationScope();
+    const selected = this.planRoutedApp(
+      request, catalogRow, inquiryProfile, cachePreflightValidationScope, recheck && { recheck },
+    );
     const canonicalRequest = bindProjectQueryPage(
       this.pageIncarnation,
       selected.project,
@@ -2184,20 +2201,54 @@ export class SemanticRuntime {
     demands.files.set(subject, new WeakRef(token));
   }
 
+  /** Repeat the ordinary named selection against a live app, without acquiring inputs.
+   * Neither editor document scopes nor wider compatible graphs qualify for the handoff. */
+  private taskCursorProposal(request: SemanticRuntimeAppQueryRequest): CursorProposal | null {
+    const file = request.cursor?.filePath;
+    if (typeof request.projectKey !== 'string' || typeof file !== 'string' || !path.isAbsolute(file)
+      || file.trim() !== file || !file.endsWith('.html')) return null;
+    const project = selectProject(this.workspace.projects, request.projectKey);
+    const input = this.workspace.projectInputAuthority.admittedProject(project);
+    if (!input || !this.hasCachedAppForProject(project.projectKey)) return null;
+    const admitted = this.appAnalysisComputations.authorityFor(project.projectKey).committed();
+    if (!admitted?.currentnessWitness.isCurrent()) return null;
+    const frame = admitted.readCommittedEmission().project;
+    if (frame.inputGeneration !== input || frame.sourceFiles !== project.sourceFiles
+      || frame.projectKey !== request.projectKey) return null;
+    // Both raw and normalized paths must resolve from boot. Do not start a
+    // speculative external-file lookup, even for an ultimately absent source.
+    const source = frame.sourceOwnership.resolvePath(file);
+    const normalized = normalizeSourceFilePathOption(file);
+    if (!normalized || source.kind !== 'resolved' || source.source.admission.role !== SourceFileRole.Template) return null;
+    const planned = frame.sourceOwnership.resolvePath(normalized);
+    if (planned.kind !== 'resolved' || planned.source !== source.source) return null;
+    const plan = this.planRoutedApp(
+      request, semanticAppQueryCatalogRow(request.kind), 'mcp-orientation', undefined, { incumbent: frame },
+    );
+    const cacheKey = appCacheKey(plan);
+    const app = this.appsByCacheKey.get(cacheKey);
+    if (!app || app.analysisGenerationReference !== admitted.computationAuthority || plan.planningReads.length) return null;
+    return {
+      cachedApp: app, cacheKey, plan, usingWiderGraph: false,
+      canonicalRequest: canonicalizeRuntimeAppQueryRequest(frame, request),
+    };
+  }
+
   /** Reuse a previous document selection, never an answer or a previous
    * validation. No new project, app or template may be acquired on this path. */
   private cursorProposal(
     request: SemanticRuntimeAppQueryRequest,
     hover: boolean,
   ): CursorProposal | MountedCursorProposal | null {
-    if (request.kind !== SemanticAppQueryKind.TemplateCursorInfo || request.inquiryProfile !== 'lsp-cursor'
-      || request.appRetention !== 'retain-app' || request.includeAuthoringTemplates !== true
+    if (request.kind !== SemanticAppQueryKind.TemplateCursorInfo || request.appRetention !== 'retain-app'
+      || this.activeAnalysisTransactions.size || this.activePlanningReadCollectors.length) return null;
+    if (!hover && request.inquiryProfile === 'mcp-orientation') return this.taskCursorProposal(request);
+    if (request.inquiryProfile !== 'lsp-cursor' || request.includeAuthoringTemplates !== true
       || request.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation || request.projectKey != null
       || request.templateAnalysisBreadth != null && request.templateAnalysisBreadth !== SemanticTemplateAnalysisBreadth.ResourceLocal
       || request.applicationEntrypointPolicy != null && request.applicationEntrypointPolicy !== SemanticApplicationEntrypointPolicy.RequireSingleGraph
       || request.telemetry != null || request.routerComparison != null || request.sourceFilePath == null
-      || request.sourceFilePath !== request.cursor?.filePath || !request.sourceFilePath.endsWith('.html')
-      || this.activeAnalysisTransactions.size || this.activePlanningReadCollectors.length) return null;
+      || request.sourceFilePath !== request.cursor?.filePath || !request.sourceFilePath.endsWith('.html')) return null;
 
     const source = normalizeSourceFilePathOption(request.sourceFilePath);
     if (!source) return null;
@@ -2250,7 +2301,8 @@ export class SemanticRuntime {
     const typeSystemDependencyCacheClearPolicy = normalizeTypeSystemDependencyCacheClearPolicy(
       typeSystemDependencyCacheClearPolicyForRoutedQuery(request, inquiryProfile),
     );
-    const acquire = () => this.routedAppPreflight(request, catalogRow, inquiryProfile);
+    const acquire = (recheck?: readonly string[]) =>
+      this.routedAppPreflight(request, catalogRow, inquiryProfile, recheck);
     const preflight = observeSemanticRuntimePhase('app-preflight', () => {
       const proposal = managedEntry ? this.cursorProposal(request, hover) : null;
       return proposal ? { proposal } : { ordinary: acquire() };
@@ -2263,6 +2315,7 @@ export class SemanticRuntime {
     const candidate = preflight.proposal;
     const generation = 'compiler' in candidate ? candidate.input : candidate.plan.project.inputGeneration;
     let checking: SemanticRuntimeAnalysisReceipt | undefined;
+    let recheck: readonly string[] | undefined;
     try {
       const trial = generation.tryReadExisting(probe => {
         const cover = (receipt: SemanticRuntimeAnalysisReceipt) => {
@@ -2281,12 +2334,13 @@ export class SemanticRuntime {
       }
     } catch (error) {
       if (!checking || !generation.isCurrent() || !rejectedInputProof(checking, error)) throw error;
+      if (inquiryProfile === 'mcp-orientation') recheck = error.changedReadKeys;
     }
     // Nothing reached the caller. A changed input can require a different
     // workspace, not just another app. Never reacquire across that boundary
     // or repeat a completion observer, mapper or consumer callback.
     ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)!.requireCurrentForReacquisition();
-    return answer(acquire());
+    return answer(acquire(recheck));
   }
 
   /** No eligible carrier means no claim and no input handoff. The ordinary
@@ -2880,6 +2934,9 @@ export class SemanticRuntime {
     validationScope?: ComputationReadValidationScope,
     sourceFilePaths: readonly string[] = [],
     projectWideAuthoring = false,
+    // Only the speculative named cursor can plan against an already selected frame.
+    // It may read the exact installed app, never acquire or publish from this plan.
+    named?: NamedProjectPreflight,
   ): SemanticAppOpenPlan {
     const planningReads = new Map<string, SemanticRuntimeProjectInputRead>();
     this.activePlanningReadCollectors.push(planningReads);
@@ -2899,7 +2956,9 @@ export class SemanticRuntime {
       const projectSelectionSourceFilePath = sourceFilePath ?? nominatedEntrySourceFilePath;
       const requestedAuthoringSourceFiles = normalizeAuthoringTemplateSourceFiles(options.authoringTemplateSourceFiles);
       const project = options.projectKey != null
-        ? this.captureProject(selectProject(this.workspace.projects, options.projectKey), validationScope)
+        ? named && 'incumbent' in named
+          ? named.incumbent
+          : this.captureProject(selectProject(this.workspace.projects, options.projectKey), validationScope, named?.recheck)
         : projectSelectionSourceFilePath == null
           ? this.selectDefaultProject(validationScope)
           : this.captureProject(this.selectProjectForSourceFile(projectSelectionSourceFilePath), validationScope);
@@ -3503,8 +3562,9 @@ export class SemanticRuntime {
   private captureProject(
     project: ProjectBootFrame,
     validationScope?: ComputationReadValidationScope,
+    recheck?: readonly string[],
   ): ProjectBootFrame {
-    return project.forInputGeneration(this.workspace.projectInputAuthority.capture(project, validationScope));
+    return project.forInputGeneration(this.workspace.projectInputAuthority.capture(project, validationScope, recheck));
   }
 }
 

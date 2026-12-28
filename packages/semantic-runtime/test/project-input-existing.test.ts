@@ -553,3 +553,34 @@ describe('Existing project-input handoff', () => {
     })).toThrow(fault);
   });
 });
+
+test('a failed answer only prioritizes a fresh pull and cannot certify a match', () => {
+  const { authority, generation, host, values } = fixture();
+  const first = authority.fileContentReadKey(file);
+  const text = vi.spyOn(host, 'readFile');
+  const lookup = vi.spyOn(host, 'fileExists');
+  expect(generation.host.readFile(file)).toBe('one');
+  expect(generation.host.fileExists(missing)).toBe(false);
+  text.mockClear();
+  lookup.mockClear();
+  // A hint cannot revoke an unchanged generation. A fresh match also cannot
+  // skip a different negative lookup that became positive between sweeps.
+  expect(authority.capture(project, undefined, [first])).toBe(generation);
+  expect(text).toHaveBeenCalled();
+  expect(lookup).toHaveBeenCalledOnce();
+  values.missing = true;
+  const next = authority.capture(project, undefined, [first]);
+  expect(next).not.toBe(generation);
+  expect(next.host.readFile(file)).toBe('one');
+  expect(next.host.fileExists(missing)).toBe(true);
+  text.mockClear();
+  lookup.mockClear();
+  // An actual contradiction from this generation's own host is sufficient
+  // to refuse reuse. There is no reason to complete the rejecting sweep.
+  values.text = 'two';
+  const fresh = authority.capture(project, undefined, [first]);
+  expect(fresh).not.toBe(next);
+  expect(text).toHaveBeenCalledOnce();
+  expect(lookup).not.toHaveBeenCalled();
+  expect(fresh.host.readFile(file)).toBe('two');
+});

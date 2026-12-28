@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, unlinkSync } from 'node:fs';
+import path from 'node:path';
 import { expect, test } from 'vitest';
 import { routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
@@ -140,3 +142,30 @@ test('unresolved attribute configuration is not the default public spelling or a
     expect((await app.ask(next.arguments)).answer).toMatchObject({ result: 'invalid' });
   } finally { await app.close(); }
 }, 90_000);
+
+test('a follow-up explanation rechecks an earlier, absent module even with no change to the selected file', async () => {
+  const app = fixture();
+  try {
+    const view = '<p>${cost}</p>';
+    const config = JSON.parse(readFileSync(path.join(app.root, 'tsconfig.json'), 'utf8'));
+    config.compilerOptions.paths['selected-mode'] = ['./node_modules/preferred', './mode'];
+    app.save('tsconfig.json', JSON.stringify(config));
+    mkdirSync(path.join(app.root, 'node_modules'));
+    app.save('mode.ts', 'export type Mode = number;');
+    app.save('app.ts', "import type { Mode } from 'selected-mode';\n"
+      + setup.replace('class App {}', 'class App { cost!: Mode; }'));
+    app.save('app.html', view);
+    const explain = async (typeDisplay: string) => {
+      const { answer } = await app.ask({ offset: view.indexOf('cost') + 1 });
+      expect(answer).toMatchObject({
+        result: 'answered', selection: 'exact', value: { selectedMember: { name: 'cost', typeDisplay } },
+      });
+    };
+    await explain('number');
+    await explain('number');
+    app.save('node_modules/preferred.ts', 'export type Mode = string;');
+    await explain('string');
+    unlinkSync(path.join(app.root, 'node_modules/preferred.ts'));
+    await explain('number');
+  } finally { await app.close(); }
+}, 60_000);

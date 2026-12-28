@@ -270,3 +270,98 @@ test('an unpublished card cannot cross a silent path retarget into a different s
     expect(inputs.currentEventSequence).toBe(0);
   } finally { await close(); }
 }, 60_000);
+
+test('a named MCP explanation can follow a file check without another project sweep', async () => {
+  let reads = 0;
+  const { session, billing, filePath, inputs, close, save } = fixture(() => { reads++; });
+  const retained = { inquiryProfile: 'mcp-orientation', appRetention: 'retain-app' } as const;
+  const pagePolicy = { maxSize: 20, maxRowsJsonBytes: 16 * 1024 };
+  const task = (projectKey: string, name: string) => ({
+    ...retained, projectKey, kind: 'template-cursor-info', pagePolicy,
+    cursor: { filePath, line: 0, character: template.indexOf(name) + 1 },
+  } as const);
+  try {
+    const projectKey = await session.run(async ({ runtime }) => {
+      const selection = runtime.authoredSourceOwnership({ sourceFilePath: filePath, inquiryProfile: 'mcp-orientation' });
+      const projectKey = selection.value.owners[0]!.projectKey;
+      expect(await runtime.answerAppQuery({
+        ...retained, projectKey, kind: 'app-diagnostics', sourceFile: { filePath }, page: { size: 8 },
+      })).toMatchObject(missing);
+      return projectKey;
+    });
+    reads = 0;
+    const first = await session.runWithReceipt(async ({ runtime, readSourceText }) => {
+      const owner = runtime.authoredSourceOwnership({ sourceFilePath: filePath, inquiryProfile: 'mcp-orientation' });
+      expect(owner.value.owners.map(row => row.projectKey)).toEqual([projectKey]);
+      const answer = await runtime.answerAppQuery(task(projectKey, 'total'));
+      expect(answer).toMatchObject(card('total', 'number'));
+      expect(readSourceText(billing)).toBe(model('Invoice', 'number'));
+      expect(reads).toBe(1); // the claim, not also acquisition
+      return answer;
+    });
+    try {
+      expect(reads).toBe(2); // independent delivery
+      expect(first.receipt.observesProjectInput(inputs.fileContentReadKey(billing))).toBe(true);
+      save('number', true); // same display, same sizes and stamps, different declaration
+      let mapped = 0;
+      const moved = await session.run(async ({ runtime, readSourceText }) => {
+        expect(readSourceText(filePath)).toBe(template);
+        const query = task(projectKey, 'region');
+        const answer = await runtime.answerAppQuery({
+          ...query, cursor: { ...query.cursor, offset: query.cursor.character },
+        });
+        mapped++;
+        return answer;
+      });
+      expect(mapped).toBe(1);
+      expect(moved).toMatchObject(card('region', 'string', 'archive.d.ts'));
+      expect(session.isCurrentForDelivery(first.receipt)).toBe(false);
+      await expect(session.run(async ({ runtime }) => {
+        const answer = await runtime.answerAppQuery(task(projectKey, 'total'));
+        expect(answer).toMatchObject(card('total', 'number', 'archive.d.ts'));
+        mapped++;
+        save('string', true);
+        return answer;
+      })).rejects.toMatchObject({ reason: 'analysis-basis-changed' });
+      expect(mapped).toBe(2); // a delivery failure cannot replay the mapper
+      expect(await session.run(({ runtime }) => runtime.answerAppQuery(task(projectKey, 'total'))))
+        .toMatchObject(card('total', 'string', 'archive.d.ts'));
+      expect(inputs.currentEventSequence).toBe(0);
+    } finally { first.receipt.dispose(); }
+  } finally { await close(); }
+}, 60_000);
+
+test('named task admission does not widen a cursor, spend another reader’s turn or borrow an external path', async () => {
+  let reads = 0;
+  const { session, filePath, app, close } = fixture(() => { reads++; });
+  try {
+    const projectKey = await session.run(({ runtime }) =>
+      runtime.authoredSourceOwnership({ sourceFilePath: filePath }).value.owners[0]!.projectKey);
+    const query = {
+      projectKey, inquiryProfile: 'mcp-orientation', appRetention: 'retain-app', kind: 'template-cursor-info',
+      cursor: { filePath, line: 0, character: template.indexOf('total') + 1 },
+    } as const;
+    const ask = () => session.run(({ runtime }) => runtime.answerAppQuery(query));
+    expect(await ask()).toMatchObject(card('total', 'number'));
+    reads = 0;
+    expect(await ask()).toMatchObject(card('total', 'number'));
+    expect(reads).toBe(2);
+    reads = 0;
+    expect(await session.run(({ runtime }) => {
+      runtime.appQueryCatalog();
+      return runtime.answerAppQuery(query);
+    })).toMatchObject(card('total', 'number'));
+    expect(reads).toBeGreaterThan(2);
+
+    reads = 0;
+    let accessed = 0;
+    const pagePolicy = { get maxSize() { accessed++; return 10; } };
+    expect(await session.run(({ runtime }) => runtime.answerAppQuery({ ...query, pagePolicy })))
+      .toMatchObject(card('total', 'number'));
+    expect(accessed).toBe(0); // non-paged; do not snapshot a getter
+    expect(reads).toBeGreaterThan(2);
+    await expect(session.run(({ runtime }) => runtime.answerAppQuery({
+      ...query, cursor: { ...query.cursor, filePath: path.join(app.root, 'note.html') },
+    }))).rejects.toThrow(/neither an exact project admission/);
+  } finally { await close(); }
+}, 60_000);

@@ -8,10 +8,14 @@ import type { PreparedResourceInventory, ResourceInventoryIssuer } from './resou
 
 const scopes = new AsyncLocalStorage<ManagedSemanticWorkspaceOperationScope>();
 
-const cursorFields = new Set([
+const editorCursorFields = new Set([
   'kind', 'sourceFilePath', 'cursor', 'analysisDepth', 'templateAnalysisBreadth', 'diagnosticProjection',
   'includeAuthoringTemplates', 'inquiryProfile', 'appRetention', 'detail', 'applicationEntrypointPolicy',
 ]);
+// A named task cursor has no secondary source, graph override, page or disposal policy.
+// Keep the positional query separate from its optional transport budget.
+const taskCursorFields = new Set(['kind', 'projectKey', 'cursor', 'inquiryProfile', 'appRetention', 'pagePolicy']);
+const pagePolicyFields = new Set(['maxSize', 'maxRowsJsonBytes']);
 const positionFields = new Set(['filePath', 'line', 'character', 'offset']);
 
 // Neither proposal nor ordinary fallback may re-read a getter, consult a
@@ -22,7 +26,7 @@ function plainFields(value: object, allowed: ReadonlySet<string>): boolean {
     if (typeof key !== 'string' || !allowed.has(key)) return false;
     const field = Object.getOwnPropertyDescriptor(value, key);
     return field?.enumerable === true && 'value' in field
-      && (key === 'cursor' || field.value == null || ['string', 'number', 'boolean'].includes(typeof field.value));
+      && (key === 'cursor' || key === 'pagePolicy' || field.value == null || ['string', 'number', 'boolean'].includes(typeof field.value));
   });
 }
 
@@ -68,9 +72,13 @@ export class ManagedSemanticWorkspaceOperationScope {
   takeFirstCursor(request: SemanticRuntimeAppQueryRequest): SemanticRuntimeAppQueryRequest | null {
     const first = this.enteringRequest === request;
     this.enteringRequest = undefined;
-    if (!first || !plainFields(request, cursorFields) || request.kind !== 'template-cursor-info'
-      || request.cursor == null || !plainFields(request.cursor, positionFields)) return null;
-    return { ...request, cursor: { ...request.cursor } };
+    if (!first || (!plainFields(request, editorCursorFields) && !plainFields(request, taskCursorFields))
+      || request.kind !== 'template-cursor-info' || request.cursor == null || !plainFields(request.cursor, positionFields)
+      || request.pagePolicy != null && !plainFields(request.pagePolicy, pagePolicyFields)) return null;
+    return {
+      ...request, cursor: { ...request.cursor },
+      ...(request.pagePolicy == null ? {} : { pagePolicy: { ...request.pagePolicy } }),
+    };
   }
 
   composedEarlierAnswer(): void {
