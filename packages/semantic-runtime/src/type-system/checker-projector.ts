@@ -277,7 +277,10 @@ export class CheckerTypeProjector {
     }
     // For a single name borrow the original shape. Never install a truncated enumerable surface.
     if (singleOwner?.carrier?.type === input.type && singleOwner.carrier.checker === input.checker) {
-      return this.ensureOwnedMember(singleOwner, symbol);
+      // A guarded spread can own this name for only the object constituents.
+      // Its borrowed detail is not evidence for the ordinary union symbol.
+      const selected = this.ensureOwnedMember(singleOwner, symbol);
+      if (selected.carrier?.symbol === symbol) return selected;
     }
     const projected = this.publishProjection(this.recordsForType(canonicalInput, descriptor));
     return projected.typeShape.members.find(member => member.name === name) ?? null;

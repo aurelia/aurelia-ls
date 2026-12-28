@@ -164,3 +164,24 @@ test('unpaged template candidates preserve ordinary pages, explicit budgets and 
     expect(names(changed.value).sort()).toEqual(['description', 'total']);
   } finally { runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 60_000);
+
+test('a bindable spread cannot substitute its object member for the ordinary union member', async () => {
+  const script = [
+    "import { Aurelia, StandardConfiguration, customElement, bindable } from '@aurelia/runtime-html';",
+    "import template from './app.html';",
+    "@customElement({ name: 'line-box', template: '<span>${length}</span>' }) export class Line { @bindable length!: string; }",
+    "@customElement({ name: 'catalog-panel', template, dependencies: [Line] })",
+    "export class Board { payload!: string | { length: string }; }",
+    "new Aurelia().register(StandardConfiguration).app({host:document.body, component:Board}).start();",
+  ].join('\n');
+  const view = '<line-box ...$bindables="payload"></line-box><span>${payload.length}</span>';
+  const { diagnose, inspect, close } = await desk(view, script);
+  try {
+    await diagnose();
+    const first = await inspect('length');
+    expect(first.selectedMember).toMatchObject({
+      name: 'length', typeDisplay: 'string | number', isReadonly: true,
+    });
+    expect((await inspect('length')).selectedMember).toEqual(first.selectedMember);
+  } finally { close(); }
+}, 60_000);
