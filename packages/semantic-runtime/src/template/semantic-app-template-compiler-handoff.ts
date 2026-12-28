@@ -20,7 +20,8 @@ import { ResourceProductDetails } from '../resources/product-details.js';
 import { ResourceDefinitionKind } from '../resources/resource-kind.js';
 import type { HtmlTemplateDefinitionDeclaration } from '../resources/html-template-metadata.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
-import type { ComputationRun } from '../kernel/computation-lifecycle.js';
+import { ComputationReadValidationScope, type ComputationRun } from '../kernel/computation-lifecycle.js';
+import type { TemplateCompilerFrontDoorCurrentnessAuthority } from './template-compiler-site-invocation.js';
 import {
   BrowserEffectiveTemplateMaterializer,
 } from './browser-effective-template-materializer.js';
@@ -244,6 +245,21 @@ type UnavailableSemanticAppTemplateCompilerHandoffResource = Extract<
 export function materializeSemanticAppTemplateCompilerHandoffs(
   request: SemanticAppTemplateCompilerHandoffRequest,
 ): SemanticAppTemplateCompilerHandoffBatch {
+  return compileHandoffs(request, false);
+}
+
+/** @internal Only for the provider's private, single-open runtime.
+ * Intermediate bindings are not observable. Validate the entire app
+ * independently on entry and exit, with no external selector supplied. */
+export function materializePrivateBuildHandoffs(app: SemanticApp): SemanticAppTemplateCompilerHandoffBatch {
+  if (app.runtime.frameworkSupport.buildCompilerTarget == null) throw new Error('Expected an explicit compiler target.');
+  return compileHandoffs({ app, includeAuthoringResources: false }, true);
+}
+
+function compileHandoffs(
+  request: SemanticAppTemplateCompilerHandoffRequest,
+  privateBuild: boolean,
+): SemanticAppTemplateCompilerHandoffBatch {
   const app = request.app;
   // Every resource in a handoff belongs to one committed app world. Revalidate that world before
   // returning the detached batch, including the registration requirements projected below.
@@ -282,6 +298,16 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
     summary: 'Materialize detached browser-effective compiled template handoffs.',
   });
   try {
+    // This synchronous projection cannot publish its working bindings. Keep
+    // checking the lease and owning front door; share only the generation's
+    // pull proof. The final app.requireCurrent() starts afresh before return.
+    const scope = new ComputationReadValidationScope();
+    const isCurrent = () => run.isCurrent() && app.isCurrent(scope);
+    const currentness: TemplateCompilerFrontDoorCurrentnessAuthority = !privateBuild ? app : {
+      isCurrent,
+      requireCurrent() { run.requireCurrent(); app.requireCurrent(); },
+      ownsTemplateCompilerFrontDoor: candidate => candidate === emission.templates.frontDoor && isCurrent(),
+    };
     const hasRegistry = ownerRegistryLookup(emission.typeSystem.evaluation);
     const preparations = resources.map((resource, ordinal) => {
       const blocked = unavailableInput ?? (hasRegistry(resource.compilation.definition) ? {
@@ -289,7 +315,7 @@ export function materializeSemanticAppTemplateCompilerHandoffs(
         kind: 'owner-registry-unverified',
         summary: 'The component provides a custom register function. Verify its compiler resources before precompiling this template.',
       } : null);
-      if (!blocked) return prepareResource(app, emission, resource, ordinal, run, store);
+      if (!blocked) return prepareResource(currentness, emission, resource, ordinal, run, store);
       return unavailablePreparation(unavailableMaterialization(resource, unavailable(
         blocked.state,
         sourceReference(store, resource.compilation.unit.templateSource.sourceAddressHandle),
@@ -584,7 +610,7 @@ function uniqueResources(
 }
 
 function prepareResource(
-  app: SemanticApp,
+  currentness: TemplateCompilerFrontDoorCurrentnessAuthority,
   emission: AureliaAppWorldProjectEmission,
   resource: TemplateResourceRuntimeAnalysisEmission,
   ordinal: number,
@@ -594,7 +620,7 @@ function prepareResource(
   const compilation = resource.compilation;
   const occurrenceSource = occurrencePrecedentForResource(emission, resource);
   if (occurrenceSource != null) {
-    return prepareOccurrenceResource(app, emission, resource, occurrenceSource, ordinal, run, store);
+    return prepareOccurrenceResource(currentness, emission, resource, occurrenceSource, ordinal, run, store);
   }
   const templateSource = compilation.unit.templateSource;
   const source = sourceReference(store, templateSource.sourceAddressHandle);
@@ -721,7 +747,7 @@ function occurrencePrecedentForResource(
 }
 
 function prepareOccurrenceResource(
-  app: SemanticApp,
+  currentness: TemplateCompilerFrontDoorCurrentnessAuthority,
   emission: AureliaAppWorldProjectEmission,
   resource: TemplateResourceRuntimeAnalysisEmission,
   occurrenceSource: TemplateCompilerOccurrencePrecedentEmission,
@@ -763,7 +789,7 @@ function prepareOccurrenceResource(
   }
   const occurrence = compileTemplateCompilerOccurrenceFamily({
     compilationKey: localKey,
-    appCurrentness: app,
+    appCurrentness: currentness,
     occurrencePrecedent: occurrenceSource,
     browserEmission: browser,
     currentFrontDoor: emission.templates.frontDoor,

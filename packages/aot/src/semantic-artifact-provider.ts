@@ -13,7 +13,7 @@ import {
 } from '@aurelia-ls/semantic-runtime';
 import { BuildInputs, selectBuildInputs } from './build-inputs.js';
 import {
-  materializeSemanticAppTemplateCompilerHandoffs,
+  materializePrivateBuildHandoffs,
   materializeSemanticAppStandardConfigurationSourceAttachments,
   collectRetainedCompilerRegistrationPressure,
   semanticAppNeedsRuntimeCompositionAnalysis,
@@ -286,7 +286,7 @@ interface BuildPublication {
   session: SemanticAotBuildSession | null;
 }
 
-type CompilerResourceImport = ReturnType<typeof materializeSemanticAppTemplateCompilerHandoffs>['compilerResourceImports'][number];
+type CompilerResourceImport = ReturnType<typeof materializePrivateBuildHandoffs>['compilerResourceImports'][number];
 
 export class SemanticAotBuildSession {
   readonly #inputs: BuildInputs;
@@ -778,10 +778,7 @@ export class SemanticAotArtifactProvider {
         app = await runtime.openApp({ ...appOptions, analysisDepth: analysis.depth });
         analysisCount += 1;
       }
-      const batch = materializeSemanticAppTemplateCompilerHandoffs({
-        app,
-        includeAuthoringResources: false,
-      });
+      const batch = materializePrivateBuildHandoffs(app);
       // The first admission can fail before source capture or Vite's module
       // graph. Keep the known operands for repair, not as approved inputs.
       recoverySources = batch.compilerResourceSourcePaths;

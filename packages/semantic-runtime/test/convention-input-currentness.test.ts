@@ -7,6 +7,7 @@ import {
   collectRetainedCompilerRegistrationPressure,
   materializeSemanticAppStandardConfigurationSourceAttachments,
   materializeSemanticAppTemplateCompilerHandoffs,
+  materializePrivateBuildHandoffs,
   semanticAppNeedsRuntimeCompositionAnalysis,
 } from '../src/template/browser-template.js';
 import * as requirements from '../src/template/runtime-registration-requirements.js';
@@ -106,5 +107,45 @@ test('build projections share a single ingress proof and validate after an exter
     expect(() => collectRetainedCompilerRegistrationPressure(app, selector))
       .toThrow(SemanticRuntimeAnalysisCurrentnessError);
     expect(has).toHaveBeenCalled();
+  } finally { runtime.retireWorkspaceIncarnation(); }
+}, 60_000);
+
+test('a private local-template projection shares pulls but still checks ownership and seals against silent edits', async () => {
+  const { runtime, overlay, host } = await build();
+  try {
+    const local = '<local-card value.bind="message"></local-card>'
+      + '<template as-custom-element="local-card"><bindable name="value"></bindable><b>${value}</b></template>';
+    overlay.write(view, local);
+    const app = await runtime.openApp(options);
+    const read = vi.spyOn(host, 'readFile');
+    const templateReads = () => read.mock.calls.filter(([file]) => path.resolve(file) === view).length;
+    const original = app.isCurrent.bind(app);
+    const observe = vi.spyOn(app, 'isCurrent');
+    const ordinary = materializeSemanticAppTemplateCompilerHandoffs({ app });
+    const direct = templateReads();
+    const probes = observe.mock.calls.length;
+    expect(probes).toBeGreaterThan(2);
+    expect(ordinary.resources[0]?.state).toBe('exact');
+    read.mockClear();
+    observe.mockClear();
+    const compact = materializePrivateBuildHandoffs(app);
+    expect(compact.resources).toEqual(ordinary.resources);
+    expect(templateReads()).toBeLessThan(direct);
+    expect(observe).toHaveBeenCalledTimes(probes);
+
+    // Invalidate only after the nested proof was populated; no notification.
+    let calls = 0;
+    observe.mockImplementation(scope => {
+      const current = original(scope);
+      if (++calls === 3) overlay.write(view, local.replace('value.bind', 'value.to-view'));
+      return current;
+    });
+    expect(() => materializePrivateBuildHandoffs(app)).toThrow(SemanticRuntimeAnalysisCurrentnessError);
+    expect(calls).toBeGreaterThanOrEqual(3);
+    observe.mockRestore();
+    read.mockRestore();
+    const repaired = await runtime.openApp(options);
+    expect(materializePrivateBuildHandoffs(repaired).resources[0]?.state).toBe('exact');
+    expect(app.isCurrent()).toBe(false);
   } finally { runtime.retireWorkspaceIncarnation(); }
 }, 60_000);

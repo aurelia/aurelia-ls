@@ -36,6 +36,7 @@ export {
 
 export {
   materializeSemanticAppTemplateCompilerHandoffs,
+  materializePrivateBuildHandoffs,
   TemplateCompilerCompiledHandoffState,
   type SemanticAppTemplateCompilerHandoffResource,
 } from './semantic-app-template-compiler-handoff.js';
