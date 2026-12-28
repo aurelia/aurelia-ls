@@ -1325,7 +1325,18 @@ export class SemanticRuntime {
       .filter((project) => request.projectKey == null || project.projectKey === request.projectKey)
       .filter((project) => requestedSourceFilePaths == null
         || requestedSourceFilePaths.includes(canonicalTypeSystemPath(project.projectConfiguration.filePath)))
-      .map((project) => this.captureProject(project));
+      .map((project) => {
+        // This inventory consumes native settings, not the checker's full input history.
+        // Reconfirm the boot observations, including absence and exclusion probes. A
+        // change still needs the ordinary capture and its membership checks. The answer
+        // and enclosing operation both keep the exact configuration reads below.
+        const reads = project.projectConfiguration.readRegisteredInputs();
+        // Equal bytes do not revive the generation used to open the answer scope.
+        return reads.length > 0 && reads.every(read => read.validate().isCurrent)
+          && project.inputGeneration.isCurrent()
+          ? project
+          : this.captureProject(project);
+      });
     const projectKey = request.projectKey ?? null;
     const queryKey = semanticNativeProjectConfigurationsKey(
       projectKey,

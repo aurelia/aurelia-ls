@@ -30,6 +30,36 @@ afterEach(async () => {
 });
 
 describe('native project configuration', () => {
+  test('native inventory rechecks configuration without rereading unrelated captured text', async () => {
+    const workspaceRoot = await createProjectWorkspace();
+    const script = path.join(workspaceRoot, 'src', 'main.ts');
+    let reads = 0;
+    const projectInputAuthority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
+      fileExists: () => undefined,
+      readFile: file => {
+        if (path.resolve(file) === script) reads++;
+        return undefined;
+      },
+    }));
+    const runtime = await createSemanticRuntime({ workspaceRoot, projects: [{ rootDir: workspaceRoot }], projectInputAuthority });
+    try {
+      expect(runtime.workspace.projects[0]!.inputGeneration.host.readFile(script)).toContain('MyApp');
+      reads = 0;
+      expect(runtime.nativeProjectConfigurations().value.rows).toEqual([]);
+      expect(reads).toBe(0);
+      await writeWorkspaceFile(workspaceRoot, 'aurelia.project.json', '{"version":2}');
+      expect(runtime.nativeProjectConfigurations().value.rows).toMatchObject([{ applicationState: 'applied' }]);
+      // The boot frame again describes absence, but no longer owns a live scope.
+      await rm(path.join(workspaceRoot, 'aurelia.project.json'));
+      expect(runtime.nativeProjectConfigurations().value.rows).toEqual([]);
+      projectInputAuthority.advance();
+      expect(runtime.nativeProjectConfigurations().value.rows).toEqual([]);
+    } finally {
+      runtime.retireWorkspaceIncarnation();
+      runtime.sessionAnalysisCacheClear();
+    }
+  });
+
   test('retains an exact negative config read when the file is absent', async () => {
     const workspaceRoot = await createProjectWorkspace();
     const runtime = await createSemanticRuntime({
