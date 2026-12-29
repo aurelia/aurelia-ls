@@ -91,6 +91,13 @@ const productCardHoverMarkdown = [
   "",
   "Aurelia custom element. Implementation: `ProductCard`.",
 ].join("\n");
+const authoringProductCardHoverMarkdown = [
+  "```html",
+  "<product-card>",
+  "```",
+  "",
+  "Aurelia custom element. Authoring match: `ProductCard`. App use unconfirmed.",
+].join("\n");
 const productItemBindableHoverMarkdown = [
   "```ts",
   "(bindable) item: CatalogItem | null",
@@ -2547,6 +2554,9 @@ suite("extension-host product surface", () => {
         templateDocument,
         aureliaWorkspace,
         "dynamic finding setup should re-admit the mutated app configuration",
+        // The unresolved spread blocks startup. The authoring target is
+        // still navigable, but a claim of confirmed app use would be wrong.
+        authoringProductCardHoverMarkdown,
       );
       await vscode.window.showTextDocument(mainDocument, { preview: false });
 
@@ -7441,9 +7451,9 @@ async function workspaceSymbols(query) {
   return Array.isArray(symbols) ? symbols : [];
 }
 
-async function assertWorkspaceAnswer(document, workspaceRoot) {
+async function assertWorkspaceAnswer(document, workspaceRoot, expectedHover) {
   const resourceHover = await hoverMarkdown(document, "<product-card", "product-card");
-  assert.strictEqual(resourceHover, productCardHoverMarkdown);
+  assert.strictEqual(resourceHover, expectedHover);
   assertBoundedHoverCard(resourceHover, "workspace resource");
   const definitions = await definitionsAt(document, "<product-card", "product-card");
   assert(definitions.some((uri) =>
@@ -7451,9 +7461,9 @@ async function assertWorkspaceAnswer(document, workspaceRoot) {
   ), `Expected product-card to resolve inside ${workspaceRoot}.`);
 }
 
-async function waitForWorkspaceAnswer(document, workspaceRoot, message) {
+async function waitForWorkspaceAnswer(document, workspaceRoot, message, expectedHover = productCardHoverMarkdown) {
   await waitFor(async () => {
-    await assertWorkspaceAnswer(document, workspaceRoot);
+    await assertWorkspaceAnswer(document, workspaceRoot, expectedHover);
     return true;
   }, message, 60_000);
 }
