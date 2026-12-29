@@ -2,6 +2,7 @@ import * as esbuild from "esbuild";
 import { cpSync, existsSync, mkdirSync, realpathSync, rmSync } from "fs";
 import { basename, dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
+import { bundleOptions } from "./scripts/bundle-options.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const packageDir = resolve(__dirname);
@@ -27,44 +28,7 @@ function resetDistDir() {
 const watch = process.argv.includes("--watch");
 const minify = process.argv.includes("--minify");
 
-/** @type {esbuild.BuildOptions} */
-const commonOptions = {
-  bundle: true,
-  platform: "node",
-  target: "node18",
-  format: "cjs", // VS Code extensions must be CJS
-  banner: {
-    js: 'const { pathToFileURL: __aureliaPathToFileURL } = require("url"); const import_meta_url = __aureliaPathToFileURL(__filename).href;',
-  },
-  define: {
-    "import.meta.url": "import_meta_url",
-  },
-  sourcemap: true,
-  minify,
-  logLevel: "info",
-};
-
-// Extension bundle - use .cjs to avoid ESM/CJS conflict with "type": "module"
-const extensionOptions = {
-  ...commonOptions,
-  entryPoints: [join(__dirname, "out/extension.js")],
-  outfile: join(distDir, "extension.cjs"),
-  external: ["vscode"],
-};
-
-// Language server bundle - use .cjs to avoid ESM/CJS conflict
-// TypeScript must be external so it can resolve its lib.d.ts files at runtime
-const serverOptions = {
-  ...commonOptions,
-  entryPoints: [join(__dirname, "../language-server/out/main.js")],
-  outfile: join(distDir, "server/main.cjs"),
-  // The CSS service's Node main loads its UMD dependencies through a require wrapper.
-  // Its ESM distribution exposes those same dependencies statically to the bundled Worker.
-  alias: {
-    "vscode-css-languageservice": join(__dirname, "../language-server/node_modules/vscode-css-languageservice/lib/esm/cssLanguageService.js"),
-  },
-  external: ["typescript"],
-};
+const { extensionOptions, serverOptions } = bundleOptions(packageDir, distDir, minify);
 
 // Copy TypeScript to dist/node_modules so the language server can find it at runtime.
 // TypeScript must be external (not bundled) because it resolves lib.d.ts files relative
