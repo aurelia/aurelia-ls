@@ -14,6 +14,7 @@ import { readStaticPrimitiveLiteral } from './literals.js';
 import {
   StaticEvaluator,
   type StaticEvaluationRuntimeHost,
+  type StaticExpressionEvaluationResult,
 } from './evaluator.js';
 import type { StaticModuleEvaluationResult } from './module-evaluation-result.js';
 import {
@@ -116,19 +117,44 @@ export function readStaticModuleDynamicImport(
   );
 }
 
+type ExecutionObserver = (
+  reader: StaticEvaluationExpressionReader, source: ts.Expression, property: string | null,
+  result: StaticExpressionEvaluationResult,
+) => void;
+
 /** Generic expression reader over an already-built module environment. */
 export class StaticEvaluationExpressionReader implements StaticExpressionEvaluationReader {
   private evaluator: StaticEvaluator | null = null;
+  get hasExecuted(): boolean { return this.activity.executed; }
+
+  /** A variable-bound class may have captured another lexical environment.
+   * Include those decorator reads in the same recognition boundary. */
+  forEnvironment(environment: ModuleEnvironmentRecord): StaticEvaluationExpressionReader {
+    return new StaticEvaluationExpressionReader(environment, this.moduleKey, this.policy, this.runtimeHost, this.activity);
+  }
+
+  observeExecution(observer: ExecutionObserver): void {
+    this.activity.observer = observer;
+  }
+
+  private observe(value: StaticExpressionEvaluationResult, source: ts.Expression, property: string | null) {
+    if (value.mutationCount || value.invalidatedWrite || value.executionTopology.events.length || value.abruptCompletion != null) {
+      this.activity.executed = true;
+      this.activity.observer?.(this, source, property, value);
+    }
+  }
 
   constructor(
     readonly environment: ModuleEnvironmentRecord,
     readonly moduleKey: string,
     readonly policy: StaticEvaluationPolicy = DefaultStaticEvaluationPolicy,
     readonly runtimeHost: StaticEvaluationRuntimeHost = DefaultStaticEvaluationRuntimeHost,
+    private readonly activity: { executed: boolean; observer?: ExecutionObserver } = { executed: false },
   ) {}
 
   evaluateExpression(expression: ts.Expression): EvaluationRead<EvaluationValue> {
     const result = this.evaluatorForReader().evaluateExpressionInEnvironment(expression, this.environment, this.moduleKey);
+    this.observe(result, expression, null);
     return new EvaluationRead(result.value, expression, result.openSeams, result.abruptCompletion);
   }
 
@@ -154,6 +180,7 @@ export class StaticEvaluationExpressionReader implements StaticExpressionEvaluat
       this.moduleKey,
       expression,
     );
+    this.observe(propertyResult, expression, propertyName);
     const property = readStaticOwnProperty(value, propertyName);
     const propertyValue = property == null
       && propertyResult.value?.kind === EvaluationValueKind.Undefined

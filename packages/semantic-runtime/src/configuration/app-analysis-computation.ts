@@ -46,6 +46,7 @@ import {
   AureliaAppWorldProjectPass,
   AureliaAppWorldProjectEmission,
   NeedsObserverSources,
+  NeedsFreshDeclarationPass,
   type CompilerProjection,
   type AureliaTemplateOwnershipEmission,
   type AureliaAppWorldProjectOptions,
@@ -519,8 +520,8 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     )
       ? committedIncumbent
       : null;
-    const run = this.lifecycle.begin(locus);
-    try {
+    let run = this.lifecycle.begin(locus);
+    const attempt = (reuse: boolean) => {
       run.guardCurrent(project.inputGeneration.currentnessGuardKey, project.inputGeneration);
       const candidate = construct(new AureliaAppWorldProjectPass(
         this.store,
@@ -543,10 +544,21 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
           typeSystemProjectAccess.generation,
         ],
         options,
-        incumbent && previous instanceof AureliaAppWorldProjectGeneration ? previous.readCommittedEmission() : null,
-        incumbent && previous instanceof AureliaTemplateOwnershipGeneration ? previous.readCommittedEmission() : null,
+        reuse && incumbent && previous instanceof AureliaAppWorldProjectGeneration ? previous.readCommittedEmission() : null,
+        reuse && incumbent && previous instanceof AureliaTemplateOwnershipGeneration ? previous.readCommittedEmission() : null,
       ));
       return { run, authority, locus, candidate };
+    };
+    try {
+      try {
+        return attempt(true);
+      } catch (error) {
+        if (!(error instanceof NeedsFreshDeclarationPass) || nominatedEvaluation || !this.lifecycle.isLatestRun(run)) throw error;
+        run.abort();
+        project.requireCurrent();
+        run = this.lifecycle.begin(locus);
+        return attempt(false);
+      }
     } catch (error) {
       run.abort();
       throw error;

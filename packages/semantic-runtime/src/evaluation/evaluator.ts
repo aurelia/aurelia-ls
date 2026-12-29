@@ -417,6 +417,8 @@ export class StaticExpressionEvaluationResult {
     readonly mutationCount: number = 0,
     /** Writes confined to bindings/objects created inside the current invocation. */
     readonly localMutationCount: number = 0,
+    /** An open write or synthetic binding affected the environment outside modeled assignments. */
+    readonly invalidatedWrite: boolean = false,
   ) {
     this.openSeams = compactEvaluationOpenSeams(openSeams);
     this.auditOpenSeams = compactEvaluationOpenSeams(auditOpenSeams);
@@ -563,6 +565,9 @@ export class StaticEvaluator {
   private statementCount = 0;
   private mutationCount = 0;
   private localMutationCount = 0;
+  // Monotonic, unlike the modeled effect counters. Rolling back a pressure
+  // checkpoint does not restore an invalidated property or collection.
+  private writeInvalidations = 0;
   private moduleStatement?: ts.Statement;
   private readonly moduleEffects: StaticModuleEffect[] = [];
   private executionBudget = new StaticEvaluationExecutionBudget();
@@ -785,6 +790,7 @@ export class StaticEvaluator {
     evaluate: () => EvaluationValue,
     checkpoint: StaticIntrinsicEvaluationCheckpoint,
   ): StaticExpressionEvaluationResult {
+    const invalidations = this.writeInvalidations;
     return this.executionBudget.run(() => {
       try {
         const value = this.ownProducedValue(evaluate());
@@ -795,6 +801,7 @@ export class StaticEvaluator {
           this.auditOpenSeams.slice(checkpoint.auditOpenSeamCount),
           this.mutationCount - checkpoint.mutationCount,
           this.localMutationCount - (checkpoint.localMutationCount ?? 0),
+          this.writeInvalidations !== invalidations,
         );
       } catch (error) {
         if (!(error instanceof EvaluationAbruptCompletionSignal)) {
@@ -807,6 +814,7 @@ export class StaticEvaluator {
           this.auditOpenSeams.slice(checkpoint.auditOpenSeamCount),
           this.mutationCount - checkpoint.mutationCount,
           this.localMutationCount - (checkpoint.localMutationCount ?? 0),
+          this.writeInvalidations !== invalidations,
         );
       } finally {
         this.restoreEvaluationCheckpoint(checkpoint);
@@ -1394,6 +1402,7 @@ export class StaticEvaluator {
     moduleKey: string,
   ): void {
     openConditionalWrites(branch, environment, openPropertyWrite, (target, subject) => {
+      this.writeInvalidations++;
       const checkpoint = this.causalOpenSeams.length;
       this.open(EvaluationOpenSeamKind.DynamicBranch,
         `An unresolved branch may change this ${subject}.`, target, moduleKey,
@@ -3055,16 +3064,22 @@ export class StaticEvaluator {
     environment: ModuleEnvironmentRecord,
     moduleKey: string,
   ): EvaluationValue | null {
-    const commonJsCarrier = this.evaluateCommonJsCarrierIdentifier(identifier, environment);
-    if (commonJsCarrier != null) {
-      return commonJsCarrier;
+    try {
+      const commonJsCarrier = this.evaluateCommonJsCarrierIdentifier(identifier, environment);
+      if (commonJsCarrier != null) {
+        return commonJsCarrier;
+      }
+      const hostValue = this.runtimeHost.resolveIdentifier?.(identifier, environment, moduleKey) ?? null;
+      if (hostValue != null) {
+        this.runtimeHost.evaluationValueGraph?.reconcileEnvironmentAfterExternal(environment);
+        return this.adoptExternalValue(hostValue);
+      }
+      return evaluateStaticGlobalAccess(identifier.text, identifier);
+    } finally {
+      // Both callers established absence. A lookup can install a new
+      // lexical cell and even replace another property (module.exports).
+      if (environment.readBinding(identifier.text) != null) this.writeInvalidations++;
     }
-    const hostValue = this.runtimeHost.resolveIdentifier?.(identifier, environment, moduleKey) ?? null;
-    if (hostValue != null) {
-      this.runtimeHost.evaluationValueGraph?.reconcileEnvironmentAfterExternal(environment);
-      return this.adoptExternalValue(hostValue);
-    }
-    return evaluateStaticGlobalAccess(identifier.text, identifier);
   }
 
   private evaluateVoidExpression(
@@ -3497,6 +3512,7 @@ export class StaticEvaluator {
             : [],
         );
         const pressure = this.consumeOpenSeamsSince(checkpoint);
+        this.writeInvalidations++;
         openEvaluationLocalPropertyMembership(receiver, pressure);
         this.replayOpenSeams(pressure);
         return;
@@ -3510,7 +3526,10 @@ export class StaticEvaluator {
   private openUnresolvedWrite(receiver: EvaluationValue, name: string | null, target: ts.Node, moduleKey: string): void {
     const checkpoint = this.causalOpenSeams.length;
     this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment target is not a supported object property.', target, moduleKey);
-    if (receiver.kind === EvaluationValueKind.Array) openArrayWrite(receiver, name, this.openSeamsSince(checkpoint));
+    if (receiver.kind === EvaluationValueKind.Array) {
+      this.writeInvalidations++;
+      openArrayWrite(receiver, name, this.openSeamsSince(checkpoint));
+    }
   }
 
   /** A pressured receiver cannot authorize a write, but a later projection
@@ -3527,6 +3546,7 @@ export class StaticEvaluator {
     const checkpoint = this.causalOpenSeams.length;
     this.open(EvaluationOpenSeamKind.DynamicMutation, 'Assignment depended on an open receiver.', target, moduleKey);
     const pressure = this.consumeOpenSeamsSince(checkpoint);
+    this.writeInvalidations++;
     if (candidate.kind === EvaluationValueKind.Array) openArrayWrite(candidate, name, pressure);
     else openPropertyWrite(candidate, name, pressure);
     this.replayOpenSeams(pressure);

@@ -4,7 +4,7 @@ import {
   EvaluationTargetResolutionKind,
   EvaluationTargetRead,
   readClassTarget,
-  StaticEvaluationExpressionReader,
+  type StaticEvaluationExpressionReader,
 } from '../evaluation/expression-reader.js';
 import { ModuleEnvironmentRecord } from '../evaluation/environment.js';
 import { classAndCallSites, unwrapExpression } from '../evaluation/ts-syntax.js';
@@ -204,12 +204,7 @@ function recognizeEvaluatedClassBindings(
     ) {
       continue;
     }
-    const reader = new StaticEvaluationExpressionReader(
-      binding.value.environment,
-      context.moduleKey,
-      context.evaluation.policy,
-      context.evaluation.runtimeHost,
-    );
+    const reader = context.expressionReader.forEnvironment(binding.value.environment);
     observations.push(...recognizeDecorators(
       context,
       binding.value.declaration,

@@ -1,3 +1,4 @@
+import type { TypeSystemProject } from '../type-system/project.js';
 import type ts from 'typescript';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
@@ -39,11 +40,13 @@ export interface AppFrameworkContexts {
  * the decorator, not necessarily the compiler selected by an app root. */
 export function resourceMetadataForSource(
   graph: FrameworkPackageGraph,
+  typeSystem: TypeSystemProject,
+  inputs: SemanticRuntimeInputReadScope,
   profile: SemanticFrameworkProfile,
   base: SemanticFrameworkProfile,
   remaps: readonly ViteRemap[],
 ) {
-  const entries = graph.forCommands(remaps)(graph.packages).packages
+  const entries = graph.forCommands(remaps, typeSystem, inputs)(graph.packages).packages
     .filter(row => row.kind !== 'type' && row.role === 'compiler'
       && (row.specifier === 'aurelia' || row.specifier === '@aurelia/runtime-html'));
   const byImporter = new Map<string, SemanticFrameworkPackage[]>();
@@ -88,6 +91,8 @@ export function selectAppFramework(
   store: KernelStoreReadView,
   project: ProjectBootFrame,
   graph: FrameworkPackageGraph,
+  typeSystem: TypeSystemProject,
+  inputs: SemanticRuntimeInputReadScope,
   profile: SemanticFrameworkProfile,
   configuration: ConfigurationKernelEmission,
   evaluation: StaticProjectEvaluationResult,
@@ -95,7 +100,7 @@ export function selectAppFramework(
   remaps: readonly ViteRemap[] = [],
 ): AppFrameworkContexts {
   const active = project.projectConfiguration.frameworkProfile;
-  const projectModules = graph.forCommands(remaps);
+  const projectModules = graph.forCommands(remaps, typeSystem, inputs);
   // Only provisional compiler graphs lack the requested credential by
   // construction. Do not redefine the standing release selector for
   // callers supplying just the selected implementation.

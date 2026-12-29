@@ -160,10 +160,10 @@ export class FrameworkPackageGraph {
   private readonly linkedImporters = new Map<string, readonly string[]>();
 
   constructor(
-    private readonly typeSystem: TypeSystemProject,
+    typeSystem: TypeSystemProject,
     app: StaticProjectEvaluationResult,
     tooling: StaticProjectEvaluationResult,
-    private readonly inputs: SemanticRuntimeInputReadScope,
+    inputs: SemanticRuntimeInputReadScope,
     admittedViteFactories: readonly ts.Node[] = [],
     webpackConfig?: ts.SourceFile,
     deferSpelling = false,
@@ -345,10 +345,10 @@ export class FrameworkPackageGraph {
     this.divergentDeclarations = divergentConsumerDeclarations(this.packages, inputs);
   }
 
-  forCommands(policies: readonly ViteRemap[]) {
+  forCommands(policies: readonly ViteRemap[], typeSystem: TypeSystemProject, inputs: SemanticRuntimeInputReadScope) {
     return frameworkModuleProjection({
       packages: this.packages, children: this.children, logicalEntries: this.logicalEntries,
-      linkedImporters: this.linkedImporters, typeSystem: this.typeSystem, physical: file => this.inputs.host.realpath(file),
+      linkedImporters: this.linkedImporters, typeSystem, physical: file => inputs.host.realpath(file),
     }, policies);
   }
 
@@ -417,4 +417,31 @@ function sameConventionProvider(
       && row.manifest === other.manifest && row.mode === other.mode
       && row.status === other.status && row.version === other.version && row.previewRequest === other.previewRequest);
   });
+}
+
+/** The package graph is a projection of physical module edges. A replacement
+ * HTML export can be a different value without containing a new import. */
+export function sameFrameworkImporters(
+  previous: StaticProjectEvaluationResult,
+  current: StaticProjectEvaluationResult,
+): boolean {
+  const sources = previous.readEvaluatedSources();
+  const next = current.readEvaluatedSources();
+  return sources.length === next.length && sources.every(({ sourceFile, packageOrigin }, index) => {
+    const source = next[index]!;
+    if (sourceFile.fileName !== source.sourceFile.fileName) return false;
+    if (sourceFile !== source.sourceFile && !(literalModule(sourceFile) && literalModule(source.sourceFile))) return false;
+    // The logical parents also participate in command remapping.
+    if (packageOrigin === source.packageOrigin) return true;
+    const left = packageOrigin?.buildLinks.length ? undefined : packageOrigin?.directImports;
+    const right = source.packageOrigin?.buildLinks.length ? undefined : source.packageOrigin?.directImports;
+    return (left?.length ?? 0) === (right?.length ?? 0)
+      && !left?.some((edge, i) => edge.logicalRuntimePath !== right?.[i]?.logicalRuntimePath);
+  });
+}
+
+function literalModule(file: ts.SourceFile): boolean {
+  const only = file.statements[0];
+  return file.fileName.endsWith('.html') && file.statements.length === 1 && !!only && ts.isExportAssignment(only)
+    && ts.isStringLiteral(only.expression);
 }

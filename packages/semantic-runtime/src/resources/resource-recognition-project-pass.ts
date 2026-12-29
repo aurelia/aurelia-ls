@@ -1,4 +1,7 @@
 import { performance } from 'node:perf_hooks';
+import { isDeepStrictEqual } from 'node:util';
+import type ts from 'typescript';
+import { AuthoredSourceTextCache } from '../kernel/authored-source-text.js';
 import type { resourceMetadataForSource } from '../framework/app-framework.js';
 import type { SemanticFrameworkObservation, SemanticFrameworkRule } from '../framework/versions.js';
 import { conventionVersionObservations } from './resource-convention.js';
@@ -9,7 +12,7 @@ import { evaluationModuleKey, type ResolvedEvaluationModuleOrigin } from '../eva
 
 import type { KernelStore } from '../kernel/store.js';
 import type { KernelPublicationContext } from '../kernel/publication.js';
-import type { ProductHandle } from '../kernel/handles.js';
+import type { AddressHandle, EvidenceHandle, ProductHandle } from '../kernel/handles.js';
 import type {
   ProjectBootFrame,
   SourceFileAdmission,
@@ -41,6 +44,7 @@ import {
 import type { ResourceDefinitionHeaderEmission } from './resource-definition-header-emission.js';
 import {
   ResourceDefinitionConvergenceEmission,
+  ResourceDefinitionConverger,
 } from './resource-definition-converger.js';
 import type { FullResourceDefinition } from './resource-definition.js';
 import {
@@ -128,6 +132,8 @@ export class ResourceRecognitionProjectResult {
     private readonly templatePackages: ReadonlyMap<string, ResolvedEvaluationModuleOrigin> = new Map(),
     readonly conventionRules: readonly SemanticFrameworkRule[] = [],
     readonly viteRemaps: readonly ViteRemap[] = [],
+    readonly canRenew = false,
+    readonly activeConsumers?: ActiveConsumers,
   ) {
     const sourceAttachments = new Map(
       sources.flatMap((source) => [...source.definitionSourceAttachments.entries()]),
@@ -325,6 +331,7 @@ export class ResourceRecognitionProjectPass {
       );
     const packages = new HtmlPackageImports(store, project);
     const metadata = selectMetadata?.(conventionTransforms.remaps);
+    const activity = new RecognitionActivity();
     const contexts = evaluatedResourceRecognitionContexts(
       project,
       evaluation.sources,
@@ -333,11 +340,13 @@ export class ResourceRecognitionProjectPass {
       conventionTransforms,
       packages,
       metadata,
+      activity,
     );
     const frameworkObservations: SemanticFrameworkObservation[] = [];
     const recognize = (source: StaticProjectEvaluationResult['sources'][number],
       contexts: ReadonlyMap<string, ResourceRecognitionContext>) => {
       const sourceStarted = performance.now();
+      activity.driver = source.moduleKey;
       const result = this.recognizeSource(
         store,
         project,
@@ -352,9 +361,12 @@ export class ResourceRecognitionProjectPass {
         milliseconds: performance.now() - sourceStarted,
       });
       phases.push(...result.profile.phases);
+      activity.driver = undefined;
       const context = contexts.get(source.moduleKey);
       if (context != null) {
-        frameworkObservations.push(...context.frameworkObservations, ...conventionVersionObservations(context, result.convergence.definitions));
+        const rows = [...context.frameworkObservations, ...conventionVersionObservations(context, result.convergence.definitions)];
+        activity.recordObservations(source.moduleKey, rows);
+        frameworkObservations.push(...rows);
       }
       return result;
     };
@@ -369,6 +381,9 @@ export class ResourceRecognitionProjectPass {
         templatePackages.set(evaluationModuleKey(project.rootDir, source.moduleKey), source.packageOrigin!);
       }
     }
+    const active = !packages.sources.size && !activity.blocked && activity.reads.length > 0
+      && !sources.some(source => source.convergence.callableBindings.readBindings().length)
+      ? activity.detach(contexts, sourceFiles, packageBuildBridges) : undefined;
     return new ResourceRecognitionProjectResult(
       project,
       sources,
@@ -380,6 +395,8 @@ export class ResourceRecognitionProjectPass {
       templatePackages,
       conventionTransforms.rules,
       conventionTransforms.remaps,
+      active != null || (!packages.sources.size && ![...contexts.values()].some(context => context.expressionReader.hasExecuted)),
+      active,
     );
   }
 
@@ -449,6 +466,7 @@ function evaluatedResourceRecognitionContexts(
   conventionTransforms: ResourceConventionTransformAdmissionIndex,
   packages?: HtmlPackageImports,
   metadata?: ReturnType<typeof resourceMetadataForSource>,
+  activity?: RecognitionActivity,
 ): ReadonlyMap<string, ResourceRecognitionContext> {
   const index = new ResourceRecognitionContextIndex();
   const contexts = new Map<string, ResourceRecognitionContext>();
@@ -456,6 +474,12 @@ function evaluatedResourceRecognitionContexts(
     if (!isEvaluatedProjectSource(source)) {
       continue;
     }
+    const paired = (template: SourceFileAdmission) => {
+      const evidence = conventionTransforms.evidenceHandlesForSource(source.admission, template);
+      activity?.pair(source.moduleKey, template.addressHandle, evidence);
+      return evidence;
+    };
+    const rules = conventionTransforms.rulesForSource(source.admission);
     const context = new ResourceRecognitionContext(
       source.sourceFile,
       source.moduleKey,
@@ -467,16 +491,17 @@ function evaluatedResourceRecognitionContexts(
       sourceFiles,
       conventionTransforms.evidenceHandlesForSource(source.admission),
       index,
-      template => conventionTransforms.evidenceHandlesForSource(source.admission, template),
+      paired,
       conventionTransforms.exportedClassesOnly(source.admission),
-      conventionTransforms.rulesForSource(source.admission),
-      packages && ((template, specifier, aliased) => conventionTransforms.evidenceHandlesForSource(source.admission, template).length
+      rules,
+      packages && ((template, specifier, aliased) => paired(template).length
         ? packages.resolve(template, specifier, aliased)
         : null),
       metadata?.(source.sourceFile.fileName),
       project.inputGeneration.host,
     );
     index.add(context);
+    activity?.observe(context, rules);
     contexts.set(source.moduleKey, context);
   }
   return contexts;
@@ -532,4 +557,170 @@ function measureResourceRecognitionProjectPhase<TValue>(
     milliseconds: performance.now() - started,
   });
   return value;
+}
+
+/** Detached configuration selected by the ordinary owner. Do not retain
+ * contexts, transform closures, evaluator objects or a project generation. */
+interface RecognitionRecipe {
+  readonly evidence: readonly EvidenceHandle[];
+  readonly exported: boolean;
+  readonly rules: readonly SemanticFrameworkRule[];
+  readonly metadata: ResourceRecognitionContext['metadata'];
+  readonly observations: readonly SemanticFrameworkObservation[];
+  readonly pairs?: ReadonlyMap<AddressHandle, readonly EvidenceHandle[]>;
+}
+
+interface ActiveRead {
+  readonly driver: string;
+  readonly reader: string;
+  readonly expression: ts.Expression;
+  readonly calls: readonly ts.Node[];
+}
+
+interface ActiveConsumers {
+  readonly reads: readonly ActiveRead[];
+  readonly recipes: ReadonlyMap<string, RecognitionRecipe>;
+  readonly files: readonly SourceFileAdmission[];
+  readonly bridges: PackageResourceBuildBridgeIndex;
+}
+
+/** Record activity at the actual consumer. A base class reader, for
+ * example, may have run while recognizing its subclass. */
+class RecognitionActivity {
+  blocked = false;
+  driver?: string;
+  readonly reads: ActiveRead[] = [];
+  private readonly paired = new Map<string, Map<AddressHandle, readonly EvidenceHandle[]>>();
+  private readonly rules = new Map<string, readonly SemanticFrameworkRule[]>();
+  private readonly rows = new Map<string, readonly SemanticFrameworkObservation[]>();
+
+  recordObservations(key: string, rows: readonly SemanticFrameworkObservation[]) {
+    if (rows.length) this.rows.set(key, rows);
+  }
+
+  pair(key: string, address: AddressHandle, evidence: readonly EvidenceHandle[]) {
+    let inputs = this.paired.get(key);
+    if (!inputs) {
+      inputs = new Map<AddressHandle, readonly EvidenceHandle[]>();
+      this.paired.set(key, inputs);
+    }
+    inputs.set(address, evidence);
+  }
+
+  observe(context: ResourceRecognitionContext, rules: readonly SemanticFrameworkRule[]) {
+    this.rules.set(context.moduleKey, rules);
+    context.expressionReader.observeExecution((reader, expression, property, result) => {
+      if (!this.driver || context.expressionReader !== reader || property != null
+        || result.mutationCount || result.invalidatedWrite
+        || result.abruptCompletion || result.executionTopology.events.length !== result.invocations.length) {
+        this.blocked = true;
+        return;
+      }
+      this.reads.push({
+        driver: this.driver, reader: context.moduleKey, expression,
+        calls: result.invocations.map(call => call.node),
+      });
+    });
+  }
+
+  detach(
+    contexts: ReadonlyMap<string, ResourceRecognitionContext>,
+    files: readonly SourceFileAdmission[],
+    bridges: PackageResourceBuildBridgeIndex,
+  ): ActiveConsumers {
+    const recipes = new Map<string, RecognitionRecipe>();
+    for (const [key, context] of contexts) {
+      recipes.set(key, {
+        evidence: context.conventionTransformEvidenceHandles,
+        exported: context.exportedClassesOnly,
+        rules: this.rules.get(key)!,
+        metadata: context.metadata,
+        observations: this.rows.get(key) ?? [],
+        pairs: this.paired.get(key),
+      });
+    }
+    return { reads: this.reads, recipes, files, bridges };
+  }
+}
+
+/** A selective recognition attempt in the current app fork, before any
+ * kernel reissue. The caller must discard that fork on ANY subsequent
+ * refusal. Execute the real reads, not a reconstruction of opaque values. */
+export function verifyActiveConsumers(
+  before: ActiveConsumers,
+  project: ProjectBootFrame,
+  sources: readonly ResourceRecognitionSourceResult[],
+  current: {
+    readonly evaluation: StaticProjectEvaluationResult;
+    readonly typeSystem: TypeSystemProject;
+    readonly store: KernelStore;
+    readonly publication: KernelPublicationContext;
+  },
+): boolean {
+  const active = new RecognitionActivity();
+  const index = new ResourceRecognitionContextIndex();
+  const reject = () => { active.blocked = true; return null; };
+  for (const source of current.evaluation.readEvaluatedSources()) {
+    const key = source.moduleKey;
+    const recipe = before.recipes.get(key);
+    if (!recipe) return false;
+    const context = new ResourceRecognitionContext(
+      source.sourceFile, key, source.admission.addressHandle, project.projectKey, source.evaluation,
+      current.typeSystem.forSourceFile(source.sourceFile.fileName), project.rootDir, before.files, recipe.evidence,
+      index, template => {
+        const evidence = recipe.pairs?.get(template.addressHandle);
+        if (!evidence) active.blocked = true;
+        return evidence ?? [];
+      }, recipe.exported,
+      recipe.rules, reject, recipe.metadata, project.inputGeneration.host,
+    );
+    active.observe(context, recipe.rules);
+    index.add(context);
+  }
+  const drivers = new Set(before.reads.map(read => read.driver));
+  const recognize = new ResourceRecognitionPass(project.inputGeneration.host);
+  const convergence = new ResourceDefinitionConverger(current.store,
+    new AuthoredSourceTextCache('', project.inputGeneration.host), current.publication);
+  for (const source of sources) {
+    if (!drivers.has(source.moduleKey)) continue;
+    const context = index.readModuleContext(source.moduleKey);
+    if (!context || context.sourceFileAddressHandle !== source.admission.addressHandle) return false;
+    active.driver = source.moduleKey;
+    const observations = recognize.recognize(context, before.bridges.observationsForContext(context));
+    if (active.blocked || observations.length !== source.observations.length
+      || !observations.every((item, i) => sameCarrier(item, source.observations[i]!))) return false;
+    if (!convergence.verifyActiveDefinitions(context, observations, source.emission, source.convergence)) return false;
+    const recipe = before.recipes.get(source.moduleKey)!;
+    active.driver = undefined;
+    const rows = [...context.frameworkObservations, ...conventionVersionObservations(context, source.convergence.definitions)];
+    if (active.blocked || !isDeepStrictEqual(rows, recipe.observations)) return false;
+  }
+  return !active.blocked && before.reads.length === active.reads.length
+    && before.reads.every(({ driver, reader, expression, calls }, i) => {
+      const row = active.reads[i]!;
+      return driver === row.driver && reader === row.reader && expression === row.expression
+        && calls.length === row.calls.length && calls.every((node, at) => node === row.calls[at]);
+    });
+}
+
+/** Require actual syntax identity, not merely a matching source range
+ * or a structural comparison walking a different checker's AST. */
+function sameCarrier(next: ResourceRecognitionObservation, prior: ResourceRecognitionObservation): boolean {
+  const left = next.definition;
+  const right = prior.definition;
+  if (next.sourceNode !== prior.sourceNode || next.definitionNode !== prior.definitionNode
+    || next.openSeams.some((row, i) => row.node !== prior.openSeams[i]?.node)
+    || next.nameInputNodes.some((node, i) => node !== prior.nameInputNodes[i])
+    || left?.type !== right?.type
+    || left?.target?.node !== right?.target?.node
+    || left?.target?.declarationNode !== right?.target?.declarationNode) return false;
+  if (left && right) {
+    if ('aliases' in left && 'aliases' in right) {
+      if (left.nameSourceNode !== right.nameSourceNode
+        || left.aliases.some((row, i) => row.node !== right.aliases[i]?.node)) return false;
+    } else if ('patterns' in left && 'patterns' in right) {
+      if (left.patterns.some((row, i) => row.node !== right.patterns[i]?.node)) return false;
+    } else return false;
+  }
+  return isDeepStrictEqual(next, prior);
 }

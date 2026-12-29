@@ -1722,7 +1722,7 @@ export class ComputationRun implements KernelPublicationContext {
     this.requirePreparing();
     const prior = this.independentPredecessor(snapshotComputationLocus(locus));
     if (!prior) return null;
-    return prior.reads.map(SealedComputationRead.sourceOf)
+    return prior.reads.map(read => SealedComputationRead.sourceOf(read))
       .filter(read => !SealedComputationRead.hasKernelRebaseAuthority(read));
   }
 

@@ -1,8 +1,13 @@
+import { KernelPublicationPlan, KernelStoreBatch, publishProductDetail } from '../kernel/publication.js';
+import { SemanticRuntimeProjectInputRead, SemanticRuntimeProjectInputReadKind } from '../kernel/project-input.js';
+import { ResourceProductDetails } from '../resources/product-details.js';
+import { renewTemplateDefinitions } from '../resources/template-renewal.js';
+import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import { BindingSession } from '../observation/binding-source-evaluation-frame.js';
 import { LetBindingInstruction } from '../template/instruction-ir.js';
 import { completeSpelling, frameworkInputKey, resourceMetadataForSource, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
-import { FrameworkPackageGraph } from '../framework/installed-packages.js';
+import { FrameworkPackageGraph, sameFrameworkImporters } from '../framework/installed-packages.js';
 import { conventionRules } from '../framework/release-rules.js';
 import type { SemanticFrameworkProfile, SemanticFrameworkSelection } from '../framework/versions.js';
 import { collectI18nObservations } from '../i18n/translation-observations.js';
@@ -378,6 +383,7 @@ export interface AureliaAppWorldProjectOptions {
 export const enum AureliaAppAnalysisPhase {
   /** Project evaluation, TypeScript, resources, configuration, DI, and compiler-world planning. */
   PreTemplate = 'pre-template',
+  Resource = 'declarations',
   SourceObservation = 'source-observation',
   /** Request-specific standalone compiler world, never part of the app-only carry. */
   AuthoringCompiler = 'authoring-compiler',
@@ -400,6 +406,14 @@ export class AureliaAppAnalysisPhaseLocus implements ComputationLocus {
     this.reconciliationKey = JSON.stringify([projectKey, phase]);
     this.summary = `${phase} app-analysis phase for ${projectKey}.`;
   }
+}
+
+interface PackageCapture {
+  readonly graph: FrameworkPackageGraph;
+  readonly inputs: readonly SemanticRuntimeProjectInputRead[];
+  readonly factories: readonly ts.Node[];
+  readonly webpack: ts.SourceFile | undefined;
+  readonly deferSpelling: boolean;
 }
 
 /** Immutable pre-template values retained for family compilation, runtime analysis, fan-in, and later child carry. */
@@ -441,6 +455,7 @@ export class AureliaAppWorldPreTemplateEmission {
     readonly templatePlan: TemplateCompilationProjectPlan,
     readonly framework: SemanticFrameworkSelection,
     readonly frameworkKey: string,
+    readonly packageCapture: PackageCapture,
     readonly appTemplatePlan: TemplateCompilationProjectPlan = templatePlan,
     /** Separate from the compiler child. Seal again when a checked plan survives document widening. */
     readonly spellingInputs: readonly ComputationRead[] = [],
@@ -766,27 +781,34 @@ export class AureliaAppWorldProjectPass {
         // Only a document demand can keep the incumbent's app-only compiler
         // installed. This proves neither a standalone selection nor a runtime
         // scope. Both are derived again below, even for an unchanged subject.
-        const installed = this.runtimeTemplateFiles.length > 0
-          && this.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
-          && this.frameworkProfile === previous.framework.profile
-          && !this.includeCompilerOccurrencePrecedents && !previous.appTemplatePlan.includeCompilerOccurrencePrecedents
-          && !this.conventionTransformAdmissions.length && !previous.conventionTransformAdmissions.length
-          && this.publication.tryInstallChild(preTemplateLocus, rebaseInput) != null;
-        if (installed || this.publication.tryCarryChild(preTemplateLocus) != null) {
-          // A checked plan acquired its conditional witnesses after this child
-          // was produced. Import them before *any* projection can publish it.
-          for (const read of previous.spellingInputs) this.publication.observe(read);
-          return {
-            installed,
-            preTemplate: {
-              ...previous,
-              project: this.project,
-              analysisDepth: this.analysisDepth,
-              templateAnalysisBreadth: this.templateAnalysisBreadth,
-              templatePlan: plan,
-              appTemplatePlan: plan,
-            },
-          };
+        const declarations = this.declarationsLocus();
+        const staged = this.publication.tryInstallChild(declarations, rebaseInput) != null
+          || this.publication.tryCarryChild(declarations, rebaseInput) != null;
+        if (staged) {
+          const installed = this.runtimeTemplateFiles.length > 0
+            && this.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
+            && this.frameworkProfile === previous.framework.profile
+            && !this.includeCompilerOccurrencePrecedents && !previous.appTemplatePlan.includeCompilerOccurrencePrecedents
+            && !this.conventionTransformAdmissions.length && !previous.conventionTransformAdmissions.length
+            && this.publication.tryInstallChild(preTemplateLocus, rebaseInput) != null;
+          if (installed || this.publication.tryCarryChild(preTemplateLocus) != null) {
+            // A checked plan acquired its conditional witnesses after this child
+            // was produced. Import them before *any* projection can publish it.
+            for (const read of previous.spellingInputs) this.publication.observe(read);
+            return {
+              installed,
+              preTemplate: {
+                ...previous,
+                project: this.project,
+                analysisDepth: this.analysisDepth,
+                templateAnalysisBreadth: this.templateAnalysisBreadth,
+                templatePlan: plan,
+                appTemplatePlan: plan,
+              },
+            };
+          }
+          // An installed predecessor cannot be overwritten inside the same candidate.
+          throw new NeedsFreshDeclarationPass();
         }
       }
     }
@@ -969,19 +991,27 @@ export class AureliaAppWorldProjectPass {
     const proxyObservableEscapes = this.materializeProxyObservableEscapes(typeSystem);
     // Capture once, including the actual Vite factories if admitted for every command.
     const tooling = this.conventionToolingEvaluation.readBaseline();
-    let packages: FrameworkPackageGraph | undefined;
-    const capture = (factories?: readonly ts.Node[], webpack?: ts.SourceFile) =>
-      packages ??= new FrameworkPackageGraph(typeSystem, evaluation, tooling, inputs, factories, webpack, deferSpelling);
-    const resources = this.recognizeResources(evaluation, typeSystem, this.support.buildCompilerTarget == null
-      ? (factories, webpack) => {
-        const owners = capture(factories, webpack);
-        const base = this.project.projectConfiguration.frameworkProfile;
-        return {
-          vite: conventionRules(this.frameworkProfile, owners.conventions, base),
-          webpack: conventionRules(this.frameworkProfile, owners.webpack, base, 'webpack'),
-        };
-      }
-      : undefined, capture);
+    let packages: PackageCapture | undefined;
+    const capture = (factories: readonly ts.Node[] = [], webpack?: ts.SourceFile) =>
+      (packages ??= this.capturePackages(evaluation, tooling, factories, webpack, deferSpelling)).graph;
+    const locus = this.declarationsLocus();
+    // Only the declaration writer is renewable. The configuration, DI,
+    // route and compiler plans below require this attempt's active objects.
+    const previous = this.ownership?.preTemplate ?? this.incumbent?.preTemplate;
+    const renewed = previous && this.tryRenewResources(locus, previous, evaluation, tooling, deferSpelling);
+    if (renewed) packages = renewed.packages;
+    const resources = renewed?.resources ?? this.publishResources(locus, () =>
+      this.recognizeResources(evaluation, typeSystem, this.support.buildCompilerTarget == null
+        ? (factories, webpack) => {
+          const owners = capture(factories, webpack);
+          const base = this.project.projectConfiguration.frameworkProfile;
+          return {
+            vite: conventionRules(this.frameworkProfile, owners.conventions, base),
+            webpack: conventionRules(this.frameworkProfile, owners.webpack, base, 'webpack'),
+          };
+        }
+        : undefined, capture, inputs));
+    this.publication.observeChildResult(locus);
     const resourceIndex = this.indexResources(resources);
     this.materializeResourceDefinitionApiIssues(typeSystem, resources);
     this.materializeScopeApiIssues(typeSystem);
@@ -989,7 +1019,7 @@ export class AureliaAppWorldProjectPass {
     const configuration = this.recognizeConfiguration(evaluation, typeSystem, resourceIndex);
     this.materializeConfigurationOptionShapeIssues(configuration);
     const framework = selectAppFramework(
-      this.publication, this.project, capture(), this.frameworkProfile, configuration.readConfiguration(), evaluation,
+      this.publication, this.project, capture(), typeSystem, inputs, this.frameworkProfile, configuration.readConfiguration(), evaluation,
       resources.conventionRules, resources.viteRemaps,
     );
     const sourceObservation = this.materializeObservationSourceIssues(typeSystem, framework.project);
@@ -1074,6 +1104,7 @@ export class AureliaAppWorldProjectPass {
       templatePlan,
       withRouterRegistrations(framework, routerOptions.readRouterOptions()),
       frameworkInputKey(framework),
+      packages!,
     );
   }
 
@@ -1479,11 +1510,148 @@ export class AureliaAppWorldProjectPass {
     );
   }
 
+  private declarationsLocus() {
+    return new AureliaAppAnalysisPhaseLocus(this.project.projectKey, AureliaAppAnalysisPhase.Resource);
+  }
+
+  private publishResources(locus: AureliaAppAnalysisPhaseLocus, read: () => ResourceRecognitionProjectResult) {
+    return this.publication.withChild(locus, () => {
+      const current = this.project.inputGeneration;
+      const scope = current.createReadScope('app-resource-declarations');
+      const resources = current.withReadScope(scope, read);
+      for (const dependency of this.upstreamReads) this.publication.observe(dependency);
+      for (const input of this.project.readRegisteredInputs()) this.publication.observe(input);
+      for (const input of scope.readRegisteredInputs()) this.publication.observe(input);
+      return resources;
+    });
+  }
+
+  /** Re-issue declarations with current source evidence, never the active
+   * object graph. Paired files do not need a script grant unless module
+   * input actually changed. Independent observations are still rebased. */
+  private tryRenewResources(
+    locus: AureliaAppAnalysisPhaseLocus,
+    previous: AureliaAppWorldPreTemplateEmission,
+    app: StaticProjectEvaluationResult,
+    tooling: StaticProjectEvaluationResult,
+    deferSpelling: boolean,
+  ) {
+    const current = this.project.inputGeneration;
+    if (current === previous.project.inputGeneration || this.support.buildCompilerTarget != null
+      || !previous.resources.canRenew
+      || previous.project.observedRevision !== this.project.observedRevision
+      || previous.nominatedEntry || this.nominatedEntry
+      || previous.conventionTransformAdmissions.length || this.conventionTransformAdmissions.length
+      || previous.conventionToolingEvaluationGeneration !== this.conventionToolingEvaluation.generation
+      || previous.typeSystemGeneration !== this.typeSystemProject
+      || previous.framework.profile !== this.frameworkProfile
+      || previous.packageCapture.deferSpelling !== deferSpelling) return null;
+    const prior = this.publication.previousChildReads(locus);
+    if (!prior || !prior.includes(previous.evaluationGeneration)) return null;
+    const updates: { before: ComputationRead; after: ComputationRead }[] = [];
+    const imported = new Set<string>();
+    const allowed = new Map<ts.SourceFile, ts.SourceFile>();
+    if (previous.evaluationGeneration !== this.evaluationGeneration) {
+      const grant = this.evaluationGeneration.readHtmlRenewal(previous.evaluationGeneration);
+      if (!grant) return null;
+      for (const { before, after } of grant) {
+        allowed.set(before, after);
+        imported.add(canonicalTypeSystemPath(after.fileName));
+      }
+      updates.push({ before: previous.evaluationGeneration, after: this.evaluationGeneration });
+    }
+    if (previous.evaluation.sources.length !== app.sources.length || app.sources.some((source, i) => {
+      const old = previous.evaluation.sources[i]!;
+      return old.moduleKey !== source.moduleKey || old.admission.addressHandle !== source.admission.addressHandle
+        || old.sourceFile !== source.sourceFile && (!old.sourceFile || allowed.get(old.sourceFile) !== source.sourceFile);
+    })) return null;
+
+    const scope = current.createReadScope('app-resource-renewal');
+    const changed = new Set<string>();
+    const before = new Map<string, ComputationRead>();
+    for (const input of prior) {
+      if (!(input instanceof SemanticRuntimeProjectInputRead)) continue;
+      const d = input.descriptor;
+      if (d.kind !== SemanticRuntimeProjectInputReadKind.FileContent || !d.fileName.endsWith('.html')) continue;
+      const text = scope.host.readFile(d.fileName);
+      if (text === input.value) continue;
+      if (text == null || typeof input.value !== 'string') return null;
+      changed.add(canonicalTypeSystemPath(d.fileName));
+      before.set(input.readKey, input);
+    }
+    if (!changed.size || [...imported].some(file => !changed.has(file))) return null;
+    const capture = previous.packageCapture;
+    const packages = this.capturePackages(app, tooling, capture.factories, capture.webpack, deferSpelling);
+    if (packages.graph !== capture.graph) return null;
+    // Callable rebinding can evaluate. Never fall through to a second
+    // activation in a fork already touched by an unsuccessful replay.
+    const reject = () => {
+      if (previous.resources.activeConsumers || previous.resources.callableBindings.readBindings().length) throw new NeedsFreshDeclarationPass();
+      return null;
+    };
+    const result = current.withReadScope(scope, () => renewTemplateDefinitions(previous.resources, this.project, changed, {
+      store: this.store, publication: this.publication, evaluation: app, typeSystem: this.typeSystem,
+    }));
+    if (!result) return reject();
+    const seen = new Map(prior.map(input => [input.readKey, input.observedRevision]));
+    for (const next of scope.readRegisteredInputs()) {
+      const old = before.get(next.readKey);
+      if (old) updates.push({ before: old, after: next });
+      else if (seen.get(next.readKey) !== next.observedRevision) return reject();
+    }
+    const replacements = new KernelPublicationPlan(
+      new KernelStoreBatch(result.records, 'renewed-template-definitions'),
+      result.definitions.map(definition => publishProductDetail(
+        ResourceProductDetails.Definition, definition.productHandle!, definition,
+      )),
+    );
+    for (const read of this.upstreamReads) this.publication.observe(read);
+    if (!this.publication.tryReissueChild(locus, replacements, updates, [],
+      read => current.rebaseComputationRead(read))) return reject();
+    return { resources: result.resources, packages };
+  }
+
+  /** Package resolution owns different dependencies from the values
+   * exported by an evaluated module. Recheck exact physical reads here;
+   * consumers still select the graph from current registration evidence. */
+  private capturePackages(
+    app: StaticProjectEvaluationResult,
+    tooling: StaticProjectEvaluationResult,
+    factories: readonly ts.Node[],
+    webpack: ts.SourceFile | undefined,
+    deferSpelling: boolean,
+  ): PackageCapture {
+    const generation = this.project.inputGeneration;
+    const previous = this.ownership?.preTemplate ?? this.incumbent?.preTemplate;
+    const prior = previous?.packageCapture;
+    if (previous && prior && previous.typeSystemGeneration === this.typeSystemProject
+      && previous.conventionToolingEvaluationGeneration === this.conventionToolingEvaluation.generation
+      && previous.project.observedRevision === this.project.observedRevision
+      && prior.deferSpelling === deferSpelling && prior.webpack === webpack
+      && prior.factories.length === factories.length
+      && prior.factories.every((f, index) => f === factories[index])
+      && sameFrameworkImporters(previous.evaluation, app)) {
+      const current: SemanticRuntimeProjectInputRead[] = [];
+      for (const read of prior.inputs) {
+        const next = generation.tryRebaseRead(read);
+        if (!next) break;
+        current.push(next);
+      }
+      if (current.length === prior.inputs.length) return { ...prior, inputs: current };
+    }
+    const scope = generation.createReadScope('framework-package-graph');
+    const graph = generation.withReadScope(scope, () => new FrameworkPackageGraph(
+      this.typeSystem, app, tooling, scope, factories, webpack, deferSpelling,
+    ));
+    return { graph, inputs: scope.readRegisteredInputs(), factories, webpack, deferSpelling };
+  }
+
   private recognizeResources(
     evaluation: StaticProjectEvaluationResult,
     typeSystem: TypeSystemProject,
     selectConventionRules: ConventionRuleSelector | undefined,
     packages: () => FrameworkPackageGraph,
+    inputs: SemanticRuntimeInputReadScope,
   ): ResourceRecognitionProjectResult {
     return this.measure('resource-recognition', () =>
       new ResourceRecognitionProjectPass().recognizeAndEmit(
@@ -1496,7 +1664,7 @@ export class AureliaAppWorldProjectPass {
         this.conventionTransformAdmissions,
         selectConventionRules,
         this.support.buildCompilerTarget == null ? remaps => resourceMetadataForSource(
-          packages(), this.frameworkProfile, this.project.projectConfiguration.frameworkProfile, remaps,
+          packages(), typeSystem, inputs, this.frameworkProfile, this.project.projectConfiguration.frameworkProfile, remaps,
         ) : undefined,
       )
     );
@@ -2000,3 +2168,5 @@ function measureAppWorldProjectPhase<TValue>(
 // An actual target accessor, not a source getter read, requests a member
 // through ObserverLocator. Refuse the uncommitted attempt at that point.
 export class NeedsObserverSources extends Error {}
+
+export class NeedsFreshDeclarationPass extends Error {}

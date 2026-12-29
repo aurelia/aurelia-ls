@@ -240,6 +240,12 @@ class ClassBindableDecoratorFrame {
   }
 }
 
+/** A checked same-Program re-read can use the completed declaration
+ * targets of its own header. No candidate read or publication is issued. */
+export interface PriorBindableTargets {
+  readonly bindables: readonly BindableDefinition[];
+}
+
 export function readBindables(
   store: KernelStore,
   context: ResourceRecognitionContext,
@@ -249,7 +255,7 @@ export function readBindables(
   target: ResourceTargetReference,
   ownerIdentityHandle: IdentityHandle | null,
   provenanceHandle: ProvenanceHandle,
-  publication: KernelPublicationContext,
+  publication: KernelPublicationContext | PriorBindableTargets,
 ): BindableRead {
   const classPrototypeChain = readClassPrototypeChain(context, targetClass);
   const bindableMetadataChain = [...classPrototypeChain].reverse();
@@ -982,10 +988,13 @@ function bindableFieldProvenance(
 
 function bindableWithMemberTargets(
   store: KernelStore,
-  publication: KernelPublicationContext,
+  publication: KernelPublicationContext | PriorBindableTargets,
   ownerTarget: ResourceTargetReference,
   bindable: BindableDefinition,
 ): BindableDefinition {
+  const prior = 'bindables' in publication
+    ? publication.bindables.find(field => field.name === bindable.name && field.callback === bindable.callback)
+    : undefined;
   return new BindableDefinition(
     bindable.attribute,
     bindable.callback,
@@ -999,8 +1008,10 @@ function bindableWithMemberTargets(
     bindable.callbackSourceAddressHandle,
     bindable.modeSourceAddressHandle,
     bindable.setSourceAddressHandle,
-    bindableMemberTarget(store, publication, ownerTarget, bindable.name),
-    bindableMemberTarget(store, publication, ownerTarget, bindable.callback),
+    'bindables' in publication
+      ? prior?.propertyTarget ?? null : bindableMemberTarget(store, publication, ownerTarget, bindable.name),
+    'bindables' in publication
+      ? prior?.callbackTarget ?? null : bindableMemberTarget(store, publication, ownerTarget, bindable.callback),
     bindable.typeSourceAddressHandle,
     bindable.nullableSourceAddressHandle,
     bindable.attributeOrigin,

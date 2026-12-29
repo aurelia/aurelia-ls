@@ -95,6 +95,7 @@ import {
 import {
   readBindables,
   type BindableRead,
+  type PriorBindableTargets,
 } from './bindable-convergence.js';
 import {
   BindingBehaviorDefinition,
@@ -227,7 +228,8 @@ import {
   ResourceIssuePublication,
   ResourceIssuePublisher,
 } from './resource-issue-publication.js';
-import { ResourceProductDetails } from './product-details.js';
+import { ResourceProductDetails, resourceDefinitionComparisonRevisionParts } from './product-details.js';
+import { isDeepStrictEqual } from 'node:util';
 import {
   ValueConverterDefinition,
   ValueConverterDefinitionContribution,
@@ -410,7 +412,7 @@ class CustomElementConvergenceFrame {
     private readonly productHandle: ProductHandle,
     private readonly provenanceHandle: ProvenanceHandle,
     private readonly sourceTextCache: AuthoredSourceTextCache,
-    private readonly publication: KernelPublicationContext,
+    private readonly publication: KernelPublicationContext | PriorBindableTargets,
   ) {
     this.targetClass = resourceTargetClassLikeNode(definition.target);
     this.definitionExpression = expressionNode(observation.definitionNode);
@@ -434,14 +436,7 @@ class CustomElementConvergenceFrame {
       this.definition.aliases,
       staticAliases.aliases,
     );
-    const captureSlot = new StaticCallableSlot(`resource-definition:${this.productHandle}:capture`);
-    const captureRead = this.annotations.capture == null
-      ? readCustomElementCapture(this.context, this.definitionExpression, this.targetClass, captureSlot)
-      : captureReadForAnnotation(
-          this.annotations.capture,
-          this.annotations.captureCallableTarget,
-          captureSlot,
-        );
+    const captureRead = this.readCapture();
     const capture = captureRead.capture;
     const template = this.readTemplate();
     const dependencies = this.readDependencies(template);
@@ -583,6 +578,32 @@ class CustomElementConvergenceFrame {
       this.provenanceHandle,
       WatchDefinitionObjectWatchesPolicy.Include,
     );
+  }
+
+  private readCapture(): CustomElementCaptureRead {
+    const slot = new StaticCallableSlot(`resource-definition:${this.productHandle}:capture`);
+    return this.annotations.capture == null
+      ? readCustomElementCapture(this.context, this.definitionExpression, this.targetClass, slot)
+      : captureReadForAnnotation(this.annotations.capture, this.annotations.captureCallableTarget, slot);
+  }
+
+  /** Reacquire the closure and receiver, never the old executable target.
+   * Other metadata and carrier identity require a separate renewal proof. */
+  readCurrentBindings(definition: CustomElementDefinition): readonly StaticCallableExecutionBinding[] | null {
+    const capture = this.readCapture();
+    const content = this.readProcessContent();
+    if (capture.open.length || content.open.length || content.issues.length
+      || capture.capture.kind !== definition.capture.kind
+      || capture.capture.predicateSlot?.key !== definition.capture.predicateSlot?.key
+      || content.target?.addressHandle !== definition.processContent?.addressHandle
+      || content.target?.localName !== definition.processContent?.localName) return null;
+    const result: StaticCallableExecutionBinding[] = [];
+    if (capture.callableBinding) result.push(capture.callableBinding);
+    if (content.callableTarget) {
+      if (!definition.processContentSlot) return null;
+      result.push(new StaticCallableExecutionBinding(definition.processContentSlot, content.callableTarget));
+    }
+    return result;
   }
 
   private readTemplate(): TemplateDefinitionRead {
@@ -951,6 +972,54 @@ export class ResourceDefinitionConverger {
     );
   }
 
+  /** Resolve only executable slots for a previously converged carrier.
+   * Does not read or publish a kernel detail or re-run bindable projection. */
+  readCurrentBindings(
+    context: ResourceRecognitionContext,
+    observation: ResourceRecognitionObservation,
+    header: ResourceDefinitionHeaderEmission,
+    definition: CustomElementDefinition,
+  ): readonly StaticCallableExecutionBinding[] | null {
+    if (!(observation.definition instanceof CustomElementDefinitionHeader)
+      || !definition.productHandle || observation.sourceNode.getSourceFile() !== context.sourceFile) return null;
+    return new CustomElementConvergenceFrame(
+      this.store, context, observation.definition, observation, header, [], definition.productHandle,
+      this.store.handles.provenance(`resource-definition-convergence:${header.localKey}`),
+      this.sourceTextCache, this.publication,
+    ).readCurrentBindings(definition);
+  }
+
+  /** Re-run metadata on the current reader in the ordinary header order.
+   * Bindables keep exact type projections only after identical target recognition.
+   * Do not consult a committed kernel in place of current child inputs. */
+  verifyActiveDefinitions(
+    context: ResourceRecognitionContext,
+    observations: readonly ResourceRecognitionObservation[],
+    emission: ResourceRecognitionKernelEmission,
+    prior: ResourceDefinitionConvergenceEmission,
+  ): boolean {
+    if (prior.issues.length || prior.definitions.length !== emission.definitions.length) return false;
+    const locals = readConventionLocalDependencies(context, observations, emission.definitions);
+    const records: KernelStoreRecord[] = [];
+    for (const [index, header] of emission.definitions.entries()) {
+      const observation = observations[header.observationIndex];
+      const expected = prior.definitions[index]!;
+      if (!observation?.definition || expected.productHandle !== this.store.handles.product(
+        `resource-definition-converged:${header.localKey}`,
+      )) return false;
+      const provenance = emission.records.find(record => record.handle === header.provenanceHandle);
+      if (!(provenance instanceof ProvenanceRecord)) return false;
+      const source = this.recordsForConvergenceSource(observation, header, provenance.evidenceHandles);
+      const result = this.convergeDefinition(context, observation, header, expected.productHandle,
+        source.provenanceHandle, locals, { bindables: 'bindables' in expected ? expected.bindables : [] });
+      if (!result || result.callableBindings.length || result.issues.length
+        || !isDeepStrictEqual(resourceDefinitionComparisonRevisionParts(result.definition),
+          resourceDefinitionComparisonRevisionParts(expected))) return false;
+      records.push(...this.convergenceProductForDefinition(context, observation.definition, header, source, result).records);
+    }
+    return isDeepStrictEqual(records, prior.records);
+  }
+
   private recordsForDefinition(
     context: ResourceRecognitionContext,
     observation: ResourceRecognitionObservation,
@@ -1045,6 +1114,7 @@ export class ResourceDefinitionConverger {
   private recordsForConvergenceSource(
     observation: ResourceRecognitionObservation,
     header: ResourceDefinitionHeaderEmission,
+    previousEvidence?: readonly EvidenceHandle[],
   ): ConvergenceSourceSet {
     const local = `resource-definition-convergence:${header.localKey}`;
     const evidenceHandle = this.store.handles.evidence(local);
@@ -1059,7 +1129,7 @@ export class ResourceDefinitionConverger {
       ),
       new ProvenanceRecord(
         provenanceHandle,
-        [evidenceHandle, ...this.evidenceHandlesForProvenance(header.provenanceHandle)],
+        [evidenceHandle, ...(previousEvidence ?? this.evidenceHandlesForProvenance(header.provenanceHandle))],
       ),
     ];
     return new ConvergenceSourceSet(records, provenanceHandle);
@@ -1077,6 +1147,7 @@ export class ResourceDefinitionConverger {
     productHandle: ProductHandle,
     provenanceHandle: ProvenanceHandle,
     conventionLocals: readonly ResourceDependencyReference[],
+    targets?: PriorBindableTargets,
   ): ConvergedResourceDefinition | null {
     const definition = observation.definition;
     if (definition == null) {
@@ -1084,10 +1155,10 @@ export class ResourceDefinitionConverger {
     }
     switch (definition.type) {
       case ResourceDefinitionKind.CustomElement:
-        return this.convergeCustomElement(context, definition, observation, header, productHandle, provenanceHandle, conventionLocals);
+        return this.convergeCustomElement(context, definition, observation, header, productHandle, provenanceHandle, conventionLocals, targets);
       case ResourceDefinitionKind.CustomAttribute:
       case ResourceDefinitionKind.TemplateController:
-        return this.convergeCustomAttribute(context, definition, observation, header, productHandle, provenanceHandle);
+        return this.convergeCustomAttribute(context, definition, observation, header, productHandle, provenanceHandle, targets);
       case ResourceDefinitionKind.ValueConverter:
       case ResourceDefinitionKind.BindingBehavior:
       case ResourceDefinitionKind.BindingCommand:
@@ -1105,6 +1176,7 @@ export class ResourceDefinitionConverger {
     productHandle: ProductHandle,
     provenanceHandle: ProvenanceHandle,
     conventionLocals: readonly ResourceDependencyReference[],
+    targets?: PriorBindableTargets,
   ): ConvergedResourceDefinition | null {
     const facts = new CustomElementConvergenceFrame(
       this.store,
@@ -1116,7 +1188,7 @@ export class ResourceDefinitionConverger {
       productHandle,
       provenanceHandle,
       this.sourceTextCache,
-      this.publication,
+      targets ?? this.publication,
     ).read();
     if (facts == null) {
       return null;
@@ -1213,6 +1285,7 @@ export class ResourceDefinitionConverger {
     header: ResourceDefinitionHeaderEmission,
     productHandle: ProductHandle,
     provenanceHandle: ProvenanceHandle,
+    targets?: PriorBindableTargets,
   ): ConvergedResourceDefinition | null {
     const target = header.targetReference;
     const name = definition.name;
@@ -1234,7 +1307,7 @@ export class ResourceDefinitionConverger {
       target,
       header.primaryIdentityHandle,
       provenanceHandle,
-      this.publication,
+      targets ?? this.publication,
     );
     const watches = readWatches(
       this.store,
