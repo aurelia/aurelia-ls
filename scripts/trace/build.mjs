@@ -58,7 +58,7 @@ const forks = {
   'router/imperative-receivers': 'app.evaluation.forkSession()',
 };
 const selectionReasons = {
-  keys: ['api/runtime', 'configuration/app-analysis-computation', ...Object.keys(forks)],
+  keys: ['api/runtime', 'api/managed-workspace-session', 'configuration/app-analysis-computation', ...Object.keys(forks)],
   instrument(key, body, mark) {
     // Keep the receiver and any optional/conditional evaluation intact.
     // A site can be reached without ultimately producing a fork.
@@ -77,6 +77,11 @@ const selectionReasons = {
       after('if (trial?.value != null) {', mark('selection.accepted'));
       after('recheck = error.changedReadKeys;', mark('selection.changed-input'));
       before('return answer(acquire(recheck));', mark('selection.reacquire'));
+    } else if (key === 'api/managed-workspace-session') {
+      before('const value = present(candidate.cursor);', mark('hover.prepared'));
+      const release = body.match(/if \(value !== undefined && !candidate\.accept\(\)\)\s+return;/g);
+      assert.equal(release?.length, 1, 'Expected one immediate hover acceptance');
+      after(release[0], 'if (value === undefined) { ' + mark('hover.refused') + ' } else { ' + mark('hover.validated') + ' }');
     } else if (key === 'template/template-compilation-project-pass') {
       before('cohortResources.push(...render());', mark('group.unsegmented'));
       before('cohortResources.push(...fresh);', mark('group.executed'));

@@ -1603,6 +1603,18 @@ export function scanTemplateDiagnostics(
   return scan;
 }
 
+// A disposable cursor projection must not run a new scan or displace the
+// previous document. Check the same identity as the actual reader below.
+export function hasDocumentScan(
+  store: KernelStore,
+  workspaceRootDir: string,
+  emission: AureliaAppWorldProjectEmission,
+  filePath: string,
+): boolean {
+  const previous = templateOverlayCheckers.get(emission)?.lastDocument;
+  return previous?.path === filePath && previous.store === store && previous.root === workspaceRootDir;
+}
+
 // Keep raw results inside the scan/presentation boundary. Every request
 // still owns admission, diagnostic grouping, paging and final validation.
 function documentDiagnostics(
@@ -1622,7 +1634,7 @@ function documentDiagnostics(
   const generation = emission.project.inputGeneration;
   const overlay = templateOverlayCheckers.get(emission);
   const previous = overlay?.lastDocument;
-  if (overlay && previous && previous.path === sourceFile.filePath && previous.store === store && previous.root === workspaceRootDir) {
+  if (overlay && previous && hasDocumentScan(store, workspaceRootDir, emission, sourceFile.filePath)) {
     generation.requireCurrent();
     for (const read of previous.reads) generation.observeScopedRead(read);
     // Another origin may have extended the shared overlay checker's scope.

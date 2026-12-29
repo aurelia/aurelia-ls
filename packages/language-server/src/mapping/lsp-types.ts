@@ -815,7 +815,7 @@ function semanticRuntimeCompletionDetail(
 type TemplateHoverValue = SemanticTemplateCursorInfoResult | SemanticTemplateHoverDeclaration;
 
 export function mapSemanticRuntimeTemplateHover(
-  answer: SemanticRuntimeAnswer<TemplateHoverValue>,
+  answer: Pick<SemanticRuntimeAnswer<TemplateHoverValue>, "result" | "selection" | "value">,
   options: {
     readonly position?: Position;
     readonly documentUris: WorkspaceDocumentUris;

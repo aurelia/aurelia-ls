@@ -78,6 +78,8 @@ import { stableDigest } from "../utils/stable-digest.js";
 import { loadExtensionHostTestSemanticWorkspaceDescriptor } from "./extension-host-test-topology.js";
 import type { AureliaSupportSemanticSessionSnapshot, RouterComparison } from "../protocol.js";
 import { SourceDocument } from "./source-document.js";
+import { presentEditorHover } from "@aurelia-ls/semantic-runtime/editor-hover";
+import { mapSemanticRuntimeTemplateHover } from "../mapping/lsp-types.js";
 
 export interface SemanticRuntimeLspOpenDocumentMetadata {
   readonly uri: DocumentUri;
@@ -675,6 +677,58 @@ export class SemanticRuntimeLspSession {
     const disposal = this.finishDisposal();
     this.disposal = disposal;
     return disposal;
+  }
+
+  /** One registered hover, not an arbitrary operation or retained response. */
+  tryPresentHover(
+    uri: DocumentUri,
+    position: Position,
+    cancelled: (() => boolean) | null,
+    checkPresentation: () => void,
+  ) {
+    const state = this.captureRequestState(cancelled);
+    this.assertRequestStateActive(state);
+    const file = this.documentUris.authoredHostPath(uri);
+    const metadata = this.openDocumentMetadata(uri);
+    if (!file || metadata?.uri !== uri || this.linkedPresentationUri?.(file) !== undefined) return;
+    const scope: SemanticRuntimeLspOperationScope = {
+      session: this, active: true, parent: semanticRuntimeLspOperationScopes.getStore() ?? null,
+      assertActive: () => {
+        this.assertRequestStateActive(state);
+        checkPresentation();
+      },
+    };
+    try {
+      let document: SourceDocument;
+      return semanticRuntimeLspOperationScopes.run(scope, () => {
+        let refusal: string | undefined;
+        const result = state.workspace.session[presentEditorHover](file, text => {
+          document = new SourceDocument(Object.freeze({ ...metadata, text }));
+          return { filePath: file, line: position.line, character: position.character, offset: document.offsetAt(position) };
+        }, answer => {
+          const mapped = mapSemanticRuntimeTemplateHover(answer, {
+            documentUris: this.documentUris, originDocument: document, position,
+          });
+          if (!mapped.failures.length) return mapped.value;
+          refusal = mapped.failures.join(" ");
+          return undefined;
+        }, scope.assertActive);
+        scope.assertActive();
+        if (!result) return;
+        if (result.value === undefined) {
+          throw new ResponseError(LSPErrorCodes.RequestFailed, `Aurelia hover mapping was blocked: ${refusal}`);
+        }
+        return { value: result.value };
+      });
+    } catch (error) {
+      // Only a private proof failure can be re-admitted, never the loss
+      // of the request, its presentation or the original workspace.
+      scope.assertActive();
+      if (error instanceof ManagedSemanticWorkspaceOperationStaleError) throw error;
+      this.throwRequestFailure(state, error);
+    } finally {
+      scope.active = false;
+    }
   }
 
   async runRequest<TResult>(

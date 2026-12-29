@@ -106,6 +106,7 @@ export async function runSemanticRuntimeDocumentRequest<T>(
     /** An optional independent read. Undefined requires fresh admission
      * for the normal request; no receipt or authority crosses this boundary. */
     readonly preflight?: (operation: SemanticRuntimeLspOperation) => Promise<T | undefined>;
+    readonly immediate?: (cancelled: (() => boolean) | null) => { readonly value: T } | undefined;
   } = {},
 ): Promise<T> {
   const observation = beginSupportObservation(ctx, feature, uri);
@@ -132,6 +133,20 @@ export async function runSemanticRuntimeDocumentRequest<T>(
         },
       );
     const result = await runServerOperation(ctx, () => {
+      if (options.immediate && !token.isCancellationRequested && ctx.ownsDocument(uri)) {
+        options.assertCurrent?.();
+        try {
+          const hit = options.immediate(semanticRuntimeCancellationProbe(token));
+          if (hit) return Promise.resolve(hit.value);
+        } catch (error) {
+          // A discarded private proposal has issued nothing. Still refresh
+          // dependent views on a previously silent change, then admit once.
+          if (!(error instanceof ManagedSemanticWorkspaceOperationStaleError)) throw error;
+          scheduleAnalysisRefreshForRequestCurrentness(ctx, error);
+        }
+        options.assertCurrent?.();
+        if (token.isCancellationRequested) throw new SemanticRuntimeLspRequestAbortedError("cancelled");
+      }
       if (!options.preflight) return admitted(request);
       return admitted(options.preflight).then(early => {
         if (token.isCancellationRequested) throw new SemanticRuntimeLspRequestAbortedError("cancelled");

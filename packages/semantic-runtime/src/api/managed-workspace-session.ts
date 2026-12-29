@@ -2,6 +2,8 @@ import type {
   SemanticRuntimeAnalysisBasis,
   SemanticRuntimeAnswer,
   SemanticRuntimeOptions,
+  SemanticRuntimeSourceCursorInput,
+  SemanticTemplateCursorInfoResult,
   SemanticRuntimeSessionAnalysisCacheClearResult,
   SemanticRuntimeSessionAnalysisCacheClearRequest,
   SemanticRuntimeSessionAnalysisCacheOverviewRequest,
@@ -19,7 +21,8 @@ import {
 } from './analysis-receipt.js';
 import { SemanticRuntime } from './runtime.js';
 import { observeSemanticRuntimePhase } from '../telemetry/phase.js';
-import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
+import { ManagedSemanticWorkspaceOperationScope, prepareEditorHover } from './managed-operation-scope.js';
+import { presentEditorHover } from './editor-hover.js';
 import {
   semanticRuntimeOptionsForWorkspaceDescriptor,
   semanticWorkspaceDescriptorForRuntimeOptions,
@@ -420,6 +423,58 @@ export class ManagedSemanticWorkspaceSession {
   private idleRuntime(): SemanticRuntime | null {
     const current = this.admittedIncarnation();
     return current?.activeOperationCount === 0 ? current.runtime : null;
+  }
+
+  /**
+   * @internal Terminal projection for the built-in hover presenter only.
+   * No managed callback or query may consume the provisional cursor. Both
+   * adapters must be synchronous and effect-free: an unissued presentation
+   * can be discarded. Only the combined receipt authorizes a result.
+   */
+  [presentEditorHover]<T>(
+    file: string,
+    locate: (text: string) => SemanticRuntimeSourceCursorInput,
+    present: (cursor: Pick<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>, 'result' | 'selection' | 'value'>) => T,
+    assertCurrent: () => void,
+  ): { readonly value: T } | undefined {
+    const incarnation = this.admittedIncarnation();
+    if (!incarnation || incarnation.activeOperationCount || this.checkingDelivery
+      || incarnation.cache !== 'retained' || !this.activeTemplateIdentity) return;
+    this.assertNotReentrant('run');
+    const { runtime, sourceWorld } = incarnation;
+    const scope = new ManagedSemanticWorkspaceOperationScope(this, runtime.workspace.store);
+    this.checkingDelivery = true;
+    incarnation.activeOperationCount++;
+    try {
+      return scope.runImmediate(() => {
+        const identity = this.activeTemplateIdentity!(file);
+        if (!identity) return;
+        const sequence = this.inputs.authority.currentEventSequence;
+        const candidate = runtime[prepareEditorHover](file, locate, runtime.createAnalysisReceiptBuilder());
+        if (!candidate) return;
+        const { receipt } = candidate;
+        try {
+          assertCurrent();
+          const value = present(candidate.cursor);
+          if (isPromiseLike(value)) throw new TypeError('An immediate hover cannot suspend.');
+          assertCurrent();
+          observeSemanticRuntimePhase('operation-validation', () => this.validateOperationEgress(incarnation, receipt));
+          // A completion observer may invalidate the otherwise successful proof.
+          assertCurrent();
+          if (this.activeTemplateIdentity!(file) !== identity || incarnation.sourceWorld !== sourceWorld
+            || this.admittedIncarnation() !== incarnation || !receipt.isRuntimeIncarnationCurrent()
+            || sequence !== this.inputs.authority.currentEventSequence) return;
+          if (value !== undefined && !candidate.accept()) return;
+          return { value };
+        } finally {
+          receipt.dispose();
+        }
+      });
+    } finally {
+      scope.close();
+      this.checkingDelivery = false;
+      this.releaseIncarnation(incarnation);
+    }
   }
 
   /**

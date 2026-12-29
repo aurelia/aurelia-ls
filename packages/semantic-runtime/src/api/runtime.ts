@@ -10,7 +10,7 @@ import {
   type SemanticProjectShape,
 } from '../boot/project-shape.js';
 import { safeIsDirectory } from '../boot/host-files.js';
-import { ManagedSemanticWorkspaceOperationScope } from './managed-operation-scope.js';
+import { ManagedSemanticWorkspaceOperationScope, prepareEditorHover } from './managed-operation-scope.js';
 import { mountedHoverSelection, readMountedHover, type MountedSelection } from './mounted-hover.js';
 import {
   SemanticRuntimeProjectInputAuthority,
@@ -526,9 +526,11 @@ import {
   type SemanticRuntimeAnalysisReceipt,
   SemanticRuntimeAnalysisReceiptBuilder,
   rejectedInputProof,
+  semanticRuntimeAnswerLoanFor,
   semanticRuntimeAnalysisReceiptFor,
 } from './analysis-receipt.js';
-import type { SemanticAnswerTransaction } from './analysis-answer-transaction.js';
+import { SemanticAnswerTransaction } from './analysis-answer-transaction.js';
+import { hasDocumentScan } from './template-completion.js';
 import { answerAnalysisClaim, failureWithEvidence, type AnalysisClaimInputs } from './analysis-claim.js';
 import type {
   ApplicationFileRole,
@@ -2241,6 +2243,73 @@ export class SemanticRuntime {
       };
     }
     return null;
+  }
+
+  /**
+   * @internal For the managed editor presenter only. Build a disposable
+   * cursor from a complete, already selected document. This never approves
+   * a result: the caller must validate the sealed receipt after projection.
+   */
+  [prepareEditorHover](
+    file: string,
+    locate: (text: string) => SemanticRuntimeSourceCursorInput,
+    builder: SemanticRuntimeAnalysisReceiptBuilder,
+  ) {
+    if (!ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)
+      || !file || !path.isAbsolute(file)) return;
+    const pathKey = canonicalTypeSystemPath(file);
+    const owners = this.workspace.projects.filter(p => p.sourceOwnership.admissionForCanonicalHostPath(pathKey));
+    if (owners.length !== 1 || !this.hasCachedAppForProject(owners[0]!.projectKey)) return;
+    const text = builder.readSourceText(file);
+    if (text == null) return;
+    const cursor = locate(text);
+    if (cursor.filePath !== file) return;
+    const candidate = this.documentProposal({
+      kind: SemanticAppQueryKind.TemplateCursorInfo, cursor, sourceFilePath: file, inquiryProfile: 'lsp-cursor',
+      diagnosticProjection: 'type-projection', analysisDepth: SemanticAppAnalysisDepth.BindingObservation,
+      includeAuthoringTemplates: true, appRetention: 'retain-app',
+    }, true);
+    if (!candidate || 'compiler' in candidate || !candidate.cachedApp || candidate.plan.planningReads.length) return;
+    const { plan, cachedApp: app, canonicalRequest: query, cacheKey } = candidate;
+    const subject = plan.documentDemand?.subject;
+    if (!subject || !query.cursor || !app.hasCursorScan(query.cursor.filePath)) return;
+    const input = plan.project.inputGeneration;
+    let receipt: SemanticRuntimeAnalysisReceipt | undefined;
+    try {
+      const trial = input.tryReadExisting(probe => {
+        const tx = new SemanticAnswerTransaction();
+        try {
+          const answer = this.materializeAnalysisAnswer(tx, builder, [input], () =>
+            app.answerRoutedQuery(query, null, tx)) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
+          try {
+            if (answer.result !== SemanticRuntimeAnswerResult.Answered) return;
+            receipt = builder.seal();
+            probe.requireCoveredBy(receipt.projectInputReads);
+            // No executable lease or navigable answer is lent to the presenter.
+            const { result, selection, value } = answer;
+            return {
+              receipt, cursor: { result, selection, value },
+              accept: () => {
+                if (this.appsByCacheKey.get(cacheKey) !== app) return false;
+                this.lastDocumentByGeneration.set(app.analysisGenerationReference, subject);
+                this.cachedAppHit(cacheKey, app);
+                return true;
+              },
+            };
+          } finally {
+            semanticRuntimeAnswerLoanFor(answer)?.revoke();
+          }
+        } finally {
+          tx.rollback();
+        }
+      });
+      if (trial?.value) receipt = undefined; // transferred to managed egress
+      return trial?.value;
+    } finally {
+      // The input barrier can decline by returning null after a rejected
+      // coverage check. It need not throw to its caller.
+      receipt?.dispose();
+    }
   }
 
   /** Reuse a previous document selection, never an answer or a previous
@@ -4692,6 +4761,11 @@ export class SemanticApp {
 
   retireGeneration(): boolean {
     return this.runtime.appAnalysisComputations.retire(this.appGeneration);
+  }
+
+  /** @internal Selection only; a matching scan is not permission to publish its results. */
+  hasCursorScan(filePath: string): boolean {
+    return hasDocumentScan(this.runtime.workspace.store, this.runtime.workspace.rootDir, this.committedEmission, filePath);
   }
 
   /** @internal Cheap cache-shape rejection followed by one exact currentness proof for a compatible variant. */

@@ -25,6 +25,11 @@ test('a real edit accounts for the replacement, surviving syntax, checker and ex
     checkReport(data);
     const { join, rows } = data.report;
     assert.equal(join.length, 13);
+    const hover = rows.find(row => row.slot === join.find(r => r.step === 'price').slot);
+    assert.deepEqual(hover.decisions.map(d => d.reason).filter(r => r.startsWith('hover.')),
+      ['hover.prepared', 'hover.validated']);
+    const sibling = rows.find(row => row.slot === join.find(r => r.step === 'sibling').slot);
+    assert(!sibling.decisions.some(d => d.reason === 'hover.validated'));
     const typo = rows.find(row => row.slot === join.find(r => r.step === 'typo').slot);
     const decisions = new Set(typo.decisions.map(d => d.reason));
     for (const reason of ['rebase.revoked.html', 'evaluation.miss.baseline', 'syntax.reused',

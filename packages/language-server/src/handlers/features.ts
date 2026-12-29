@@ -643,7 +643,10 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
       const hover = await handleHover(ctx, params, guard, target);
       assertCurrent();
       return hover;
-    }, assertCurrent);
+    }, assertCurrent, undefined, target != null || !isTemplateDocument({ uri }) ? undefined : cancelled => {
+      if (ctx.presentations.inspect(uri)?.issue) return;
+      return ctx.semanticRuntime.tryPresentHover?.(uri, params.position, cancelled, assertCurrent);
+    });
   });
   ctx.connection.onDefinition((params, token) => documentRequest(ctx, "definition", token, params.textDocument.uri,
     () => null,
@@ -762,6 +765,7 @@ function documentRequest<T>(
   handler: (operation: SemanticRuntimeLspOperation) => T | Promise<T>,
   assertCurrent?: () => void,
   preflight?: (operation: SemanticRuntimeLspOperation) => Promise<T | undefined>,
+  immediate?: (cancelled: (() => boolean) | null) => { readonly value: T } | undefined,
 ): Promise<T> {
   // Standard LSP document requests carry no Aurelia project selector. Multiple exact owners must therefore fall back
   // neutrally; project-aware custom requests use their own wrapper and preserve the candidate set for user selection.
@@ -779,6 +783,7 @@ function documentRequest<T>(
     {
       requireExactProjectOwner: true,
       assertCurrent,
+      immediate,
       preflight: preflight && (async operation => {
         assertCurrent?.();
         return ctx.presentations.inspect(uri)?.issue ? undefined : preflight(operation);

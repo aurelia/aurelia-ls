@@ -7,6 +7,7 @@ import type { ManagedSemanticWorkspaceSession } from './managed-workspace-sessio
 import type { PreparedResourceInventory, ResourceInventoryIssuer } from './resource-discovery.js';
 
 const scopes = new AsyncLocalStorage<ManagedSemanticWorkspaceOperationScope>();
+export const prepareEditorHover = Symbol('prepare-editor-hover');
 
 const editorCursorFields = new Set([
   'kind', 'sourceFilePath', 'cursor', 'analysisDepth', 'templateAnalysisBreadth', 'diagnosticProjection',
@@ -65,6 +66,11 @@ export class ManagedSemanticWorkspaceOperationScope {
     // A lazy PromiseLike starts its work in then(), not necessarily in the
     // callback. Assimilate it here so it can't wait on its own reader/writer.
     return scopes.run(this, () => Promise.resolve(callback()));
+  }
+
+  /** One immediate editor projection. Never assimilate a promise or keep a reader open across turns. */
+  runImmediate<TResult>(callback: () => TResult): TResult {
+    return scopes.run(this, callback);
   }
 
   /** One synchronous entry through the managed facade, never an ambient
