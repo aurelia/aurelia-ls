@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
+import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { SemanticAppQueryKind, type SemanticDiIssuesResult } from '../src/api/contracts.js';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
@@ -324,4 +325,54 @@ test('a checked compiler carried to ownership or inventory still observes its al
     put(alternate, original);
   }
   expect((await cursor()).value).toMatchObject({ selectedMemberName: 'gateCode' });
+}, 60_000);
+
+test('a vendor JS alternative cannot withdraw a declaration-only template read; declaration changes still withdraw and framework aliases stay visible', async () => {
+  const { workspaceRoot, put, file } = await keys();
+  const filePath = path.join(workspaceRoot, 'src/app.html');
+  const template = '<p>${line.total}</p>';
+  const offset = template.indexOf('total') + 1;
+  put('src/app.html', template);
+  put('src/view.d.ts', "declare module '*.html' { const text: string; export default text; }");
+  put(file, `
+    import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    import type { Ticket } from 'vendor';
+    import type { Ticket as Other } from 'alias';
+    import { ITemplateCompiler } from 'unlisted';
+    @customElement({ name: 'demo-app', template })
+    class App { line!: Ticket; }
+    new Aurelia().register(StandardConfiguration).app({ host: document.body, component: App }).start();
+  `);
+  put('package.json', { name: 'checked', type: 'module', dependencies: { alias: 'npm:@aurelia/kernel@2.0.0-rc.2' } });
+  for (const name of ['vendor', 'alias']) {
+    put('node_modules/' + name + '/package.json', {
+      name, version: '1.0.0', type: 'module', exports: { '.': { types: './api.d.ts', import: './js/entry.mjs' } },
+    });
+    put('node_modules/' + name + '/api.d.ts', 'export interface Ticket { total: string }');
+    put('node_modules/' + name + '/js/other.mjs', 'export {};');
+  }
+  cpSync(path.join(workspaceRoot, 'node_modules/@aurelia/template-compiler'),
+    path.join(workspaceRoot, 'node_modules/unlisted'), { recursive: true });
+  const runtime = await createSemanticRuntime({ workspaceRoot, projectDiscovery: 'single-root' });
+  onTestFinished(() => runtime.retireWorkspaceIncarnation());
+  const hover = () => runtime.templateHover({
+    sourceFilePath: filePath, kind: 'template-cursor-info', inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    includeAuthoringTemplates: true, analysisDepth: 'binding-observation', diagnosticProjection: 'type-projection',
+    cursor: { filePath, line: 0, character: offset, offset },
+  });
+  const first = await hover();
+  expect(first.value).toMatchObject({ selectedMember: { typeDisplay: 'string' } });
+  const held = semanticRuntimeAnalysisReceiptFor(first)!;
+  put('node_modules/vendor/js/entry.mjs', "throw Error('do not run');");
+  expect(held.validate().isCurrent).toBe(true);
+  put('node_modules/vendor/api.d.ts', 'export interface Ticket { total: number }');
+  expect(held.validate().isCurrent).toBe(false);
+  expect((await hover()).value).toMatchObject({ selectedMember: { typeDisplay: 'number' } });
+  const packages = (await runtime.openApp({ sourceFilePath: filePath })).emission.framework.packages;
+  expect(packages.some(row => row.specifier === 'vendor')).toBe(false);
+  expect(packages.find(row => row.specifier === 'alias')?.requested).toBe('npm:@aurelia/kernel@2.0.0-rc.2');
+  expect(packages.find(row => row.specifier === 'unlisted')).toMatchObject({
+    name: '@aurelia/template-compiler', runtimeFile: expect.stringMatching(/index\.mjs$/),
+  });
 }, 60_000);

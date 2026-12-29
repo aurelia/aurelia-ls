@@ -26,7 +26,7 @@ import type {
   SemanticRuntimeProjectInputReadScope,
 } from '../kernel/project-input.js';
 import { sourceTextContentRevision } from '../kernel/source-text-revision.js';
-import { ProjectModuleResolver, type ProjectPackageEdge } from '../project-analysis/project-module-resolution.js';
+import { ProjectModuleResolver, type ProjectPackageEdge, type ProjectPackageSelector } from '../project-analysis/project-module-resolution.js';
 import { typeSystemProjectOptions } from './project-options.js';
 import {
   diffCompilerHostSourceFileCacheStats,
@@ -716,7 +716,9 @@ export class TypeSystemProject {
   }
 
   /** Resolve the concrete syntax, including re-exports and import/require conditions, not a checker symbol. */
-  readImportPackageEdge(specifier: ts.StringLiteralLike): ProjectPackageEdge {
+  readImportPackageEdge(specifier: ts.StringLiteralLike): ProjectPackageEdge;
+  readImportPackageEdge(specifier: ts.StringLiteralLike, select: ProjectPackageSelector): ProjectPackageEdge | null;
+  readImportPackageEdge(specifier: ts.StringLiteralLike, select?: ProjectPackageSelector): ProjectPackageEdge | null {
     const source = specifier.getSourceFile();
     const owner = this.forSourceFile(path.resolve(this.project.rootDir, source.fileName));
     const literal = owner.readProgramNode(specifier);
@@ -726,14 +728,23 @@ export class TypeSystemProject {
       literal != null && literal.text === specifier.text
         && canonicalTypeSystemPath(literal.getSourceFile().fileName) === canonicalTypeSystemPath(source.fileName)
         ? literal : specifier,
+      select,
     );
   }
 
   /** Probe an explicit importer where no concrete syntax is available. Not evidence of an actual import. */
-  readPackageEdge(importer: string, specifier: string, mode?: ts.ResolutionMode): ProjectPackageEdge {
+  readPackageEdge(importer: string, specifier: string, mode?: ts.ResolutionMode): ProjectPackageEdge;
+  readPackageEdge(
+    importer: string, specifier: string, mode: ts.ResolutionMode, select: ProjectPackageSelector,
+  ): ProjectPackageEdge | null;
+  readPackageEdge(
+    importer: string, specifier: string, mode?: ts.ResolutionMode, select?: ProjectPackageSelector,
+  ): ProjectPackageEdge | null {
     const fileName = path.resolve(this.project.rootDir, importer);
     const resolver = this.forSourceFile(fileName).moduleResolver;
-    return resolver.resolvePackageEdge(fileName, specifier, mode ?? resolver.getImpliedNodeFormatForFile(fileName));
+    return resolver.resolvePackageEdge(
+      fileName, specifier, mode ?? resolver.getImpliedNodeFormatForFile(fileName), select,
+    );
   }
 
   /** Follow an installed implementation's own package dependency, isolated from consumer-only TS aliases. */

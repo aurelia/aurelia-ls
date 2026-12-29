@@ -42,6 +42,19 @@ function frameworkName(specifier: string | null): string | null {
   return specifier?.match(/^(aurelia|@aurelia\/[\w-]+)(?:\/|$)/u)?.[1] ?? null;
 }
 
+type Owner = Pick<ProjectPackageEdge, 'specifier' | 'name' | 'requested'>;
+
+function frameworkProvider({ specifier, name, requested }: Owner): string | null {
+  return frameworkName(specifier) ?? frameworkName(name)
+    ?? frameworkName(requested?.match(/^npm:(.+)@[^@]+$/u)?.[1] ?? null);
+}
+
+// An ordinary package's JS alternatives cannot contribute to this graph.
+// Neither a bare import spelling nor a TS declaration alone rules out aliases.
+function admitsFramework(owner: Owner): boolean {
+  return frameworkProvider(owner) != null;
+}
+
 function safeRequest(value: string | null): string | null {
   // A git or registry URL can include credentials. Never surface it as a range.
   return value != null && value.length <= 160
@@ -227,9 +240,9 @@ export class FrameworkPackageGraph {
         if (seen.has(key)) continue;
         seen.add(key);
         const roots = new Map<number, SemanticFrameworkPackage>();
-        const add = (source: ts.StringLiteralLike, edge: ProjectPackageEdge, kind: Kind, canProvideCompiler = true) => {
-          const name = frameworkName(edge.specifier) ?? frameworkName(edge.name)
-            ?? frameworkName(edge.requested?.match(/^npm:(.+)@[^@]+$/u)?.[1] ?? null);
+        const add = (source: ts.StringLiteralLike, edge: ProjectPackageEdge | null, kind: Kind, canProvideCompiler = true) => {
+          if (!edge) return;
+          const name = frameworkProvider(edge);
           if (name == null) return;
           const owner = typeSystem.forSourceFile(sourceFile.fileName);
           const row = visit(owner, edge, roleFor(name), kind);
@@ -265,13 +278,14 @@ export class FrameworkPackageGraph {
             // The evaluator follows local barrels. Read their own imports and re-exports below;
             // treating all relative dependencies as possible compiler owners borrows unrelated apps.
             if (specifier.text.startsWith('.') || specifier.text.startsWith('node:')) continue;
-            add(specifier, typeSystem.readImportPackageEdge(specifier), typeOnly(statement) ? 'type' : 'value',
-              importsCompiler(statement));
+            add(specifier, typeSystem.readImportPackageEdge(specifier, admitsFramework),
+              typeOnly(statement) ? 'type' : 'value', importsCompiler(statement));
           } else if (ts.isImportEqualsDeclaration(statement) && ts.isExternalModuleReference(statement.moduleReference)) {
             const expression = statement.moduleReference.expression;
             if (ts.isStringLiteralLike(expression)) {
-              add(expression, typeSystem.readPackageEdge(sourceFile.fileName, expression.text, ts.ModuleKind.CommonJS),
-                statement.isTypeOnly ? 'type' : 'value');
+              add(expression, typeSystem.readPackageEdge(
+                sourceFile.fileName, expression.text, ts.ModuleKind.CommonJS, admitsFramework,
+              ), statement.isTypeOnly ? 'type' : 'value');
             }
           } else if (ts.isVariableStatement(statement)) {
             for (const declaration of statement.declarationList.declarations) {
@@ -293,7 +307,7 @@ export class FrameworkPackageGraph {
             if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
               const literal = node.argument.literal;
               if (ts.isStringLiteralLike(literal) && !literal.text.startsWith('.') && !literal.text.startsWith('node:')) {
-                add(literal, typeSystem.readImportPackageEdge(literal), 'type');
+                add(literal, typeSystem.readImportPackageEdge(literal, admitsFramework), 'type');
               }
             }
             ts.forEachChild(node, visitType);

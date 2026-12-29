@@ -135,6 +135,10 @@ export interface ProjectPackageEdge {
   readonly version: string | null;
 }
 
+/** Decide after the ordinary resolution but before the independent JS lookup.
+ * A declined edge supplies no evidence. The default callers always resolve both. */
+export type ProjectPackageSelector = (owner: Pick<ProjectPackageEdge, 'specifier' | 'name' | 'requested'>) => boolean;
+
 interface PackageOutputLayout {
   readonly configPath: string;
   readonly rootDir: string;
@@ -272,7 +276,9 @@ export class ProjectModuleResolver {
    * conditions positively select a different JS owner, the edge retains the declaration owner and the
    * contradiction. Its instance alone cannot speak for this import.
    */
-  resolveImportPackageEdge(specifier: ts.StringLiteralLike): ProjectPackageEdge {
+  resolveImportPackageEdge(specifier: ts.StringLiteralLike): ProjectPackageEdge;
+  resolveImportPackageEdge(specifier: ts.StringLiteralLike, select: ProjectPackageSelector | undefined): ProjectPackageEdge | null;
+  resolveImportPackageEdge(specifier: ts.StringLiteralLike, select?: ProjectPackageSelector): ProjectPackageEdge | null {
     const source = specifier.getSourceFile();
     const importer = path.resolve(this.rootDir, source.fileName);
     const options = this.optionsForFile(importer);
@@ -285,6 +291,7 @@ export class ProjectModuleResolver {
       importer,
       specifier.text,
       ts.getModeForUsageLocation(modeSource, specifier, options),
+      select,
     );
   }
 
@@ -395,11 +402,13 @@ export class ProjectModuleResolver {
   }
 
   /** Resolve from this importer, including non-syntax probes such as a package's own dependencies. */
+  resolvePackageEdge(containingFile: string, specifier: string, resolutionMode: ts.ResolutionMode): ProjectPackageEdge;
   resolvePackageEdge(
-    containingFile: string,
-    specifier: string,
-    resolutionMode: ts.ResolutionMode,
-  ): ProjectPackageEdge {
+    containingFile: string, specifier: string, resolutionMode: ts.ResolutionMode, select: ProjectPackageSelector | undefined,
+  ): ProjectPackageEdge | null;
+  resolvePackageEdge(
+    containingFile: string, specifier: string, resolutionMode: ts.ResolutionMode, select?: ProjectPackageSelector,
+  ): ProjectPackageEdge | null {
     const importer = path.resolve(this.rootDir, containingFile);
     const importerRoot = this.packageRootForFile(importer);
     const request = importerRoot == null ? null : readPackageManifest(this.inputHost, importerRoot);
@@ -407,6 +416,8 @@ export class ProjectModuleResolver {
     const resolved = resolution.resolvedModule;
     const options = this.optionsForFile(importer);
     const { locator, linked, instance } = this.packageSelection(resolution, importer);
+    const requested = declaredPackageRequest(request, specifier);
+    if (select && !select({ specifier, name: instance?.name ?? null, requested })) return null;
     const candidate = instance == null ? null : this.runtimeCandidate(specifier, importer, resolutionMode);
     const runtimeMismatch = candidate != null && instance != null && !this.matchesPackage(candidate, instance, options);
     const runtime = candidate != null && !runtimeMismatch && !this.contradictsImportTarget(candidate, specifier, resolutionMode)
@@ -417,7 +428,7 @@ export class ProjectModuleResolver {
       mode: resolutionMode === ts.ModuleKind.CommonJS ? 'require'
         : resolutionMode === ts.ModuleKind.ESNext ? 'import' : null,
       importerManifest: importerRoot != null && request != null ? path.join(importerRoot, 'package.json') : null,
-      requested: declaredPackageRequest(request, specifier),
+      requested,
       resolution: resolution.kind,
       opening: resolved == null ? resolution.opening?.openingKind ?? null
         : locator == null ? 'manifest-unavailable'
