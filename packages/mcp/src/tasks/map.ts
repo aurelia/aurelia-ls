@@ -43,7 +43,8 @@ async function files(context: Context, projectKey: string, input: MapInput): Pro
   const page = answer.page!;
   if (page.cursorProblem) return invalidPage(answer, page);
   // SourceFiles is project-relative; CLI and task paths are workspace-relative.
-  const projectRoot = context.runtime.buildProfile({ projectKey, ...defaults }).value.projectRoot;
+  const projectRoot = context.projectRoot(projectKey);
+  if (projectRoot == null) throw new Error('Source files have no admitted project root.');
   const rows = answer.value.rows.map(({ path: projectPath, role, language }) => {
     const filePath = file(workspaceRoot, path.resolve(projectRoot, projectPath));
     return { filePath, role, language, mapCall: mapCall({ ...taskWorkspace(input), projectKey, filePath }) };

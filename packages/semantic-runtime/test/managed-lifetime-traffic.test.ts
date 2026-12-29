@@ -15,6 +15,12 @@ test('membership is pinned to one operation even if the package changes while ch
   const save = (name: string) => app.save('package.json', JSON.stringify({ name }));
   try {
     save('warehouse');
+    const lookup = await session.run(({ projectRoot }) => {
+      expect(projectRoot('warehouse')).toBe(app.root);
+      expect(projectRoot('absent')).toBeUndefined();
+      return projectRoot;
+    });
+    expect(() => lookup('warehouse')).toThrow(/operation has closed/);
     const old = await session.runWithReceipt(({ hasProject }) => hasProject);
     expect(() => old.value('warehouse')).toThrow(/operation has closed/);
     await expect(session.run(({ hasProject }) => {

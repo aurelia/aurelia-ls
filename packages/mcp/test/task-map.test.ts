@@ -1,7 +1,8 @@
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { SemanticRuntime } from '@aurelia-ls/semantic-runtime';
 import { declarations, routerReviewApp } from '../../semantic-runtime/test/support/router-review-app.js';
 import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
@@ -294,3 +295,40 @@ test('file maps and project browsing preserve the exact scope of the next task',
     app.dispose();
   }
 }, 90_000);
+
+test('file pages use the admitted project root without evaluating a build profile', async () => {
+  const app = routerReviewApp();
+  const tmp = mkdtempSync(path.join(tmpdir(), 'task-map-source-root-'));
+  const root = path.join(tmp, 'workspace');
+  const factor = path.join(tmp, 'factor.ts');
+  const api = client(root);
+  const build = vi.spyOn(SemanticRuntime.prototype, 'buildProfile');
+  try {
+    for (const id of ['desk', 'peer']) {
+      app.save('package.json', JSON.stringify({ name: id, dependencies: { '@aurelia/runtime-html': '2.0.0-rc.2' } }));
+      cpSync(app.root, path.join(root, id), { recursive: true });
+    }
+    writeFileSync(factor, 'export const factor = 1;');
+    writeFileSync(path.join(root, 'peer/vite.config.ts'),
+      "import { factor } from '../../factor'; export default { define: { VALUE: factor } };");
+    const selector = { projectKey: 'peer', view: 'files' };
+    const empty = await api.map({ ...selector, page: { size: 0 } });
+    expect(empty.answer).toMatchObject({ value: { rows: [], projectRoot: path.join(root, 'peer') } });
+    const first = await api.map({ ...selector, page: { size: 1 } });
+    expect(first.answer).toMatchObject({ value: { rows: [{ filePath: 'peer/app.html' }] } });
+    const next = follow(first.text, 'Next');
+    // This cold listing describes source membership. An external build-only
+    // dependency is not a second issuer; a new source in the project is relevant.
+    writeFileSync(factor, 'export const factor = 2;');
+    const page = await api.call(next.name, next.arguments);
+    expect(page.answer).toMatchObject({ value: { rows: [{ filePath: 'peer/app.ts' }] } });
+    writeFileSync(path.join(root, 'peer/added.ts'), 'export const added = true;');
+    expect((await api.call(next.name, next.arguments)).answer).toMatchObject({ result: 'invalid', value: { nextCall: null } });
+    expect(build).not.toHaveBeenCalled();
+  } finally {
+    build.mockRestore();
+    await api.dispose();
+    app.dispose();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}, 60_000);
