@@ -477,7 +477,10 @@ export async function handleCodeAction(
   if (!doc) return null;
   if (!isTemplateDocument(doc)) return null;
 
-  const response = await operation.templateCodeActions(
+  const menu = ctx.clientSupportsCodeActionResolveEdit
+    ? await operation.actionMenu?.(doc.uri, params.range.start, params.context.triggerKind === CodeActionTriggerKind.Invoked)
+    : undefined;
+  const response = menu?.repairs ?? await operation.templateCodeActions(
     doc.uri,
     params.range.start,
   );
@@ -507,7 +510,7 @@ export async function handleCodeAction(
   );
   const bindingExplanationAction = params.context.triggerKind === CodeActionTriggerKind.Invoked
     ? mapBindingUncertaintyExplanationCodeAction(
-        await operation.bindingUncertaintyExplanation(null, doc.uri, params.range.start),
+        menu?.binding ?? await operation.bindingUncertaintyExplanation(null, doc.uri, params.range.start),
         doc,
         params.range.start,
         params.context.only,
@@ -519,7 +522,7 @@ export async function handleCodeAction(
     : null;
   const attributeExplanationAction = params.context.triggerKind === CodeActionTriggerKind.Invoked
     ? mapAttributeInterpretationExplanationCodeAction(
-        await operation.attributeInterpretationExplanation(null, doc.uri, params.range.start),
+        menu?.attribute ?? await operation.attributeInterpretationExplanation(null, doc.uri, params.range.start),
         doc,
         params.range.start,
         params.context.only,
@@ -558,7 +561,11 @@ export async function handleCodeActionResolve(
   }
 
   let requestedPlanMappingFailureCount = 0;
-  const response = await operation.templateCodeActions(doc.uri, resolve.position);
+  // Ask the current owner again. No plan, edit, or input receipt saved
+  // when presenting the menu is ever consumed as authorization here.
+  const response = ctx.clientSupportsCodeActionResolveEdit && operation.actionMenu
+    ? (await operation.actionMenu(doc.uri, resolve.position, false)).repairs
+    : await operation.templateCodeActions(doc.uri, resolve.position);
   const candidates = mapSemanticRuntimeTemplateCodeActions(
     response,
     (uri) => operation.documents.lookupDocumentSnapshot(uri),
@@ -702,7 +709,7 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
         if (!await codeActionTargetProblem(ctx, guard, uri, action)) available.push(action);
       }
       return available.length ? available : null;
-    }, current, automatic ? async guard => {
+    }, current, automatic && !ctx.clientSupportsCodeActionResolveEdit ? async guard => {
       if (!guard.documents.openDocument(uri)) return undefined;
       return await guard.templateDiagnosticAbsentAt(uri, params.range.start) ? null : undefined;
     } : undefined);

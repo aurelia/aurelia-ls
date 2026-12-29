@@ -159,7 +159,8 @@ export function appQueryNeedsAuthoringTemplates(
 
 /** A member cursor selects the project and symbol, not the set of possible consumers. */
 export function appQueryNeedsReferenceFamily(query: SemanticAppQuery): boolean {
-  return query.kind === SemanticAppQueryKind.TemplateReferences
+  return (query.kind === SemanticAppQueryKind.TemplateReferences
+      && !(query.originDocumentOnly && query.cursor?.filePath.endsWith('.html')))
     || query.kind === SemanticAppQueryKind.TemplateRename
     || query.kind === SemanticAppQueryKind.TemplateRenameFromTypeScript;
 }

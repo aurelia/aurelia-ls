@@ -272,6 +272,8 @@ export function semanticAppQueryCatalogShape(
         : {}
     ),
     ...(query.kind !== SemanticAppQueryKind.TemplateReferences || query.includeDeclaration == null ? {} : { includeDeclaration: query.includeDeclaration }),
+    ...(query.kind === SemanticAppQueryKind.TemplateReferences && query.originDocumentOnly === true
+      ? { originDocumentOnly: true as const } : {}),
     ...(query.kind === SemanticAppQueryKind.TemplateRenameFromTypeScript && query.retainDormantListeners === true
       ? { retainDormantListeners: true as const } : {}),
     ...(
@@ -370,6 +372,8 @@ export function unsupportedSemanticAppQuerySelectorFields(
   if (query.includeDeclaration != null && query.kind !== SemanticAppQueryKind.TemplateReferences) {
     unsupportedFields.push('includeDeclaration');
   }
+  if (query.originDocumentOnly != null && (query.kind !== SemanticAppQueryKind.TemplateReferences
+    || query.originDocumentOnly !== true)) unsupportedFields.push('originDocumentOnly');
   if (query.retainDormantListeners != null && (query.kind !== SemanticAppQueryKind.TemplateRenameFromTypeScript
     || query.retainDormantListeners !== true)) unsupportedFields.push('retainDormantListeners');
   if (

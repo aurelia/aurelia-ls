@@ -82,11 +82,45 @@ test('references after a member hover include both another active consumer and a
   try {
     expect(await runtime.answerAppQuery({ ...query, kind: 'template-cursor-info', cursor }))
       .toMatchObject({ result: 'answered', value: { selectedMember: { name: 'caption' } } });
+    const local = async () => runtime.answerAppQuery({
+      ...query, kind: 'template-references', cursor, includeDeclaration: true, originDocumentOnly: true, page: { size: 200 },
+    });
+    const checkLocal = async () => {
+      const current = await local();
+      expect(current.result).toBe('answered');
+      expect((current.value as SemanticTemplateReferencesResult).rows.map(row => row.source)).toMatchObject([uses[1]!]);
+    };
+    await checkLocal();
     const answer = await runtime.answerAppQuery({
       ...query, kind: 'template-references', cursor, includeDeclaration: true, page: { size: 200 },
     });
     expect(answer).toMatchObject({ result: 'answered', coverage: 'complete', value: { candidateRows: [] } });
     const result = answer.value as SemanticTemplateReferencesResult;
     expect(result.rows.map(row => row.source)).toMatchObject(uses);
+    await checkLocal();
+    expect((await runtime.answerAppQuery({
+      ...query, kind: 'template-rename', cursor, originDocumentOnly: true,
+    })).result).toBe('unsupported');
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('file-local references in script keep script uses but never borrow the template list', async () => {
+  const { root, save, query, dispose } = setup('<p>${caption}</p>');
+  const source = "export class Ledger { caption = 'posted'; read() { return this.caption; } }";
+  save('ledger.ts', source);
+  const file = path.join(root, 'ledger.ts');
+  const at = source.indexOf('caption') + 1;
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    const local = await runtime.answerAppQuery({
+      ...query, kind: 'template-references', sourceFilePath: file, includeDeclaration: true,
+      originDocumentOnly: true, cursor: { filePath: file, line: 0, character: at, offset: at },
+    });
+    expect(local.result).toBe('answered');
+    const rows = (local.value as SemanticTemplateReferencesResult).rows;
+    expect(rows.map(row => row.source)).toMatchObject([
+      { path: 'ledger.ts', start: source.indexOf('caption') },
+      { path: 'ledger.ts', start: source.lastIndexOf('caption') },
+    ]);
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);

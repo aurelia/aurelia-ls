@@ -663,7 +663,7 @@ function answerSemanticAppQuerySelectorProblem(
   const unsupportedFields = unsupportedSemanticAppQuerySelectorFields(query);
   if (unsupportedFields.length === 0) {
     // A missing selector is not the same as a valid cursor at which no target was selected.
-    if (query.cursor == null && (query.kind === SemanticAppQueryKind.NavigationContext || appQueryNeedsReferenceFamily(query))) {
+    if (query.cursor == null && (query.kind === SemanticAppQueryKind.NavigationContext || query.originDocumentOnly || appQueryNeedsReferenceFamily(query))) {
       return answer(
         SemanticRuntimeAnswerResult.Invalid,
         `Semantic app query '${query.kind}' requires a source cursor.`,
@@ -2054,7 +2054,7 @@ export class SemanticRuntime {
       && request.sourceFile == null && request.sourceFilePath == null;
     const projectReview = explorer && request.kind === SemanticAppQueryKind.AnalysisLimitations && request.page?.cursor == null;
     const inventory = explorer && request.kind === SemanticAppQueryKind.ResourceInventory && request.includeTypeSurfaces === false;
-    const projectReferences = request.kind === SemanticAppQueryKind.TemplateReferences
+    const projectReferences = request.kind === SemanticAppQueryKind.TemplateReferences && !request.originDocumentOnly
       && inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
       && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
       && plan.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
@@ -2109,8 +2109,9 @@ export class SemanticRuntime {
     plan: SemanticAppOpenPlan,
     query: SemanticRuntimeAppQueryRequest,
     validation: ComputationReadValidationScope,
+    actionMenu = false,
   ): SemanticAppOpenPlan {
-    const file = editorTemplateSubject(plan, query);
+    const file = editorTemplateSubject(plan, query, actionMenu);
     if (file == null) return plan;
 
     // Keep active siblings warm only across the same verified project inputs.
@@ -2631,7 +2632,7 @@ export class SemanticRuntime {
     const started = request.telemetry == null ? null : performance.now();
     const validation = new ComputationReadValidationScope();
     const paths = appQueryBatchSourceFilePaths(demand);
-    const plan = accepted.every(isRuntimeStaticAppQuery) ? null : this.planOpenApp({
+    let plan = accepted.every(isRuntimeStaticAppQuery) ? null : this.planOpenApp({
       projectKey: request.projectKey,
       sourceFilePath: paths[0] ?? null,
       analysisDepth: routedAppQueryBatchAnalysisDepth(demand),
@@ -2654,6 +2655,23 @@ export class SemanticRuntime {
       );
     });
     const admitted = queries.filter((_, index) => !refusals[index]);
+    // The automatic menu needs the complete diagnostic scan in this file,
+    // not every rendered template. An explicit menu also needs the two
+    // cursor explanations. Do not silently include unrelated batch rows.
+    const first = admitted[0];
+    if (plan && request.documentActionMenu && first?.kind === SemanticAppQueryKind.TemplateCodeActions
+      && (admitted.length === 1 || (admitted.length === 3
+        && admitted[1]?.kind === SemanticAppQueryKind.BindingUncertaintyExplanation
+        && admitted[2]?.kind === SemanticAppQueryKind.AttributeInterpretationExplanation))
+      && paths.length === 1 && admitted.length === requested.length
+      && admitted.every(q => q.cursor?.filePath === first.cursor?.filePath && q.detail == null)
+      && !request.includeAppProfile && !request.includeAppQueryClaimProfiles) {
+      plan = this.documentRuntimePlan(plan, {
+        ...first, inquiryProfile, appRetention: request.appRetention,
+        authoringTemplateSourceFiles: request.authoringTemplateSourceFiles,
+        authoringTemplateLimit: request.authoringTemplateLimit,
+      }, validation, true);
+    }
     const evaluation: ProjectQueryEvaluation = {};
     const rows = (transaction: SemanticAnswerTransaction, app?: SemanticApp) => queries.map((query, index) => {
       const child = { ...query, inquiryProfile: query.inquiryProfile ?? inquiryProfile };
@@ -7620,6 +7638,7 @@ function roundMilliseconds(value: number): number {
 function editorTemplateSubject(
   plan: SemanticAppOpenPlan,
   request: SemanticRuntimeAppQueryRequest,
+  actionMenu = false,
 ): string | null {
   if (request.appRetention !== 'retain-app' || !plan.includeAuthoringTemplates
     || request.authoringTemplateSourceFiles != null || request.authoringTemplateLimit != null
@@ -7633,7 +7652,8 @@ function editorTemplateSubject(
   const { kind } = request;
   // Completion asks for the same selected binding context, without requesting diagnostics.
   const completion = kind === SemanticAppQueryKind.TemplateCompletions;
-  const cursor = completion || kind === SemanticAppQueryKind.TemplateCursorInfo;
+  const cursor = actionMenu || completion || kind === SemanticAppQueryKind.TemplateCursorInfo
+    || (kind === SemanticAppQueryKind.TemplateReferences && request.originDocumentOnly);
   const diagnostic = kind === SemanticAppQueryKind.AppDiagnostics || kind === SemanticAppQueryKind.TemplateDiagnostics;
   const decoration = kind === SemanticAppQueryKind.TemplateSemanticTokens
     || kind === SemanticAppQueryKind.TemplateFoldingRanges || kind === SemanticAppQueryKind.TemplateInlayHints;

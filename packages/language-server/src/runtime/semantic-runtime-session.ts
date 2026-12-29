@@ -157,6 +157,11 @@ export interface SemanticRuntimeLspOperation {
   ): Promise<SemanticRuntimeAnswer<SemanticTemplateReferencesResult>>;
   templateRename(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
   templateRenameFromTypeScript(uri: DocumentUri, position: Position, newName?: string | null): Promise<SemanticRuntimeAnswer<SemanticTemplateRenameResult>>;
+  actionMenu?(uri: DocumentUri, position: Position, invoked: boolean): Promise<{
+    repairs: SemanticRuntimeAnswer<SemanticTemplateCodeActionsResult>;
+    binding?: SemanticRuntimeAnswer<SemanticBindingUncertaintyExplanationResult>;
+    attribute?: SemanticRuntimeAnswer<SemanticAttributeInterpretationExplanationResult>;
+  }>;
   templateDiagnosticAbsentAt(uri: DocumentUri, position: Position): Promise<boolean>;
   templateCodeActions(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCodeActionsResult>>;
   resourceDefinitions(): Promise<SemanticRuntimeAnswer<SemanticResourceDefinitionsResult>>;
@@ -1192,6 +1197,7 @@ export class SemanticRuntimeLspSession {
       templateRename: (uri, position, newName) => this.templateRename(uri, position, token, newName),
       templateRenameFromTypeScript: (uri, position, newName) =>
         this.templateRenameFromTypeScript(uri, position, token, newName),
+      actionMenu: (uri, position, invoked) => this.actionMenu(uri, position, invoked, token),
       templateDiagnosticAbsentAt: (uri, position) => this.templateDiagnosticAbsentAt(uri, position, token),
       templateCodeActions: (uri, position) => this.templateCodeActions(uri, position, token),
       resourceDefinitions: () => this.resourceDefinitions(token),
@@ -1495,7 +1501,7 @@ export class SemanticRuntimeLspSession {
         sourceFilePath: cursorInput.filePath,
         // A highlight needs every owner of this template but no unrelated
         // authoring templates. Find References still needs the whole family.
-        ...(scope === "origin-document" ? { authoringTemplateSourceFiles: [cursorInput.filePath] } : {}),
+        ...(scope === "origin-document" ? { originDocumentOnly: true } : {}),
         cursor: cursorInput,
         includeDeclaration,
         page: { size: 200, cursor },
@@ -1595,6 +1601,37 @@ export class SemanticRuntimeLspSession {
     // Test a superset of the repair selector. An offset on an anchor in
     // another file can force the normal plan, not exclude a real repair.
     return !value.rows.some(row => semanticSourceReferenceContainsOffset(row.source, cursor.offset));
+  }
+
+  private async actionMenu(
+    uri: DocumentUri, position: Position, invoked: boolean, token: SemanticRuntimeLspRequestToken,
+  ) {
+    const runtime = this.runtimeForOperation(token);
+    const cursor = this.operationSourceCursor(uri, position, token);
+    const result = await runtime.answerAppQueries({
+      documentActionMenu: true,
+      queries: [
+        { kind: SemanticAppQueryKind.TemplateCodeActions, cursor, diagnosticProjection: "type-projection" },
+        ...(invoked ? [
+          { kind: SemanticAppQueryKind.BindingUncertaintyExplanation, cursor },
+          { kind: SemanticAppQueryKind.AttributeInterpretationExplanation, cursor },
+        ] : []),
+      ],
+      sourceFilePath: cursor.filePath, inquiryProfile: "lsp-cursor",
+      analysisDepth: "binding-observation", includeAuthoringTemplates: true, appRetention: "retain-app",
+    });
+    this.assertRequestTokenActive(token);
+    const [repairs, binding, attribute] = result.value.rows;
+    if (repairs?.queryKind !== SemanticAppQueryKind.TemplateCodeActions
+      || (invoked && (binding?.queryKind !== SemanticAppQueryKind.BindingUncertaintyExplanation
+        || attribute?.queryKind !== SemanticAppQueryKind.AttributeInterpretationExplanation))) {
+      throw new Error("Missing code action menu response.");
+    }
+    return {
+      repairs: repairs.answer as SemanticRuntimeAnswer<SemanticTemplateCodeActionsResult>,
+      binding: binding?.answer as SemanticRuntimeAnswer<SemanticBindingUncertaintyExplanationResult> | undefined,
+      attribute: attribute?.answer as SemanticRuntimeAnswer<SemanticAttributeInterpretationExplanationResult> | undefined,
+    };
   }
 
   private async templateCodeActions(

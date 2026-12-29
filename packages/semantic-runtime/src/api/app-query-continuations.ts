@@ -1970,6 +1970,8 @@ function cursorQuery(
     kind,
     cursor: source.cursor,
     ...(kind !== SemanticAppQueryKind.TemplateReferences || source.includeDeclaration == null ? {} : { includeDeclaration: source.includeDeclaration }),
+    ...(kind === SemanticAppQueryKind.TemplateReferences && source.originDocumentOnly
+      ? { originDocumentOnly: true as const } : {}),
     ...(kind === SemanticAppQueryKind.TemplateRenameFromTypeScript && source.retainDormantListeners
       ? { retainDormantListeners: true as const } : {}),
     ...(

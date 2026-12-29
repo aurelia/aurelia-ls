@@ -965,6 +965,9 @@ export interface SemanticAppQuery {
   readonly sourceFile?: SemanticRuntimeSourceFileInput | null;
   /** Include the declaration/source target when a cursor-scoped references query supports it. */
   readonly includeDeclaration?: boolean | null;
+  /** Document highlights select references in the cursor's authored file only.
+   * Never use their coverage as evidence about other files or rename. */
+  readonly originDocumentOnly?: true;
   /** New member/resource name for edit-planning queries; omitted when a caller only wants prepare/preflight data. */
   readonly newName?: string | null;
   /** Editors choosing a rename provider before the user supplies a name
@@ -1013,6 +1016,9 @@ export interface SemanticRuntimeAppQueryRequest extends SemanticAppQuery {
 }
 
 export interface SemanticRuntimeAppQueryBatchRequest {
+  /** A client asking for a single-file Quick Fix menu still re-proves
+   * the selected plan independently before an edit is offered. */
+  readonly documentActionMenu?: true;
   /** Project key selected from the booted workspace. Omit to use source-file or default app selection. */
   readonly projectKey?: string | null;
   /** Optional source file used to select the owning project when child query loci are absent. */

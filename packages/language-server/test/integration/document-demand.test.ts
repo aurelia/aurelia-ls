@@ -81,7 +81,7 @@ function session(root: string) {
   };
 }
 
-test("the first card and a sibling's embedded validation retain only their demanded documents until a repair", async () => {
+test("the first card and a sibling's embedded validation retain only their demanded documents through a repair", async () => {
   const s = session(application());
   const { connection, uri, snapshot, pullDiagnostics } = s;
   const textDocument = { uri: uri("first.html") };
@@ -151,13 +151,13 @@ test("the first card and a sibling's embedded validation retain only their deman
     const actions = await s.action(first, first.indexOf("typo") + 4);
     expect(actions).toMatchObject([{ title: "Declare member 'typo' on First" }]);
     expect(actions![0]?.edit).toBeUndefined();
-    expect(await snapshot()).not.toHaveProperty("runtimeTemplateFileCount");
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
     const resolved = await connection.sendRequest<CodeAction>("codeAction/resolve", actions![0]);
     expect(resolved.edit?.documentChanges).toMatchObject([{
       textDocument: { uri: uri("first.ts") }, edits: [{ newText: expect.stringContaining("typo!: unknown;") }],
     }]);
     await card(first, "string");
-    expect(await snapshot()).not.toHaveProperty("runtimeTemplateFileCount");
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
   } finally {
     await s.close();
   }
@@ -208,7 +208,7 @@ test("a cold automatic registration repair is not lost without editor diagnostic
     const automatic = await s.action(html, at);
     expect(automatic).toMatchObject([{ title: expect.stringContaining("Register ShortHandBindingSyntax") }]);
     expect(automatic![0]?.edit).toBeUndefined();
-    expect(await s.snapshot()).not.toHaveProperty("runtimeTemplateFileCount");
+    expect((await s.snapshot()).runtimeTemplateFileCount).toBe(1);
     const explicit = await s.action(html, at, CodeActionTriggerKind.Invoked);
     expect(explicit).toContainEqual(automatic![0]);
     const resolved = await s.connection.sendRequest<CodeAction>("codeAction/resolve", automatic![0]);
@@ -223,3 +223,63 @@ test("a cold automatic registration repair is not lost without editor diagnostic
     await s.close();
   }
 }, 45_000);
+
+test("document highlights and the unresolved Quick Fix menu keep the same owners without upgrading to workspace references", async () => {
+  const view = '<span>${title} / ${title} / ${typo}</span>';
+  const s = session(application(view));
+  const { connection, uri, pullDiagnostics, snapshot } = s;
+  const textDocument = { uri: uri("first.html") };
+  const script = uri("first.ts");
+  const source = fs.readFileSync(fileURLToPath(script), "utf8");
+  const title = positionAt(view, view.indexOf("title") + 1);
+  const position = positionAt(view, view.indexOf("typo") + 1);
+  const range = { start: position, end: position };
+  try {
+    await s.start(view);
+    const diagnostics = await pullDiagnostics(textDocument.uri);
+    expect(diagnostics).toMatchObject([{ code: "missing-expression-member" }]);
+    const highlights = () => connection.sendRequest("textDocument/documentHighlight", { textDocument, position: title });
+    const firstRanges = [view.indexOf("title"), view.lastIndexOf("title")].map(start => ({
+      range: { start: positionAt(view, start), end: positionAt(view, start + 5) },
+    }));
+    expect(await highlights()).toMatchObject(firstRanges);
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
+    const offer = (triggerKind: CodeActionTriggerKind) => connection.sendRequest<CodeAction[] | null>("textDocument/codeAction", {
+      textDocument, range, context: { diagnostics, triggerKind },
+    });
+    const invoked = await offer(CodeActionTriggerKind.Invoked);
+    expect(invoked).toMatchObject([{ title: "Declare member 'typo' on First" }]);
+    const firstOffer = invoked![0]!;
+    expect(firstOffer.edit).toBeUndefined();
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
+    expect(await offer(CodeActionTriggerKind.Automatic)).toEqual(invoked);
+    const resolve = () => connection.sendRequest<CodeAction>("codeAction/resolve", firstOffer);
+    expect((await resolve()).edit?.documentChanges).toMatchObject([{
+      textDocument: { uri: script }, edits: [{ newText: expect.stringContaining("typo!: unknown;") }],
+    }]);
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
+
+    // Even identical origin and menu data cannot authorize an edit to a
+    // target that now declares the member. Discard must restore the offer.
+    openDocument(connection, script, "typescript", source.replace("title: string", "typo = true; title: string"));
+    expect(await pullDiagnostics(textDocument.uri)).toEqual([]);
+    const refused = await resolve();
+    expect(refused.edit).toBeUndefined();
+    expect(refused.command).toBeUndefined();
+    expect(refused.data).toMatchObject({ semanticRuntime: { resolve: { refusal: { kind: "semanticPlanNoLongerMatches" } } } });
+    expect(await offer(CodeActionTriggerKind.Automatic)).toBeNull();
+    await connection.sendNotification("textDocument/didClose", { textDocument: { uri: script } });
+    expect(await offer(CodeActionTriggerKind.Invoked)).toMatchObject([{ title: firstOffer.title }]);
+
+    // Same cursor, opposite demand order. The broader question must
+    // include the TS declaration; a later highlight must still exclude it.
+    const all = await connection.sendRequest<readonly { uri: string }[]>("textDocument/references", {
+      textDocument, position: title, context: { includeDeclaration: true },
+    });
+    expect(all.some(r => r.uri === script)).toBe(true);
+    expect(await snapshot()).not.toHaveProperty("runtimeTemplateFileCount");
+    expect(await highlights()).toMatchObject(firstRanges);
+    changeDocument(connection, textDocument.uri, view.replace("typo", "title"), 2);
+    expect((await resolve()).edit).toBeUndefined();
+  } finally { await s.close(); }
+}, 60_000);

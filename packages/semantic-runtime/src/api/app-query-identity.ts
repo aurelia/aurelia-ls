@@ -236,6 +236,7 @@ export function semanticAppQueryKey(query: SemanticAppQuery): string {
     semanticObservedDependencyLocusKey(shapedQuery.observedDependencyLocus),
     shapedQuery.includeDeclaration ?? 'default-include-declaration',
     selectedText(shapedQuery.newName, 'no-new-name'),
+    ...(shapedQuery.originDocumentOnly ? ['origin-document-only'] : []),
     ...(shapedQuery.retainDormantListeners ? ['retain-dormant-listeners'] : []),
     selectedText(shapedQuery.templateResourceScopeIdentityKey, 'no-template-resource-scope'),
     selectedText(shapedQuery.resourceIdentityKey, 'no-resource-identity'),

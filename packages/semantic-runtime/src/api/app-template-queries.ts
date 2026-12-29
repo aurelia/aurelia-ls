@@ -354,7 +354,12 @@ export class SemanticAppTemplateQueries {
       );
     }
 
-    const relatedMemberRead = this.referenceFamily(context);
+    // Only the template site rows can land in the authored HTML file.
+    // At a script cursor, the related TS family can also supply local rows.
+    const origin = query.originDocumentOnly && query.cursor ? query.cursor.filePath : null;
+    const inScope = (row: SemanticTemplateReferenceRow) => origin == null
+      || semanticSourceReferenceMatchesFilePath(semanticExactSourceReference(row.source), origin);
+    const relatedMemberRead = origin?.endsWith('.html') ? null : this.referenceFamily(context);
     // References and rename consume the same TypeScript-owned related-symbol family. The API layer
     // projects that family; it does not rediscover member relations by scanning equal symbols.
     const tsUsageRows = relatedMemberRead?.family == null
@@ -368,7 +373,8 @@ export class SemanticAppTemplateQueries {
     const dependencies = relatedMemberRead && isBindablePropertyRenameSurface(context.renameSurface)
       ? dependencyRename(this.emission, context.targetSource, relatedMemberRead.family, context.selectedMemberName, null)
       : null;
-    const candidateRows = uniqueSortedTemplateReferenceRows([...context.candidateRows, ...dependencies?.candidates ?? []]);
+    const candidates = [...context.candidateRows, ...dependencies?.candidates ?? []];
+    const candidateRows = uniqueSortedTemplateReferenceRows(origin == null ? candidates : candidates.filter(inScope));
     const route = relatedMemberRead && routeParameterKey(this.emission, context.targetSource, relatedMemberRead.family, context.selectedMemberName);
     const editBlocker = context.referenceBlocker?.editBlocker ?? (route ? 'route-parameter-key'
       : dependencies?.blocker ? 'observation-target-unverified' : null);
@@ -378,15 +384,15 @@ export class SemanticAppTemplateQueries {
         || (left.source?.start ?? -1) - (right.source?.start ?? -1)
         || left.referenceKind.localeCompare(right.referenceKind)
       );
-    const rows = query.includeDeclaration === true
-      ? allRows
-      : allRows.filter((row) => row.referenceKind !== SemanticTemplateReferenceKind.Declaration);
+    const rows = allRows.filter(row => inScope(row)
+      && (query.includeDeclaration || row.referenceKind !== SemanticTemplateReferenceKind.Declaration));
     const paged = pageRows(rows, query.page);
     return answer(
       SemanticRuntimeAnswerResult.Answered,
       `Returned ${paged.rows.length} of ${rows.length} template reference row(s).`,
       {
         displayText: `${rows.length} template reference row(s) for ${context.selectedMemberName}.`
+          + (origin == null ? '' : ' Only the cursor document was requested.')
           + (limitation == null ? '' : ' ' + limitation)
           + (route ? ' ' + routeKeyRefusal(context.selectedMemberName) : '')
           + (relatedMemberRead?.family?.rename.state === TypeSystemRelatedMemberRenameState.Incomplete
@@ -403,7 +409,7 @@ export class SemanticAppTemplateQueries {
       {
         page: paged.page,
         selection: SemanticRuntimeAnswerSelection.Exact,
-        coverage: limitation != null ? SemanticRuntimeAnswerCoverage.Truncated : context.forceOpen
+        coverage: limitation != null ? SemanticRuntimeAnswerCoverage.Truncated : origin != null || context.forceOpen
           || context.referenceBlocker?.coverage === SemanticRuntimeAnswerCoverage.Open
           || relatedMemberRead?.family?.rename.state === TypeSystemRelatedMemberRenameState.Incomplete
           || candidateRows.length > 0
