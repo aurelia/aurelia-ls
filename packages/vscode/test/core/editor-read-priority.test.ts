@@ -55,7 +55,7 @@ function fixture(initialConfirmation?: Promise<boolean>) {
     editorInterest: (doc: typeof active) => window.activeTextEditor.document === doc ? interest.token : undefined,
     currentIncarnation() { return this.incarnation; },
   };
-  const middleware = createMiddleware({ window, workspace: { textDocuments } } as never, {} as never, manager as never);
+  const middleware = createMiddleware({ window, workspace: { textDocuments }, CancellationTokenSource } as never, {} as never, manager as never);
   const calls: string[] = [];
   const ask = (method: string, doc = active, perform = answer, source = new CancellationTokenSource()) =>
     middleware.sendRequest!(method, method === owner ? { uri: doc.uri.toString() } : { textDocument: { uri: doc.uri.toString() } },
@@ -65,7 +65,7 @@ function fixture(initialConfirmation?: Promise<boolean>) {
       });
   const context = (source = new CancellationTokenSource()) =>
     new ActiveTemplateOwnership(active as never, source.token).run(() => ask(owner, active, answer, source));
-  return { active, sibling, other, script, textDocuments, manager, window, calls, ask, context, show, focus, visible };
+  return { active, sibling, other, script, textDocuments, manager, window, calls, ask, context, show, focus, visible, middleware };
 }
 
 // The pull for the destination can be posted *before* that tab is shown.
@@ -94,6 +94,150 @@ async function crossedPulls(reason: "caller" | "server" | "failed" | "answered" 
 describe("active editor admission", () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.useRealTimers(); });
+
+  const menu = "textDocument/codeAction";
+  function markerFixture(position = 11) {
+    const f = fixture();
+    Object.assign(f.window.activeTextEditor, { selection: { active: { line: 2, character: position } } });
+    const data = { semanticRuntime: { repairAffordance: { readiness: "ready-to-plan" } } };
+    const range = { start: { line: 2, character: 10 }, end: { line: 2, character: 14 } };
+    const report = { kind: "full", items: [{ data, range }] };
+    const marker = (value: unknown = report, doc = f.active, source?: CancellationTokenSource) =>
+      f.ask(pull, doc, async () => value as never, source);
+    const action = (triggerKind: number, reply = answer, source = new CancellationTokenSource()) =>
+      f.middleware.sendRequest!(menu, { textDocument: { uri: f.active.uri.toString() }, context: { triggerKind } },
+        source.token, () => { f.calls.push(menu + triggerKind); return reply() as never; });
+    return { ...f, action, marker, report };
+  }
+
+  test("an invocation under a new marker passes folds and automatic actions without blocking Problems", async () => {
+    const f = markerFixture();
+    const pending = f.marker();
+    const decoration = f.ask(fold);
+    expect(await pending).toBe(f.report);
+    const cancelled = new CancellationTokenSource();
+    const stale = expect(f.action(2, answer, cancelled)).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+    await vi.advanceTimersByTimeAsync(170);
+    expect(await f.ask(pull, f.script)).toBe("accepted");
+    expect(f.calls).toEqual([pull, pull]);
+    const manual = held();
+    const result = f.action(1, manual.respond);
+    cancelled.cancel();
+    const automatic = f.action(2);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(f.calls).toEqual([pull, pull, menu + "1"]);
+    manual.release();
+    await Promise.all([decoration, stale, result, automatic]);
+    expect(f.calls).toEqual([pull, pull, menu + "1", fold, menu + "2"]);
+    cancelled.dispose();
+  });
+
+  test("a marker without a gesture yields to passive work once even under a refresh stream", async () => {
+    const f = markerFixture();
+    const first = f.marker();
+    const decoration = f.ask(fold, f.sibling);
+    await first;
+    await vi.advanceTimersByTimeAsync(190);
+    f.active.version++;
+    await f.marker();
+    expect(f.calls).toEqual([pull, pull]);
+    await vi.advanceTimersByTimeAsync(60);
+    expect(f.calls).toEqual([pull, pull, fold]);
+    await decoration;
+    const second = f.marker();
+    const next = f.ask(fold);
+    await second;
+    expect(f.calls).toEqual([pull, pull, fold, pull]);
+    await vi.advanceTimersByTimeAsync(250);
+    await next;
+    const repeated = f.marker();
+    const last = f.ask(fold);
+    await repeated;
+    expect(f.calls.slice(-2)).toEqual([pull, fold]);
+    await last;
+  });
+
+  test.each(["elsewhere", "hidden", "stale", "unchanged", "advice", "withdrawn", "older"] as const)(
+    "no handoff for a non-actionable or obsolete diagnostic: %s", async kind => {
+      const f = markerFixture(kind === "elsewhere" ? 4 : 11);
+      const source = new CancellationTokenSource();
+      const value = kind === "unchanged" ? { kind: "unchanged" } : kind === "advice" ? { kind: "full", items: [{ data: {} }] } : f.report;
+      const first = f.marker(value, kind === "hidden" ? f.sibling : f.active, source);
+      const queued = f.ask(fold, f.sibling);
+      if (kind === "withdrawn") source.cancel();
+      if (kind === "stale") f.active.version++;
+      const later = kind === "older" ? f.marker({ kind: "unchanged" }) : null;
+      await Promise.all([first, later]);
+      expect(f.calls.at(-1)).toBe(fold);
+      await queued;
+      source.dispose();
+    },
+  );
+
+  test.each(["during", "after"])("an ownership refresh %s the active diagnostic leaves the first repair in front", async when => {
+    const f = markerFixture();
+    const first = f.marker();
+    const peer = f.ask(pull, f.script);
+    if (when === "after") await first;
+    const refresh = f.context();
+    await Promise.all([first, peer]);
+    await vi.advanceTimersByTimeAsync(170);
+    expect(f.calls).toEqual([pull, pull]);
+    const invocation = held();
+    const menuReply = f.action(1, invocation.respond);
+    await refresh;
+    expect(f.calls).toEqual([pull, pull, menu + "1", owner]);
+    invocation.release();
+    await menuReply;
+  });
+
+  test("a routine refresh follows one pull, not a hung replacement or a hidden script", async () => {
+    const f = markerFixture();
+    const first = held(), second = held();
+    const subject = f.ask(pull, f.active, first.respond);
+    const refresh = f.context();
+    const other = f.ask(pull, f.script, second.respond);
+    const next = f.ask(pull, f.active, second.respond);
+    first.release();
+    await Promise.all([subject, refresh]);
+    expect(f.calls).toEqual([pull, pull, pull, owner]);
+    second.release();
+    await Promise.all([other, next]);
+  });
+
+  test.each(["cancel", "edit", "switch", "retire", "stalled", "withdrawn", "startup"])(
+    "waiting for the first diagnostic cannot lose the ownership boundary: %s", async kind => {
+      const f = markerFixture();
+      const first = held();
+      const lead = new CancellationTokenSource(), source = new CancellationTokenSource();
+      const subject = f.ask(pull, f.active, first.respond, lead);
+      const refresh = kind === "startup"
+        ? new ActiveTemplateOwnership(f.active as never, source.token, true).run(() => f.ask(owner, f.active, answer, source))
+        : f.context(source);
+      if (kind === "startup") expect(f.calls).toEqual([pull, owner]);
+      else expect(f.calls).toEqual([pull]);
+      if (kind === "cancel") source.cancel();
+      if (kind === "edit") f.active.version++;
+      if (kind === "switch") f.focus(f.sibling);
+      if (kind === "retire") f.manager.incarnation++;
+      if (kind === "withdrawn") lead.cancel();
+      if (kind === "stalled") await vi.advanceTimersByTimeAsync(15_000);
+      if (kind === "startup" || kind === "withdrawn" || kind === "stalled") {
+        await refresh;
+        expect(f.calls).toEqual([pull, owner]);
+      } else {
+        if (kind !== "cancel") first.release();
+        await expect(refresh).rejects.toMatchObject({
+          code: kind === "cancel" ? LSPErrorCodes.RequestCancelled : LSPErrorCodes.ContentModified,
+        });
+        expect(f.calls).toEqual([pull]);
+      }
+      first.release();
+      await subject;
+      source.dispose();
+      lead.dispose();
+    },
+  );
 
   test("keeps the initial diagnostic opportunity but not a whole backlog ahead of active ownership", async () => {
     const opening = held();

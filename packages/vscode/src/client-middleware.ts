@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { CancellationToken, CodeAction, Position, TextDocument, Uri } from "vscode";
 import type { Middleware } from "vscode-languageclient/node";
 import type * as LanguageClientProtocol from "vscode-languageclient/node";
-import { LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
+import { CodeActionTriggerKind, LSPErrorCodes, ResponseError, type CodeActionParams, type DocumentDiagnosticReport } from "vscode-languageserver-protocol";
 import {
   AureliaProtocolRequest,
   AURELIA_HOVER_POLICY_SCHEMA,
@@ -30,7 +30,7 @@ import { RelatedSourceHandoff } from "./core/related-source-handoff.js";
 import type { WatchImpact } from "./core/watch-impact.js";
 import { beginReadWait, markReadWithdrawal } from "./core/editor-request-timing.js";
 import { discoveryDeadline, EditorReadWindow, isBackgroundRead } from "./core/editor-read-window.js";
-import { untilContextCancellation } from "./core/context-readiness.js";
+import { INITIAL_CONTEXT_READINESS_TIMEOUT_MS, settlesBeforeDeadline, untilContextCancellation } from "./core/context-readiness.js";
 import { sameDocumentUri } from "./core/uri-identity.js";
 import { unsynchronizedInput } from "./features/project-inputs.js";
 import type { VscodeApi } from "./vscode-api.js";
@@ -342,6 +342,22 @@ function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient
   };
 }
 
+/** A scheduling signal only. Never infer a title or a plan from a diagnostic. */
+function repairAtCaret(vscode: VscodeApi, document: TextDocument, value: unknown): boolean {
+  const editor = vscode.window?.activeTextEditor;
+  const point = editor?.document === document && editor.selection?.active;
+  const report = value as DocumentDiagnosticReport | undefined;
+  if (!point || report?.kind !== "full" || !Array.isArray(report.items)) return false;
+  return report.items.some(item => {
+    const data = item?.data as { semanticRuntime?: { repairAffordance?: { readiness?: string } } } | undefined;
+    if (data?.semanticRuntime?.repairAffordance?.readiness !== "ready-to-plan") return false;
+    if (!item.range?.start || !item.range.end) return false;
+    const { start, end } = item.range;
+    return (start.line < point.line || start.line === point.line && start.character <= point.character)
+      && (end.line > point.line || end.line === point.line && end.character >= point.character);
+  });
+}
+
 /**
  * An SDK retry for a tab just left can arrive before the Workbench has
  * offered the new editor's hover. Only yield to a real template pull
@@ -351,10 +367,11 @@ function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient
 function prioritizeDiagnostics(vscode: VscodeApi, client: MiddlewareLanguageClient, reads: EditorReadWindow) {
   const issued = new WeakMap<TextDocument, {
     token: CancellationToken;
+    reply: Promise<unknown>;
     current: () => boolean;
     retries?: WeakMap<TextDocument, { current: () => boolean; interest: CancellationToken }>;
   }>();
-  return <T>(params: unknown, token: CancellationToken | undefined, send: () => Promise<T>) => {
+  const dispatch = <T>(params: unknown, token: CancellationToken | undefined, send: () => Promise<T>) => {
     if (!token) return reads.run(send);
     const target = captureEditorTarget(vscode, client, params);
     const { raw, key, incarnation, language, document } = target;
@@ -364,7 +381,7 @@ function prioritizeDiagnostics(vscode: VscodeApi, client: MiddlewareLanguageClie
 
     const issue = () => {
       const reply = Promise.resolve(send());
-      const pull = { token, current: target.current };
+      const pull = { token, current: target.current, reply };
       issued.set(document, pull);
       const release = (error?: unknown) => {
         if (issued.get(document) !== pull) return;
@@ -378,7 +395,11 @@ function prioritizeDiagnostics(vscode: VscodeApi, client: MiddlewareLanguageClie
       };
       // Observe the actual wire, not conversion, and preserve the original
       // rejection for the SDK's own cancellation and rescheduling decisions.
-      void reply.then(() => release(), release);
+      void reply.then(report => {
+        if (issued.get(document) === pull && !token.isCancellationRequested && target.current()
+          && repairAtCaret(vscode, document, report)) reads.offerRepair(document);
+        release();
+      }, release);
       return reply;
     };
 
@@ -397,6 +418,22 @@ function prioritizeDiagnostics(vscode: VscodeApi, client: MiddlewareLanguageClie
     }
     return reads.run(issue);
   };
+
+  // A refresh sent behind this pull can occupy the Worker for the entire
+  // interval in which the user invokes a repair. Keep it on this side of
+  // the wire until the pull has had a chance to offer the next turn. Do
+  // not follow replacement pulls, another tab, or a cancelled acquisition.
+  const beforeRefresh = (document: TextDocument): Promise<void> | undefined => {
+    const editor = vscode.window.activeTextEditor;
+    if (editor?.document !== document || !editor.selection?.active) return;
+    const pull = issued.get(document);
+    if (!pull || !pull.current() || pull.token.isCancellationRequested) return reads.afterRepair(document);
+    return untilContextCancellation(pull.reply, pull.token).then(
+      () => pull.current() && !pull.token.isCancellationRequested ? reads.afterRepair(document) : undefined,
+      () => undefined,
+    );
+  };
+  return { dispatch, beforeRefresh };
 }
 
 function prioritizeEditorReads(
@@ -433,7 +470,13 @@ function prioritizeEditorReads(
       || method === AureliaProtocolRequest.RelatedFiles) {
       return reads.run(dispatch, "foreground");
     }
-    if (method === "textDocument/diagnostic") return diagnostic(params, token, dispatch);
+    if (method === "textDocument/diagnostic") return diagnostic.dispatch(params, token, dispatch);
+    if (method === "textDocument/codeAction") {
+      const action = params as CodeActionParams | undefined;
+      if (action?.context?.triggerKind === CodeActionTriggerKind.Invoked) {
+        return reads.invokeRepair(action.textDocument?.uri, dispatch);
+      }
+    }
     if (!isBackgroundRead(method, params)) return dispatch();
 
     // Only the active editor's explicit ownership transition carries a
@@ -470,6 +513,19 @@ function prioritizeEditorReads(
         return reads.background(token, admitted.current, dispatch, park);
       });
       return active ? reads.run(after) : after();
+    }
+    if (active && !active.startup && !active.replaces && target.current()) {
+      const prior = diagnostic.beforeRefresh(active.document);
+      if (prior) return reads.run(async () => {
+        // The deadline only releases a stalled queue. No ownership decision
+        // is implied: the ordinary request still runs and checks its answer.
+        await settlesBeforeDeadline(untilContextCancellation(prior, active.token), INITIAL_CONTEXT_READINESS_TIMEOUT_MS);
+        if (active.token.isCancellationRequested) throw new ResponseError(LSPErrorCodes.RequestCancelled, "Context superseded.");
+        if (!target.current() || vscode.window.activeTextEditor?.document !== active.document) {
+          throw new ResponseError(LSPErrorCodes.ContentModified, "Editor changed before ownership refresh.");
+        }
+        return issue();
+      });
     }
     return active || target.incarnation == null ? reads.run(issue) : reads.background(token, target.current, dispatch, park);
   };

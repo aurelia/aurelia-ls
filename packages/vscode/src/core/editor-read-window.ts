@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { CancellationToken, Disposable, Event, TextEditor } from "vscode";
+import type { CancellationToken, Disposable, Event, TextDocument, TextEditor } from "vscode";
 import { CodeActionTriggerKind, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import { AureliaProtocolRequest } from "@aurelia-ls/language-server/protocol";
 import { beginReadWait } from "./editor-request-timing.js";
@@ -57,6 +57,46 @@ export class EditorReadWindow {
   readonly #inactive = new Set<Waiter>();
   readonly #passive = new Set<Waiter>();
 
+  readonly #lastOffer = new WeakMap<TextDocument, number>();
+  #repair?: { document: TextDocument; version: number; ready: Promise<void>; finish: () => void };
+  #offered = false;
+
+  /** Give a newly reported repair under the caret the marker gesture,
+   * not a second passive operation. VS Code's marker auto trigger can
+   * supersede an invocation even at the same position. Bound this to one
+   * debounce interval (250 ms on 1.151), not the user's think time.
+   * Neither overlapping pulls nor continuous edits can extend the slot. */
+  offerRepair(document: TextDocument): void {
+    if (this.#offered || this.#lastOffer.get(document) === document.version) return;
+    this.#lastOffer.set(document, document.version);
+    this.#offered = true;
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    const finish = () => {
+      clearTimeout(timer);
+      this.#repair = undefined;
+      release();
+      this.#drain();
+    };
+    const timer = setTimeout(finish, 250);
+    this.#repair = { document, version: document.version, ready, finish };
+  }
+
+  afterRepair(document: TextDocument): Promise<void> | undefined {
+    const offer = this.#repair;
+    return offer?.document === document && offer.version === document.version ? offer.ready : undefined;
+  }
+
+  invokeRepair<T>(uri: string | undefined, request: () => Promise<T>): Promise<T> {
+    const offer = this.#repair;
+    if (!offer || offer.document.isClosed || offer.document.version !== offer.version
+      || offer.document.uri.toString() !== uri) return request();
+    // Dispatch the real request first. No waiting for its answer, resolve
+    // or an automatic provider. None of those can authorize an edit here.
+    try { return this.run(request); }
+    finally { offer.finish(); }
+  }
+
   run<T>(request: () => Promise<T>, turn: Turn = "normal"): Promise<T> {
     this.#running++;
     if (turn === "foreground") {
@@ -105,7 +145,8 @@ export class EditorReadWindow {
         this.#turns = 0;
         next?.resume();
       }
-    } else if (!this.#running) {
+    } else if (!this.#running && !this.#repair) {
+      this.#offered = false;
       this.#passive.values().next().value?.resume();
     }
   }
@@ -132,7 +173,7 @@ export class EditorReadWindow {
     const read = discovery.getStore();
     const first = read && !read.attempted;
     if (read) read.attempted = true;
-    if (!this.#running && !this.#inactive.size) return this.run(request);
+    if (!this.#running && !this.#inactive.size && !this.#repair) return this.run(request);
     return this.#enqueue(token, current, request, undefined, first ? whileWaiting : undefined);
   }
 
