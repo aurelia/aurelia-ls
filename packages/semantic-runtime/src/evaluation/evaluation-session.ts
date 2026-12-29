@@ -19,13 +19,6 @@ import {
 } from './evaluator.js';
 import { mapStaticEvaluationExecutionTopologyValues } from './execution-topology.js';
 import { StaticModuleEvaluationResult } from './module-evaluation-result.js';
-import type { StaticIntrinsicEvaluationHost } from './intrinsics/contracts.js';
-import {
-  StaticInvocationDispatchKind,
-  StaticInvocationHandled,
-  StaticInvocationNotApplicable,
-  type StaticInvocationDispatch,
-} from './invocation.js';
 import { EvaluationValueEvidence } from './value-pressure.js';
 import {
   evaluationValueBelongsToGraph,
@@ -74,6 +67,33 @@ import {
 
 /** Canonical product host behind a session-bound wrapper, retained so forks remain compositional. */
 const sourceRuntimeHostsBySessionHost = new WeakMap<StaticEvaluationRuntimeHost, StaticEvaluationRuntimeHost>();
+
+/** Private to one synchronous ownership traversal, not the lifetime of the
+ * fork. Even a second adoption of the same root must start with no proof. */
+class NormalizationWalk {
+  readonly values = new WeakSet<object>();
+  readonly environments = new WeakSet<ModuleEnvironmentRecord>();
+  private checked?: Map<StaticDataSnapshotDomain, number>;
+
+  constructor(
+    readonly retention: StaticEvaluationGraphRetentionKind,
+    private readonly host: StaticEvaluationRuntimeHost,
+  ) {}
+
+  pristine(domain: StaticDataSnapshotDomain): boolean {
+    const count = domain.independentViewCount;
+    if (count == null) return domain.isPristine(this.host);
+    if (this.checked?.get(domain) === count) return true;
+    if (!domain.isPristine(this.host)) return false;
+    (this.checked ??= new Map()).set(domain, count);
+    return true;
+  }
+
+  beforeImport(): void {
+    // transferValueMetadata can change eligibility without a table write.
+    this.checked?.clear();
+  }
+}
 
 /** Graph-preserving mutable analysis session forked from one admitted project-evaluation graph. */
 const enum StaticEvaluationGraphRetentionKind {
@@ -634,9 +654,7 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
     }
     return this.normalizeRetainedValue(
       retained,
-      StaticEvaluationGraphRetentionKind.External,
-      new WeakSet<object>(),
-      new WeakSet<ModuleEnvironmentRecord>(),
+      new NormalizationWalk(StaticEvaluationGraphRetentionKind.External, this.sourceRuntimeHost),
     );
   }
 
@@ -657,9 +675,7 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
     }
     return this.normalizeRetainedValue(
       value,
-      StaticEvaluationGraphRetentionKind.Produced,
-      new WeakSet<object>(),
-      new WeakSet<ModuleEnvironmentRecord>(),
+      new NormalizationWalk(StaticEvaluationGraphRetentionKind.Produced, this.sourceRuntimeHost),
     );
   }
 
@@ -673,9 +689,7 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
     }
     this.normalizeEnvironment(
       environment,
-      StaticEvaluationGraphRetentionKind.Produced,
-      new WeakSet<object>(),
-      new WeakSet<ModuleEnvironmentRecord>(),
+      new NormalizationWalk(StaticEvaluationGraphRetentionKind.Produced, this.sourceRuntimeHost),
     );
   }
 
@@ -685,17 +699,13 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
     }
     this.normalizeEnvironment(
       environment,
-      StaticEvaluationGraphRetentionKind.External,
-      new WeakSet<object>(),
-      new WeakSet<ModuleEnvironmentRecord>(),
+      new NormalizationWalk(StaticEvaluationGraphRetentionKind.External, this.sourceRuntimeHost),
     );
   }
 
   private normalizeRetainedValue<TValue extends EvaluationValue>(
     value: TValue,
-    retention: StaticEvaluationGraphRetentionKind,
-    values: WeakSet<object>,
-    environments: WeakSet<ModuleEnvironmentRecord>,
+    walk: NormalizationWalk,
   ): TValue {
     if (!evaluationValueHasMutableGraph(value)) {
       return value;
@@ -703,32 +713,36 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
     const mapped = this.values.get(value);
     const retained = (mapped ?? value) as TValue;
     if (
-      retention === StaticEvaluationGraphRetentionKind.Produced
+      walk.retention === StaticEvaluationGraphRetentionKind.Produced
       && evaluationValueBelongsToGraph(retained, this)
     ) {
       return retained;
     }
     if (mapped != null) {
-      return this.normalizeRetainedValue(mapped, retention, values, environments) as TValue;
+      return this.normalizeRetainedValue(mapped, walk) as TValue;
     }
     const owner = evaluationValueGraphOwner(value);
     if (owner !== this) {
-      if (retention === StaticEvaluationGraphRetentionKind.External || owner != null) {
+      if (walk.retention === StaticEvaluationGraphRetentionKind.External || owner != null) {
+        walk.beforeImport();
         return this.forkValue(value);
       }
       ownEvaluationValue(value, this);
     }
-    if (values.has(value)) {
+    if (walk.values.has(value)) {
       return value;
     }
     // Pristine shared data has no foreign mutable children: each child is adopted lazily by this same fork.
-    if (readPristineDataSnapshotView(value, this.sourceRuntimeHost) != null) return value;
-    values.add(value);
+    const domain = dataSnapshotDomainFor(value);
+    if (domain && (this.sourceValues.has(value) ? walk.pristine(domain) : domain.isPristine(this.sourceRuntimeHost))) {
+      return value;
+    }
+    walk.values.add(value);
     switch (value.kind) {
       case EvaluationValueKind.Unknown:
         if (
           value.retainedCandidate != null
-          && this.normalizeRetainedValue(value.retainedCandidate, retention, values, environments) !== value.retainedCandidate
+          && this.normalizeRetainedValue(value.retainedCandidate, walk) !== value.retainedCandidate
         ) {
           throw new Error('Owned unknown value retained a candidate from another mutable graph.');
         }
@@ -736,7 +750,7 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
       case EvaluationValueKind.Array:
         for (let index = 0; index < value.elements.length; index += 1) {
           const element = value.elements[index]!;
-          const retained = this.normalizeRetainedValue(element.value, retention, values, environments);
+          const retained = this.normalizeRetainedValue(element.value, walk);
           if (retained !== element.value) {
             value.elements[index] = new EvaluationArrayElement(
               retained,
@@ -750,7 +764,7 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
       case EvaluationValueKind.Set:
         for (let index = 0; index < value.elements.length; index += 1) {
           const element = value.elements[index]!;
-          const retained = this.normalizeRetainedValue(element.value, retention, values, environments);
+          const retained = this.normalizeRetainedValue(element.value, walk);
           if (retained !== element.value) {
             value.elements[index] = new EvaluationSetElement(
               retained,
@@ -765,8 +779,8 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
       case EvaluationValueKind.Map:
         for (let index = 0; index < value.entries.length; index += 1) {
           const entry = value.entries[index]!;
-          const key = this.normalizeRetainedValue(entry.key, retention, values, environments);
-          const entryValue = this.normalizeRetainedValue(entry.value, retention, values, environments);
+          const key = this.normalizeRetainedValue(entry.key, walk);
+          const entryValue = this.normalizeRetainedValue(entry.value, walk);
           if (key !== entry.key || entryValue !== entry.value) {
             value.entries[index] = new EvaluationMapEntry(
               key,
@@ -783,31 +797,31 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
         break;
       case EvaluationValueKind.Object:
       case EvaluationValueKind.BoundaryObject:
-        this.normalizeProperties(value.properties, retention, values, environments);
+        this.normalizeProperties(value.properties, walk);
         break;
       case EvaluationValueKind.Function:
       case EvaluationValueKind.Class:
-        this.normalizeEnvironment(value.environment, retention, values, environments);
-        this.normalizeProperties(value.properties, retention, values, environments);
+        this.normalizeEnvironment(value.environment, walk);
+        this.normalizeProperties(value.properties, walk);
         break;
       case EvaluationValueKind.Instance: {
-        const classValue = this.normalizeRetainedValue(value.classValue, retention, values, environments);
+        const classValue = this.normalizeRetainedValue(value.classValue, walk);
         if (classValue !== value.classValue) {
           throw new Error('Owned instance retained a class from another mutable graph.');
         }
-        this.normalizeProperties(value.properties, retention, values, environments);
+        this.normalizeProperties(value.properties, walk);
         break;
       }
       case EvaluationValueKind.ModuleNamespace:
         for (const [name, exported] of value.exportEntries) {
-          if (this.normalizeRetainedValue(exported.value, retention, values, environments) !== exported.value) {
+          if (this.normalizeRetainedValue(exported.value, walk) !== exported.value) {
             throw new Error(`Owned module namespace export ${name} retained another mutable graph.`);
           }
         }
         break;
       case EvaluationValueKind.Promise:
         if (
-          this.normalizeRetainedValue(value.settlement.evidence.value, retention, values, environments)
+          this.normalizeRetainedValue(value.settlement.evidence.value, walk)
           !== value.settlement.evidence.value
         ) {
           throw new Error('Owned Promise retained a settlement value from another mutable graph.');
@@ -819,40 +833,36 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
 
   private normalizeEnvironment(
     environment: ModuleEnvironmentRecord,
-    retention: StaticEvaluationGraphRetentionKind,
-    values: WeakSet<object>,
-    environments: WeakSet<ModuleEnvironmentRecord>,
+    walk: NormalizationWalk,
   ): void {
-    if (environments.has(environment)) {
+    if (walk.environments.has(environment)) {
       return;
     }
     const owner = environment.readGraphOwner();
-    if (retention === StaticEvaluationGraphRetentionKind.Produced && owner === this) {
+    if (walk.retention === StaticEvaluationGraphRetentionKind.Produced && owner === this) {
       return;
     }
-    if (owner == null && retention === StaticEvaluationGraphRetentionKind.Produced) {
+    if (owner == null && walk.retention === StaticEvaluationGraphRetentionKind.Produced) {
       environment.adoptGraphOwner(this);
     } else if (owner !== this) {
       throw new Error(`Owned value captured environment ${environment.moduleKey} from another mutable graph.`);
     }
-    environments.add(environment);
+    walk.environments.add(environment);
     if (environment.outer != null) {
-      this.normalizeEnvironment(environment.outer, retention, values, environments);
+      this.normalizeEnvironment(environment.outer, walk);
     }
     for (const binding of environment.readBindings()) {
-      const value = this.normalizeRetainedValue(binding.value, retention, values, environments);
+      const value = this.normalizeRetainedValue(binding.value, walk);
       if (value !== binding.value) binding.replaceState(binding.state, value, binding.openSeams);
     }
   }
 
   private normalizeProperties(
     properties: Map<string, EvaluationObjectProperty>,
-    retention: StaticEvaluationGraphRetentionKind,
-    values: WeakSet<object>,
-    environments: WeakSet<ModuleEnvironmentRecord>,
+    walk: NormalizationWalk,
   ): void {
     for (const [name, property] of properties) {
-      const value = this.normalizeRetainedValue(property.value, retention, values, environments);
+      const value = this.normalizeRetainedValue(property.value, walk);
       if (value !== property.value) {
         properties.set(name, new EvaluationObjectProperty(
           property.name,

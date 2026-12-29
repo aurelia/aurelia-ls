@@ -154,6 +154,13 @@ export class StaticDataSnapshotDomain {
     if (domain !== this) this.dependencies.add(domain);
   }
 
+  /** A traversal may factor a successful check only while this domain
+   * stays independent, unwritten and has the same append-only view set.
+   * The count alone never proves host metadata eligibility. */
+  get independentViewCount(): number | null {
+    return this.dirty || this.dependencies.size > 0 ? null : this.views.size;
+  }
+
   isPristine(host: StaticEvaluationRuntimeHost = this.host, seen = new Set<StaticDataSnapshotDomain>()): boolean {
     if (this.dirty || host !== this.host) return false;
     if (seen.has(this)) return true;
