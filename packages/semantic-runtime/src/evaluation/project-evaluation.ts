@@ -564,13 +564,17 @@ class StaticEvaluationAmbientGlobalGeneration implements ComputationRead {
     if (scope == null) {
       return new ComputationReadValidationScope().validate(this);
     }
-    const generationAdmitted = this.owner.isAdmitted(this);
-    const invalidInputs = generationAdmitted
+    const frame = this.project;
+    const admitted = this.owner.isAdmitted(this) && frame.inputGeneration.isCurrent();
+    const invalidInputs = admitted
       ? scope.validateAll([
           ...this.project.readRegisteredInputs(),
           ...this.inputReadScope.readRegisteredInputs(),
         ]).filter((validation) => !validation.isCurrent)
       : [];
+    // Host pulls can retire or rebase this generation synchronously.
+    const generationAdmitted = admitted && this.project === frame
+      && frame.inputGeneration.isCurrent() && this.owner.isAdmitted(this);
     const isCurrent = generationAdmitted && invalidInputs.length === 0;
     return {
       isCurrent,
@@ -784,14 +788,18 @@ export class StaticProjectEvaluationGeneration<TContext> implements ComputationR
     if (scope == null) {
       return new ComputationReadValidationScope().validate(this);
     }
-    const generationAdmitted = this.owner.isAdmitted(this);
-    const invalidInputs = generationAdmitted
+    const frame = this.project;
+    const admitted = this.owner.isAdmitted(this) && frame.inputGeneration.isCurrent();
+    const invalidInputs = admitted
       ? scope.validateAll([
           ...this.project.readRegisteredInputs(),
           this.profile,
           ...this.baseline.readRegisteredInputs(),
         ]).filter((validation) => !validation.isCurrent)
       : [];
+    // Host pulls can retire or rebase this generation synchronously.
+    const generationAdmitted = admitted && this.project === frame
+      && frame.inputGeneration.isCurrent() && this.owner.isAdmitted(this);
     const isCurrent = generationAdmitted && invalidInputs.length === 0;
     return {
       isCurrent,

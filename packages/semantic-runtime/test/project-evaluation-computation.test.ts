@@ -27,7 +27,11 @@ import {
   EvaluationValueKind,
 } from '../src/evaluation/values.js';
 import { SourceFileRole } from '../src/kernel/address.js';
-import { SemanticRuntimeProjectInputReadKind } from '../src/kernel/project-input.js';
+import {
+  NodeSemanticRuntimeProjectInputHost,
+  SemanticRuntimeProjectInputAuthority,
+  SemanticRuntimeProjectInputReadKind,
+} from '../src/kernel/project-input.js';
 import {
   resourceConventionToolingEvaluationProfile,
 } from '../src/resources/resource-convention-transform-admission.js';
@@ -42,6 +46,44 @@ afterEach(() => {
 });
 
 describe('reusable project evaluation computations', () => {
+  test.each(['retire evaluator', 'advance frame', 'advance ambient frame'])(
+    'a synchronous input pull cannot validate its own interrupted generation: %s',
+    async (operation) => {
+      let interrupt: (() => void) | undefined;
+      const root = mkdtempSync(path.join(tmpdir(), 'evaluator-validation-'));
+      temporaryRoots.push(root);
+      writeFileSync(path.join(root, 'entry.ts'), 'export const n = 1;');
+      const inputs = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost(null, () => {
+        const once = interrupt;
+        interrupt = undefined;
+        once?.();
+      }));
+      const runtime = await createSemanticRuntime({
+        workspaceRoot: root, projectInputAuthority: inputs,
+        projects: [{
+          projectKey: 'app', rootDir: root,
+          sourceFiles: [{ path: 'entry.ts', role: SourceFileRole.AppSource }],
+        }],
+      });
+      const service = runtime.projectEvaluations;
+      const project = runtime.workspace.projects[0]!;
+      const access = service.acquire(project, aureliaAppProjectEvaluationProfile);
+      const subject = operation === 'advance ambient frame'
+        ? access.readBaseline().readRegisteredInputs().find(read => read.readKey === 'static-evaluation-ambient-globals:app')!
+        : access.generation;
+      expect(subject.validate().isCurrent).toBe(true);
+      interrupt = () => {
+        if (operation === 'retire evaluator') expect(service.retire(access.generation)).toBe(true);
+        else inputs.advance();
+      };
+      expect(subject.validate().isCurrent).toBe(false);
+      expect(interrupt).toBeUndefined();
+      expect(subject.validate().isCurrent).toBe(false);
+      const fresh = project.forInputGeneration(inputs.capture(project));
+      expect(service.acquire(fresh, aureliaAppProjectEvaluationProfile).generation.isCurrent()).toBe(true);
+    }, 30_000,
+  );
+
   test('shares one app evaluator identity while keeping tooling semantics in a separate profile', async () => {
     const { runtime, project } = await createEvaluationRuntime();
     const readBaseline = vi.spyOn(StaticProjectEvaluationAccess.prototype, 'readBaseline');
