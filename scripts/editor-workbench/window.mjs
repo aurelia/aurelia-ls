@@ -115,10 +115,22 @@ export async function runWindow(install, name, journey) {
     workspaceRoot, "--goto", at, "--headless", "--new-window", "--disable-gpu",
     "--skip-welcome", "--skip-release-notes", "--disable-telemetry", "--disable-workspace-trust",
     ...(journey.traceExtension ? ["--log", journey.traceExtension + ":trace"] : []),
+    ...(install.development ? ["--extensionDevelopmentPath=" + extensionPath,
+      "--disable-background-networking", "--proxy-server=http://127.0.0.1:9", "--log=trace"] : []),
     ...editorProfileArguments(userDataDirectory, extensionsDirectory, install.version),
     "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0",
   ];
   const env = { ...process.env, AURELIA_LS_FORCE_IPC_TRANSPORT: "0" };
+  if (install.development) {
+    for (const key of Object.keys(env)) {
+      if (/^(VSCODE_|AURELIA_LS_|NODE_OPTIONS|ELECTRON_RUN_AS_NODE)/i.test(key)) delete env[key];
+    }
+    Object.assign(env, { HTTP_PROXY: "http://127.0.0.1:9", HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1,localhost" });
+    for (const key of ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "TMP", "TEMP", "TMPDIR"]) {
+      env[key] = path.join(sampleRoot, key.toLowerCase());
+      mkdirSync(env[key], { recursive: true });
+    }
+  }
   for (const key of ["ELECTRON_RUN_AS_NODE", "VSCODE_IPC_HOOK_CLI", "VSCODE_CWD", "VSCODE_NLS_CONFIG", "AURELIA_LS_SERVER_PATH"]) {
     delete env[key];
   }
@@ -146,12 +158,16 @@ export async function runWindow(install, name, journey) {
     page.setDefaultTimeout(30_000);
     await page.setViewportSize({ width: 1320, height: 840 });
     await page.locator(".monaco-editor .view-lines .view-line").first().waitFor();
+    // A trace of an original gesture must start before the usual readiness
+    // and screenshot barriers. Still verify the activated server afterwards.
+    const clientLog = () => readClientLogEvidence(workspace).raw;
+    if (journey.beforeReady) await journey.beforeReady({ page, read, clientLog, sampleRoot });
     const server = path.join(extensionPath, "dist/server/main.cjs");
     const active = () => readClientLogEvidence(workspace).raw?.includes("[features] activating: rename.tsPropagate");
     await until("server from the installed extension", () =>
       readClientLogEvidence(workspace).raw?.toLowerCase().includes(server.toLowerCase()));
     if (!journey.onOpen) await until("Aurelia rename registration", active);
-    await snap("start");
+    if (!journey.beforeReady) await snap("start");
     if (journey.onOpen) writeFileSync(path.join(sampleRoot, "phase.txt"),
       active() ? "normal registration already logged" : "before normal registration log");
     const changeActivation = mode => {

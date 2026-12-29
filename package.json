@@ -12,6 +12,8 @@
     "bootstrap:aurelia": "npm --prefix aurelia ci --ignore-scripts && npm --prefix aurelia run build",
     "build": "tsc -b",
     "build:ide:types": "tsc -b packages/semantic-runtime packages/language-server packages/vscode",
+    "trace:ls": "pnpm run build:ide:types && node scripts/trace/run.mjs",
+    "test:trace": "pnpm run build:ide:types && node --test --test-concurrency=1 scripts/trace/*.test.mjs",
     "build:ide": "pnpm run build:ide:types && pnpm --filter aurelia-2 run bundle",
     "package:ide:vsix": "tsc -b --force packages/semantic-runtime packages/language-server packages/vscode && pnpm --filter aurelia-2 run release:pack",
     "verify:ide:vsix": "pnpm --filter aurelia-2 run release:verify",

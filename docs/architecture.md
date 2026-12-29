@@ -47,6 +47,10 @@ own host lifecycle and presentation.
 The lane harness tests the language server across surfaces. The AOT compiler
 consumes semantic-runtime rather than maintaining a parallel model of the app.
 
+To follow a slow hover from the keyboard through the Worker to the visible
+card, or see what a template edit rebuilt, use the
+[local execution trace](../scripts/trace/README.md).
+
 ## From saved configuration to a running build
 
 The editor and MCP can inspect the Vite configuration without running it. That
