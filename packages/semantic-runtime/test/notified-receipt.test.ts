@@ -39,6 +39,7 @@ async function fixture() {
   const { receipt } = await session.runWithReceipt(ctx => [ctx.readSourceText(early), ctx.readSourceText(late)]);
   return {
     early, late, reads, notify,
+    delivery: () => session.isCurrentForDelivery(receipt),
     reuse(onLate?: () => void) {
       reads.length = 0;
       interrupt = onLate;
@@ -82,5 +83,21 @@ test('the early sample cannot move a relevant reentrant event outside the receip
       writeFileSync(f.early, 'b');
       f.notify(f.early);
     })).toBe(false);
+  } finally { await f.close(); }
+});
+
+test('a silent contradiction identifies a sample, not the result of the next check', async () => {
+  const f = await fixture();
+  try {
+    writeFileSync(f.late, 'y');
+    expect(f.delivery()).toBe(false);
+    expect(await f.reuse()).toBe(false);
+    expect(f.reads).toEqual([f.late]);
+
+    expect(f.delivery()).toBe(false);
+    writeFileSync(f.late, 'z');
+    expect(await f.reuse(() => f.notify(f.early))).toBe(false);
+    expect(await f.reuse()).toBe(true);
+    expect(f.reads).toContain(f.early);
   } finally { await f.close(); }
 });

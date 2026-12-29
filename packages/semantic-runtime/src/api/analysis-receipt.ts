@@ -34,6 +34,23 @@ export const SEMANTIC_RUNTIME_ANALYSIS_RECEIPT_KIND = 'semantic-runtime-analysis
 // proposal. A nested call or host callback can throw the same error class.
 const inputFailures = new WeakMap<SemanticRuntimeAnalysisReceipt, SemanticRuntimeAnalysisCurrentnessError>();
 
+// A retained report can be offered again after failing direct delivery.
+// Remember one place to look, never a validation result. The receipt already
+// owns this read. Its forks have independent lifetimes and no such hint.
+const rejectedText = new WeakMap<SemanticRuntimeAnalysisReceipt, SemanticRuntimeProjectInputRead>();
+
+function stillContradicted(receipt: SemanticRuntimeAnalysisReceipt, authority: SemanticRuntimeProjectInputAuthority): boolean {
+  const read = rejectedText.get(receipt);
+  if (!read) return false;
+  rejectedText.delete(receipt);
+  const sequence = authority.currentEventSequence;
+  if (!read.validateObservedValue().isCurrent) return true;
+  // The text may have reverted. Even then a reentrant input change during
+  // this extra sample must not escape the normal validation fence.
+  return sequence !== authority.currentEventSequence
+    && receipt.projectInputReads.some(other => authority.mayHaveChanged(other.descriptor, sequence));
+}
+
 export function rejectedInputProof(
   receipt: SemanticRuntimeAnalysisReceipt,
   error: unknown,
@@ -172,6 +189,9 @@ export class SemanticRuntimeAnalysisReceipt implements QueryClaimAnswerLease {
     const changedFacets = new Set<string>();
     const changedSemanticFactKeys: string[] = [];
     SemanticRuntimeProjectInputRead.validateOrdered(this.projectInputReads, (read, facets) => {
+      if (validateSourceWorld && read.kind === SemanticRuntimeProjectInputReadKind.FileContent) {
+        rejectedText.set(this, read);
+      }
       changedReadKeys.add(read.readKey);
       for (const facet of facets) changedFacets.add(facet);
     });
@@ -438,6 +458,7 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
       || receipt.basis.semanticWorkspaceKey !== this.sourceWorld.semanticWorkspaceKey
       || receipt.basis.sourceWorldRevision !== this.sourceWorld.sourceWorldRevision
       || SemanticRuntimeProjectInputRead.changedNotifiedText(receipt.projectInputReads)
+      || stillContradicted(receipt, this.projectInputAuthority)
       || !receipt.validate().isCurrent
     ) {
       return false;

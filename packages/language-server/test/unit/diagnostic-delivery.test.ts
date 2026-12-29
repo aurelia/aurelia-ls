@@ -143,6 +143,51 @@ test("an unchanged open template spends one fresh check, including the mapping i
   } finally { await f.close(); }
 });
 
+test.each(["still changed", "another change", "restored"] as const)(
+  "recheck only a contradicted mapping input before deciding whether to reuse the report: %s", async mode => {
+    const f = fixture();
+    let stop = () => {};
+    try {
+      const extra = path.join(f.app.root, "extra.txt");
+      f.app.save("extra.txt", "steady");
+      const reads = vi.spyOn(f.host, "readFile");
+      const count = (file: string) => reads.mock.calls.filter(([name]) => path.resolve(name) === file).length;
+      let failed = false;
+      const render = vi.fn((operation: SemanticRuntimeLspOperation) => {
+        if (failed && mode === "still changed") {
+          expect(count(f.note)).toBe(2); // Direct delivery, then a fresh negative sample.
+          expect(count(extra)).toBe(1); // No second sweep of the rejected proof.
+        }
+        const other = operation.documents.lookupReadableDocument(pathToFileURL(extra).href)?.getText();
+        return [{ message: f.render(operation)[0]!.message, other }];
+      });
+      const pull = (id: string | null) => f.session.runDiagnosticRequest(null, f.request(id), render);
+      const first = await pull(null);
+      reads.mockClear();
+      f.app.save("label.txt", "second");
+      stop = observeSemanticRuntimePhases((phase, edge) => {
+        if (failed || phase !== "operation-validation" || edge !== "completed") return;
+        failed = true;
+        if (mode !== "still changed") f.app.save("label.txt", "before");
+        if (mode === "another change") f.app.save("extra.txt", "edited");
+      });
+      const next = await pull(first.resultId);
+      expect(failed).toBe(true);
+      if (mode === "restored") {
+        expect(next).toEqual({ kind: "unchanged", resultId: first.resultId });
+        expect(render).toHaveBeenCalledOnce();
+        expect(f.publishEffect).toHaveBeenCalledOnce();
+      } else {
+        const item = mode === "still changed"
+          ? { message: "second", other: "steady" } : { message: "before", other: "edited" };
+        expect(next).toMatchObject({ kind: "full", items: [item] });
+        expect(render).toHaveBeenCalledTimes(2);
+      }
+      expect(await pull(next.resultId)).toEqual({ kind: "unchanged", resultId: next.resultId });
+    } finally { stop(); await f.close(); }
+  },
+);
+
 test("a fast unchanged publication still fences an older concurrent render", async () => {
   const f = fixture();
   let release!: () => void;
