@@ -295,6 +295,24 @@ Document-structure features follow the same ownership. Semantic-runtime
 supplies source-backed tokens, symbols, highlights, ranges, and hints; the
 language server maps them, and VS Code selects and presents the native provider.
 
+While a hover is pending, VS Code can show a temporary name or type from
+nearby scripts. A separate [worker](../packages/language-server/src/local-preview-worker.ts)
+reads a bounded set of snapshots. For example, it may find a declaration for
+`<date-picker>` before the server knows which calendar the app registers.
+The [local hint](../packages/vscode/src/core/local-preview.ts) disappears when
+the request settles or the context changes. It never supplies a navigation
+target, command, diagnostic or edit. Even the final card distinguishes an
+authoring match from a known application use.
+
+The server need not render every template to answer one question. The
+[runtime scope](../packages/semantic-runtime/src/template/template-runtime-scope.ts)
+includes the requested template, its co-owners and the templates that can
+write to it. A diagnostic pull for a script in a background tab may use
+that scope when the compiler proves the script has one external view. The
+script still gets its own diagnostics. An inline view or an ambiguous owner
+requires broader analysis. Outline can read the project's declarations
+without asking for the other templates' binding results.
+
 Rename has the strongest host-specific boundary. Semantic-runtime produces one
 whole-operation plan or refuses it. The language server maps that plan and
 reports unresolved candidates. VS Code F2 additionally validates document
@@ -344,6 +362,12 @@ MCP and the language server share semantic rules, not a live process or hidden
 cache. Descriptor reuse provides MCP-to-MCP continuity. Exact editor parity
 requires the same source-world inputs and, for unsaved content, an explicit
 editor handoff that does not exist today.
+
+For saved HTML, a feature map can use the complete compiler catalog, while
+an explanation or a file check can use the relevant template scope. A
+[check](../packages/mcp/src/tasks/check.ts) that needs another page obtains
+the ordinary application result before issuing the cursor. A client can
+then inspect a different file without losing its place.
 
 ## Static-analysis boundary
 
