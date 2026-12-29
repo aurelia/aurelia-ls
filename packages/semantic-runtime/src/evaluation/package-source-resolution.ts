@@ -268,7 +268,7 @@ export class EvaluationPackageSourceResolver {
 
   /** Only the completed index, never the resolver or its host caches. */
   get origins(): Pick<EvaluationPackageOriginIndex, 'read'> {
-    return this.originIndex;
+    return this.originIndex.readView();
   }
 
   originForModulePath(modulePath: string): ResolvedEvaluationModuleOrigin | null {

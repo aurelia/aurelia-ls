@@ -25,6 +25,8 @@ import {
   SemanticRuntimeProjectInputReadKind,
 } from '../src/kernel/project-input.js';
 
+import { EvaluationPackageOriginIndex, ResolvedPackageInstance, ResolvedPackageOwner } from '../src/evaluation/package-origin.js';
+
 const temporaryRoots: string[] = [];
 
 afterEach(() => {
@@ -1016,4 +1018,45 @@ test('only admissible package source candidates join the proof for an external d
   const selected = evaluationHost(app).host.resolveModuleSpecifier(entry, 'vendor', ts.ModuleKind.ESNext);
   expect(selected).not.toBeNull();
   expectModuleIdentity(app, selected!, source);
+});
+
+test('many consumers share an import index without mutating earlier declaration and JS histories', () => {
+  const root = temporaryRoot();
+  const physical = path.join(root, 'kit', 'src', 'index.ts');
+  const scope = ResolvedEvaluationModuleSourceScope.ExternalDependency;
+  const pkg = new ResolvedPackageInstance('kit', new ResolvedPackageOwner('kit', 'kit', '1', path.dirname(physical)), null, null);
+  const index = new EvaluationPackageOriginIndex(root, false);
+  let inspections = 0;
+  function remember(i: number, entry = physical) {
+    const importer = path.join(root, 'page-' + i + '.ts');
+    const bridge = {
+      get containingFile() { inspections++; return importer; },
+      moduleSpecifier: 'kit',
+      resolutionMode: ts.ModuleKind.ESNext as const,
+      logicalDeclarationPath: physical + '.d.ts', physicalDeclarationPath: physical + '.d.ts',
+      logicalSourcePath: entry, physicalSourcePath: physical,
+      logicalRuntimePath: physical + '.js', physicalRuntimePath: physical + '.js',
+    };
+    return index.remember(entry, physical, pkg, scope, bridge, bridge);
+  }
+
+  const logical = path.join(root, 'logical.ts');
+  const first = remember(0, logical);
+  const second = remember(1);
+  // Two logical paths can still point at an earlier snapshot of the same
+  // physical origin. Appending from it cannot consume its sibling's keys.
+  const branch = remember(1, logical);
+  expect(first.buildLinks).toHaveLength(1);
+  expect(first.directImports).toHaveLength(1);
+  expect(second.buildLinks).toHaveLength(2);
+  expect(branch.directImports).toHaveLength(2);
+  expect(remember(1, logical)).toBe(branch);
+  inspections = 0;
+  for (let i = 2; i < 40; i++) remember(i);
+  const last = index.read(physical)!;
+  expect(last.buildLinks).toHaveLength(40);
+  expect(last.directImports).toHaveLength(40);
+  expect(inspections).toBeLessThan(4 * 40);
+  expect(branch.buildLinks).toHaveLength(2);
+  expect(second.directImports).toHaveLength(2);
 });

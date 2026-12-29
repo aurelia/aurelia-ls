@@ -55,6 +55,7 @@ export function evaluationModuleKey(rootDir: string, modulePath: string): string
 
 /** Identity-mode-aware origins scoped to one exact module-resolution proof. */
 export class EvaluationPackageOriginIndex {
+  private readonly importKeys = new WeakMap<readonly unknown[], Set<string>>();
   private readonly originsByModulePath = new Map<string, ResolvedEvaluationModuleOrigin>();
 
   constructor(
@@ -64,6 +65,14 @@ export class EvaluationPackageOriginIndex {
 
   read(modulePath: string): ResolvedEvaluationModuleOrigin | null {
     return this.originsByModulePath.get(evaluationModuleKey(this.rootDir, modulePath)) ?? null;
+  }
+
+  /** Follow registrations during this build, but don't retain the
+   * transient import membership sets when a later graph reuses its links. */
+  readView(): Pick<EvaluationPackageOriginIndex, 'read'> {
+    const root = this.rootDir;
+    const origins = this.originsByModulePath;
+    return { read: key => origins.get(evaluationModuleKey(root, key)) ?? null };
   }
 
   remember(
@@ -96,11 +105,8 @@ export class EvaluationPackageOriginIndex {
           + `'${existing.sourceScope}' and '${sourceScope}'.`,
         );
       }
-      const buildLinks = retainEvaluationModuleBuildLink(existing.buildLinks, buildLink);
-      const directImports = directImport == null || existing.directImports.some(edge =>
-        edge.moduleSpecifier === directImport.moduleSpecifier
-        && projectModuleHostPathKey(edge.containingFile) === projectModuleHostPathKey(directImport.containingFile))
-        ? existing.directImports : [...existing.directImports, directImport];
+      const buildLinks = this.retainImport(existing.buildLinks, buildLink, evaluationModuleBuildLinkKey);
+      const directImports = this.retainImport(existing.directImports, directImport, directImportKey);
       const retained = buildLinks === existing.buildLinks && directImports === existing.directImports
         ? existing
         : new ResolvedEvaluationModuleOrigin(
@@ -129,16 +135,24 @@ export class EvaluationPackageOriginIndex {
     }
     return origin;
   }
+
+  /** Preserve every published array. Move its membership index to the
+   * successor; a second branch off the old origin builds its own index. */
+  private retainImport<T>(prior: readonly T[], candidate: T | null, identify: (edge: T) => string): readonly T[] {
+    if (candidate == null) return prior;
+    const keys = this.importKeys.get(prior) ?? new Set(prior.map(identify));
+    const key = identify(candidate);
+    if (keys.has(key)) return prior;
+    const next = [...prior, candidate];
+    this.importKeys.delete(prior);
+    keys.add(key);
+    this.importKeys.set(next, keys);
+    return next;
+  }
 }
 
-function retainEvaluationModuleBuildLink(
-  links: readonly ResolvedEvaluationModuleBuildLink[],
-  link: ResolvedEvaluationModuleBuildLink | null,
-): readonly ResolvedEvaluationModuleBuildLink[] {
-  if (link == null || links.some((candidate) => evaluationModuleBuildLinkKey(candidate) === evaluationModuleBuildLinkKey(link))) {
-    return links;
-  }
-  return [...links, link];
+function directImportKey(edge: DirectImport): string {
+  return JSON.stringify([edge.moduleSpecifier, projectModuleHostPathKey(edge.containingFile)]);
 }
 
 function evaluationModuleBuildLinkKey(link: ResolvedEvaluationModuleBuildLink): string {
