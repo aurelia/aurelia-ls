@@ -1364,7 +1364,7 @@ function transportsTemplate(
 /** One direct path to a named class annotation. No barrel, namespace, secondary consumer,
  * same-key computed import/require, property indirection, or other reference even in late code. */
 function templateAnnotation(record: EvaluationModuleRecord, entry: EvaluationImportEntry): boolean {
-  if (entry.importKind !== EvaluationImportKind.Default || entry.localName !== 'template') return false;
+  if (entry.importKind !== EvaluationImportKind.Default || entry.localName == null) return false;
   let found: ts.Identifier | undefined;
   let refused = false;
   function visit(node: ts.Node): void {
@@ -1377,6 +1377,8 @@ function templateAnnotation(record: EvaluationModuleRecord, entry: EvaluationImp
       return;
     }
     if (ts.isIdentifier(node) && node.text === entry.localName && node !== entry.node) {
+      // In { template: template } only the initializer reads the import.
+      if (ts.isPropertyAssignment(node.parent) && node.parent.name === node) return;
       if (found) refused = true;
       found = node;
     }
@@ -1384,10 +1386,22 @@ function templateAnnotation(record: EvaluationModuleRecord, entry: EvaluationImp
   }
   visit(record.sourceFile);
   if (refused || !found) return false;
-  const shorthand = found.parent;
-  if (!ts.isShorthandPropertyAssignment(shorthand) || shorthand.objectAssignmentInitializer) return false;
-  const object = shorthand.parent;
+  const field = found.parent;
+  const object = field.parent;
   if (!ts.isObjectLiteralExpression(object)) return false;
+  if (ts.isShorthandPropertyAssignment(field)) {
+    if (entry.localName !== 'template' || field.objectAssignmentInitializer) return false;
+  } else {
+    if (!ts.isPropertyAssignment(field) || field.initializer !== found
+      || !ts.isIdentifier(field.name) || field.name.text !== 'template') return false;
+  }
+  // Neither spelling may hide an accessor or a second definition of the key.
+  for (const other of object.properties) {
+    if (other === field) continue;
+    if ((!ts.isPropertyAssignment(other) && !ts.isShorthandPropertyAssignment(other))
+      || ts.isComputedPropertyName(other.name) || other.name.text === '__proto__'
+      || other.name.text === 'template') return false;
+  }
   const call = object.parent;
   if (!ts.isCallExpression(call) || call.arguments.length !== 1 || call.arguments[0] !== object
     || !ts.isIdentifier(call.expression) || !ts.isDecorator(call.parent)) return false;

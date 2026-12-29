@@ -46,6 +46,48 @@ afterEach(() => {
 });
 
 describe('reusable project evaluation computations', () => {
+  test('admits a sole direct template initializer but not other uses of the same imported value', async () => {
+    const { runtime, project, root } = await createEvaluationRuntime();
+    const inputs = runtime.workspace.projectInputAuthority;
+    const acquire = () => runtime.projectEvaluations.acquire(
+      project.forInputGeneration(inputs.capture(project)), aureliaAppProjectEvaluationProfile,
+    );
+    for (const [member, extra, accepted, local = 'view'] of [
+      ['template: view', '', true],
+      ['template: template', '', true, 'template'],
+      ['template: template, other: template', '', false, 'template'],
+      ['template, template: "other"', '', false, 'template'],
+      ['template: other', 'const other = view;', false],
+      ['template: view', 'const read = () => view;', false],
+      ['template: view', "const s = './view.html'; const read = () => import(s);", false],
+      ['template: view', "export { default as alias } from './view.html';", false],
+      ['view: template', "const template = 'unused';", false],
+      ['template: view.trim()', '', false],
+      ['template: view, get aliases() { return [this["template"]]; }', '', false],
+      ['template: view, ...more', 'const more = {};', false],
+      ['template: view, "template": "other"', '', false],
+      ['["template"]: view', '', false],
+      ['template: view, [key]: "other"', "const key = 'template';", false],
+    ] as const) {
+      writeFileSync(path.join(root, 'entry.ts'), [
+        `import ${local} from './view.html';`,
+        "import { customElement } from '@aurelia/runtime-html';",
+        extra,
+        "@customElement({ name: 'desk-app', " + member + " }) export class Board {}",
+      ].join('\n'));
+      const file = path.join(root, 'view.html');
+      writeFileSync(file, 'old');
+      const first = acquire();
+      const session = first.forkSession();
+      writeFileSync(file, 'new');
+      const current = acquire();
+      const next = current.generation.readHtmlRenewal(first.generation);
+      expect(next?.length ?? 0, member + extra).toBe(accepted ? 1 : 0);
+      expect(evaluatedBinding(session, 'entry.ts', local)).toMatchObject({ value: 'old' });
+      expect(evaluatedBinding(current.readBaseline(), 'entry.ts', local)).toMatchObject({ value: 'new' });
+    }
+  });
+
   test('only the adjacent evaluator can witness direct template transport, never an old closure or grant', async () => {
     const { runtime, project, root } = await createEvaluationRuntime();
     const inputs = runtime.workspace.projectInputAuthority;
