@@ -139,6 +139,14 @@ export class AureliaAppWorldEmission {
     readonly compilerWorlds: readonly TemplateCompilerWorldEmission[],
     readonly framework?: AppFrameworkContexts,
   ) {}
+
+  withCompilerEvidence(framework: AppFrameworkContexts, worlds: readonly TemplateCompilerWorldEmission[]): AureliaAppWorldEmission {
+    return new AureliaAppWorldEmission(
+      this.configuration, this.diWorld, this.containerChainFacts, this.configuredSyntax,
+      this.configuredResources, this.configuredRenderers, this.frameworkServiceCustomizations,
+      this.resourceCallableBindings, worlds, framework,
+    );
+  }
 }
 
 /** Composes the current configuration, DI, and compiler-world materializers without adding a new semantic layer. */

@@ -2,6 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { RuntimeBindingSourceEvaluationFrame } from '../observation/binding-source-evaluation-frame.js';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
+import type { AppFrameworkContexts } from '../framework/app-framework.js';
 import type { AureliaAppWorldEmission } from '../configuration/app-world-composer.js';
 import {
   DEFAULT_SEMANTIC_APP_ANALYSIS_DEPTH,
@@ -154,9 +155,9 @@ import { TemplateCompilerInvocationWorldMaterializer } from './compiler-invocati
 import {
   TemplateCompilationCohortKind,
   TemplateCompilationLocus,
-  type TemplateCompilationCohortProjectPlan,
-  type TemplateCompilationCohortPlan,
-  type TemplateCompilationOwnerPlan,
+  TemplateCompilationCohortProjectPlan,
+  TemplateCompilationCohortPlan,
+  TemplateCompilationOwnerPlan,
   encodeTemplateCompilationKeyParts,
 } from './template-compilation-cohort.js';
 import {
@@ -624,7 +625,12 @@ class TemplateCompilationFamilyCarryRebaser {
     if (callableBindings == null) {
       return null;
     }
-    const rebased = previous.forContainerGeneration(container, callableBindings);
+    // A derived local world keeps the current parent's rule authority, not
+    // a previous generation's spelling proof at this same DI address.
+    const parent = this.owner.cohorts.find(row => row.parentCompilerWorld.container === container
+      && row.parentCompilerWorld.world.appRoot?.productHandle === previous.world.appRoot?.productHandle);
+    if (!parent || !parent.parentCompilerWorld.frameworkRules && previous.frameworkRules) return null;
+    const rebased = previous.forContainerGeneration(container, callableBindings, parent.parentCompilerWorld.frameworkRules);
     this.worldsByScope.set(scopeIdentityHandle, rebased);
     return rebased;
   }
@@ -764,6 +770,58 @@ export function mountedCompilerCatalog(
   };
 }
 
+/** One non-mutating identity map while attaching conditional credentials.
+ * A compiler input change is never permission to rebind an old body. */
+export class TemplateCompilerEvidenceView {
+  private readonly worlds = new Map<TemplateCompilerWorldEmission, TemplateCompilerWorldEmission>();
+  private readonly plans = new Map<TemplateCompilationProjectPlan, TemplateCompilationProjectPlan>();
+  readonly appWorld: AureliaAppWorldEmission;
+
+  constructor(app: AureliaAppWorldEmission, private readonly framework: AppFrameworkContexts) {
+    this.appWorld = app.withCompilerEvidence(framework, app.compilerWorlds.map(world => this.world(world)));
+  }
+
+  world(previous: TemplateCompilerWorldEmission): TemplateCompilerWorldEmission {
+    const current = this.worlds.get(previous);
+    if (current) return current;
+    const owner = previous.world.appRoot?.productHandle;
+    const rules = owner == null ? this.framework.project.rules
+      : [...this.framework.roots].find(([root]) => root.productHandle === owner)?.[1];
+    if (!rules || !previous.frameworkRules || rules.length !== previous.frameworkRules.length
+      || previous.frameworkRules.some((row, i) => row.id !== rules[i]?.id || row.state !== rules[i]?.state)) {
+      throw new Error('Spelling verification must preserve compiler behavior.');
+    }
+    const next = previous.forContainerGeneration(previous.container, previous.callableBindings, rules);
+    this.worlds.set(previous, next);
+    return next;
+  }
+
+  plan(previous: TemplateCompilationProjectPlan): TemplateCompilationProjectPlan {
+    const current = this.plans.get(previous);
+    if (current) return current;
+    const plan = previous.cohortPlan;
+    const next = new TemplateCompilationProjectPlan(
+      this.appWorld,
+      new TemplateCompilationCohortProjectPlan(
+        plan.projectKey,
+        plan.appRootCompilerWorlds.map(world => this.world(world)),
+        plan.ownerPlans.map(owner => new TemplateCompilationOwnerPlan(
+          owner.definition, owner.cohorts.map(cohort => new TemplateCompilationCohortPlan(
+            cohort.kind, cohort.analysisContextProductHandle, cohort.appRootDefinitionProductHandle,
+            this.world(cohort.parentCompilerWorld), cohort.admissions,
+          )),
+        )),
+        plan.authoringCompilerWorld ? this.world(plan.authoringCompilerWorld) : null,
+        plan.omittedAuthoringDefinitions, plan.budgetOmittedTemplateSources,
+      ),
+      previous.stateStoreVisibility, previous.authoringTemplateSourceFiles,
+      previous.authoringTemplateLimit, previous.includeCompilerOccurrencePrecedents, previous.telemetry, previous.profile,
+    );
+    this.plans.set(previous, next);
+    return next;
+  }
+}
+
 /** Template compilation-front-door result for one app-world composition. */
 export class TemplateCompilationProjectEmission {
   get appWorld(): AureliaAppWorldEmission {
@@ -813,7 +871,18 @@ export class TemplateCompilationProjectEmission {
 
   /** Attach canonical compiler definitions and a store-backed expression world after this generation commits. */
   forCommittedGeneration(authority: GenerationAuthority): TemplateCompilationProjectEmission {
-    const expressionWorld = this.expressionWorld.forCommittedGeneration(authority);
+    return this.reattach(this.expressionWorld.forCommittedGeneration(authority));
+  }
+
+  /** Reuse admitted bodies, never their provisional compiler authority. */
+  withSpelling(view: TemplateCompilerEvidenceView): TemplateCompilationProjectEmission {
+    return this.reattach(this.expressionWorld, view);
+  }
+
+  private reattach(
+    expressionWorld: CheckerExpressionTypeWorld,
+    view?: TemplateCompilerEvidenceView,
+  ): TemplateCompilationProjectEmission {
     // A retained definition may canonicalize to its incumbent object when the candidate commits. Reattach both
     // front-door membership and runtime analysis to one wrapper, rather than keeping two equivalent object graphs.
     const compilations = new Map<string, TemplateResourceCompilationEmission>();
@@ -828,10 +897,10 @@ export class TemplateCompilationProjectEmission {
     const committedCompilation = (compilation: TemplateResourceCompilationEmission): TemplateResourceCompilationEmission => {
       const existing = compilations.get(compilation.localKey);
       if (existing != null) return existing;
-      const definition = committedDefinition(compilation.definition);
-      const committed = definition === compilation.definition ? compilation : compilation.forGeneration(
-        compilation.parentCompilerWorld,
-        compilation.compilerWorld,
+      const definition = view ? compilation.definition : committedDefinition(compilation.definition);
+      const committed = !view && definition === compilation.definition ? compilation : compilation.forGeneration(
+        view?.world(compilation.parentCompilerWorld) ?? compilation.parentCompilerWorld,
+        view?.world(compilation.compilerWorld) ?? compilation.compilerWorld,
         definition,
         compilation.registeredReads,
       );
@@ -841,11 +910,11 @@ export class TemplateCompilationProjectEmission {
     const committedPrecedent = (precedent: TemplateCompilerOccurrencePrecedentEmission): TemplateCompilerOccurrencePrecedentEmission => {
       const compilation = committedCompilation(precedent.compilation);
       return compilation === precedent.compilation ? precedent : new TemplateCompilerOccurrencePrecedentEmission(
-        compilation, precedent.preLocalCompilerWorld, precedent.sourceRevision, precedent.admissionKind,
+        compilation, view?.world(precedent.preLocalCompilerWorld) ?? precedent.preLocalCompilerWorld, precedent.sourceRevision, precedent.admissionKind,
       );
     };
     const frontDoor = new TemplateCompilationFrontDoorEmission(
-      this.frontDoor.plan,
+      view?.plan(this.frontDoor.plan) ?? this.frontDoor.plan,
       this.frontDoor.families.map((family) => new TemplateCompilationFamilyFrontDoorEmission(
         family.ownerHandle, family.cohortKeys,
         family.appCompilations.map(committedCompilation), family.authoringCompilations.map(committedCompilation),

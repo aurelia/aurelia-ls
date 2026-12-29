@@ -222,8 +222,10 @@ export class TemplateCompilerWorldEmission {
   forContainerGeneration(
     container: Container,
     callableBindings: StaticCallableExecutionBindings,
+    frameworkRules = this.frameworkRules,
   ): TemplateCompilerWorldEmission {
-    return container === this.container && callableBindings === this.callableBindings
+    const parser = this.expressionParser;
+    return container === this.container && callableBindings === this.callableBindings && frameworkRules === this.frameworkRules
       ? this
       : new TemplateCompilerWorldEmission(
           container,
@@ -233,7 +235,10 @@ export class TemplateCompilerWorldEmission {
           this.compilerHooks,
           this.cssClassMapping,
           this.resourceResolver,
-          this.expressionParser,
+          frameworkRules === parser.frameworkRules ? parser : new TemplateExpressionParserService(
+            parser.productHandle, parser.identityHandle, parser.container, parser.sourceAddressHandle,
+            parser.fieldProvenance, frameworkRules,
+          ),
           this.attributeMapper,
           this.rendering,
           this.attributeParser,
@@ -247,7 +252,7 @@ export class TemplateCompilerWorldEmission {
           this.syntaxResources,
           this.records,
           this.compilerTarget,
-          this.frameworkRules,
+          frameworkRules,
         );
   }
 }

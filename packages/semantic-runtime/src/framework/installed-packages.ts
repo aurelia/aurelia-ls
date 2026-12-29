@@ -9,7 +9,7 @@ import { frameworkModuleProjection } from './module-instances.js';
 import type { ViteRemap } from '../resources/vite-resolution.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
-import { isFrameworkPreviewRequest, publishedFrameworkTarget, type SemanticFrameworkPackage } from './versions.js';
+import { isFrameworkPreviewRequest, publishedFrameworkTarget, type SemanticFrameworkBuild, type SemanticFrameworkPackage } from './versions.js';
 
 type Role = SemanticFrameworkPackage['role'];
 type Kind = SemanticFrameworkPackage['kind'];
@@ -140,6 +140,7 @@ export class FrameworkPackageGraph {
   readonly divergentDeclarations: ReadonlySet<string>;
   // A file can import AND require the same specifier. Use the exact literal
   // referenced by the admitted value, not whichever spelling was seen last.
+  readonly pendingSpelling?: ReadonlySet<SemanticFrameworkBuild>;
   private readonly imports = new Map<string, Map<number, SemanticFrameworkPackage>>();
   private readonly children = new Map<SemanticFrameworkPackage, readonly SemanticFrameworkPackage[]>();
   private readonly logicalEntries = new Map<SemanticFrameworkPackage, string>();
@@ -152,12 +153,15 @@ export class FrameworkPackageGraph {
     private readonly inputs: SemanticRuntimeInputReadScope,
     admittedViteFactories: readonly ts.Node[] = [],
     webpackConfig?: ts.SourceFile,
+    deferSpelling = false,
   ) {
     const rows = new Map<string, SemanticFrameworkPackage>();
     // Resolution reads belong to this capture. Share only probes *from* a
     // selected entry; never skip the importing site's own resolution.
     const probes = new Map<string, ProjectPackageEdge>();
-    const inspect = frameworkEntryInspector(inputs);
+    const pending = deferSpelling ? new Set<SemanticFrameworkBuild>() : undefined;
+    this.pendingSpelling = pending;
+    const inspect = frameworkEntryInspector(inputs, undefined, pending);
     const declarations = frameworkDeclarationInspector(inputs);
     const visit = (
       owner: TypeSystemProject, edge: ProjectPackageEdge, role: Role, kind: Kind, fromCompiler = false,
@@ -199,7 +203,8 @@ export class FrameworkPackageGraph {
         // different dependency tree. Inspect the selectors *before* a
         // receipt can authorize a spelling-sensitive edit. No need to
         // widen editor reads for roots with no verifiable compiler.
-        if (role === 'compiler' && children.some(child => child.build?.variantFiles
+        if (role === 'compiler' && children.some(child => child.build
+          && (child.build.variantFiles || pending?.has(child.build))
           && (child.name === '@aurelia/template-compiler' || child.name === '@aurelia/runtime-html'))) {
           row = inspect(row);
           rows.set(key, row);

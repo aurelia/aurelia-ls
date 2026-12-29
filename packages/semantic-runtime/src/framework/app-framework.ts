@@ -9,12 +9,15 @@ import type { ConfigurationKernelEmission } from '../configuration/configuration
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import type { RouterOptionsModel } from '../router/model.js';
+import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
+import { frameworkEntryInspector } from './build-identity.js';
 import type { FrameworkPackageGraph } from './installed-packages.js';
 import type { ViteRemap } from '../resources/vite-resolution.js';
 import { frameworkRules, resourceMetadataRules, selectFramework, withRegisteredRouter } from './release-rules.js';
 import { canonicalTypeSystemPath } from '../type-system/source-file-path.js';
 import {
   frameworkRuleEnabled,
+  type SemanticFrameworkBuild,
   type SemanticFrameworkPackage,
   type SemanticFrameworkProfile,
   type SemanticFrameworkRule,
@@ -23,6 +26,7 @@ import {
 
 export interface AppFrameworkContexts {
   readonly project: SemanticFrameworkSelection;
+  readonly pendingSpelling?: ReadonlySet<SemanticFrameworkBuild>;
   readonly divergentDeclarations?: ReadonlySet<string>;
   readonly packagesByRoot: ReadonlyMap<AppRoot, readonly SemanticFrameworkPackage[]>;
   readonly roots: ReadonlyMap<AppRoot, readonly SemanticFrameworkRule[]>;
@@ -92,6 +96,12 @@ export function selectAppFramework(
 ): AppFrameworkContexts {
   const active = project.projectConfiguration.frameworkProfile;
   const projectModules = graph.forCommands(remaps);
+  // Only provisional compiler graphs lack the requested credential by
+  // construction. Do not redefine the standing release selector for
+  // callers supplying just the selected implementation.
+  const provisional = (rules: readonly SemanticFrameworkRule[]) => !graph.pendingSpelling?.size ? rules
+    : Object.freeze(rules.map(rule => rule.id === 'let-underscores' || rule.id === 'event-modifier-fallback'
+      ? Object.freeze({ ...rule, unverifiedTarget: true as const }) : rule));
   const distinctKeys = new Map<AppRoot, ReadonlySet<string>>();
   const packagesByRoot = new Map<AppRoot, readonly SemanticFrameworkPackage[]>();
   const roots = new Map<AppRoot, readonly SemanticFrameworkRule[]>();
@@ -109,13 +119,43 @@ export function selectAppFramework(
     const { packages: edges, splits } = projectModules(imports);
     if (splits.size) distinctKeys.set(root, splits);
     packagesByRoot.set(root, edges);
-    roots.set(root, Object.freeze(frameworkRules(profile, edges, undefined, active, tooling)));
+    roots.set(root, provisional(Object.freeze(frameworkRules(profile, edges, undefined, active, tooling))));
   }
   const { packages: all } = projectModules(graph.packages, roots.size ? [...selected] : graph.packages);
   const packages = roots.size === 0 ? all : Object.freeze(all.map((row, i) =>
     row.role === 'compiler' && !selected.has(graph.packages[i]!) ? Object.freeze({ ...row, role: 'other' as const }) : row));
-  return { project: selectFramework(profile, packages, active, tooling), roots, packagesByRoot, defaultConstructors, distinctKeys,
-    divergentDeclarations: graph.divergentDeclarations };
+  const selection = selectFramework(profile, packages, active, tooling);
+  const projected = graph.pendingSpelling?.size ? Object.freeze({ ...selection, rules: provisional(selection.rules) }) : selection;
+  return { project: projected, roots, packagesByRoot, defaultConstructors, distinctKeys,
+    pendingSpelling: graph.pendingSpelling, divergentDeclarations: graph.divergentDeclarations };
+}
+
+/** Complete the exact importer and provider decisions already made by
+ * selectAppFramework. No new search, registration or compiler policy. */
+export function completeSpelling(
+  contexts: AppFrameworkContexts, inputs: SemanticRuntimeInputReadScope,
+  active: SemanticFrameworkProfile, tooling: readonly SemanticFrameworkRule[],
+): AppFrameworkContexts {
+  const pending = contexts.pendingSpelling;
+  if (!pending?.size) return contexts;
+  const inspect = frameworkEntryInspector(inputs);
+  const completed = new Map<SemanticFrameworkPackage, SemanticFrameworkPackage>();
+  const check = (edges: readonly SemanticFrameworkPackage[]) => Object.freeze(edges.map(row => {
+    if (!row.build || !pending.has(row.build)) return row;
+    let result = completed.get(row);
+    if (!result) completed.set(row, result = inspect(row));
+    return result;
+  }));
+  const profile = contexts.project.profile;
+  const packagesByRoot = new Map<AppRoot, readonly SemanticFrameworkPackage[]>();
+  const roots = new Map<AppRoot, readonly SemanticFrameworkRule[]>();
+  for (const [root, packages] of contexts.packagesByRoot) {
+    const checked = check(packages);
+    packagesByRoot.set(root, checked);
+    roots.set(root, Object.freeze(frameworkRules(profile, checked, undefined, active, tooling)));
+  }
+  const project = selectFramework(profile, check(contexts.project.packages), active, tooling);
+  return { ...contexts, project, roots, packagesByRoot, pendingSpelling: undefined };
 }
 
 /** Use the router owner's per-registration identity and recognizer checks.
@@ -151,8 +191,12 @@ export function compilerTargetForRules(
 }
 
 /** Check *before* front-door carry. Runtime carry alone is too late to retire stale instructions. */
-export function frameworkInputKey(contexts: AppFrameworkContexts): string {
-  const { profile, revision, packages } = contexts.project;
+export function frameworkInputKey(contexts: AppFrameworkContexts, bodyOnly = false): string {
+  const { profile, revision } = contexts.project;
+  // Conditional distributions qualify reads but never change lowering.
+  // Keep the entire selected graph, loader and declaration evidence.
+  const packages = !bodyOnly ? contexts.project.packages : contexts.project.packages.map(row => !row.build ? row
+    : { ...row, build: { state: row.build.state, matches: row.build.matches } });
   return JSON.stringify([profile, revision, packages, [...(contexts.divergentDeclarations ?? [])], ...Array.from(contexts.roots, ([root, rules]) => [
     root.productHandle, rules.map(row => row.state), [...(contexts.distinctKeys?.get(root) ?? [])],
   ])]);

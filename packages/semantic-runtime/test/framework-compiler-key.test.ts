@@ -1,7 +1,8 @@
-import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, onTestFinished, test } from 'vitest';
+import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { SemanticAppQueryKind, type SemanticDiIssuesResult } from '../src/api/contracts.js';
 import { assessFrameworkMigration } from '../src/api/migration-assessment.js';
@@ -208,4 +209,119 @@ test.each([false, true])('a full app after document completion agrees about comp
     const rules = resource.compilation.compilerWorld.frameworkRules!;
     expect(Boolean(rules.find(row => row.id === 'let-underscores')!.unverifiedTarget)).toBe(drift);
   }
+}, 60_000);
+
+test('a catalog and unrelated menu share bodies but cannot license conditional spelling on promotion', async () => {
+  const { workspaceRoot, put, file } = await keys();
+  const filePath = path.join(workspaceRoot, 'src/app.html');
+  const template = '<p>${line.total}</p>';
+  const offset = template.indexOf('total') + 1;
+  put('src/app.html', template);
+  put('src/view.d.ts', "declare module '*.html' { const text: string; export default text; }");
+  put(file, `
+    import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customElement({ name: 'other-line', template: '<let gate_code.bind="gate"></let><p>\${gateCode}</p>' })
+    class Other { gate = 'x'; gateCode = 'y'; }
+    @customElement({ name: 'demo-app', template })
+    class App { line = { total: 25 }; }
+    new Aurelia().register(StandardConfiguration, Other).app({ host: document.body, component: App }).start();
+  `);
+  const alternate = 'node_modules/@aurelia/template-compiler/dist/cjs/index.dev.cjs';
+  const original = readFileSync(path.join(workspaceRoot, alternate), 'utf8');
+  let probes = 0;
+  const projectInputAuthority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
+    fileExists: () => undefined,
+    readFile(name) {
+      if (path.resolve(name) === path.join(workspaceRoot, alternate)) probes++;
+      return undefined;
+    },
+  }));
+  const runtime = await createSemanticRuntime({ workspaceRoot, projectDiscovery: 'single-root', projectInputAuthority });
+  onTestFinished(() => runtime.retireWorkspaceIncarnation());
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(projectKey);
+  const local = { inquiryProfile: 'lsp-cursor', appRetention: 'retain-app', templateAnalysisBreadth: 'resource-local' } as const;
+  const inventory = await runtime.answerAppQuery({
+    ...local, projectKey, kind: 'resource-inventory', includeTypeSurfaces: false,
+  });
+  expect(inventory.result).toBe('answered');
+  const catalog = authority.ownership()!.emission.mountedCatalog!;
+  const body = catalog.compilations.find(c => c.definition.name === 'other-line')!.compiledTemplate;
+  const menu = await runtime.answerAppQuery({
+    ...local, sourceFilePath: filePath, kind: 'template-completions',
+    cursor: { filePath, line: 0, character: offset, offset },
+  });
+  expect(menu.result).toBe('answered');
+  const narrow = authority.current()!.emission.templates;
+  expect(narrow.resources.map(r => r.compilation.definition.name)).toEqual(['demo-app']);
+  expect(probes).toBe(0);
+  put(alternate, (original[0] === ' ' ? '\t' : ' ') + original.slice(1));
+  const options = { sourceFilePath: filePath, includeAuthoringTemplates: true, analysisDepth: 'binding-observation' } as const;
+  const full = await runtime.openApp(options);
+  expect(probes).toBeGreaterThan(0);
+  const { templates, appWorld, framework } = full.emission;
+  expect(templates.runtimeScope).toBeNull();
+  expect(templates.appWorld).toBe(appWorld);
+  const other = templates.resources.find(r => r.compilation.definition.name === 'other-line')!.compilation;
+  expect(other.compiledTemplate === body).toBe(true);
+  for (const selection of [framework, appWorld.framework!.project]) {
+    expect(frameworkInstallation(selection).variantIssues).toBe(1);
+  }
+  for (const world of [...appWorld.compilerWorlds, ...templates.compilerWorlds, other.parentCompilerWorld]) {
+    for (const rules of [world.frameworkRules, world.expressionParser.frameworkRules]) {
+      expect(rules!.find(r => r.id === 'let-underscores')!.unverifiedTarget).toBe(true);
+    }
+  }
+  put(alternate, original);
+  expect(full.isCurrent()).toBe(false);
+  const clean = await runtime.openApp(options);
+  expect(frameworkInstallation(clean.emission.framework).variantIssues).toBe(0);
+  for (const world of clean.emission.templates.compilerWorlds) {
+    expect(world.frameworkRules!.find(r => r.id === 'let-underscores')!.unverifiedTarget).toBeUndefined();
+  }
+}, 60_000);
+
+test('a checked compiler carried to ownership or inventory still observes its alternate files', async () => {
+  const { workspaceRoot, put, file } = await keys();
+  const filePath = path.join(workspaceRoot, 'src/app.html');
+  const template = '<let gate_code.bind="gate"></let><p>${gateCode}</p>';
+  const offset = template.indexOf('gateCode') + 1;
+  put('src/app.html', template);
+  put('src/view.d.ts', "declare module '*.html' { const text: string; export default text; }");
+  put(file, `
+    import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customElement({ name: 'other-line', template: 'Other' }) class Other {}
+    @customElement({ name: 'demo-app', template }) class App { gate = 'x'; gateCode = 'y'; }
+    new Aurelia().register(StandardConfiguration, Other).app({ host: document.body, component: App }).start();
+  `);
+  const runtime = await createSemanticRuntime({ workspaceRoot, projectDiscovery: 'single-root' });
+  onTestFinished(() => runtime.retireWorkspaceIncarnation());
+  const projectKey = runtime.workspace.projects[0]!.projectKey;
+  const authority = runtime.appAnalysisComputations.authorityFor(projectKey);
+  const alternate = 'node_modules/@aurelia/template-compiler/dist/cjs/index.dev.cjs';
+  const original = readFileSync(path.join(workspaceRoot, alternate), 'utf8');
+  const cursor = () => runtime.answerAppQuery({
+    kind: 'template-cursor-info', sourceFilePath: filePath, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    includeAuthoringTemplates: true, analysisDepth: 'binding-observation', diagnosticProjection: 'type-projection',
+    cursor: { filePath, line: 0, character: offset, offset },
+  });
+  for (const projection of ['ownership', { acceptsInventory: () => true }] as const) {
+    expect((await cursor()).value).toMatchObject({ selectedMemberName: 'gateCode' });
+    const checked = authority.current()!.emission;
+    expect(checked.templates.runtimeScope).not.toBeNull();
+    // Force the underlying promotion. A normal inventory hit can answer on
+    // this same generation without publishing a compiler-only successor.
+    runtime.appAnalysisComputations.publishCompilerProjection(checked.project, {
+      analysisDepth: 'runtime-topology', templateAnalysisBreadth: 'resource-local',
+    }, projection);
+    const compact = authority.ownership()!;
+    expect(compact.isCurrent()).toBe(true);
+    put(alternate, (original[0] === ' ' ? '\t' : ' ') + original.slice(1));
+    expect(compact.isCurrent()).toBe(false);
+    expect((await cursor()).value).toMatchObject({ uncertainty: { category: 'let-target-unverified' } });
+    put(alternate, original);
+  }
+  expect((await cursor()).value).toMatchObject({ selectedMemberName: 'gateCode' });
 }, 60_000);

@@ -182,7 +182,9 @@ export function frameworkDeclarationInspector(inputs: SemanticRuntimeInputReadSc
 /** A conditional export can select a different development file even when
  * the analyzer resolves the published production entry. Inspect entries
  * within a single package instance, never execute a resolver or bundler. */
-export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal) {
+export function frameworkEntryInspector(
+  inputs: SemanticRuntimeInputReadScope, signal?: AbortSignal, defer?: Set<SemanticFrameworkBuild>,
+) {
   const inspected = new Map<string, SemanticFrameworkBuild>();
   return (row: SemanticFrameworkPackage): SemanticFrameworkPackage => {
     const { name, version, build, manifest, runtimeFile } = row;
@@ -192,6 +194,10 @@ export function frameworkEntryInspector(inputs: SemanticRuntimeInputReadScope, s
     const reference = build.state === 'matched' ? version
       : build.state === 'conflict' ? build.matches.find(isFullPreview) : null;
     if (!reference) return row;
+    if (defer) {
+      defer.add(build);
+      return row;
+    }
     // Importer edges stay separate. Identical entry evidence for this
     // concrete file and interpretation can be retained once per review.
     const key = JSON.stringify([manifest, runtimeFile, reference, build.state, build.reason]);

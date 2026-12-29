@@ -1,4 +1,5 @@
-import { frameworkInputKey, resourceMetadataForSource, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
+import { LetBindingInstruction } from '../template/instruction-ir.js';
+import { completeSpelling, frameworkInputKey, resourceMetadataForSource, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
 import { FrameworkPackageGraph } from '../framework/installed-packages.js';
 import { conventionRules } from '../framework/release-rules.js';
@@ -118,6 +119,7 @@ import {
 } from '../telemetry/phase.js';
 import {
   TemplateCompilationProjectPass,
+  TemplateCompilerEvidenceView,
   mountedCompilerCatalog,
   templateCompilerReadRebaserForFrontDoor,
   type TemplateCompilationFrontDoorEmission,
@@ -432,7 +434,19 @@ export class AureliaAppWorldPreTemplateEmission {
     readonly framework: SemanticFrameworkSelection,
     readonly frameworkKey: string,
     readonly appTemplatePlan: TemplateCompilationProjectPlan = templatePlan,
+    /** Separate from the compiler child. Seal again when a checked plan survives document widening. */
+    readonly spellingInputs: readonly ComputationRead[] = [],
   ) {}
+}
+
+/** Narrow exception for family carry alone. Full runtime and post-template
+ * carry continue to require the exact credential key. */
+function compatibleCompilerBody(before: AureliaAppWorldPreTemplateEmission, after: AureliaAppWorldPreTemplateEmission): boolean {
+  if (before.frameworkKey === after.frameworkKey) return true;
+  const left = before.appWorld.framework;
+  const right = after.appWorld.framework;
+  return !!left && !!right && !!(left.pendingSpelling?.size || right.pendingSpelling?.size)
+    && frameworkInputKey(left, true) === frameworkInputKey(right, true);
 }
 
 /** Immutable post-template values derived from one complete template-runtime result. */
@@ -675,7 +689,7 @@ export class AureliaAppWorldProjectPass {
 
   constructCompilerProjection(projection: CompilerProjection): AureliaTemplateOwnershipEmission | AureliaAppWorldProjectEmission {
     const pass = new TemplateCompilationProjectPass(this.store, this.publication, this.support);
-    const { preTemplate } = this.prepareCompiler(pass);
+    const { preTemplate } = this.prepareCompiler(pass, true);
     const { templatePlan, resourceIndex } = preTemplate;
     // Sources alone cannot prove recursive local definitions or compiler
     // visibility. Conversely, plain ownership doesn't have to compile them.
@@ -699,7 +713,7 @@ export class AureliaAppWorldProjectPass {
     return observeSemanticRuntimePhase('app-construction', () => this.finishApplication(pass, preTemplate, frontDoor));
   }
 
-  private prepareCompiler(templatePass: TemplateCompilationProjectPass): {
+  private prepareCompiler(templatePass: TemplateCompilationProjectPass, catalog = false): {
     readonly preTemplate: AureliaAppWorldPreTemplateEmission;
     readonly installed: boolean;
   } {
@@ -710,6 +724,8 @@ export class AureliaAppWorldProjectPass {
     const previous = this.ownership?.preTemplate
       ?? (this.incumbent?.templates.runtimeScope != null ? this.incumbent.preTemplate : null);
     if (previous != null
+      && (!previous.appWorld.framework?.pendingSpelling?.size
+        || (!this.includeCompilerOccurrencePrecedents && this.support.buildCompilerTarget == null))
       && previous.project.inputGeneration === this.project.inputGeneration
       && previous.project.observedRevision === this.project.observedRevision
       && previous.nominatedEntry == null && this.nominatedEntry == null
@@ -740,6 +756,9 @@ export class AureliaAppWorldProjectPass {
           && !this.conventionTransformAdmissions.length && !previous.conventionTransformAdmissions.length
           && this.publication.tryInstallChild(preTemplateLocus, rebaseInput) != null;
         if (installed || this.publication.tryCarryChild(preTemplateLocus) != null) {
+          // A checked plan acquired its conditional witnesses after this child
+          // was produced. Import them before *any* projection can publish it.
+          for (const read of previous.spellingInputs) this.publication.observe(read);
           return {
             installed,
             preTemplate: {
@@ -758,7 +777,8 @@ export class AureliaAppWorldProjectPass {
     const preTemplate = this.publication.withChild(preTemplateLocus, () => {
       const emission = this.project.inputGeneration.withReadScope(
         preTemplateInputs,
-        () => this.constructPreTemplate(templatePass, preTemplateInputs),
+        () => this.constructPreTemplate(templatePass, preTemplateInputs,
+          (catalog || this.runtimeTemplateFiles.length > 0) && this.canDeferSpelling),
       );
       for (const read of this.upstreamReads) {
         this.publication.observe(read);
@@ -807,8 +827,8 @@ export class AureliaAppWorldProjectPass {
     const frontDoor = templatePass.compileFrontDoors(
       preTemplate.templatePlan,
       this.project,
-      this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.incumbent.templates.frontDoor
-        : this.ownership?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.ownership.frontDoor : null,
+      this.incumbent && compatibleCompilerBody(this.incumbent.preTemplate, preTemplate) ? this.incumbent.templates.frontDoor
+        : this.ownership && compatibleCompilerBody(this.ownership.preTemplate, preTemplate) ? this.ownership.frontDoor : null,
       prepared.installed ? preTemplate.appTemplatePlan.cohortPlan : null,
     );
     return this.finishApplication(templatePass, preTemplate, frontDoor, prepared.installed);
@@ -829,13 +849,31 @@ export class AureliaAppWorldProjectPass {
       AureliaAppAnalysisPhase.PostTemplate,
     );
     const carriedTemplateRuntime = this.prepareCarriedTemplateRuntime(templatePass, preTemplate, frontDoor);
-    const templates = carriedTemplateRuntime != null
+    let templates = carriedTemplateRuntime != null
       && this.publication.tryCarryChild(
         templateRuntimeLocus,
         templateCompilerReadRebaserForFrontDoor(frontDoor, this.project),
       ) != null
         ? carriedTemplateRuntime
         : this.executeTemplateRuntime(templateRuntimeLocus, templatePass, preTemplate, frontDoor, installed);
+    const framework = preTemplate.appWorld.framework;
+    if (framework?.pendingSpelling?.size && this.requiresSpelling(templates)) {
+      const inputs = this.project.inputGeneration.createReadScope('compiler-conditional-entries');
+      const checked = completeSpelling(framework, inputs, this.project.projectConfiguration.frameworkProfile,
+        preTemplate.resources.conventionRules);
+      const view = new TemplateCompilerEvidenceView(preTemplate.appWorld, checked);
+      preTemplate = {
+        ...preTemplate,
+        appWorld: view.appWorld,
+        templatePlan: view.plan(preTemplate.templatePlan),
+        appTemplatePlan: view.plan(preTemplate.appTemplatePlan),
+        framework: withRouterRegistrations(checked, preTemplate.routerOptions.readRouterOptions()),
+        frameworkKey: frameworkInputKey(checked),
+        spellingInputs: inputs.readRegisteredInputs(),
+      };
+      templates = templates.withSpelling(view);
+      for (const read of preTemplate.spellingInputs) this.publication.observe(read);
+    }
     const carriedPostTemplate = this.prepareCarriedPostTemplate(preTemplate, templates);
     const postTemplate = carriedPostTemplate != null
       && this.publication.tryCarryChild(
@@ -853,9 +891,27 @@ export class AureliaAppWorldProjectPass {
     );
   }
 
+  private get canDeferSpelling(): boolean {
+    return this.support.buildCompilerTarget == null && !this.includeCompilerOccurrencePrecedents
+      && this.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal;
+  }
+
+  private requiresSpelling(templates: TemplateCompilationProjectEmission): boolean {
+    if (!templates.runtimeScope) return true;
+    for (const list of [templates.resources, templates.authoringResources]) for (const resource of list) {
+      const compilation = resource.compilation;
+      if (compilation.compiledTemplate.instructions.some(i => i instanceof LetBindingInstruction)
+        || resource.runtimeAnalysis.runtimeRendering.dynamicInstructions.some(i => i instanceof LetBindingInstruction)
+        || resource.runtimeAnalysis.runtimeComposition.spreads.instructions.some(i => i instanceof LetBindingInstruction)
+        || compilation.attributeOwnerProgression.readSites().some(site => site.syntax?.runtimeRawName.includes(':'))) return true;
+    }
+    return false;
+  }
+
   private constructPreTemplate(
     templatePass: TemplateCompilationProjectPass,
     inputs: SemanticRuntimeInputReadScope,
+    deferSpelling: boolean,
   ): AureliaAppWorldPreTemplateEmission {
     const evaluation = this.evaluation;
     const typeSystem = this.typeSystem;
@@ -870,7 +926,7 @@ export class AureliaAppWorldProjectPass {
     const tooling = this.conventionToolingEvaluation.readBaseline();
     let packages: FrameworkPackageGraph | undefined;
     const capture = (factories?: readonly ts.Node[], webpack?: ts.SourceFile) =>
-      packages ??= new FrameworkPackageGraph(typeSystem, evaluation, tooling, inputs, factories, webpack);
+      packages ??= new FrameworkPackageGraph(typeSystem, evaluation, tooling, inputs, factories, webpack, deferSpelling);
     const resources = this.recognizeResources(evaluation, typeSystem, this.support.buildCompilerTarget == null
       ? (factories, webpack) => {
         const owners = capture(factories, webpack);
