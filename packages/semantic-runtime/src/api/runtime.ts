@@ -6,6 +6,7 @@ import { bootWorkspace, bootWorkspaceFromSourceWorld } from '../boot/boot-worksp
 import type { ResolvedSemanticSourceWorld } from '../boot/source-world.js';
 import {
   readSemanticProjectShape,
+  SemanticProjectAnalysisKind,
   SemanticProjectShapeKind,
   type SemanticProjectShape,
 } from '../boot/project-shape.js';
@@ -2446,7 +2447,8 @@ export class SemanticRuntime {
     project: ProjectBootFrame, app: SemanticApp, builder: SemanticRuntimeAnalysisReceiptBuilder,
   ) {
     const shape = this.projectShapesByGenerationKey.get(projectShapeGenerationKey(project));
-    if (!shape || (shape.shape.analysisKind !== 'app-world' && shape.shape.analysisKind !== 'resource-library-authoring')) return;
+    if (!shape || (shape.shape.analysisKind !== SemanticProjectAnalysisKind.AppWorld
+      && shape.shape.analysisKind !== SemanticProjectAnalysisKind.ResourceLibraryAuthoring)) return;
     builder.observeProjectInputReads(shape.reads);
     builder.observeProjectInputReads(project.projectConfiguration.readRegisteredInputs());
     const ownership = app[retainedOwnership]();
