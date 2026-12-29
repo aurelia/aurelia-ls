@@ -203,13 +203,13 @@ export function createCheckTask() {
         [...scopeLines(result, samples), 'For all scoped findings omit view and restart without the group cursor.']);
     }
 
-    // Try one document on the unpaged request. A real continuation
-    // must survive inspection of another mounted file, not just another cursor here.
-    const local = filePath?.endsWith('.html') && !comparing && page == null;
+    // A comparison consumes one complete, bounded collection. Its change pages
+    // belong to the baseline and current proof, never to the raw diagnostics page.
+    const local = filePath != null && (comparing || page == null);
     const diagnostics = { ...query, kind: Query.AppDiagnostics } as const;
     let result = await context.runtime.answerAppQuery(local
       ? { ...diagnostics, savedDocument: true } : diagnostics) as Diagnostics;
-    if (local && result.page?.nextCursor != null) {
+    if (local && !comparing && result.page?.nextCursor != null) {
       // Only issue a multi-page list from the ordinary app. The enclosing managed
       // read still validates both proofs before projecting the result once.
       result = await context.runtime.answerAppQuery(diagnostics) as Diagnostics;

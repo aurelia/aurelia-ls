@@ -1337,15 +1337,26 @@ export class SemanticRuntime {
       .filter((project) => requestedSourceFilePaths == null
         || requestedSourceFilePaths.includes(canonicalTypeSystemPath(project.projectConfiguration.filePath)))
       .map((project) => {
-        // This inventory consumes native settings, not the checker's full input history.
-        // Reconfirm the boot observations, including absence and exclusion probes. A
-        // change still needs the ordinary capture and its membership checks. The answer
-        // and enclosing operation both keep the exact configuration reads below.
-        const reads = project.projectConfiguration.readRegisteredInputs();
-        // Equal bytes do not revive the generation used to open the answer scope.
+        // A saved edit can retire the boot generation even when its replacement
+        // already serves this project. A named lookup can borrow that frame,
+        // never the app's validity or the retired generation's read scope.
+        let frame = project;
+        const admitted = request.projectKey == null ? null : this.workspace.projectInputAuthority.admittedProject(project);
+        if (admitted && admitted !== project.inputGeneration) {
+          for (const { project: active } of this.appsByCacheKey.values()) {
+            if (active.inputGeneration === admitted && active.sourceFiles === project.sourceFiles
+              && active.projectKey === project.projectKey) {
+              frame = active;
+              break;
+            }
+          }
+        }
+        // Confirm every setting (including absence and exclusion probes) and
+        // the frame's witness after host callbacks. The answer still seals them.
+        const reads = frame.projectConfiguration.readRegisteredInputs();
         return reads.length > 0 && reads.every(read => read.validate().isCurrent)
-          && project.inputGeneration.isCurrent()
-          ? project
+          && frame.inputGeneration.isCurrent()
+          ? frame
           : this.captureProject(project);
       });
     const projectKey = request.projectKey ?? null;
@@ -2094,7 +2105,9 @@ export class SemanticRuntime {
         : inventory ? 'editor-inventory'
         : symbols ? 'editor-symbols'
         : plan.documentDemand && request.kind === SemanticAppQueryKind.AppDiagnostics
-          && request.inquiryProfile === 'lsp-diagnostics' && !isTemplateDemand(plan) ? 'companion-diagnostics'
+          && (request.inquiryProfile === 'lsp-diagnostics'
+            || request.savedDocument === true && request.inquiryProfile === 'mcp-orientation')
+          && !isTemplateDemand(plan) ? 'companion-diagnostics'
         : projectReferences ? 'project-references' : undefined);
     // A hover or automatic action may already have published a narrow
     // runtime for this input. Widen that runtime and serve outstanding
@@ -7870,8 +7883,11 @@ function editorTemplateSubject(
   const selected = plan.project.sourceOwnership.resolveWorkspacePath(subject);
   if (selected.kind !== 'resolved') return null;
   const { admission, hostPath } = selected.source;
-  if (kind === SemanticAppQueryKind.AppDiagnostics && request.inquiryProfile === 'lsp-diagnostics'
-    && request.sourceFilePath === subject
+  // A named saved task has a sourceFile and no second selection path. Keep
+  // the actual script demand: only the compiler can prove its companion.
+  if (kind === SemanticAppQueryKind.AppDiagnostics
+    && (request.inquiryProfile === 'lsp-diagnostics' && request.sourceFilePath === subject
+      || saved && request.sourceFilePath == null)
     && admission.role === SourceFileRole.AppSource
     && (admission.language === SourceLanguage.TypeScript || admission.language === SourceLanguage.JavaScript)) {
     return hostPath;

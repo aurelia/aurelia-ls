@@ -2,6 +2,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
+import { routerReviewApp } from './support/router-review-app.js';
 
 import {
   AURELIA_PROJECT_CONFIGURATION_CATALOG,
@@ -59,6 +60,55 @@ describe('native project configuration', () => {
       runtime.sessionAnalysisCacheClear();
     }
   });
+
+  test('a named inventory borrows only a live frame after editing and still witnesses the native file', async () => {
+    const sample = routerReviewApp();
+    const workspaceRoot = sample.root;
+    const projectKey = 'desk';
+    const entry = path.join(workspaceRoot, 'app.ts');
+    const config = path.join(workspaceRoot, 'aurelia.project.json');
+    let scriptReads = 0;
+    const projectInputAuthority = new SemanticRuntimeProjectInputAuthority(new NodeSemanticRuntimeProjectInputHost({
+      fileExists: () => undefined,
+      readFile: file => {
+        if (path.resolve(file) === entry) scriptReads++;
+        return undefined;
+      },
+    }));
+    const session = new ManagedSemanticWorkspaceSession({
+      workspaceRoot, projects: [{ rootDir: workspaceRoot, projectKey }], projectInputAuthority,
+    });
+    try {
+      const open = () => session.run(({ runtime }) => runtime.answerAppQuery({
+        projectKey, kind: 'app-diagnostics', appRetention: 'retain-app', inquiryProfile: 'mcp-orientation',
+        sourceFile: { filePath: path.join(workspaceRoot, 'app.html') }, savedDocument: true,
+      }));
+      await open();
+      sample.save('app.html', '<p>${missing}</p>');
+      expect((await open()).page?.totalRows).toBeGreaterThan(0);
+      const negative = await session.runWithReceipt(({ runtime }) => {
+        scriptReads = 0;
+        const rows = runtime.nativeProjectConfigurations({ projectKey }).value.rows;
+        return { rows, scriptReads };
+      });
+      try {
+        expect(negative.value).toEqual({ rows: [], scriptReads: 0 });
+        expect(negative.receipt.observesProjectInput(projectInputAuthority.fileContentReadKey(config))).toBe(true);
+        expect(negative.receipt.observesProjectInput(projectInputAuthority.fileContentReadKey(entry))).toBe(false);
+        let visits = 0;
+        await expect(session.run(({ runtime }) => {
+          visits++;
+          const rows = runtime.nativeProjectConfigurations({ projectKey }).value.rows;
+          sample.save('aurelia.project.json', '{"version":9}');
+          return rows;
+        })).rejects.toMatchObject({ name: 'ManagedSemanticWorkspaceOperationStaleError' });
+        expect(visits).toBe(1);
+        expect(await session.run(context => context.tryAbsorbReceipt(negative.receipt))).toBe(false);
+        expect(await session.run(({ runtime }) => runtime.nativeProjectConfigurations({ projectKey }).value.rows))
+          .toMatchObject([{ applicationState: 'rejected' }]);
+      } finally { negative.receipt.dispose(); }
+    } finally { await session.dispose(); sample.dispose(); }
+  }, 90_000);
 
   test('retains an exact negative config read when the file is absent', async () => {
     const workspaceRoot = await createProjectWorkspace();

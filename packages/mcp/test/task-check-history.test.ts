@@ -5,6 +5,57 @@ import { SemanticRuntimeSessionRegistry } from '../src/session-registry.js';
 import type { FindingChange } from '../src/tasks/finding-changes.js';
 import { aureliaTaskOperations } from '../src/tasks/index.js';
 
+test('a saved comparison uses its complete file projection and exact companion without lending a raw cursor', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  const task = aureliaTaskOperations(sessions).find(t => t.name === 'aurelia_check')!;
+  const workspace = { workspaceRoot: app.root };
+  const report = async (filePath: string, args: object = {}) => {
+    const reply = await task.invoke({ ...workspace, filePath, ...args });
+    return reply.structuredContent.value as SemanticRuntimeAnswer<{
+      baselineId?: string; rows?: readonly unknown[]; nextCall?: { arguments: object };
+    }>;
+  };
+  const current = async () => sessions.overview(workspace, { cachedAppLimit: 2 },
+    value => value.sessions[0]!.analysisCache!.value.cachedApps[0]);
+  const html = '<i>${parcel.code}</i><desk-peer></desk-peer>';
+  const owner = `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+import desk from './layout.html';
+import { Peer } from './peer';
+@customElement({ name: 'desk', template: desk, dependencies: [Peer] })
+export class Desk { parcel = { code: 2 }; }
+new Aurelia().register(StandardConfiguration).app({ host:document.body, component:Desk }).start();`;
+  app.save('app.html', '');
+  app.save('app.ts', owner);
+  app.save('layout.html', html);
+  app.save('other.html', '<p>${state}</p>');
+  app.save('peer.ts', "import { customElement } from '@aurelia/runtime-html'; import template from './other.html'; "
+    + "@customElement({ name:'desk-peer', template }) export class Peer { state = 0; }");
+  try {
+    const { baselineId: since } = (await report('layout.html', { view: 'baseline' })).value;
+    expect(since).toBeTypeOf('string');
+    expect(await current()).toMatchObject({ runtimeTemplateFileCount: 1 });
+    // The script's owner comes from its actual import, not from its basename.
+    expect((await report('app.ts')).value.rows).toEqual([]);
+    expect(await current()).toMatchObject({ runtimeTemplateFileCount: 1 });
+    const broken = html.replace('code', 'lost');
+    app.save('layout.html', broken);
+    const delta = await report('layout.html', { since, page: { size: 1 } });
+    expect(delta).toMatchObject({ value: { comparison: 'reported', totals: { added: 2 } } });
+    expect(await current()).toMatchObject({ runtimeTemplateFileCount: 1 });
+    const more = delta.value.nextCall!.arguments;
+    expect(await report('layout.html', more)).toMatchObject({ result: 'answered', page: { returnedRows: 1 } });
+    app.save('layout.html', ' ' + broken);
+    expect(await report('layout.html', more)).toMatchObject({ result: 'invalid' });
+    app.save('layout.html', html);
+    expect(await report('layout.html', { since })).toMatchObject({ value: { comparison: 'reported', totals: { added: 0 } } });
+    app.save('app.ts', owner.replace('parcel =', 'parcel: { code: string } ='));
+    expect(await report('app.ts')).toMatchObject({ value: { rows: expect.arrayContaining([
+      expect.objectContaining({ diagnosticKind: 'TS2322' }),
+    ]) } });
+  } finally { await sessions.disposeAll(); app.dispose(); }
+}, 90_000);
+
 test('check finds an off-page member regression and distinguishes detachment from repair', async () => {
   const app = routerReviewApp();
   const sessions = new SemanticRuntimeSessionRegistry();
