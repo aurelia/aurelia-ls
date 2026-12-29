@@ -19,7 +19,8 @@ import {
   type SemanticRuntimeProjectInputGeneration,
   type SemanticRuntimeProjectInputReadScope,
 } from '../kernel/project-input.js';
-import { SourceFileRole } from '../kernel/address.js';
+import { SourceFileRole, SourceLanguage } from '../kernel/address.js';
+import { templateForScriptDiagnostic } from '../template/template-runtime-scope.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
 import { externalizeSourceFileRole } from '../kernel/source-classification.js';
 import {
@@ -629,7 +630,7 @@ interface MountedCursorProposal {
  * do ordinary acquisition with a hint about the first input to recheck. */
 type DocumentPreflight = { readonly incumbent: ProjectBootFrame } | { readonly recheck: readonly string[] };
 
-type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations' | 'editor-inventory';
+type CacheProjection = 'editor-symbols' | 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations' | 'editor-inventory';
 
 interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
@@ -2055,6 +2056,19 @@ export class SemanticRuntime {
       && request.sourceFile == null && request.sourceFilePath == null;
     const projectReview = explorer && request.kind === SemanticAppQueryKind.AnalysisLimitations && request.page?.cursor == null;
     const inventory = explorer && request.kind === SemanticAppQueryKind.ResourceInventory && request.includeTypeSurfaces === false;
+    // An open script's Outline asks for the project's converged definitions,
+    // including the actual checker-backed bindable detail. It doesn't need
+    // expression work in every other component's template.
+    const symbols = request.kind === SemanticAppQueryKind.ResourceDefinitions
+      && request.sourceFilePath != null && request.sourceFile == null
+      && inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
+      && plan.analysisDepth === SemanticAppAnalysisDepth.RuntimeTopology
+      && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
+      && plan.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
+      && plan.includeAuthoringTemplates && !plan.includeCompilerOccurrencePrecedents
+      && plan.nominatedEntry == null && plan.conventionTransformAdmissions.length === 0
+      && request.authoringTemplateSourceFiles == null && request.authoringTemplateLimit == null
+      && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact);
     const projectReferences = request.kind === SemanticAppQueryKind.TemplateReferences && !request.originDocumentOnly
       && inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
       && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
@@ -2065,6 +2079,7 @@ export class SemanticRuntime {
       compact && editorTopology ? 'editor-ownership' : compact ? 'compact-ownership'
         : projectReview ? 'editor-limitations'
         : inventory ? 'editor-inventory'
+        : symbols ? 'editor-symbols'
         : projectReferences ? 'project-references' : undefined);
     // A hover or automatic action may already have published a narrow
     // runtime for this input. Widen that runtime and serve outstanding
@@ -2601,7 +2616,8 @@ export class SemanticRuntime {
       },
     );
     const app = openedApp ?? cachedBefore;
-    if (plan.documentDemand && app && result.result === SemanticRuntimeAnswerResult.Answered
+    // A script pull does not spend an editor HTML gesture or rebind the last template plan.
+    if (plan.documentDemand?.subject.endsWith('.html') && app && result.result === SemanticRuntimeAnswerResult.Answered
       && (result.selection === SemanticRuntimeAnswerSelection.Exact
         || result.selection === SemanticRuntimeAnswerSelection.NotApplicable)) {
       this.lastDocumentByGeneration.set(app.analysisGenerationReference, plan.documentDemand.subject);
@@ -4829,10 +4845,16 @@ export class SemanticApp {
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     const scope = this.committedEmission.templates.runtimeScope;
-    if (this.committedEmission.documentProjection && !isTemplateDemand(plan) && projection !== 'editor-ownership'
+    if (this.committedEmission.documentProjection && !isTemplateDemand(plan) && projection !== 'editor-symbols' && projection !== 'editor-ownership'
       && projection !== 'editor-limitations' && projection !== 'editor-inventory') return false;
-    if (scope && projection !== 'editor-ownership' && projection !== 'editor-limitations' && projection !== 'editor-inventory'
-      && !plan.documentDemand?.files.every(file => scope.files.includes(file))) return false;
+    if (scope && projection !== 'editor-symbols' && projection !== 'editor-ownership' && projection !== 'editor-limitations' && projection !== 'editor-inventory'
+      && !plan.documentDemand?.files.every(file => {
+        if (scope.files.includes(file)) return true;
+        if (file.endsWith('.html')) return false;
+        const template = templateForScriptDiagnostic(this.runtime.workspace.store, this.project,
+          this.committedEmission.templates.frontDoor, this.committedEmission.typeSystem, file);
+        return template != null && scope.files.includes(template);
+      })) return false;
     if (plan.exactAuthoringScope && (this.cacheRequest.includeAuthoringTemplates !== includeAuthoringTemplates
       || this.cacheRequest.authoringTemplateLimit !== authoringTemplateLimit
       || this.cacheRequest.authoringTemplateSourceFileCount !== authoringTemplateSourceFiles.length)) return false;
@@ -4853,6 +4875,12 @@ export class SemanticApp {
     const emission = this.appGeneration.readCommittedEmission();
     const { templates } = emission;
     const budgetOmitted = templates.cohortPlan.budgetOmittedTemplateSources.length > 0;
+    // Resource declarations, their issues and source spans are project
+    // products built before template selection. Omission of an unrelated
+    // authoring compilation doesn't remove that component's declaration.
+    // Keep ordinary admission, depth and generation checks and paging.
+    if (projection === 'editor-symbols') return !budgetOmitted
+      && this.cacheRequest.includeAuthoringTemplates && this.cacheRequest.authoringTemplateLimit == null;
     if ((scope || this.committedEmission.documentProjection) && projection === 'editor-inventory') return templates.mountedCatalog != null;
     // A project review may keep the active document generation only when
     // the complete pre-template evidence rules out every candidate. A single
@@ -7686,12 +7714,19 @@ function editorTemplateSubject(
     || plan.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation)) return null;
 
   const subject = cursor ? request.cursor?.filePath : request.sourceFile?.filePath;
-  if (subject == null || !subject.endsWith('.html')
+  if (subject == null
     || plan.authoringTemplateSourceFiles.length !== 1 || plan.authoringTemplateSourceFiles[0] !== subject
     || appQuerySourceFilePaths(request).some(file => file !== subject)) return null;
   const selected = plan.project.sourceOwnership.resolveWorkspacePath(subject);
-  return selected.kind === 'resolved' && selected.source.admission.role === SourceFileRole.Template
-    ? selected.source.hostPath : null;
+  if (selected.kind !== 'resolved') return null;
+  const { admission, hostPath } = selected.source;
+  if (kind === SemanticAppQueryKind.AppDiagnostics && request.inquiryProfile === 'lsp-diagnostics'
+    && request.sourceFilePath === subject
+    && admission.role === SourceFileRole.AppSource
+    && (admission.language === SourceLanguage.TypeScript || admission.language === SourceLanguage.JavaScript)) {
+    return hostPath;
+  }
+  return subject.endsWith('.html') && admission.role === SourceFileRole.Template ? hostPath : null;
 }
 
 // A script may consume some of the same compiled templates. It is not

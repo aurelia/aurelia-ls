@@ -59,7 +59,7 @@ export async function handleDocumentSymbols(
   const requestedPath = ctx.documentUris.authoredHostPath(uri);
   if (requestedPath == null) return null;
   const requested = canonicalTypeSystemPath(requestedPath);
-  const definitions = await operation.resourceDefinitions();
+  const definitions = await operation.resourceDefinitions(uri);
   const answerFailure = resourceSymbolAnswerFailure(definitions);
   if (answerFailure != null) {
     throw new ResponseError(

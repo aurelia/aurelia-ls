@@ -164,7 +164,7 @@ export interface SemanticRuntimeLspOperation {
   }>;
   templateDiagnosticAbsentAt(uri: DocumentUri, position: Position): Promise<boolean>;
   templateCodeActions(uri: DocumentUri, position: Position): Promise<SemanticRuntimeAnswer<SemanticTemplateCodeActionsResult>>;
-  resourceDefinitions(): Promise<SemanticRuntimeAnswer<SemanticResourceDefinitionsResult>>;
+  resourceDefinitions(uri?: DocumentUri): Promise<SemanticRuntimeAnswer<SemanticResourceDefinitionsResult>>;
   resourceInventory(
     projectKey: string,
     includeTypeSurfaces: boolean,
@@ -1208,7 +1208,7 @@ export class SemanticRuntimeLspSession {
       actionMenu: (uri, position, invoked) => this.actionMenu(uri, position, invoked, token),
       templateDiagnosticAbsentAt: (uri, position) => this.templateDiagnosticAbsentAt(uri, position, token),
       templateCodeActions: (uri, position) => this.templateCodeActions(uri, position, token),
-      resourceDefinitions: () => this.resourceDefinitions(token),
+      resourceDefinitions: uri => this.resourceDefinitions(token, uri),
       resourceInventory: (projectKey, includeTypeSurfaces, applicationEntrypointPolicy) =>
         this.resourceInventory(projectKey, includeTypeSurfaces, token, applicationEntrypointPolicy),
       projectsOwningDocument: (document) => this.projectsOwningDocument(document, token),
@@ -1665,9 +1665,13 @@ export class SemanticRuntimeLspSession {
 
   private async resourceDefinitions(
     token: SemanticRuntimeLspRequestToken,
+    uri?: DocumentUri,
   ): Promise<SemanticRuntimeAnswer<SemanticResourceDefinitionsResult>> {
     const runtime = this.runtimeForOperation(token);
-    return this.collectRows(runtime, SemanticAppQueryKind.ResourceDefinitions, 500, {}, token);
+    // Preserve the script's boot owner. The workspace-symbol request
+    // has no single origin and still uses the original project-wide path.
+    const selected = uri == null ? {} : { sourceFilePath: this.documentUriHostPath(uri) };
+    return this.collectRows(runtime, SemanticAppQueryKind.ResourceDefinitions, 500, selected, token);
   }
 
   private async resourceInventory(

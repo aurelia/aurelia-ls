@@ -283,3 +283,45 @@ test("document highlights and the unresolved Quick Fix menu keep the same owners
     expect((await resolve()).edit).toBeUndefined();
   } finally { await s.close(); }
 }, 60_000);
+
+test("opening Outline keeps a checked template without losing script bindable types or missing a silent change", async () => {
+  const root = application();
+  const s = session(root);
+  const { connection, uri, pullDiagnostics, snapshot } = s;
+  const script = uri("first.ts");
+  const source = fileURLToPath(script);
+  const dependency = fileURLToPath(uri("price.ts"));
+  const text = fs.readFileSync(source, "utf8")
+    .replace("import { customElement }", "import type { Price } from './price';\nimport { bindable, customElement }")
+    .replace("title: string", "@bindable({ attribute: 'my-total' }) total!: Price; title: string");
+  const replace = (type: "number" | "string") => {
+    fs.writeFileSync(dependency, `export type Price = ${type};\n`);
+    fs.utimesSync(dependency, 1_700_000_000, 1_700_000_000);
+  };
+  const symbols = () => connection.sendRequest("textDocument/documentSymbol", { textDocument: { uri: script } });
+  const expected = (type: string) => [{
+    name: "First", detail: "custom-element: first-card",
+    children: [{ name: "total", detail: `@bindable my-total | toView | ${type}` }],
+  }];
+  try {
+    fs.writeFileSync(source, text);
+    replace("number");
+    await s.start(first);
+    const rows = await pullDiagnostics(uri("first.html"));
+    expect(rows).toMatchObject([{ code: "missing-expression-member" }]);
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
+
+    // The automatic document symbol request can precede this script's
+    // diagnostic pull. No file other than the original HTML needs rendering.
+    openDocument(connection, script, "typescript", text);
+    expect(await symbols()).toMatchObject(expected("number"));
+    expect((await snapshot()).runtimeTemplateFileCount).toBe(1);
+    expect(await pullDiagnostics(uri("first.html"))).toEqual(rows);
+
+    // No watched event, same length and stamp. Do not retain earlier types.
+    replace("string");
+    expect(await symbols()).toMatchObject(expected("string"));
+    replace("number");
+    expect(await symbols()).toMatchObject(expected("number"));
+  } finally { await s.close(); }
+}, 60_000);

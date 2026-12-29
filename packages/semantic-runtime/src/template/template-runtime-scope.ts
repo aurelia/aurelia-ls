@@ -1,8 +1,10 @@
 import path from 'node:path';
+import ts from 'typescript';
+import { classAndCallSites } from '../evaluation/ts-syntax.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
 import { SourceFileRole, SourceLanguage } from '../kernel/address.js';
-import type { IdentityHandle, ProductHandle } from '../kernel/handles.js';
+import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/handles.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
@@ -19,6 +21,59 @@ import type {
 } from './template-compilation-project-pass.js';
 
 type Family = IdentityHandle | ProductHandle;
+
+/** A script pull names the script, not an HTML file guessed from its path.
+ * Narrow only when the complete compiler ties every relevant definition to
+ * one external template. Retain the ordinary co-owner and incoming-writer
+ * closure of that template. Inline, uncertain and competing owners widen. */
+export function templateForScriptDiagnostic(
+  store: KernelStoreReadView,
+  project: ProjectBootFrame,
+  frontDoor: TemplateCompilationFrontDoorEmission,
+  typeSystem: TypeSystemProject,
+  file: string,
+): string | null {
+  if (!path.isAbsolute(file) || frontDoor.authoringCompilations.length
+    || frontDoor.plan.cohortPlan.budgetOmittedTemplateSources.length) return null;
+  const resolved = project.sourceOwnership.resolveWorkspacePath(file);
+  if (resolved.kind !== 'resolved' || resolved.source.admission.role !== SourceFileRole.AppSource
+    || (resolved.source.admission.language !== SourceLanguage.TypeScript
+      && resolved.source.admission.language !== SourceLanguage.JavaScript)) return null;
+  const key = resolved.source.canonicalHostPath;
+  const address = (handle: AddressHandle | null) => {
+    const location = sourceFileAddressForAddress(store, handle);
+    return location && sourceFileAddressHostPath(project.workspaceRootDir, location);
+  };
+  const here = (handle: AddressHandle | null) => {
+    const location = address(handle);
+    return location != null && canonicalTypeSystemPath(location) === key;
+  };
+  // The source-service capability join also matches classes by local name.
+  const source = typeSystem.readProgramSourceFileByProjectPath(resolved.source.admission.path);
+  if (!source) return null;
+  const classes = new Set<string>();
+  for (const node of classAndCallSites(source)) {
+    if (ts.isClassDeclaration(node) && node.name) classes.add(node.name.text);
+  }
+  let selected: string | null = null;
+  for (const compilation of frontDoor.appCompilations) {
+    const template = address(compilation.unit.templateSource.sourceAddressHandle);
+    if (!template || canonicalTypeSystemPath(template) === key) return null;
+    const { target, sourceAddressHandle } = compilation.definition;
+    if (!here(target.declarationSourceAddressHandle)) {
+      if (here(sourceAddressHandle) || here(target.addressHandle)
+        || (target.localName != null && classes.has(target.localName))) return null;
+      continue;
+    }
+    if (selected != null && selected !== template) return null;
+    selected = template;
+  }
+  if (!selected || !selected.endsWith('.html')) return null;
+  const owner = project.sourceOwnership.resolveWorkspacePath(selected);
+  return owner.kind === 'resolved' && owner.source.admission.role === SourceFileRole.Template
+    && owner.source.admission.language === SourceLanguage.Html ? owner.source.hostPath : null;
+}
+
 
 export interface TemplateRuntimeDemand {
   readonly project: ProjectBootFrame;
@@ -78,7 +133,16 @@ export class TemplateRuntimeClosure {
     ordered: readonly TemplateResourceCompilationEmission[],
     typeSystem: TypeSystemProject,
   ): TemplateRuntimeScope | null {
-    const { project, files } = demand;
+    const { project } = demand;
+    // Keep occupancy in HTML identity space. Script demand cannot authorize
+    // another script by coincidence, nor mark it as a requested template.
+    const files: string[] = [];
+    for (const source of demand.files) {
+      const file = source.endsWith('.html') ? source
+        : templateForScriptDiagnostic(publication, project, frontDoor, typeSystem, source);
+      if (file == null) return null;
+      files.push(file);
+    }
     if (!files.length || project.sourceDiscovery?.truncated
       || frontDoor.plan.cohortPlan.budgetOmittedTemplateSources.length
       || ordered.length !== frontDoor.appCompilations.length) return null;
