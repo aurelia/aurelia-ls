@@ -119,3 +119,42 @@ test('generated type imports follow their configured Program without changing or
     dispose();
   }
 }, 60_000);
+
+test('overlay diagnostics keep authored offsets and observe a newly available type supplier', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  const config = JSON.parse(readFileSync(path.join(root, 'tsconfig.json'), 'utf8'));
+  config.compilerOptions.paths['@order'] = ['./preferred', './order'];
+  save('tsconfig.json', JSON.stringify(config));
+  save('order.ts', 'export interface Order { total: string }');
+  save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    import type { Order } from '@order';
+    @customElement({ name: 'board-app', template })
+    export class Board { order!: Order; format(value: string) { return value; } }
+    new Aurelia().register(StandardConfiguration).app({host:document.body, component:Board}).start();`);
+  const filePath = path.join(root, 'app.html');
+  const valid = '<p>💸 ${format(order.total)}</p>';
+  const invalid = valid.replace('order.total', '42');
+  save('app.html', valid);
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const read = () => runtime.answerAppQuery({
+    kind: 'app-diagnostics', analysisDepth: 'binding-observation', appRetention: 'retain-app',
+    includeAuthoringTemplates: true, sourceFilePath: filePath, sourceFile: { filePath },
+    diagnosticProjection: 'type-projection', inquiryProfile: 'lsp-diagnostics',
+  });
+  try {
+    expect(await read()).toMatchObject({ value: { rows: [] } });
+    for (const text of [invalid, '   ' + invalid]) {
+      save('app.html', text);
+      const start = text.indexOf('42');
+      expect(await read()).toMatchObject({ value: { rows: [{
+        typeScriptDiagnosticCode: 2345,
+        source: { path: 'app.html', start, end: start + 2 },
+      }] } });
+    }
+    save('app.html', valid);
+    expect(await read()).toMatchObject({ value: { rows: [] } });
+    save('preferred.ts', 'export interface Order { total: number }');
+    expect(await read()).toMatchObject({ value: { rows: [{ typeScriptDiagnosticCode: 2345 }] } });
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);

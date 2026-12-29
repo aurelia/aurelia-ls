@@ -40,7 +40,6 @@ import {
   sameTypeSystemSourcePath,
 } from './source-file-path.js';
 import {
-  createTypeSystemOverlaySourceFile,
   typeSystemOverlaySegmentAt,
   type TypeSystemOverlaySource,
   type TypeSystemOverlaySourceSegment,
@@ -888,17 +887,13 @@ export class TypeSystemProjectBuilder {
       typeSystemProjectOptions(project)
     );
     const overlaySources = typeSystemProjectOverlaySources(projectOptions.overlaySources, buildOptions.overlaySources);
-    const overlaySourceFiles = overlaySources.map(createTypeSystemOverlaySourceFile);
-    const overlaySourcesByPath = typeSystemOverlaySourceIndex(overlaySources);
-    const overlaySourcePaths = normalizedTypeSystemPathSet(
-      overlaySourceFiles.map((sourceFile) => sourceFile.fileName),
-    );
-    measureTypeSystemProjectPhase(
+    const overlaySourcesByPath = measureTypeSystemProjectPhase(
       phases,
       'overlay-source-index',
-      () => addOverlaySourceFiles(sourceFiles.byPath, overlaySourceFiles),
-      () => overlaySourceFiles.length,
+      () => typeSystemOverlaySourceIndex(overlaySources),
+      (index) => index.size,
     );
+    const overlaySourcePaths = normalizedTypeSystemPathSet(overlaySourcesByPath.keys());
 
     const moduleResolver = createTypeSystemModuleResolver(project, options, inputReadScope, overlaySourcesByPath);
     const templateImports = templateImportFileNames(buildOptions.templateImportBase, config);
@@ -914,15 +909,15 @@ export class TypeSystemProjectBuilder {
         moduleResolver,
         templateImports,
       ),
-      () => sourceFiles.byPath.size,
+      () => sourceFiles.byPath.size + overlaySourcesByPath.size,
     );
 
     const rootNames = typeSystemProgramRootNames(
       project,
       config == null ? evaluatedSources : [],
       config?.rootFileNames ?? projectOptions.configRootFileNames,
-      config == null ? overlaySourceFiles : overlaySourceFiles.filter(file => {
-        const owner = overlaySourcesByPath.get(canonicalTypeSystemPath(file.fileName))?.compilerContextFile;
+      config == null ? overlaySources : overlaySources.filter(file => {
+        const owner = file.compilerContextFile;
         return owner == null || project.compilerOptions.configurationForFile(owner) === config;
       }),
     );
@@ -1163,15 +1158,6 @@ function typeSystemSourceFileIndexes(
     moduleKeyByPath.set(normalizedPath, normalizedModuleKey);
   }
   return { byPath, byModuleKey, moduleKeyByPath };
-}
-
-function addOverlaySourceFiles(
-  byPath: Map<string, ts.SourceFile>,
-  overlaySourceFiles: readonly ts.SourceFile[],
-): void {
-  for (const overlaySource of overlaySourceFiles) {
-    byPath.set(canonicalTypeSystemPath(overlaySource.fileName), overlaySource);
-  }
 }
 
 function typeSystemProgramSourceFileStats(
@@ -1495,7 +1481,7 @@ function typeSystemProgramRootNames(
   project: ProjectBootFrame,
   evaluatedSources: ReturnType<StaticProjectEvaluationResult['readEvaluatedSources']>,
   configRootFileNames: readonly string[] | null,
-  overlaySourceFiles: readonly ts.SourceFile[],
+  overlaySourceFiles: readonly TypeSystemOverlaySource[],
 ): readonly string[] {
   const rootNames: string[] = [];
   const seen = new Set<string>();
@@ -1673,10 +1659,11 @@ function createTypeSystemCompilerHost(
     onError,
     shouldCreateNewSourceFile,
   ) => {
-    const existing = byPath.get(canonicalTypeSystemPath(fileName));
+    const key = canonicalTypeSystemPath(fileName);
+    const overlay = overlaySourcesByPath.get(key);
+    const existing = overlay ?? byPath.get(key);
     if (existing != null) {
-      // Evaluator and overlay carriers predate Program construction and were parsed without the Program's complete
-      // CreateSourceFileOptions. Reparse their unchanged text instead of mutating/reusing that AST: moduleDetection,
+      // Parse overlays here, not when indexing their text. Do not reuse the evaluator AST: moduleDetection,
       // impliedNodeFormat, and external-module indicators belong to the Program epoch. Checker-facing evaluator nodes
       // cross this identity boundary through TypeSystemProject's exact file/path + kind/span remapping.
       return ts.createSourceFile(
@@ -1684,8 +1671,7 @@ function createTypeSystemCompilerHost(
         existing.text,
         languageVersionOrOptions,
         true,
-        overlaySourcesByPath.get(canonicalTypeSystemPath(fileName))?.scriptKind
-          ?? scriptKindForTypeSystemPath(fileName),
+        overlay?.scriptKind ?? scriptKindForTypeSystemPath(fileName),
       );
     }
     // Structural reuse can request the same dependencies again while rebuilding.
