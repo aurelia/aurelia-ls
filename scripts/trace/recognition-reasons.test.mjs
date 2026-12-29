@@ -22,9 +22,12 @@ export class Example {
       && previous.typeSystemGeneration === this.typeSystemProject) {
       const plan = templatePass.reuseAppPlan();
       if (plan) {
-        const installed = this.install;
-        if (installed || this.publication.tryCarryChild(preTemplateLocus) != null) {
-          return 'previous';
+        const staged = this.staged;
+        if (staged) {
+          const installed = this.install;
+          if (installed || this.publication.tryCarryChild(preTemplateLocus) != null) {
+            return 'previous';
+          }
         }
       }
     }
@@ -37,7 +40,7 @@ test('the first failed recognition gate or actual handoff is reported once, neve
   const js = markRecognition(key, example, render);
   const { Example, reasons } = await import('data:text/javascript;base64,' + Buffer.from(js).toString('base64'));
   for (const reason of ['no-offer','unscoped','pending-spelling','input-generation','project-revision',
-    'nominated-entry','evaluation','tooling','checker','plan','publication','installed','carried']) {
+    'nominated-entry','evaluation','tooling','checker','plan','declarations','publication','installed','carried']) {
     reasons.length = 0;
     const inputGeneration = { createReadScope() {} };
     let carries = 0;
@@ -45,7 +48,7 @@ test('the first failed recognition gate or actual handoff is reported once, neve
       project: { inputGeneration, observedRevision: 1 },
       support: { buildCompilerTarget: {} },
       evaluationGeneration: 1, conventionToolingEvaluation: { generation: 1 }, typeSystemProject: 1,
-      install: reason === 'installed',
+      staged: reason !== 'declarations', install: reason === 'installed',
       publication: { tryCarryChild() { carries++; return reason === 'carried' ? {} : null; } },
     });
     const earlier = {
@@ -79,6 +82,7 @@ test('rejects guard or admission drift while leaving unrelated sources untouched
     example + example,
     example.replace('&& previous.nominatedEntry', '&& this.extra && previous.nominatedEntry'),
     example.replace('runtimeScope != null', 'runtimeScope === null'),
+    example.replace('if (staged)', 'if (other)'),
     example.replace('this.publication.tryCarryChild', 'other'),
     markRecognition(key, example, render),
   ]) assert.throws(() => markRecognition(key, text, render), /Recognition hook drift/);

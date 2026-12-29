@@ -30,6 +30,31 @@ export function instrumentCompiler(key, source, mark) {
       once(test+'\n            '+statement, test+' { '+emit(tag)+' '+statement+' }');
     }
     before('return rebind(this);','base.rebind-evaluator');
+    // The host chooses whether to offer a previous overlay Program. TS then
+    // chooses independently whether to reuse any of its structure.
+    const pick = 'const previousProgram = templateBase';
+    once(pick, 'if (base && !templateBase) ' + emit('hint.ineligible') + '\n' + pick);
+    for (const [condition, reason, indent] of [
+      ['|| !isDeepStrictEqual(hint.program.getRootFileNames(), rootNames))',
+        'if (!hint) ' + emit('hint.absent') + ' else ' + emit('hint.declined-layout'), 8],
+      ['if (hint.resolver.readSourceLinks().length)', emit('hint.declined-links'), 8],
+      ['|| !isDeepStrictEqual(current.value, before.value))', emit('hint.declined-input'), 12],
+    ]) {
+      once(condition + '\n' + ' '.repeat(indent) + 'return undefined;',
+        condition + ' { ' + reason + ' return undefined; }');
+    }
+    before('return hint.program;', 'hint.offered');
+    const checker = "const checker = measureTypeSystemProjectPhase(phases, 'checker',";
+    once(checker, [
+      'if (templateBase && previousProgram != null) {',
+      '  const state = program.structureIsReused, reuse = ts.StructureIsReused;',
+      '  if (typeof state !== "number" || !reuse) ' + emit('structure.unknown'),
+      '  else if (state === reuse.Completely) ' + emit('structure.complete'),
+      '  else if (state === reuse.SafeModules) ' + emit('structure.safe-modules'),
+      '  else if (state === reuse.Not) ' + emit('structure.none'),
+      '  else ' + emit('structure.unknown'),
+      '}', checker,
+    ].join('\n'));
     const start = "const program = measureTypeSystemProjectPhase(phases, 'program',";
     const role = name => 'if (config == null) '+emit(name+'.aggregate')+' else '+emit(name+'.configured');
     once(start,'if (buildOptions.templateImportBase != null) { '+role('overlay')+' } else { '+role('project')+' }\n'

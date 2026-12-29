@@ -8,7 +8,7 @@ const kinds = [
 export const orderedLabels = Object.freeze(['world', 'answer'].flatMap(b =>
   kinds.flatMap(k => ['proof.' + b + '.' + k, 'proof.' + b + '.' + k + '.miss'])));
 
-function instrumentOrdered(source) {
+export function instrumentOrdered(source) {
   const start = "static validateOrdered(reads, changed, use = 'answer') {";
   const i = source.indexOf(start);
   const end = source.indexOf('adjacentSample(scope) {', i);
@@ -44,12 +44,27 @@ function once(code, from, to) {
   return code.replace(from, () => to);
 }
 
-// selectionReasons already marks acceptance and re-acquisition. Add only
-// the offered path, the early diagnostic veto and named proof intervals.
+// Count the existing one-shot handoffs on the proof that owns them. One
+// summary on exit, no timer or mark per leaf and no additional host pull.
+function checkerHandoffs(body, mark) {
+  const start = 'recaptures.set(proof, { target, sampled: new Set() });';
+  body = once(body, start, 'const __batch = { offered: 0, used: 0 }; recaptures.set(proof, { target, sampled: new Set(), counts: __batch });');
+  const ready = 'if (sampled && pending && pending === recaptures.get(validationScope)) {';
+  body = once(body, ready, ready + '\npending.counts.offered += sampled.length;');
+  body = once(body, 'if (scope && recaptures.get(scope)?.sampled.delete(this)',
+    'const __proof = scope && recaptures.get(scope);\nif (scope && __proof?.sampled.delete(this)');
+  const first = '&& this.authority.currentEventSequence === this.observedEventSequence) {';
+  body = once(body, first, first + '\n__proof.counts.used++;');
+  const close = 'recaptures.delete(proof);';
+  return once(body, close, close + '\n' + mark('proof.recaptured', '__batch.offered')
+    + mark('proof.handed-off', '__batch.used'));
+}
+
+// selectionReasons already marks acceptance and re-acquisition.
 export const inputReasons = {
   keys: ['kernel/project-input', 'api/runtime', 'api/analysis-receipt'],
   instrument(key, body, mark) {
-    if (key === 'kernel/project-input') return instrumentOrdered(body);
+    if (key === 'kernel/project-input') return checkerHandoffs(instrumentOrdered(body), mark);
     if (key === 'api/analysis-receipt') {
       const gate = 'SemanticRuntimeProjectInputRead.changedNotifiedText(receipt.projectInputReads)';
       return once(body, gate, '(' + gate + ' && (() => { ' + mark('proof.reuse.notified-veto') + 'return true; })())');

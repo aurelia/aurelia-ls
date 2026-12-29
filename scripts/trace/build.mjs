@@ -14,6 +14,7 @@ import { widthHook } from './width-reasons.mjs';
 import { inputReasons } from './input-reasons.mjs';
 import { compilerReasons } from './compiler-reasons.mjs';
 import { workReasons } from './work-reasons.mjs';
+import { renewalReasons } from './renewal-reasons.mjs';
 import { EDITOR_READ_METHODS } from '../../packages/language-server/out/worker-request-protocol.js';
 
 export const root = path.resolve(import.meta.dirname, '../..');
@@ -123,7 +124,7 @@ export function instrumentScopes(key, code, wanted) {
   return code;
 }
 
-const reasons = [evaluationReasons, recognitionReasons, compilerReasons, selectionReasons, widthHook, inputReasons, workReasons];
+const reasons = [evaluationReasons, recognitionReasons, compilerReasons, selectionReasons, widthHook, inputReasons, workReasons, renewalReasons];
 
 export function instrumentOwner(key, source, hooks = reasons) {
   let body = instrumentTransport(key, source.replaceAll('\r\n', '\n'));

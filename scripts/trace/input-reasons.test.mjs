@@ -1,9 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { inputReasons, orderedLabels } from './input-reasons.mjs';
+import { readFileSync } from 'node:fs';
+import { inputReasons, instrumentOrdered, orderedLabels } from './input-reasons.mjs';
 
-const instrumentOrdered = source => inputReasons.instrument('kernel/project-input', source);
 const mark = name => '__trace.mark(' + JSON.stringify(name) + ');';
+
+test('a recapture counts as a handoff only on its first qualifying validation, in the same proof', () => {
+  const text = readFileSync(new URL('../../packages/semantic-runtime/out/kernel/project-input.js', import.meta.url),
+    'utf8').replaceAll('\r\n', '\n');
+  const code = inputReasons.instrument('kernel/project-input', text,
+    (name, count) => 'mark(' + JSON.stringify(name) + ',' + count + ');');
+  const fragment = (start, end) => {
+    const i = code.indexOf(start), j = code.indexOf(end, i);
+    assert(i >= 0 && j > i);
+    return code.slice(i, j);
+  };
+  const counts = [];
+  const proof = {}, recaptures = new WeakMap(), contradicted = new WeakSet();
+  const acquire = Function('recaptures', 'mark', 'return ' +
+    fragment('function acquireWithRebaseProof(', '\n}') + '\n}')(recaptures, (...args) => counts.push(args));
+  const offer = Function('recaptures', 'validationScope', 'sampled', 'const pending = recaptures.get(validationScope);' +
+    fragment('if (sampled && pending && pending === recaptures.get(validationScope))', 'return true;'));
+  const validate = Function('recaptures', 'contradicted', 'return function ' + fragment('validate(scope) {',
+    'const sample = scope && this.adjacentSample(scope);') + 'return null; }')(recaptures, contradicted);
+  const leaf = () => ({ authority: { currentEventSequence: 1 }, observedEventSequence: 1,
+    currentnessWitness: { isCurrent: () => true } });
+  const [clean, stale, changed, reentered] = [leaf(), leaf(), leaf(), leaf()];
+  contradicted.add(stale);
+  changed.authority.currentEventSequence++;
+  acquire({}, proof, () => {
+    offer(recaptures, proof, [clean, stale, changed, reentered]);
+    assert.equal(validate.call(clean, {}), null);
+    assert(validate.call(clean, proof).isCurrent);
+    for (const item of [clean, stale, changed]) assert.equal(validate.call(item, proof), null);
+    acquire({}, proof, () => assert.equal(validate.call(reentered, proof), null));
+  });
+  assert(!recaptures.has(proof));
+  assert.deepEqual(counts, [['proof.recaptured', 4], ['proof.handed-off', 1]]);
+});
 
 const src = [
   'export class Input {',

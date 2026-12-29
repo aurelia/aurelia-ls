@@ -38,6 +38,8 @@ export const sites = new Map(Object.entries({
     AureliaAppWorldProjectComputationService.publishCompilerProjection
     AureliaAppWorldProjectComputationService.requireSupportedApplicationEntrypoints`,
   'configuration/app-world-project-pass': `
+    AureliaAppWorldProjectPass.capturePackages AureliaAppWorldProjectPass.publishResources
+    AureliaAppWorldProjectPass.tryRenewResources
     AureliaAppWorldProjectPass.constructAndEmit AureliaAppWorldProjectPass.constructPostTemplate
     AureliaAppWorldProjectPass.constructPreTemplate AureliaAppWorldProjectPass.executePostTemplate
     AureliaAppWorldProjectPass.executeTemplateRuntime AureliaAppWorldProjectPass.finishApplication
@@ -59,10 +61,13 @@ export const sites = new Map(Object.entries({
     StaticEvaluationExpressionReader.readObjectProperty StaticEvaluationExpressionReader.evaluateExpression`,
   'evaluation/module-graph': `
     EvaluationModuleGraph.visitEntryOrigins module-graph.readEvaluationModuleRecord`,
+  'framework/installed-packages': `
+    installed-packages.sameFrameworkImporters`,
   'evaluation/module-host': `
     FileSystemEvaluationModuleSourceHost.readSourceFile FileSystemEvaluationModuleSourceHost.resolveModuleSpecifier
     FileSystemEvaluationModuleSourceHost.readLinkedHtml`,
   'evaluation/project-evaluation': `
+    project-evaluation.certifyRenewal StaticProjectEvaluationGeneration.readHtmlRenewal
     StaticProjectEvaluationFrame.buildGraph StaticProjectEvaluationFrame.renewGraph
     StaticProjectEvaluationGeneration.readBaseline StaticProjectEvaluationAccess.forkSession
     project-evaluation.measureStaticProjectEvaluationPhase
@@ -86,12 +91,14 @@ export const sites = new Map(Object.entries({
     ComputationLifecycleRegistry.previewRunPublicationDecisions
     ComputationLifecycleRegistry.replaceReadIndex
     ComputationLifecycleRegistry.validateProducerReplacement ComputationRun.prepareChildCommit
-    ComputationRun.registerPublicationStructuralDependencies ComputationRun.tryReuseChild`,
+    ComputationRun.registerPublicationStructuralDependencies ComputationRun.tryReuseChild
+    ComputationRun.tryReissueChild`,
   'kernel/project-input': `
     CapturedSemanticRuntimeProjectInputHost.validatePullValidatedInScope
     SemanticRuntimeInputGeneration.validateRegisteredInputValues
     SemanticRuntimeProjectInputAuthority.capture SemanticRuntimeProjectInputRead.validateOrdered`,
   'kernel/publication': `
+    StagedKernelPublicationContext.prepareReissue
     StagedKernelPublicationContext.finishCandidateBindings StagedKernelPublicationContext.seal
     StagedKernelPublicationContext.toDecisionPreviewCandidate`,
   'kernel/store': `
@@ -108,6 +115,8 @@ export const sites = new Map(Object.entries({
     bindable-convergence.readDecoratorBindables bindable-convergence.declaredInputs`,
   'resources/resource-metadata-annotations': `
     resource-metadata-annotations.readCustomElementMetadataAnnotations`,
+  'resources/template-renewal': `
+    template-renewal.renewTemplateDefinitions`,
   'resources/resource-convergence-support': `
     resource-convergence-support.readObjectProperty resource-convergence-support.readStaticClassPropertyValue`,
   'resources/resource-definition-converger': `
@@ -131,6 +140,7 @@ export const sites = new Map(Object.entries({
     resource-recognition-pass.measureResourceRecognitionPhase`,
   'resources/resource-recognition-project-pass': `
     resource-recognition-project-pass.measureResourceRecognitionProjectPhase
+    resource-recognition-project-pass.verifyActiveConsumers
     ResourceRecognitionProjectPass.recognizeAndEmit ResourceRecognitionProjectPass.recognizeSource`,
   'router/route-instruction-materialization': `
     route-instruction-materialization.evaluateRouterSourceExpression`,
@@ -147,7 +157,8 @@ export const sites = new Map(Object.entries({
   'type-system/diagnostics': `
     diagnostics.readTypeSystemOverlayDiagnostics`,
   'type-system/project': `
-    project.templateImportFiles project.measureTypeSystemProjectPhase TypeSystemProjectBuilder.build`,
+    project.previousTemplateProgram project.templateImportFiles
+    project.measureTypeSystemProjectPhase TypeSystemProjectBuilder.build`,
   'type-system/project-computation': `
     TypeSystemProjectComputationService.acquire
     TypeSystemProjectComputationService.acquireForAppCandidate`,

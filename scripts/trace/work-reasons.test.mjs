@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import ts from 'typescript';
 import { instrumentOwner } from './build.mjs';
 import { workReasons } from './work-reasons.mjs';
+import { renewalReasons } from './renewal-reasons.mjs';
 import { createRecorder } from './recorder.mjs';
 import { account } from './account.mjs';
 
@@ -20,12 +21,12 @@ function capture() {
 }
 
 test('the combined hooks still parse on every affected emitted owner; missing and repeated sites fail', () => {
-  for (const key of workReasons.keys) {
+  for (const hook of [workReasons, renewalReasons]) for (const key of hook.keys) {
     const source = code(key);
     const file = ts.createSourceFile(key, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
     assert.deepEqual(file.parseDiagnostics.map(d => d.messageText), [], key);
-    assert.throws(() => workReasons.instrument(key, '', () => ''), /hook drift/);
-    assert.throws(() => workReasons.instrument(key, read(key).repeat(2), () => ''), /hook drift/);
+    assert.throws(() => hook.instrument(key, '', () => ''), /hook drift/);
+    assert.throws(() => hook.instrument(key, read(key).repeat(2), () => ''), /hook drift/);
   }
 });
 

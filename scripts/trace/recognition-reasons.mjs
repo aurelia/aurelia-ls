@@ -29,8 +29,9 @@ export function markRecognition(key, source, mark) {
   if (!body.slice(0, first).trim().replace(/\s+/gu, ' ').endsWith(candidate)) drift();
   const plan = once(body, 'const plan = templatePass.reuseAppPlan(');
   const check = once(body, 'if (plan) {');
+  const declarations = once(body, 'if (staged) {');
   const carry = 'if (installed || this.publication.tryCarryChild(preTemplateLocus) != null) {';
-  if (!(first < plan && plan < check && check < once(body, carry))) drift();
+  if (!(first < plan && plan < check && check < declarations && declarations < once(body, carry))) drift();
   const expected = 'if (' + gates.map(([condition]) => condition).join(' && ') + ') {';
   if (body.slice(first, plan).trim().replace(/\s+/gu, ' ') !== expected) drift();
   const emit = reason => '{' + mark('recognition.' + reason) + '}';
@@ -46,6 +47,7 @@ export function markRecognition(key, source, mark) {
   const decision = 'if (' + tests.join(' && ') + ') {\n';
   const after = body.slice(plan)
     .replace('if (plan) {', () => 'if (plan || ' + reject('plan') + ') {')
+    .replace('if (staged) {', () => 'if (staged || ' + reject('declarations') + ') {')
     .replace(carry, () => carry.slice(0, -3) + ' || ' + reject('publication') + ') { if (installed) '
       + emit('installed') + ' else ' + emit('carried'));
   body = body.slice(0, first) + decision + after;
