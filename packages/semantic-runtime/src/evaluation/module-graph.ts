@@ -129,6 +129,10 @@ export class EvaluationModuleGraph {
   }
 }
 
+// Evaluator source files are immutable. Remember only that both walks
+// returned no entries, never a resolution mode, link, or host result.
+const emptyCallScans = new WeakSet<ts.SourceFile>();
+
 /** Build a static module record from TypeScript module syntax. */
 export function readEvaluationModuleRecord(
   sourceFile: ts.SourceFile,
@@ -150,11 +154,13 @@ export function readEvaluationModuleRecord(
     exports.push(...readEvaluationStatementExports(statement, sourceFile, compilerOptions));
   }
 
-  return new EvaluationModuleRecord(moduleKey, sourceFile, [
-    ...imports,
-    ...readCommonJsRequireEntries(sourceFile, compilerOptions),
-    ...readDynamicImportEntries(sourceFile, compilerOptions),
-  ], exports);
+  if (!emptyCallScans.has(sourceFile)) {
+    const required = readCommonJsRequireEntries(sourceFile, compilerOptions);
+    const dynamic = readDynamicImportEntries(sourceFile, compilerOptions);
+    if (required.length === 0 && dynamic.length === 0) emptyCallScans.add(sourceFile);
+    else return new EvaluationModuleRecord(moduleKey, sourceFile, [...imports, ...required, ...dynamic], exports);
+  }
+  return new EvaluationModuleRecord(moduleKey, sourceFile, imports, exports);
 }
 
 function readImportEqualsEntries(

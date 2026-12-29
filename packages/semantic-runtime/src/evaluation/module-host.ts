@@ -42,6 +42,8 @@ export interface EvaluationModuleSourceFileProfile {
   readonly cacheHits: number;
   readonly cacheMisses: number;
   readonly missingFiles: number;
+  /** Files read and requalified in this host, but not parsed again. */
+  readonly reusedSyntaxFiles: number;
   readonly readMilliseconds: number;
   readonly parseMilliseconds: number;
   readonly sourceBytes: number;
@@ -290,6 +292,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
   private sourceFileCacheHits = 0;
   private sourceFileCacheMisses = 0;
   private missingSourceFiles = 0;
+  private reusedSyntaxFiles = 0;
   private sourceFileReadMilliseconds = 0;
   private sourceFileParseMilliseconds = 0;
   private sourceBytes = 0;
@@ -327,11 +330,13 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     project: ProjectBootFrame,
     inputHost: SemanticRuntimeProjectInputHost,
     policy?: EvaluationModuleResolutionPolicy,
+    priorSyntax?: ReadonlyMap<string, ts.SourceFile>,
   ): FileSystemEvaluationModuleSourceHost {
     return new FileSystemEvaluationModuleSourceHost(
       project.rootDir, inputHost, project.compilerOptions.options, policy, project.authoredSources,
       fileName => project.compilerOptions.optionsForFile(fileName),
       (root, file) => project.workspacePackageSource(root, file),
+      priorSyntax,
     );
   }
 
@@ -348,6 +353,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     readonly authoredSources: AuthoredSourceBoundary | null = null,
     sourceOptions?: (fileName: string) => ts.CompilerOptions,
     workspacePackageSource?: ProjectBootFrame['workspacePackageSource'],
+    private readonly priorSyntax?: ReadonlyMap<string, ts.SourceFile>,
   ) {
     this.fileSystem = new CachedEvaluationModuleHostFileSystem(inputHost);
     this.projectModules = new ProjectModuleResolver(
@@ -389,16 +395,23 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     const assetText = assetModuleText(absolute, text);
     const moduleText = assetText ?? text;
     const parseStarted = performance.now();
-    const sourceFile = ts.createSourceFile(
-      absolute,
-      moduleText,
-      {
-        languageVersion: ts.ScriptTarget.Latest,
-        impliedNodeFormat: this.projectModules.getImpliedNodeFormatForFile(absolute),
-      },
-      true,
-      assetText == null ? guessScriptKind(absolute) : ts.ScriptKind.TS,
-    );
+    // These are evaluator-only trees, never Program inputs. Read content and package mode
+    // under this receipt first. Exact path spelling also fixes ScriptKind and asset lowering.
+    const impliedNodeFormat = this.projectModules.getImpliedNodeFormatForFile(absolute);
+    // Match TypeScript fileName separators without merging case-distinct paths.
+    const previous = this.priorSyntax?.get(normalized);
+    const sourceFile = previous != null
+      && previous.text === moduleText
+      && previous.impliedNodeFormat === impliedNodeFormat
+      ? previous
+      : ts.createSourceFile(
+          absolute,
+          moduleText,
+          { languageVersion: ts.ScriptTarget.Latest, impliedNodeFormat },
+          true,
+          assetText == null ? guessScriptKind(absolute) : ts.ScriptKind.TS,
+        );
+    if (sourceFile === previous) this.reusedSyntaxFiles++;
     this.sourceFileParseMilliseconds += performance.now() - parseStarted;
     this.sourceFileCache.set(normalized, sourceFile);
     return sourceFile;
@@ -456,6 +469,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
         cacheHits: this.sourceFileCacheHits,
         cacheMisses: this.sourceFileCacheMisses,
         missingFiles: this.missingSourceFiles,
+        reusedSyntaxFiles: this.reusedSyntaxFiles,
         readMilliseconds: this.sourceFileReadMilliseconds,
         parseMilliseconds: this.sourceFileParseMilliseconds,
         sourceBytes: this.sourceBytes,

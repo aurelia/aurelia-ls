@@ -41,6 +41,57 @@ afterEach(() => {
 });
 
 describe('evaluation module resolution modes', () => {
+  test('a reused tree contributes syntax, never a resolution mode or a missing edge', () => {
+    const key = '/workspace/root.ts';
+    const statement = "import 'direct';";
+    const calls = statement + " \\u0072equire('escaped'); import('later');";
+    for (const text of [statement, calls]) {
+      const file = sourceFile(key, text, ts.ModuleKind.ESNext);
+      const record = (compilerOptions: ts.CompilerOptions) => buildEvaluationModuleGraph(key, {
+        compilerOptions, readSourceFile: () => file, resolveModuleSpecifier: () => null,
+      }).graph.readModule(key)!;
+      const first = record({ moduleResolution: ts.ModuleResolutionKind.Node10 });
+      expect(first.imports.map(i => i.resolutionMode)).toEqual(text === calls
+        ? [undefined, undefined, undefined] : [undefined]);
+      const next = record(NODE_NEXT_OPTIONS);
+      expect(next.imports.map(i => i.moduleSpecifier)).toEqual(text === calls
+        ? ['direct', 'escaped', 'later'] : ['direct']);
+      expect(next.imports.map(i => i.resolutionMode)).toEqual(text === calls
+        ? [ts.ModuleKind.ESNext, ts.ModuleKind.CommonJS, ts.ModuleKind.ESNext] : [ts.ModuleKind.ESNext]);
+    }
+  });
+
+  test('a package mode change defeats evaluator syntax reuse even when script text agrees', async () => {
+    const root = temporaryRoot();
+    const entry = path.join(root, 'src', 'entry.ts');
+    const manifest = path.join(root, 'src', 'package.json');
+    writeJson(path.join(root, 'tsconfig.json'), {
+      compilerOptions: { module: 'NodeNext', moduleResolution: 'NodeNext', target: 'ES2022' },
+      files: ['src/entry.ts'],
+    });
+    writeText(entry, 'export const marker = 1;');
+    writeJson(manifest, { type: 'module' });
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: root,
+      projects: [{
+        projectKey: 'app', rootDir: root,
+        sourceFiles: [{ path: 'src/entry.ts', role: SourceFileRole.AppSource }],
+      }],
+    });
+    const project = runtime.workspace.projects[0]!;
+    const inputs = runtime.workspace.projectInputAuthority;
+    const file = () => runtime.projectEvaluations.acquire(
+      project.forInputGeneration(inputs.capture(project)), aureliaAppProjectEvaluationProfile,
+    ).readBaseline().readEvaluatedSources()[0]!.sourceFile;
+    const first = file();
+    expect(first.impliedNodeFormat).toBe(ts.ModuleKind.ESNext);
+    writeJson(manifest, { type: 'commonjs' });
+    inputs.advance();
+    const changed = file();
+    expect(changed.impliedNodeFormat).toBe(ts.ModuleKind.CommonJS);
+    expect(changed === first).toBe(false);
+  }, 30_000);
+
   test('admits MTS and CTS source-layout candidates', () => {
     const base = '/workspace/packages/linked/src/feature';
 

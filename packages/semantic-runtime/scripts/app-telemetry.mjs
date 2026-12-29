@@ -1682,6 +1682,7 @@ function createStaticEvaluationHostAggregate() {
       cacheHits: 0,
       cacheMisses: 0,
       missingFiles: 0,
+      reusedSyntaxFiles: 0,
       readMilliseconds: 0,
       parseMilliseconds: 0,
       sourceBytes: 0,
@@ -2744,7 +2745,7 @@ function printStaticEvaluationHost(label, host) {
   console.log(
     `${label}: ` +
     `sources hits=${sourceFiles.cacheHits ?? 0}, misses=${sourceFiles.cacheMisses ?? 0}, missing=${sourceFiles.missingFiles ?? 0}, ` +
-    `read=${(sourceFiles.readMilliseconds ?? 0).toFixed(1)}ms, parse=${(sourceFiles.parseMilliseconds ?? 0).toFixed(1)}ms, bytes=${formatCharacterCount(sourceFiles.sourceBytes ?? 0)}, ` +
+    `syntax reused=${sourceFiles.reusedSyntaxFiles ?? 0}, read=${(sourceFiles.readMilliseconds ?? 0).toFixed(1)}ms, format+parse/reuse=${(sourceFiles.parseMilliseconds ?? 0).toFixed(1)}ms, bytes=${formatCharacterCount(sourceFiles.sourceBytes ?? 0)}, ` +
     `resolutions calls=${resolutions.calls ?? 0}, cache=${resolutions.cacheHits ?? 0}/${resolutions.cacheMisses ?? 0}, time=${(resolutions.milliseconds ?? 0).toFixed(1)}ms, ` +
     `postTsProbe=${resolutions.postTypeScriptRelativePathProbeEnabled ?? 0}, ` +
     `relative=${resolutions.relativeCalls ?? 0}, bare=${resolutions.bareCalls ?? 0}, frameworkBoundary=${resolutions.frameworkExternalBoundaries ?? 0}, packageBoundary=${resolutions.packageExternalBoundaries ?? 0}, ` +

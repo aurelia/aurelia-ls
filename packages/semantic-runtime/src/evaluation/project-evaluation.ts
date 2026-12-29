@@ -846,6 +846,8 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
   private readonly authoritiesByLocus = new Map<string, StaticProjectEvaluationAuthority>();
   private readonly ambientAuthoritiesByProject = new Map<string, StaticEvaluationAmbientGlobalAuthority>();
   private readonly profilesByKey = new Map<string, StaticProjectEvaluationComputationProfile<unknown>>();
+  // No second owner of syntax: these sources already belong to this exact generation.
+  private readonly sourcesByGeneration = new WeakMap<StaticProjectEvaluationGeneration<unknown>, readonly StaticProjectEvaluationSourceResult[]>();
   private readonly replacementProofs = new WeakMap<object, {
     readonly project: ProjectBootFrame;
     readonly profile: object;
@@ -1032,6 +1034,17 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
     );
   }
 
+  /** Only evaluator syntax may cross a replacement. Never borrow resolution, values or input evidence. */
+  private priorSyntax(authority: StaticProjectEvaluationAuthority): ReadonlyMap<string, ts.SourceFile> | undefined {
+    const incumbent = authority.committedGeneration();
+    if (incumbent == null) return undefined;
+    const syntax = new Map<string, ts.SourceFile>();
+    for (const { sourceFile } of this.sourcesByGeneration.get(incumbent) ?? []) {
+      if (sourceFile != null) syntax.set(sourceFile.fileName, sourceFile);
+    }
+    return syntax;
+  }
+
   private computeReplacement<TContext>(
     project: ProjectBootFrame,
     profile: StaticProjectEvaluationComputationProfile<TContext>,
@@ -1045,7 +1058,7 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
     try {
       run.guardCurrent(project.inputGeneration.currentnessGuardKey, project.inputGeneration);
       const preparation = profile.prepare();
-      const result = observeSemanticRuntimePhase('static-evaluation', () => new StaticProjectEvaluationPass().evaluateAndEmit(
+      const result = observeSemanticRuntimePhase('static-evaluation', () => new StaticProjectEvaluationPass(this.priorSyntax(authority)).evaluateAndEmit(
         this.store,
         project,
         preparation.options,
@@ -1080,6 +1093,7 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
         result,
         preparation.context,
       );
+      this.sourcesByGeneration.set(generation, result.sources);
       return new StaticProjectEvaluationAccess(
         generation,
         StaticProjectEvaluationAcquisitionKind.Computed,
@@ -1276,6 +1290,8 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
 
 /** Project-level static evaluation shared by Aurelia semantic passes. */
 export class StaticProjectEvaluationPass {
+  constructor(private readonly priorSyntax?: ReadonlyMap<string, ts.SourceFile>) {}
+
   evaluate(
     project: ProjectBootFrame,
     options: StaticProjectEvaluationOptions = new StaticProjectEvaluationOptions(),
@@ -1325,6 +1341,7 @@ export class StaticProjectEvaluationPass {
       inputReadScope,
       ambientAccess,
       started,
+      this.priorSyntax,
     ).evaluate();
   }
 }
@@ -1346,11 +1363,13 @@ class StaticProjectEvaluationFrame {
     private readonly inputReadScope: SemanticRuntimeProjectInputReadScope,
     private readonly ambientAccess: StaticEvaluationAmbientGlobalAccess | null,
     private readonly started: number,
+    priorSyntax?: ReadonlyMap<string, ts.SourceFile>,
   ) {
     this.host = FileSystemEvaluationModuleSourceHost.forProject(
       this.project,
       this.inputReadScope.host,
       this.options.moduleResolutionPolicy,
+      priorSyntax,
     );
     const ambientGlobals = this.readAmbientGlobals();
     this.runtimeHost = withStaticEvaluationAmbientGlobals(this.options.runtimeHost, ambientGlobals);

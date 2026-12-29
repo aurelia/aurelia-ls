@@ -84,6 +84,42 @@ describe('reusable project evaluation computations', () => {
     }, 30_000,
   );
 
+  test('relinks unchanged evaluator syntax against changed HTML values and newly satisfied imports', async () => {
+    const { runtime, project, root } = await createEvaluationRuntime();
+    const inputs = runtime.workspace.projectInputAuthority;
+    const acquire = () => runtime.projectEvaluations.acquire(
+      project.forInputGeneration(inputs.capture(project)), aureliaAppProjectEvaluationProfile,
+    ).generation;
+    const entry = "import view from './view.html'; import './extra'; export const tier = view === 'a' ? 1 : 2;";
+    writeFileSync(path.join(root, 'entry.ts'), entry);
+    writeFileSync(path.join(root, 'view.html'), 'a');
+    const before = acquire();
+    const script = (r: StaticProjectEvaluationResult) => r.readEvaluatedSources()
+      .find(s => s.admission.path === 'entry.ts')!.sourceFile;
+    const first = before.readBaseline();
+    expect(evaluatedBinding(first, 'entry.ts', 'tier')).toMatchObject({ value: 1 });
+    expect(first.readUnresolvedModules()).toHaveLength(1);
+    writeFileSync(path.join(root, 'view.html'), 'b');
+    writeFileSync(path.join(root, 'extra.ts'), 'export const present = true;');
+    inputs.advance();
+    const after = acquire();
+    const second = after.readBaseline();
+    expect(before.isCurrent()).toBe(false);
+    expect(evaluatedBinding(second, 'entry.ts', 'tier')).toMatchObject({ value: 2 });
+    expect(evaluatedBinding(first, 'entry.ts', 'tier')).toMatchObject({ value: 1 });
+    expect(second.readUnresolvedModules()).toHaveLength(0);
+    expect(script(first) === script(second)).toBe(true);
+    expect(first.profile.sourceHost.sourceFiles.reusedSyntaxFiles).toBe(0);
+    expect(second.profile.sourceHost.sourceFiles.reusedSyntaxFiles).toBeGreaterThan(0);
+    writeFileSync(path.join(root, 'entry.ts'), entry.replace('1 : 2', '1 : 3'));
+    inputs.advance();
+    const changed = acquire().readBaseline();
+    expect(script(changed) === script(second)).toBe(false);
+    expect(evaluatedBinding(changed, 'entry.ts', 'tier')).toMatchObject({ value: 3 });
+    runtime.projectEvaluations.retireAll();
+    expect(script(acquire().readBaseline()) === script(changed)).toBe(false);
+  }, 30_000);
+
   test('shares one app evaluator identity while keeping tooling semantics in a separate profile', async () => {
     const { runtime, project } = await createEvaluationRuntime();
     const readBaseline = vi.spyOn(StaticProjectEvaluationAccess.prototype, 'readBaseline');
