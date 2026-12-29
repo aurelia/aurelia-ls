@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { semanticRuntimeAnalysisReceiptFor } from '../src/api/analysis-receipt.js';
@@ -89,4 +90,55 @@ test('one template checks every shared owner but defers unrelated overlays in th
     runtime.retireWorkspaceIncarnation();
     dispose();
   }
+}, 60_000);
+
+test('a single template checks its whole configured context, not an aggregate or a sibling ambient scope', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  const options = JSON.parse(readFileSync(path.join(root, 'tsconfig.json'), 'utf8')).compilerOptions;
+  save('tsconfig.json', JSON.stringify({ files: [], references: [{ path: './shell.json' }, { path: './tools.json' }] }));
+  save('shell.json', JSON.stringify({ compilerOptions: options, files: ['app.ts', 'shell.d.ts', 'typings.d.ts'] }));
+  save('tools.json', JSON.stringify({ compilerOptions: options, files: ['west.ts', 'tools.d.ts', 'typings.d.ts'] }));
+  const euro = 'interface Currency { eur: true }';
+  const dollar = 'interface Currency { usd: true }';
+  save('shell.d.ts', euro);
+  save('tools.d.ts', dollar);
+  save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customElement({ name: 'board-app', template }) export class Board { accept(value: keyof Currency) { return value; } }
+    new Aurelia().register(StandardConfiguration).app({ host: document.body, component: Board }).start();`);
+  save('west.ts', `import { customElement } from '@aurelia/runtime-html';
+    import template from './west.html';
+    @customElement({ name: 'west-panel', template }) export class West { accept(value: keyof Currency) { return value; } }`);
+  save('app.html', '<p>💸 ${accept("usd")}</p>');
+  save('west.html', '<p>${accept("eur")}</p>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const read = (file: string) => {
+    const filePath = path.join(root, file);
+    return runtime.answerAppQuery({
+      kind: 'app-diagnostics', analysisDepth: 'binding-observation', appRetention: 'retain-app',
+      includeAuthoringTemplates: true, sourceFilePath: filePath, sourceFile: { filePath },
+      diagnosticProjection: 'type-projection', inquiryProfile: 'lsp-diagnostics',
+    });
+  };
+  const builds = vi.spyOn(TypeSystemProjectBuilder.prototype, 'build');
+  try {
+    const problem = (file: string, start: number) => ({
+      value: { rows: [{ typeScriptDiagnosticCode: 2345, source: { path: file, start, end: start + 5 } }] },
+    });
+    const first = await read('app.html');
+    expect(first).toMatchObject(problem('app.html', 15));
+    const i = builds.mock.calls.findIndex(args => args[2]?.templateImportBase != null);
+    expect(i).toBeGreaterThanOrEqual(0);
+    const overlay = builds.mock.results[i]!.value;
+    expect(overlay.diagnosticPrograms()).toHaveLength(1);
+    expect(path.basename(overlay.configFilePath)).toBe('shell.json');
+    expect(overlay.readProgramSourceFileByProjectPath('tools.d.ts')).toBeNull();
+    save('shell.d.ts', dollar);
+    expect(semanticRuntimeAnalysisReceiptFor(first)?.isCurrent()).toBe(false);
+    expect(await read('app.html')).toMatchObject({ value: { rows: [] } });
+    save('shell.d.ts', euro);
+    expect(await read('app.html')).toMatchObject(problem('app.html', 15));
+    expect(await read('west.html')).toMatchObject(problem('west.html', 12));
+    expect(await read('app.html')).toMatchObject(problem('app.html', 15));
+  } finally { builds.mockRestore(); runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);

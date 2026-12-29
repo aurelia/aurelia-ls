@@ -180,6 +180,8 @@ export interface TypeSystemProjectBuildOptions {
   readonly overlaySources?: readonly TypeSystemOverlaySource[];
   /** Template imports name declarations from this checker, never additional module-discovery roots. */
   readonly templateImportBase?: TypeSystemProject;
+  /** Only template-origin diagnostics and selected calls; no app-wide checker consumers. */
+  readonly templateDiagnosticsOnly?: boolean;
   /** Prior checker project offered to TypeScript for supported structural Program reuse under a fresh input host. */
   readonly previousProject?: TypeSystemProject | null;
 }
@@ -892,6 +894,19 @@ export class TypeSystemProjectBuilder {
     const inputs = project.inputGeneration.createReadScope('type-system-project');
     const checkers = new Map<ProjectCompilerConfiguration, TypeSystemProject>();
     const snapshot = typeSystemEvaluatedSourceSnapshot(evaluation);
+    // Only this private template reader can forgo an aggregate and the other configurations.
+    // The full base already selected each owner. Keep its entire ambient scope, not an import slice.
+    const overlays = buildOptions.overlaySources;
+    if (buildOptions.templateDiagnosticsOnly && buildOptions.templateImportBase && overlays?.length
+      && project.compilerOptions.participatingConfigurations.size > 1) {
+      const first = overlays[0]?.compilerContextFile;
+      const owner = first == null ? null : project.compilerOptions.configurationForFile(first);
+      if (owner && project.compilerOptions.participatingConfigurations.has(owner)
+        && overlays.every(source => source.declarationImportsOnly && source.compilerContextFile != null
+          && project.compilerOptions.configurationForFile(source.compilerContextFile) === owner)) {
+        return this.buildConfigured(project, snapshot, buildOptions, owner, inputs, checkers);
+      }
+    }
     const primary = this.buildConfigured(project, snapshot, buildOptions, null, inputs, checkers);
     const configurations = project.compilerOptions.participatingConfigurations;
     if (configurations.size > 1) {
