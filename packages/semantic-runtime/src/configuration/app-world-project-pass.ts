@@ -30,7 +30,10 @@ import { collectObservableSites } from '../observation/freeze-observable.js';
 import { collectLinkedElseObservations } from '../template/linked-else-observations.js';
 import { collectOptionalAncestorObservations } from '../template/optional-ancestor-observations.js';
 import { performance } from 'node:perf_hooks';
-import type ts from 'typescript';
+import ts from 'typescript';
+import { readPropertyName } from '../evaluation/ts-syntax.js';
+import { readCheckerTypeShape } from '../type-system/checker-type-shape-access.js';
+import type { FullResourceDefinition } from '../resources/resource-definition.js';
 import type {
   SemanticRuntimeSupport,
 } from '../framework/framework-support-authority.js';
@@ -1107,6 +1110,29 @@ export class AureliaAppWorldProjectPass {
 
   private observerSupplement: ComputedObserverSourceProjectResult | null = null;
 
+  /** Standalone compilations all participate in this pass. Hydration can ask
+   * for an observer even without an explicit binding. Look only at positive
+   * evidence already on the projected type, never at the whole app catalog.
+   * A miss (including an inherited accessor) still takes the exact retry. */
+  private expectsAuthoringAccessor(
+    resources: ResourceDefinitionIndex,
+    compilations: readonly TemplateResourceCompilationEmission[],
+  ): boolean {
+    if (!compilations.length) return false;
+    const seen = new Set<FullResourceDefinition>();
+    const accessor = (definition: FullResourceDefinition | null) => {
+      if (!definition || !('bindables' in definition) || !definition.bindables.length || seen.has(definition)) return false;
+      seen.add(definition);
+      const shape = readCheckerTypeShape(this.publication, definition.target.targetType);
+      return shape?.carrier?.declarations.some(owner => ts.isClassLike(owner) && owner.members.some(member =>
+        (ts.isGetAccessorDeclaration(member) || ts.isSetAccessorDeclaration(member) || ts.isAutoAccessorPropertyDeclaration(member))
+        && definition.bindables.some(bindable => bindable.name === readPropertyName(member.name)))) ?? false;
+    };
+    return compilations.some(({ definition, compiledTemplate }) => accessor(definition)
+      || compiledTemplate.instructions.some(instruction => 'definitionProductHandle' in instruction
+        && accessor(resources.lookupByProduct(instruction.definitionProductHandle))));
+  }
+
   private executeTemplateRuntime(
     locus: AureliaAppAnalysisPhaseLocus,
     templatePass: TemplateCompilationProjectPass,
@@ -1120,7 +1146,7 @@ export class AureliaAppWorldProjectPass {
     const phase = new AureliaAppAnalysisPhaseLocus(this.project.projectKey, AureliaAppAnalysisPhase.SourceObservation);
     if (!preTemplate.computedObserverSources) {
       const prior = this.incumbent?.preTemplate.appWorld === preTemplate.appWorld ? this.incumbent.observerSupplement : null;
-      if (!this.documentProjection || prior) {
+      if (!this.documentProjection || prior || this.expectsAuthoringAccessor(preTemplate.resourceIndex, frontDoor.authoringCompilations)) {
         this.observerSupplement = prior
           && this.publication.tryInstallChild(phase, read => this.project.inputGeneration.rebaseComputationRead(read)) != null
           ? prior : this.expandObservation(preTemplate, new AureliaAppAnalysisPhaseLocus(

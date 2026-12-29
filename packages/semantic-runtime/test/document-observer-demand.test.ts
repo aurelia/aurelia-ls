@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
+import { TemplateCompilationProjectPass } from '../src/template/template-compilation-project-pass.js';
 
 import type { SemanticAppDiagnosticsResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
@@ -7,11 +8,11 @@ import { ComputedObserverSourceMaterializer } from '../src/observation/computed-
 import { ResourceRecognitionProjectPass } from '../src/resources/resource-recognition-project-pass.js';
 import { routerReviewApp } from './support/router-review-app.js';
 
-async function board(accessor = false) {
+async function board(accessor = false, standalone = false) {
   const { root, save, dispose } = routerReviewApp();
   const view = '<span>${amount} ${total}</span>';
   const names = ['North', 'South', 'West'];
-  for (const name of names) {
+  for (const name of standalone ? [...names, 'Side'] : names) {
     const stem = name.toLowerCase();
     save(stem + '.html', view);
     save(stem + '.ts', `import { bindable, customElement } from '@aurelia/runtime-html';
@@ -20,7 +21,7 @@ import template from './${stem}.html';
 @customElement({ name: '${stem}-panel', template })
 export class ${name} {
   fee = 2;
-  @bindable ${accessor ? 'get amount() { return this.fee; } set amount(v: number) { this.fee = v; }' : 'amount = 1;'}
+  @bindable ${accessor && (!standalone || name === 'Side') ? 'get amount() { return this.fee; } set amount(v: number) { this.fee = v; }' : 'amount = 1;'}
   get total() { return this.amount + this.fee; }
 }
 ${name === 'North' ? 'class Unused { @observable() badMethod() {} }' : ''}`);
@@ -93,7 +94,7 @@ test('type a source getter without computing a project inventory and expand with
   } finally { close(); }
 }, 90_000);
 
-test('a script diagnostic cannot borrow the document-only observation contract', async () => {
+test('a script diagnostic without an exact companion request still needs the application contract', async () => {
   const { read, diagnostics, materials, close, authority } = await board();
   try {
     await read('north.html');
@@ -104,6 +105,21 @@ test('a script diagnostic cannot borrow the document-only observation contract',
     expect(materials).toHaveBeenCalledTimes(1);
     expect(authority.current()!.emission.computedObserverSources.readComputedObservers()).toHaveLength(3);
   } finally { close(); }
+}, 90_000);
+
+test.each([false, true])('a standalone accessor target can ask for its observer before rendering (accessor: %s)', async accessor => {
+  const { read, close, recognition, authority, materials } = await board(accessor, true);
+  const renders = vi.spyOn(TemplateCompilationProjectPass.prototype, 'analyzeFrontDoors');
+  try {
+    await read('north.html');
+    expect(authority.current()!.emission.documentProjection).toBe(true);
+    renders.mockClear();
+    expect(await read('side.html')).toMatchObject({ value: { selectedMember: { name: 'total' } } });
+    expect(authority.current()!.emission.templates.frontDoor.authoringCompilations).toHaveLength(1);
+    expect(materials).toHaveBeenCalledTimes(accessor ? 1 : 0);
+    expect(renders).toHaveBeenCalledTimes(1);
+    expect(recognition).toHaveBeenCalledTimes(1);
+  } finally { renders.mockRestore(); close(); }
 }, 90_000);
 
 test('a two-way accessor target, unlike a source getter, requires real observer products before commit', async () => {
