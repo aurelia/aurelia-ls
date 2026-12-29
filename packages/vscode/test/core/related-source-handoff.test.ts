@@ -54,7 +54,12 @@ function fixture(languageId = "html") {
   const block = raw.sendRequest("textDocument/diagnostic", { textDocument: { uri } }, new CancellationTokenSource().token);
   const snapshot = () => timings.snapshot(() => "app").recent;
   return {
-    calls, doc, primary, secondary, release, snapshot, hover,
+    calls, doc, primary, secondary, release, snapshot, hover, session,
+    change: (send = async () => {}) => {
+      doc.version++;
+      return Promise.resolve(middleware.didChange!({ document: doc, contentChanges: [{ text: "new" }] } as never, send));
+    },
+    close: () => middleware.didClose!(doc as never, async () => {}),
     blur: () => { vscode.window.activeTextEditor = undefined; },
     respond: (read: typeof reply) => { reply = read; },
     current: (active = new ActiveTemplateOwnership(doc as never, primary.token)) =>
@@ -73,6 +78,123 @@ function fixture(languageId = "html") {
 }
 
 describe("visible Related sources at active ownership handoff", () => {
+  test.each(["owner", "hover"] as const)("a fresh %s can answer a parked URI question after synchronization", async method => {
+    const h = fixture();
+    try {
+      const queued = h.read();
+      await h.change();
+      await h.change();
+      await h.change();
+      const offered = { ...paired, documentVersion: 4 };
+      if (method === "owner") {
+        h.respond(async () => ({ ...answer, relatedSources: offered }));
+        await h.current();
+      } else {
+        await h.hover(offered);
+      }
+      h.release();
+      expect(await queued).toEqual(paired);
+      expect(h.calls.map(c => c.method)).toEqual([
+        "textDocument/diagnostic", method === "owner" ? owner : "textDocument/hover",
+      ]);
+      expect(h.snapshot().find(r => r.method === keys)).toMatchObject({ servedBy: expect.any(Number), attempts: [] });
+    } finally { await h.dispose(); }
+  });
+
+  test("a declined earlier owner doesn't strand a later generation behind other work", async () => {
+    const h = fixture();
+    try {
+      const queued = h.read();
+      h.respond(async () => answer);
+      await h.current();
+      await h.change();
+      h.respond(async () => ({ ...answer, relatedSources: { ...paired, documentVersion: 2 } }));
+      await h.current();
+      h.release();
+      expect(await queued).toEqual(paired);
+      expect(h.calls.filter(c => c.method === owner).map(c => c.requested?.documentVersion)).toEqual([1, 2]);
+      expect(h.calls.some(c => c.method === keys)).toBe(false);
+    } finally { await h.dispose(); }
+  });
+
+  test("a refresh cancels ownership while typing but the new owner answers the same URI request", async () => {
+    const h = fixture();
+    const replacement = new CancellationTokenSource();
+    let finish!: () => void;
+    const delayed = new Promise<void>(resolve => { finish = resolve; });
+    try {
+      const queued = h.read();
+      await h.change();
+      h.respond(async () => {
+        await delayed;
+        return { ...answer, relatedSources: { ...paired, resultId: "obsolete", documentVersion: 2 } };
+      });
+      const old = expect(h.current()).rejects.toMatchObject({ code: LSPErrorCodes.RequestCancelled });
+      h.primary.cancel();
+      h.respond(async () => ({ ...answer, relatedSources: { ...paired, documentVersion: 2 } }));
+      await h.current(new ActiveTemplateOwnership(h.doc as never, replacement.token));
+      finish();
+      await old;
+      h.release();
+      expect(await queued).toEqual(paired);
+      expect(h.calls.filter(c => c.method === owner).map(c => c.requested?.documentVersion)).toEqual([2, 2]);
+      expect(h.calls.some(c => c.method === keys)).toBe(false);
+    } finally { finish(); replacement.dispose(); await h.dispose(); }
+  });
+
+  test("following a synchronized change cannot extend the key request's own deadline", async () => {
+    vi.useFakeTimers();
+    const h = fixture();
+    try {
+      const queued = h.read();
+      await vi.advanceTimersByTimeAsync(59_995);
+      await h.change();
+      expect(h.calls.map(c => c.method)).toEqual(["textDocument/diagnostic"]);
+      await vi.advanceTimersByTimeAsync(5);
+      h.respond(async () => ({ ...answer, relatedSources: { ...paired, documentVersion: 2 } }));
+      await h.current();
+      expect(await queued).toEqual(fallback);
+      expect(h.calls.map(c => c.method)).toEqual(["textDocument/diagnostic", keys, owner]);
+      expect(h.calls.at(-1)?.requested).toBeUndefined();
+    } finally { await h.dispose(); vi.useRealTimers(); }
+  });
+
+  test.each(["close", "restart", "failed", "in-flight", "prior-version", "during-conversion"] as const)(
+    "a change never makes obsolete or unconfirmed evidence current: %s", async kind => {
+      vi.useFakeTimers();
+      const h = fixture();
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      try {
+        const queued = h.read();
+        if (kind === "close") await h.close(); // same object + later version is still a different presentation
+        if (kind === "restart") h.session.incarnation++;
+        if (kind === "during-conversion") {
+          await h.hover({ ...paired, documentVersion: 1 }, async () => { await h.change(); return true; });
+        } else {
+          const sent = h.change(async () => {
+            if (kind === "failed") throw new Error("failed change");
+            if (kind === "in-flight") await gate;
+          });
+          if (kind === "failed") await expect(sent).rejects.toThrow("failed change");
+          else if (kind !== "in-flight") await sent;
+          h.respond(async () => ({ ...answer, relatedSources: { ...paired, documentVersion: kind === "prior-version" ? 1 : 2 } }));
+          if (kind === "in-flight" || kind === "failed") {
+            const stale = expect(h.current()).rejects.toMatchObject({ code: LSPErrorCodes.ContentModified });
+            await vi.advanceTimersByTimeAsync(4_000);
+            await stale;
+          } else expect(await h.current()).toMatchObject(answer);
+          release();
+          await sent?.catch(() => undefined);
+        }
+        h.release();
+        expect(await queued).toEqual(fallback);
+        expect(h.calls.filter(c => c.method === keys)).toHaveLength(1);
+        expect(h.snapshot().find(r => r.method === keys)?.servedBy).toBeUndefined();
+      } finally { release(); await h.dispose(); vi.useRealTimers(); }
+    },
+  );
+
   test.each(["same", "other", "edit", "expired"] as const)(
     "only the exact startup replacement can carry a still parked key: %s", async kind => {
       vi.useFakeTimers();

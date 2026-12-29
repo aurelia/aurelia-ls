@@ -82,6 +82,7 @@ export function createMiddleware(
   // They say nothing about synchronized buffers or global topology changes.
   let outsideWatchBatches = 0;
   const reads = new EditorReadWindow();
+  const related = new RelatedSourceHandoff(vscode);
   const providers = providerMiddleware(vscode, client, () => inputRevision, () => outsideWatchBatches, nativeOwnership, support);
   let delivery = new EditorReadDelivery(() => inputRevision, client.watches);
   let connection = client.client;
@@ -173,7 +174,7 @@ export function createMiddleware(
   }
   return {
     ...providers,
-    sendRequest: prioritizeEditorReads(vscode, client, reads, contextualRequests(vscode, client, currentDelivery, observeRequest)),
+    sendRequest: prioritizeEditorReads(vscode, client, reads, related, contextualRequests(vscode, client, currentDelivery, observeRequest)),
     provideHover: (doc, pos, token, next) =>
       reads.run(() => deliver("textDocument/hover", doc, token, () => next(doc, pos, token), pos)),
     provideDefinition: (doc, pos, token, next) =>
@@ -212,7 +213,9 @@ export function createMiddleware(
       if (!event.contentChanges.length) return next(event);
       outsideWatchBatches++;
       inputRevision++;
-      return forward(event.document, "change", () => next(event));
+      const sent = forward(event.document, "change", () => next(event));
+      related.follow(event.document, sent);
+      return sent;
     },
     didClose: (document, next) => {
       outsideWatchBatches++;
@@ -325,13 +328,14 @@ function captureEditorTarget(vscode: VscodeApi, client: MiddlewareLanguageClient
   const version = document?.version;
   const language = document?.languageId;
   const lifetime = document && presentationLifetimes.get(document);
-  const sameBuffer = () => raw != null && client.client === raw
-    && (key == null || (document != null && !document.isClosed && document.version === version
+  const samePresentation = () => raw != null && client.client === raw
+    && (key == null || (document != null && !document.isClosed
       && presentationLifetimes.get(document) === lifetime
       && document.languageId === language && document.uri.toString() === key
       && vscode.workspace.textDocuments.includes(document)));
+  const sameBuffer = () => samePresentation() && document?.version === version;
   return {
-    raw, key, incarnation, language, sameBuffer, document,
+    raw, key, incarnation, language, samePresentation, sameBuffer, document,
     retired: () => !raw || incarnation == null || client.client !== raw || client.currentIncarnation(raw, key) !== incarnation,
     current: () => raw != null && incarnation != null && sameBuffer()
       && client.currentIncarnation(raw, key) === incarnation,
@@ -399,11 +403,11 @@ function prioritizeEditorReads(
   vscode: VscodeApi,
   client: MiddlewareLanguageClient,
   reads: EditorReadWindow,
+  related: RelatedSourceHandoff,
   send: NonNullable<Middleware["sendRequest"]>,
 ): NonNullable<Middleware["sendRequest"]> {
   const admission = client.initialConfirmation;
   const diagnostic = prioritizeDiagnostics(vscode, client, reads);
-  const related = new RelatedSourceHandoff(vscode);
   let opening: Promise<boolean> | undefined;
   if (admission) {
     // Let initial diagnostic pulls enter first. A separate cold graph for
@@ -436,8 +440,10 @@ function prioritizeEditorReads(
     // startup deadline. Don't make it wait for decorations or SDK conversion.
     const active = method === AureliaProtocolRequest.SourceOwnership && activeOwnershipRead(params, token);
     const park = method === AureliaProtocolRequest.RelatedFileSources
-      ? related.park(params, token, doc =>
-          captureEditorTarget(vscode, client, { textDocument: { uri: doc.uri.toString() } }, doc).current)
+      ? related.park(params, token, doc => {
+          const owner = captureEditorTarget(vscode, client, { textDocument: { uri: doc.uri.toString() } }, doc);
+          return () => owner.samePresentation() && !owner.retired();
+        })
       : undefined;
     const issue = () => active ? related.send(active, params, p => send(type, p, token, next)) : dispatch();
     // The SDK already chose a connection and synchronized its open documents.
