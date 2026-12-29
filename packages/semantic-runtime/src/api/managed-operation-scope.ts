@@ -12,21 +12,29 @@ const editorCursorFields = new Set([
   'kind', 'sourceFilePath', 'cursor', 'analysisDepth', 'templateAnalysisBreadth', 'diagnosticProjection',
   'includeAuthoringTemplates', 'inquiryProfile', 'appRetention', 'detail', 'applicationEntrypointPolicy',
 ]);
+// Only the editor's one unbounded read, never a continuation or a caller budget.
+const completionFields = new Set(['kind', 'sourceFilePath', 'cursor', 'inquiryProfile', 'appRetention', 'page', 'pagePolicy']);
+const completionPage = new Set(['cursor']);
+const completionPolicy = new Set(['templateCompletions']);
 // A named task cursor has no secondary source, graph override, page or disposal policy.
 // Keep the positional query separate from its optional transport budget.
 const taskCursorFields = new Set(['kind', 'projectKey', 'cursor', 'inquiryProfile', 'appRetention', 'pagePolicy']);
+const taskCheckFields = new Set(['kind', 'projectKey', 'sourceFile', 'page', 'inquiryProfile', 'appRetention', 'pagePolicy']);
+const sourceFields = new Set(['filePath']);
+const pageFields = new Set(['size', 'cursor']);
 const pagePolicyFields = new Set(['maxSize', 'maxRowsJsonBytes']);
 const positionFields = new Set(['filePath', 'line', 'character', 'offset']);
 
 // Neither proposal nor ordinary fallback may re-read a getter, consult a
 // second source selector or inherit an unrelated disposal policy.
-function plainFields(value: object, allowed: ReadonlySet<string>): boolean {
+function plainFields(value: object, allowed: ReadonlySet<string>, request = false): boolean {
   if (isProxy(value) || Object.getPrototypeOf(value) !== Object.prototype) return false;
   return Reflect.ownKeys(value).every(key => {
     if (typeof key !== 'string' || !allowed.has(key)) return false;
     const field = Object.getOwnPropertyDescriptor(value, key);
     return field?.enumerable === true && 'value' in field
-      && (key === 'cursor' || key === 'pagePolicy' || field.value == null || ['string', 'number', 'boolean'].includes(typeof field.value));
+      && (request && (key === 'cursor' || key === 'pagePolicy' || key === 'sourceFile' || key === 'page')
+        || field.value == null || ['string', 'number', 'boolean'].includes(typeof field.value));
   });
 }
 
@@ -69,16 +77,37 @@ export class ManagedSemanticWorkspaceOperationScope {
     try { return invoke(); } finally { this.enteringRequest = undefined; }
   }
 
-  takeFirstCursor(request: SemanticRuntimeAppQueryRequest): SemanticRuntimeAppQueryRequest | null {
+  takeFirstDocumentRead(request: SemanticRuntimeAppQueryRequest): SemanticRuntimeAppQueryRequest | null {
     const first = this.enteringRequest === request;
     this.enteringRequest = undefined;
-    if (!first || (!plainFields(request, editorCursorFields) && !plainFields(request, taskCursorFields))
-      || request.kind !== 'template-cursor-info' || request.cursor == null || !plainFields(request.cursor, positionFields)
+    if (!first || isProxy(request)) return null;
+    // Inspect descriptors before reading a selector. The cursor on a page
+    // is a scalar, not another position or a second choice of source.
+    if (Object.getOwnPropertyDescriptor(request, 'kind')?.value === 'template-completions') {
+      if (!plainFields(request, completionFields, true) || request.inquiryProfile !== 'lsp-cursor'
+        || request.cursor == null || !plainFields(request.cursor, positionFields)
+        || request.page == null || !plainFields(request.page, completionPage) || request.page.cursor != null
+        || request.pagePolicy == null || !plainFields(request.pagePolicy, completionPolicy)
+        || request.pagePolicy.templateCompletions !== 'all') return null;
+      return { ...request, cursor: { ...request.cursor }, page: { ...request.page }, pagePolicy: { ...request.pagePolicy } };
+    }
+    const check = Object.hasOwn(request, 'sourceFile');
+    const allowed = check ? taskCheckFields : Object.hasOwn(request, 'projectKey') ? taskCursorFields : editorCursorFields;
+    if (!plainFields(request, allowed, true)
       || request.pagePolicy != null && !plainFields(request.pagePolicy, pagePolicyFields)) return null;
-    return {
-      ...request, cursor: { ...request.cursor },
-      ...(request.pagePolicy == null ? {} : { pagePolicy: { ...request.pagePolicy } }),
-    };
+    const policy = request.pagePolicy == null ? {} : { pagePolicy: { ...request.pagePolicy } };
+    if (check) {
+      if (request.inquiryProfile !== 'mcp-orientation' || request.projectKey == null
+        || request.kind !== 'app-diagnostics' && request.kind !== 'app-diagnostic-summary'
+        || request.sourceFile == null || !plainFields(request.sourceFile, sourceFields)
+        || request.page != null && !plainFields(request.page, pageFields)) return null;
+      return {
+        ...request, ...policy, sourceFile: { ...request.sourceFile },
+        ...(request.page == null ? {} : { page: { ...request.page } }),
+      };
+    }
+    if (request.kind !== 'template-cursor-info' || request.cursor == null || !plainFields(request.cursor, positionFields)) return null;
+    return { ...request, ...policy, cursor: { ...request.cursor } };
   }
 
   composedEarlierAnswer(): void {

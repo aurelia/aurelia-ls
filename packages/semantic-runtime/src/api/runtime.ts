@@ -610,7 +610,7 @@ interface RoutedAppPreflight extends SemanticAppCachePreflight {
   readonly canonicalRequest: SemanticRuntimeAppQueryRequest;
 }
 
-interface CursorProposal extends RoutedAppPreflight {
+interface DocumentProposal extends RoutedAppPreflight {
   readonly cachedApp: SemanticApp;
   readonly cacheKey: string;
 }
@@ -622,9 +622,9 @@ interface MountedCursorProposal {
   readonly selection: MountedSelection;
 }
 
-/** Mutually exclusive named project paths: propose against an incumbent, or
+/** Mutually exclusive document paths: propose against an incumbent, or
  * do ordinary acquisition with a hint about the first input to recheck. */
-type NamedProjectPreflight = { readonly incumbent: ProjectBootFrame } | { readonly recheck: readonly string[] };
+type DocumentPreflight = { readonly incumbent: ProjectBootFrame } | { readonly recheck: readonly string[] };
 
 type CacheProjection = 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations' | 'editor-inventory';
 
@@ -1903,8 +1903,8 @@ export class SemanticRuntime {
   }
 
   private routeAppQuery(request: SemanticRuntimeAppQueryRequest, hover: boolean): SemanticRuntimeAnswer<unknown> {
-    const cursor = ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)?.takeFirstCursor(request);
-    if (cursor) request = cursor;
+    const first = ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)?.takeFirstDocumentRead(request);
+    if (first) request = first;
     if (hover && request.kind !== SemanticAppQueryKind.TemplateCursorInfo) throw new Error('Hover requires a template cursor.');
     const catalogRow = semanticAppQueryCatalogRow(request.kind);
     const inquiryProfile = normalizeSemanticRuntimeInquiryProfile(
@@ -1916,7 +1916,7 @@ export class SemanticRuntime {
       const result = this.answerWorkspaceQuery(query, refusal, inquiryProfile, request.pagePolicy ?? null, null);
       return refusal ? result : projectSemanticAppQueryContinuations(query, result);
     }
-    if (!isAppWorldFreeAppQuery(request)) return this.answerAppWorldQuery(request, catalogRow, inquiryProfile, cursor != null, hover);
+    if (!isAppWorldFreeAppQuery(request)) return this.answerAppWorldQuery(request, catalogRow, inquiryProfile, first != null, hover);
 
     const plan = this.planOpenApp({
       projectKey: request.projectKey,
@@ -2000,7 +2000,7 @@ export class SemanticRuntime {
     catalogRow: SemanticAppQueryCatalogRow,
     inquiryProfile: SemanticRuntimeInquiryProfile,
     validation?: ComputationReadValidationScope,
-    named?: NamedProjectPreflight,
+    probe?: DocumentPreflight,
   ): SemanticAppOpenPlan {
     return this.planOpenApp({
       projectKey: request.projectKey,
@@ -2018,7 +2018,7 @@ export class SemanticRuntime {
         ...(request.telemetry ?? {}),
         inquiryProfile,
       },
-    }, validation, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request), named);
+    }, validation, appQuerySourceFilePaths(request), appQueryNeedsReferenceFamily(request), probe);
   }
 
   private routedAppPreflight(
@@ -2202,9 +2202,10 @@ export class SemanticRuntime {
   }
 
   /** Repeat the ordinary named selection against a live app, without acquiring inputs.
-   * Neither editor document scopes nor wider compatible graphs qualify for the handoff. */
-  private taskCursorProposal(request: SemanticRuntimeAppQueryRequest): CursorProposal | null {
-    const file = request.cursor?.filePath;
+   * Reuse the ordinary coverage test for another file, never an editor-only scope. */
+  private taskDocumentProposal(request: SemanticRuntimeAppQueryRequest): DocumentProposal | null {
+    const file = request.kind === SemanticAppQueryKind.TemplateCursorInfo
+      ? request.cursor?.filePath : request.sourceFile?.filePath;
     if (typeof request.projectKey !== 'string' || typeof file !== 'string' || !path.isAbsolute(file)
       || file.trim() !== file || !file.endsWith('.html')) return null;
     const project = selectProject(this.workspace.projects, request.projectKey);
@@ -2225,26 +2226,36 @@ export class SemanticRuntime {
     const plan = this.planRoutedApp(
       request, semanticAppQueryCatalogRow(request.kind), 'mcp-orientation', undefined, { incumbent: frame },
     );
-    const cacheKey = appCacheKey(plan);
-    const app = this.appsByCacheKey.get(cacheKey);
-    if (!app || app.analysisGenerationReference !== admitted.computationAuthority || plan.planningReads.length) return null;
-    return {
-      cachedApp: app, cacheKey, plan, usingWiderGraph: false,
-      canonicalRequest: canonicalizeRuntimeAppQueryRequest(frame, request),
-    };
+    if (plan.planningReads.length) return null;
+    // The full app can already include the second mounted template. Do not infer this
+    // from a filename or one matching component. Prove coverage in the issuing app.
+    const expected = appCacheKey(plan);
+    for (const [cacheKey, app] of this.appsByCacheKey) {
+      if (app.analysisGenerationReference !== admitted.computationAuthority) continue;
+      if (cacheKey !== expected && !app.canProposeDocument(plan)) return null;
+      return {
+        cachedApp: app, cacheKey, plan, usingWiderGraph: cacheKey !== expected,
+        canonicalRequest: bindProjectQueryPage(
+          this.pageIncarnation, frame, canonicalizeRuntimeAppQueryRequest(frame, request), request.pagePolicy,
+        ),
+      };
+    }
+    return null;
   }
 
   /** Reuse a previous document selection, never an answer or a previous
    * validation. No new project, app or template may be acquired on this path. */
-  private cursorProposal(
+  private documentProposal(
     request: SemanticRuntimeAppQueryRequest,
     hover: boolean,
-  ): CursorProposal | MountedCursorProposal | null {
-    if (request.kind !== SemanticAppQueryKind.TemplateCursorInfo || request.appRetention !== 'retain-app'
-      || this.activeAnalysisTransactions.size || this.activePlanningReadCollectors.length) return null;
-    if (!hover && request.inquiryProfile === 'mcp-orientation') return this.taskCursorProposal(request);
-    if (request.inquiryProfile !== 'lsp-cursor' || request.includeAuthoringTemplates !== true
-      || request.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation || request.projectKey != null
+  ): DocumentProposal | MountedCursorProposal | null {
+    if (request.appRetention !== 'retain-app' || this.activeAnalysisTransactions.size || this.activePlanningReadCollectors.length) return null;
+    if (!hover && request.inquiryProfile === 'mcp-orientation') return this.taskDocumentProposal(request);
+    const menu = request.kind === SemanticAppQueryKind.TemplateCompletions;
+    if (!menu && request.kind !== SemanticAppQueryKind.TemplateCursorInfo) return null;
+    // takeFirstDocumentRead admits only the editor's complete list with default analysis depth.
+    if (request.inquiryProfile !== 'lsp-cursor' || request.projectKey != null
+      || (!menu && (request.includeAuthoringTemplates !== true || request.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation))
       || request.templateAnalysisBreadth != null && request.templateAnalysisBreadth !== SemanticTemplateAnalysisBreadth.ResourceLocal
       || request.applicationEntrypointPolicy != null && request.applicationEntrypointPolicy !== SemanticApplicationEntrypointPolicy.RequireSingleGraph
       || request.telemetry != null || request.routerComparison != null || request.sourceFilePath == null
@@ -2281,7 +2292,10 @@ export class SemanticRuntime {
         const admitted = this.appAnalysisComputations.authorityFor(project.projectKey).committed();
         if (!admitted?.currentnessWitness.isCurrent()
           || admitted.computationAuthority !== app.analysisGenerationReference) return null;
-        const canonicalRequest = canonicalizeRuntimeAppQueryRequest(plan.project, request);
+        const canonical = canonicalizeRuntimeAppQueryRequest(plan.project, request);
+        const canonicalRequest = menu
+          ? bindProjectQueryPage(this.pageIncarnation, plan.project, canonical, request.pagePolicy) as SemanticRuntimeAppQueryRequest
+          : canonical;
         if (editorTemplateSubject(plan, canonicalRequest) !== plan.documentDemand.subject) continue;
         return { cachedApp: app, cacheKey, plan, canonicalRequest, usingWiderGraph: cacheKey !== appCacheKey(plan) };
       }
@@ -2304,7 +2318,7 @@ export class SemanticRuntime {
     const acquire = (recheck?: readonly string[]) =>
       this.routedAppPreflight(request, catalogRow, inquiryProfile, recheck);
     const preflight = observeSemanticRuntimePhase('app-preflight', () => {
-      const proposal = managedEntry ? this.cursorProposal(request, hover) : null;
+      const proposal = managedEntry ? this.documentProposal(request, hover) : null;
       return proposal ? { proposal } : { ordinary: acquire() };
     });
     const answer = (plan: RoutedAppPreflight, coverage?: AnalysisClaimInputs['requireInputCoverage']) =>
@@ -2334,7 +2348,7 @@ export class SemanticRuntime {
       }
     } catch (error) {
       if (!checking || !generation.isCurrent() || !rejectedInputProof(checking, error)) throw error;
-      if (inquiryProfile === 'mcp-orientation') recheck = error.changedReadKeys;
+      recheck = error.changedReadKeys;
     }
     // Nothing reached the caller. A changed input can require a different
     // workspace, not just another app. Never reacquire across that boundary
@@ -2507,7 +2521,10 @@ export class SemanticRuntime {
           this.diagnosticPlans.set(app, { ...plan, telemetry: null });
         }
         this.rememberDiagnostic(plan.project, plan.documentDemand.subject, app, cachedBefore != null);
-      } else if (managedEntry && !requireInputCoverage && canonicalRequest.kind === SemanticAppQueryKind.TemplateCursorInfo
+      } else if (managedEntry && !requireInputCoverage
+        // A first menu can seed a fresh app, not displace a sibling's last cursor.
+        && (canonicalRequest.kind === SemanticAppQueryKind.TemplateCursorInfo
+          || canonicalRequest.kind === SemanticAppQueryKind.TemplateCompletions && !this.cursorPlans.has(app))
         && plan.planningReads.length === 0 && plan.analysisDepth === SemanticAppAnalysisDepth.BindingObservation) {
         this.cursorPlans.set(app, { ...plan, telemetry: null });
       }
@@ -2934,9 +2951,9 @@ export class SemanticRuntime {
     validationScope?: ComputationReadValidationScope,
     sourceFilePaths: readonly string[] = [],
     projectWideAuthoring = false,
-    // Only the speculative named cursor can plan against an already selected frame.
+    // Only a speculative named document can plan against an already selected frame.
     // It may read the exact installed app, never acquire or publish from this plan.
-    named?: NamedProjectPreflight,
+    probe?: DocumentPreflight,
   ): SemanticAppOpenPlan {
     const planningReads = new Map<string, SemanticRuntimeProjectInputRead>();
     this.activePlanningReadCollectors.push(planningReads);
@@ -2955,13 +2972,16 @@ export class SemanticRuntime {
       }
       const projectSelectionSourceFilePath = sourceFilePath ?? nominatedEntrySourceFilePath;
       const requestedAuthoringSourceFiles = normalizeAuthoringTemplateSourceFiles(options.authoringTemplateSourceFiles);
+      // A rejected claim suggests which pull to issue first; only the selected
+      // generation can recheck it. A match still requires ordinary validation.
+      const recheck = probe && 'recheck' in probe ? probe.recheck : undefined;
       const project = options.projectKey != null
-        ? named && 'incumbent' in named
-          ? named.incumbent
-          : this.captureProject(selectProject(this.workspace.projects, options.projectKey), validationScope, named?.recheck)
+        ? probe && 'incumbent' in probe
+          ? probe.incumbent
+          : this.captureProject(selectProject(this.workspace.projects, options.projectKey), validationScope, recheck)
         : projectSelectionSourceFilePath == null
           ? this.selectDefaultProject(validationScope)
-          : this.captureProject(this.selectProjectForSourceFile(projectSelectionSourceFilePath), validationScope);
+          : this.captureProject(this.selectProjectForSourceFile(projectSelectionSourceFilePath), validationScope, recheck);
       const sourcePathReadScope = project.inputGeneration.createReadScope(
         `semantic-app-open-source-path:${this.nextAnalysisReadScopeOrdinal++}`,
       );
@@ -4680,6 +4700,21 @@ export class SemanticApp {
     validationScope?: ComputationReadValidationScope,
     projection?: CacheProjection,
   ): boolean {
+    return this.matchesCacheRequest(plan, () => this.isCurrent(validationScope), projection);
+  }
+
+  /** @internal Selection only. A task may try the current issuer, not serve
+   * an answer without the input barrier, claim validation and managed delivery. */
+  canProposeDocument(plan: SemanticAppOpenPlan): boolean {
+    return !this.committedEmission.templates.runtimeScope
+      && this.matchesCacheRequest(plan, () => this.appGeneration.currentnessWitness.isCurrent());
+  }
+
+  private matchesCacheRequest(
+    plan: SemanticAppOpenPlan,
+    checkIssuer: () => boolean,
+    projection?: CacheProjection,
+  ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     const scope = this.committedEmission.templates.runtimeScope;
     if (scope && projection !== 'editor-ownership' && projection !== 'editor-limitations' && projection !== 'editor-inventory'
@@ -4697,7 +4732,7 @@ export class SemanticApp {
       || (plan.includeCompilerOccurrencePrecedents && !this.cacheRequest.includeCompilerOccurrencePrecedents)
       || this.cacheRequest.nominatedEntryIdentityKey !== (plan.nominatedEntry?.identityKey ?? null)
       || this.cacheRequest.conventionTransformAdmissionsIdentityKey !== plan.conventionTransformAdmissionsIdentityKey
-      || !this.isCurrent(validationScope)
+      || !checkIssuer()
     ) {
       return false;
     }

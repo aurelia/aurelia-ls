@@ -365,3 +365,178 @@ test('named task admission does not widen a cursor, spend another reader’s tur
     }))).rejects.toThrow(/neither an exact project admission/);
   } finally { await close(); }
 }, 60_000);
+
+test('another mounted document and a named check page prove their own inputs without reacquiring the app', async () => {
+  let reads = 0;
+  const { session, app, filePath, inputs, close, save } = fixture(() => { reads++; });
+  const peer = path.join(app.root, 'peer.html');
+  const view = '<i>${invoice.total} ${firstMissing} ${secondMissing}</i>';
+  app.save('peer.html', view);
+  app.save('app.html', template + '<peer-view></peer-view>');
+  app.save('app.ts', owner.replace("@customElement({ name: 'invoice-view', template })", `
+    import peer from './peer.html';
+    @customElement({ name: 'peer-view', template: peer }) class Peer { invoice!: Invoice; }
+    @customElement({ name: 'invoice-view', template, dependencies: [Peer] })`) + bootstrap);
+  try {
+    const projectKey = await session.run(({ runtime }) =>
+      runtime.authoredSourceOwnership({ sourceFilePath: filePath }).value.owners[0]!.projectKey);
+    const task = { projectKey, inquiryProfile: 'mcp-orientation', appRetention: 'retain-app' } as const;
+    const cursor = { filePath: peer, line: 0, character: view.indexOf('total') + 1 };
+    const check = (file: string, token?: string) => ({
+      ...task, kind: 'app-diagnostics', sourceFile: { filePath: file },
+      page: { size: 1, cursor: token }, pagePolicy: { maxSize: 20, maxRowsJsonBytes: 8192 },
+    } as const);
+    await session.run(({ runtime }) => runtime.answerAppQuery(check(filePath)));
+    const member = () => session.run(({ runtime }) =>
+      runtime.answerAppQuery({ ...task, kind: 'template-cursor-info', cursor }));
+    reads = 0;
+    expect(await member()).toMatchObject({ value: { selectedMember: { name: 'total', typeDisplay: 'number' } } });
+    expect(reads).toBe(2);
+
+    reads = 0;
+    const page = await session.run(({ runtime }) => runtime.answerAppQuery(check(peer)));
+    expect(page.page).toMatchObject({ returnedRows: 1, totalRows: 2, nextCursor: expect.any(String) });
+    expect(reads).toBe(2);
+    const more = check(peer, page.page!.nextCursor!);
+    reads = 0;
+    await session.run(async ({ runtime }) => {
+      const answer = await runtime.answerAppQuery(more);
+      expect(answer).toMatchObject({ result: 'answered', page: { returnedRows: 1, exhausted: true },
+        value: { rows: [{ source: { path: 'peer.html', start: view.indexOf('secondMissing') } }] } });
+      expect(reads).toBe(1); // before mapping, not a bypass of the claim
+    });
+    expect(reads).toBe(2);
+
+    save('string');
+    // A changed but equally wide declaration need not change the two diagnostic rows.
+    // It still revokes the old page; never rebind it to a new issuer.
+    expect(await session.run(({ runtime }) => runtime.answerAppQuery(more))).toMatchObject({
+      result: 'invalid', page: { returnedRows: 0, cursorProblem: { kind: 'stale' } },
+    });
+    expect(await member()).toMatchObject({ value: { selectedMember: { name: 'total', typeDisplay: 'string' } } });
+    let mapped = 0;
+    await expect(session.run(async ({ runtime }) => {
+      const result = await runtime.answerAppQuery(check(peer));
+      mapped++;
+      save('number');
+      return result;
+    })).rejects.toMatchObject({ reason: 'analysis-basis-changed' });
+    expect(mapped).toBe(1);
+    expect(await member()).toMatchObject({ value: { selectedMember: { name: 'total', typeDisplay: 'number' } } });
+    expect(inputs.currentEventSequence).toBe(0);
+  } finally { await close(); }
+}, 90_000);
+
+test('an MCP check borrows only a plain first file request, never a project, another selector or an accessor', async () => {
+  let reads = 0;
+  const { session, filePath, close } = fixture(() => { reads++; });
+  try {
+    const projectKey = await session.run(({ runtime }) =>
+      runtime.authoredSourceOwnership({ sourceFilePath: filePath }).value.owners[0]!.projectKey);
+    const request = {
+      projectKey, inquiryProfile: 'mcp-orientation', appRetention: 'retain-app',
+      kind: 'app-diagnostic-summary', sourceFile: { filePath }, page: { size: 1 },
+    } as const;
+    const check = async (extra: object) => {
+      reads = 0;
+      const result = await session.run(({ runtime }) => runtime.answerAppQuery({ ...request, ...extra }));
+      expect(result.result).toBe('answered');
+      return reads;
+    };
+    await check({});
+    expect(await check({})).toBe(2);
+    expect(await check({ page: { get size() { return 1; } } })).toBeGreaterThan(2);
+    expect(await check({ sourceFile: new Proxy({ filePath }, {}) })).toBeGreaterThan(2);
+    expect(await check({ sourceFilePath: filePath })).toBeGreaterThan(2);
+    reads = 0;
+    await session.run(({ runtime }) => {
+      runtime.appQueryCatalog();
+      return runtime.answerAppQuery(request);
+    });
+    expect(reads).toBeGreaterThan(2);
+    expect(await check({ sourceFile: undefined })).toBeGreaterThan(2);
+  } finally { await close(); }
+}, 60_000);
+
+test('a document menu borrows the selection, not the pre-edit list or the previous validation', async () => {
+  let reads = 0;
+  const { session, ask, filePath, billing, diagnostics, hover, save, inputs, close } = fixture(() => { reads++; });
+  const menu = {
+    kind: 'template-completions', sourceFilePath: filePath, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    cursor: { filePath, line: 0, character: template.indexOf('total') },
+    page: { cursor: undefined }, pagePolicy: { templateCompletions: 'all' },
+  } as const;
+  const choices = (typeDisplay: string) => ({
+    result: 'answered', page: null, value: { candidates: expect.arrayContaining([
+      expect.objectContaining({ name: 'total', typeDisplay, edit: expect.objectContaining({ newText: 'total' }) }),
+      expect.objectContaining({ name: 'region', typeDisplay: 'string' }),
+    ]) },
+  });
+  const query = () => session.run(({ runtime }) => runtime.answerAppQuery(menu));
+  try {
+    expect((await ask(diagnostics)).value).toMatchObject(missing);
+    reads = 0;
+    await session.run(async ({ runtime, readSourceText }) => {
+      const answer = await runtime.answerAppQuery(menu);
+      expect(answer).toMatchObject(choices('number'));
+      expect(readSourceText(billing)).toBe(model('Invoice', 'number'));
+      expect(reads).toBe(1); // claim; no broad acquisition
+    });
+    expect(reads).toBe(2); // independent delivery
+
+    save('string', true);
+    expect(await query()).toMatchObject(choices('string'));
+    reads = 0;
+    expect(await session.run(({ runtime }) => runtime.answerAppQuery(hover('total'))))
+      .toMatchObject(card('total', 'string', 'archive.d.ts'));
+    expect(reads).toBe(2); // the menu's fallback admitted this selection
+
+    let mapped = 0;
+    await expect(session.run(async ({ runtime }) => {
+      expect(await runtime.answerAppQuery(menu)).toMatchObject(choices('string'));
+      mapped++;
+      save('number');
+    })).rejects.toMatchObject({ reason: 'analysis-basis-changed' });
+    expect(mapped).toBe(1);
+    expect(await query()).toMatchObject(choices('number'));
+    expect(inputs.currentEventSequence).toBe(0);
+  } finally { await close(); }
+}, 60_000);
+
+test('a document menu proposal never takes a caller page, transport budget or second answer', async () => {
+  let reads = 0;
+  const { session, ask, filePath, diagnostics, close } = fixture(() => { reads++; });
+  const menu = {
+    kind: 'template-completions', sourceFilePath: filePath, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    cursor: { filePath, line: 0, character: template.indexOf('total') },
+    page: { cursor: undefined }, pagePolicy: { templateCompletions: 'all' },
+  } as const;
+  try {
+    await ask(diagnostics);
+    const ordinary = { totalRows: 2, returnedRows: 1 };
+    reads = 0;
+    const first = await session.run(({ runtime }) => runtime.answerAppQuery({ ...menu, page: { size: 1 } }));
+    expect(first.page).toMatchObject(ordinary);
+    expect(first.page?.nextCursor).toBeTruthy();
+    expect(reads).toBeGreaterThan(2);
+    reads = 0;
+    const second = await session.run(({ runtime }) => runtime.answerAppQuery({
+      ...menu, page: { cursor: first.page!.nextCursor, size: 1 },
+    }));
+    expect(second.page).toMatchObject({ ...ordinary, exhausted: true });
+    expect(reads).toBeGreaterThan(2);
+    reads = 0;
+    const limited = await session.run(({ runtime }) => runtime.answerAppQuery({
+      ...menu, pagePolicy: { ...menu.pagePolicy, maxSize: 1 },
+    }));
+    expect(limited.page).toMatchObject(ordinary);
+    expect(reads).toBeGreaterThan(2);
+    reads = 0;
+    const all = await session.run(({ runtime }) => {
+      runtime.appQueryCatalog();
+      return runtime.answerAppQuery(menu);
+    });
+    expect(all.page).toBeNull();
+    expect(reads).toBeGreaterThan(2);
+  } finally { await close(); }
+}, 60_000);
