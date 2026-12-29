@@ -158,3 +158,65 @@ test('overlay diagnostics keep authored offsets and observe a newly available ty
     expect(await read()).toMatchObject({ value: { rows: [{ typeScriptDiagnosticCode: 2345 }] } });
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
+
+test('share exact project scripts with template checkers without sharing augmented answers', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  save('app.ts', `import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customElement({ name: 'board-app', template }) export class Board { count = 0; }
+    new Aurelia().register(StandardConfiguration).app({ host: document.body, component: Board }).start();`);
+  save('app.html', '<p>${count}</p>');
+  save('model.ts', 'export interface Warm { id: number } export interface Cold { id: number }');
+  for (const name of ['Warm', 'Cold']) {
+    save(name.toLowerCase() + '.ts', `import type { ${name} } from './model';
+      declare const value: ${name}; export const result = value.tag;`);
+  }
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    const app = await runtime.openApp();
+    const base = app.emission.typeSystem;
+    const builder = new TypeSystemProjectBuilder(base.programSources);
+    const overlay = (text: string, templateDiagnosticsOnly = true) => builder.build(app.project, app.emission.evaluation, {
+      templateImportBase: base, templateDiagnosticsOnly,
+      overlaySources: [{
+        ...new TypeSystemOverlaySourceBuilder({
+          kind: 'semantic-checker-surface', originKey: 'view', fileName: path.join(root, 'view.ts'),
+          compilerContextFile: path.join(root, 'app.ts'),
+        }).appendLine(text).build(),
+        declarationImportsOnly: true,
+      }],
+    });
+    function answer(project: typeof base, file: string) {
+      const source = project.readProgramSourceFileByProjectPath(file)!;
+      const module = project.checker.getSymbolAtLocation(source)!;
+      const result = project.checker.getExportsOfModule(module).find(s => s.name === 'result')!;
+      return {
+        type: project.checker.typeToString(project.checker.getTypeOfSymbolAtLocation(result, source)),
+        codes: project.program.getSemanticDiagnostics(source).map(d => d.code),
+      };
+    }
+    const original = overlay('export {};');
+    const missing = { type: 'any', codes: [2339] };
+    expect(answer(base, 'warm.ts')).toEqual(missing);
+    expect(answer(original, 'warm.ts')).toEqual(missing);
+    const augmented = overlay(`import type { Warm } from './model.ts';
+      declare module './model.ts' { interface Warm { tag: string } interface Cold { tag: boolean } }`);
+    expect(answer(augmented, 'warm.ts')).toEqual({ type: 'string', codes: [] });
+    expect(answer(augmented, 'cold.ts')).toEqual({ type: 'boolean', codes: [] });
+    const standalone = overlay('export {};', false);
+    for (const project of [base, original, standalone]) {
+      expect(project.checker).not.toBe(augmented.checker);
+      expect(answer(project, 'cold.ts')).toEqual(missing);
+      expect(answer(project, 'warm.ts')).toEqual(missing);
+    }
+    for (const file of ['model.ts', 'warm.ts', 'cold.ts']) {
+      const current = base.readProgramSourceFileByProjectPath(file)!;
+      expect(current).not.toBeNull();
+      expect(original.readProgramSourceFileByProjectPath(file)).toBe(current);
+      expect(augmented.readProgramSourceFileByProjectPath(file)).toBe(current);
+      expect(standalone.readProgramSourceFileByProjectPath(file)).not.toBe(current);
+    }
+    expect(augmented.readProgramSourceFileByProjectPath('view.ts')).not.toBe(original.readProgramSourceFileByProjectPath('view.ts'));
+    expect(answer(augmented, 'cold.ts')).toEqual({ type: 'boolean', codes: [] });
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);

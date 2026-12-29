@@ -1,6 +1,7 @@
 import type { ProjectCompilerConfiguration } from '../boot/project-compiler-options.js';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
 import type {
   ProjectBootFrame,
@@ -31,6 +32,7 @@ import { ProjectModuleResolver, type ProjectPackageEdge, type ProjectPackageSele
 import { typeSystemProjectOptions } from './project-options.js';
 import {
   diffCompilerHostSourceFileCacheStats,
+  sameScriptPackage,
   sharedCompilerHostSourceFileCache,
   type TypeSystemCompilerHostSourceFileCacheStats,
 } from './compiler-host-source-file-cache.js';
@@ -953,7 +955,13 @@ export class TypeSystemProjectBuilder {
     const overlaySourcePaths = normalizedTypeSystemPathSet(overlaySourcesByPath.keys());
 
     const moduleResolver = createTypeSystemModuleResolver(project, options, inputReadScope, overlaySourcesByPath);
-    const templateImports = templateImportFileNames(buildOptions.templateImportBase, config);
+    const templateImports = templateImportFiles(
+      buildOptions.templateImportBase, config, options,
+      buildOptions.templateDiagnosticsOnly && buildOptions.overlaySources?.length
+        && buildOptions.overlaySources.every(file => file.declarationImportsOnly)
+        ? sourceFiles.byPath
+        : undefined,
+    );
     const host = measureTypeSystemProjectPhase(
       phases,
       'compiler-host',
@@ -1627,22 +1635,38 @@ function createTypeSystemModuleResolver(
   });
 }
 
+// Only a directly parsed TS script from this host is eligible. A redirect wrapper, evaluator tree,
+// JS file or generated overlay has no entry. Do not retain a Program, checker or input host here.
+const programScriptParses = new WeakMap<ts.SourceFile, {
+  readonly fileName: string;
+  readonly jsDocParsingMode: ts.JSDocParsingMode | undefined;
+}>();
+
+type TemplateImportFiles = ReadonlyMap<string, string | ts.SourceFile>;
+
 // A sibling's generated import must not introduce a new declaration (and
 // possibly a global augmentation) into the selected template's Program.
 // Match the exact configured checker even when a rebind replaced its config
-// object. Retain only file names in the new host, not the previous Program.
-function templateImportFileNames(
+// object. Keep only the name unless this template checker can also use its exact script.
+function templateImportFiles(
   base: TypeSystemProject | undefined,
   config: ProjectCompilerConfiguration | null,
-): ReadonlyMap<string, string> | null {
+  options: ts.CompilerOptions,
+  evaluated: ReadonlyMap<string, ts.SourceFile> | undefined,
+): TemplateImportFiles | null {
   if (base == null) return null;
   const owner = config == null ? base : base.diagnosticPrograms().find(candidate =>
     candidate.configFilePath != null && sameTypeSystemSourcePath(candidate.configFilePath, config.configFilePath));
-  const files = new Map<string, string>();
+  const files = new Map<string, string | ts.SourceFile>();
   if (owner != null) {
+    // Rebinding can replace the options object. Require equal compiler settings, not just an equal target.
+    const share = evaluated && isDeepStrictEqual(owner.program.getCompilerOptions(), options);
     for (const source of owner.program.getSourceFiles()) {
       if (!owner.readOverlaySourceForProgramSourceFile(source)) {
-        files.set(canonicalTypeSystemPath(source.fileName), source.fileName);
+        const key = canonicalTypeSystemPath(source.fileName);
+        files.set(key, share && evaluated.get(key)?.text === source.text && programScriptParses.has(source)
+          ? source
+          : source.fileName);
       }
     }
   }
@@ -1650,12 +1674,13 @@ function templateImportFileNames(
 }
 
 function resolveTemplateImport(
-  files: ReadonlyMap<string, string>,
+  files: TemplateImportFiles,
   containingFile: string,
   specifier: string,
 ): ts.ResolvedModuleWithFailedLookupLocations {
   const target = path.resolve(path.dirname(containingFile), specifier);
-  const resolvedFileName = files.get(canonicalTypeSystemPath(target));
+  const file = files.get(canonicalTypeSystemPath(target));
+  const resolvedFileName = typeof file === 'string' ? file : file?.fileName;
   if (resolvedFileName == null) return { resolvedModule: undefined };
   const extension = /\.d\.[cm]?ts$/iu.exec(resolvedFileName)?.[0] ?? path.extname(resolvedFileName);
   return { resolvedModule: { resolvedFileName, extension } };
@@ -1668,7 +1693,7 @@ function createTypeSystemCompilerHost(
   projectRootDir: string,
   inputReadScope: SemanticRuntimeProjectInputReadScope,
   moduleResolver: ProjectModuleResolver,
-  templateImports: ReadonlyMap<string, string> | null,
+  templateImports: TemplateImportFiles | null,
 ): ts.CompilerHost {
   const inputHost = inputReadScope.host;
   const compilerHost = ts.createCompilerHost(options, true);
@@ -1710,6 +1735,7 @@ function createTypeSystemCompilerHost(
   // It is not in CompilerHost's public declarations. Recheck both hits and misses under
   // this receipt; a reused Program otherwise inherits old library paths without probing.
   Object.assign(compilerHost, { hasInvalidatedLibResolutions: () => true });
+  const matchedPackages = new WeakMap<object, object>();
   compilerHost.getSourceFile = (
     fileName,
     languageVersionOrOptions,
@@ -1720,16 +1746,25 @@ function createTypeSystemCompilerHost(
     const overlay = overlaySourcesByPath.get(key);
     const existing = overlay ?? byPath.get(key);
     if (existing != null) {
-      // Parse overlays here, not when indexing their text. Do not reuse the evaluator AST: moduleDetection,
-      // impliedNodeFormat, and external-module indicators belong to the Program epoch. Checker-facing evaluator nodes
-      // cross this identity boundary through TypeSystemProject's exact file/path + kind/span remapping.
-      return ts.createSourceFile(
-        fileName,
-        existing.text,
-        languageVersionOrOptions,
-        true,
-        overlay?.scriptKind ?? scriptKindForTypeSystemPath(fileName),
-      );
+      // Same-script sharing as in a TS document registry, but only from this template's current
+      // base. Bindings may be shared; types, signatures, diagnostics and resolutions may not.
+      // Keep evaluator ASTs separate and always parse generated overlays in this Program.
+      const input = languageVersionOrOptions;
+      const script = overlay == null ? templateImports?.get(key) : undefined;
+      if (!shouldCreateNewSourceFile && typeof script === 'object' && typeof input === 'object') {
+        const parsed = programScriptParses.get(script);
+        if (parsed?.fileName === fileName && script.fileName === fileName
+          && input.languageVersion === script.languageVersion && input.impliedNodeFormat === script.impliedNodeFormat
+          && input.jsDocParsingMode === parsed.jsDocParsingMode
+          && sameScriptPackage(script, input, matchedPackages)) return script;
+      }
+      const kind = overlay?.scriptKind ?? scriptKindForTypeSystemPath(fileName);
+      const source = ts.createSourceFile(fileName, existing.text, input, true, kind);
+      if (templateImports == null && overlay == null && typeof input === 'object'
+        && (kind === ts.ScriptKind.TS || kind === ts.ScriptKind.TSX)) {
+        programScriptParses.set(source, { fileName, jsDocParsingMode: input.jsDocParsingMode });
+      }
+      return source;
     }
     // Structural reuse can request the same dependencies again while rebuilding.
     // Keep the host and parse-policy checks, not another digest of each file.
