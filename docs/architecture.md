@@ -185,6 +185,33 @@ Aurelia framework symbols or facets; it does not replace product vocabulary or
 prove whole-class parity. Atlas reads these links and the surrounding source as
 maintainer navigation evidence.
 
+## What survives a binding edit?
+
+Suppose a component imports `view` from `./invoice.html` and passes it to
+`@customElement({ name: 'invoice-view', template: view })`. Editing
+`amount` to `total` changes the markup, its source spans and the binding to
+check. It needn't change which components the application registers.
+
+The [evaluator](../packages/semantic-runtime/src/evaluation/project-evaluation.ts)
+checks where the imported value went. Passing it directly to the decorator
+is different from also reading `view.includes(...)` to choose a registration.
+In the second case the text is application data. The old declarations can't
+justify the new answer.
+
+Even when the text is only markup, recognizing a declaration can execute
+code. The [recognition pass](../packages/semantic-runtime/src/resources/resource-recognition-project-pass.ts)
+tracks which sources drove that work, including reads of inherited metadata.
+On an eligible edit it repeats those reads in order in the new evaluation.
+A possible write through an unresolved branch matters even if the evaluator
+never saw a completed assignment.
+
+The [replacement definitions](../packages/semantic-runtime/src/resources/template-renewal.ts)
+carry current markup and source locations. The kernel checks the changed
+inputs, remaining dependencies and output ownership before publication.
+If the checks fail after execution, the runtime discards the attempt rather
+than continuing from a partially used evaluator. Application configuration,
+activation and downstream checks still run with current evidence.
+
 ## Managed sessions and currentness
 
 A bare `SemanticRuntime` represents one resolved source-world snapshot. That is
