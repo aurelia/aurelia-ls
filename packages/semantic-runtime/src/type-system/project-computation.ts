@@ -1,3 +1,4 @@
+import { acquireWithRebaseProof } from '../kernel/project-input.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import { observeSemanticRuntimePhase } from '../telemetry/phase.js';
 import {
@@ -321,19 +322,22 @@ export class TypeSystemProjectComputationService implements KernelStoreSidecarIn
   /**
    * Hand a new checker straight from its validating commit to an unpublished app candidate.
    * The app observes the generation, not this handoff, and must prove it again at its own commit,
-   * including any lazy inputs added by construction. A reusable Program has no such adjacent
-   * commit: always finish the ordinary acquisition proof, even for an equivalent rebase.
+   * including any lazy inputs added by construction. For a reusable Program, finish the
+   * acquisition proof here: a pull made by this rebase can serve as its own sample, but
+   * leaves that were already present in the input generation still need validation.
    */
   acquireForAppCandidate(
     project: ProjectBootFrame,
     evaluation: StaticProjectEvaluationGeneration<null>,
     validationScope: ComputationReadValidationScope,
   ) {
-    const access = this.acquire(project, evaluation, validationScope);
-    const typeSystem = access.kind === TypeSystemProjectAcquisitionKind.Computed
-      ? access.generation.readCommittedProject()
-      : access.readProject();
-    return { generation: access.generation, typeSystem, profile: acquisitionProfile(access, typeSystem) };
+    return acquireWithRebaseProof(project.inputGeneration, validationScope, () => {
+      const access = this.acquire(project, evaluation, validationScope);
+      const typeSystem = access.kind === TypeSystemProjectAcquisitionKind.Computed
+        ? access.generation.readCommittedProject()
+        : access.readProject();
+      return { generation: access.generation, typeSystem, profile: acquisitionProfile(access, typeSystem) };
+    });
   }
 
   acquire(

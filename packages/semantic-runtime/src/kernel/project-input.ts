@@ -346,6 +346,38 @@ const PUSH_OBSERVED_CURRENTNESS: SemanticRuntimeProjectInputPushObservedCurrentn
 // no editor reference or callback. A revoked grant can never become current.
 const existenceGrants = new WeakMap<SemanticRuntimeProjectInputPushObservedCurrentness, boolean>();
 
+// A checker rebind must recapture missing leaves in the new generation.
+// Those exact pulls can also be the first observation in the synchronous
+// acquisition proof. No generation, publication or answer inherits approval.
+// An independent proof can observe a different value during rebase.
+// This is only a reason to pull again: the value may have reverted.
+// Only a newly-created read can ever make a first handoff.
+const contradicted = new WeakSet<SemanticRuntimeProjectInputRead>();
+const recaptures = new WeakMap<ComputationReadValidationScope, {
+  readonly target: SemanticRuntimeProjectInputGeneration;
+  readonly sampled: Set<SemanticRuntimeProjectInputRead>;
+} | null>();
+
+/** @internal Used only while acquiring a checker for an unissued app candidate. */
+export function acquireWithRebaseProof<T>(
+  target: SemanticRuntimeProjectInputGeneration,
+  proof: ComputationReadValidationScope,
+  acquire: () => T,
+): T {
+  if (recaptures.has(proof)) {
+    // Reentrant acquisition does not own the first caller's samples.
+    // End the shortcut for both callers; ordinary validation remains.
+    recaptures.set(proof, null);
+    return acquire();
+  }
+  recaptures.set(proof, { target, sampled: new Set() });
+  try {
+    return acquire();
+  } finally {
+    recaptures.delete(proof);
+  }
+}
+
 // Never a validity result. These physical samples belong only to one
 // immediate sequence, not even to other checks in the same scope.
 const samples = new WeakMap<object, {
@@ -378,6 +410,10 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
 
   validate(scope?: ComputationReadValidationScope): ComputationReadValidation {
     if (!this.currentnessWitness.isCurrent()) return this.revoked();
+    if (scope && recaptures.get(scope)?.sampled.delete(this) && !contradicted.has(this)
+      && this.authority.currentEventSequence === this.observedEventSequence) {
+      return { isCurrent: true, currentRevision: this.observedRevision, changedFacets: [] };
+    }
     const sample = scope && this.adjacentSample(scope);
     const result = sample === undefined ? this.compareValue(this.currentnessAuthority, scope) : this.compareCurrent(sample);
     // A pull can synchronously publish an event while returning identical bytes.
@@ -443,7 +479,10 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
       if (run?.answers != null) {
         for (const found of run.answers) {
           const item = reads[i++]!;
-          if (item.value !== found) changed(item, [item.kind]);
+          if (item.value !== found) {
+            contradicted.add(item);
+            changed(item, [item.kind]);
+          }
         }
       } else {
         // Even if a host declines, scan each run only once.
@@ -470,7 +509,8 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     const run = this.sampleRun(scope, offset => {
       const read = sequence.following(offset);
       return read instanceof SemanticRuntimeProjectInputRead
-        && read.currentnessWitness === this.currentnessWitness ? read : undefined;
+        && read.currentnessWitness === this.currentnessWitness
+        && !recaptures.get(scope)?.sampled.has(read) ? read : undefined;
     }, false);
     if (!run) return undefined;
     samples.set(token, { start: index, ...run });
@@ -546,6 +586,7 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
 
   private compareCurrent(current: ProjectInputReadValue): ComputationReadValidation {
     const isCurrent = sameProjectInputReadValue(this.value, current);
+    if (!isCurrent) contradicted.add(this);
     return {
       isCurrent,
       currentRevision: isCurrent ? this.observedRevision : projectInputValueRevision(current),
@@ -789,11 +830,19 @@ export class SemanticRuntimeInputReadScope {
     if (!generation.validate(validationScope).isCurrent) {
       return false;
     }
+    const pending = recaptures.get(validationScope);
+    const sampled = pending?.target === generation ? [] as SemanticRuntimeProjectInputRead[] : undefined;
     const rebasedReads: SemanticRuntimeProjectInputRead[] = [];
     for (const read of this.readRegisteredInputs()) {
+      // Already captured leaves are not new observations. Neither a
+      // matching path nor a matching revision is sufficient for sharing.
+      const absent = sampled && !generation.hasCapturedRead(read.readKey);
       const rebased = generation.tryRebaseRead(read);
       if (rebased == null) {
         return false;
+      }
+      if (sampled && absent && rebased.currentnessAuthority.mode === SemanticRuntimeProjectInputCurrentnessMode.PullValidated) {
+        sampled.push(rebased);
       }
       rebasedReads.push(rebased);
     }
@@ -804,6 +853,11 @@ export class SemanticRuntimeInputReadScope {
     }
     this.generation = generation;
     this.rebasableHost.rebase(generation.observedHost((read) => this.observe(read)));
+    // A later host pull can re-enter validation while a batch is still
+    // being assembled. Only a completed rebase can offer observations.
+    if (sampled && pending && pending === recaptures.get(validationScope)) {
+      for (const read of sampled) pending.sampled.add(read);
+    }
     return true;
   }
 
