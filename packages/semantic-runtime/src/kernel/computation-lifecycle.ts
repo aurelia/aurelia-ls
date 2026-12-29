@@ -1292,6 +1292,7 @@ export class ComputationRun implements KernelPublicationContext {
   private readonly publications: StagedKernelPublicationContext;
   private readonly childrenById = new Map<ComputationChildId, MutableComputationChild>();
   private readonly remainderChild: MutableComputationChild;
+  private priorChildren: ReadonlyMap<ComputationChildId, ComputationChildState> | null = null;
   private activeChild: MutableComputationChild;
   private activeChildScopeDepth = 0;
   private hasExplicitChildren = false;
@@ -1690,6 +1691,12 @@ export class ComputationRun implements KernelPublicationContext {
     return this.tryReuseChild(locus, rebaseRead, true);
   }
 
+  // Each reuse probe and the final transition refer to this run's exact
+  // predecessor, not the registry's newest generation. Index it once.
+  private predecessorChildren(): ReadonlyMap<ComputationChildId, ComputationChildState> {
+    return this.priorChildren ??= new Map(this.previousState?.children.map(child => [child.childId, child]));
+  }
+
   private tryReuseChild(
     locus: ComputationLocus,
     rebaseRead: ComputationReadRebaser | null,
@@ -1701,7 +1708,7 @@ export class ComputationRun implements KernelPublicationContext {
     if (childId === this.activeChild.childId) {
       throw new Error(`Computation child ${childId} cannot carry itself.`);
     }
-    const previous = this.previousState?.children.find((child) => child.childId === childId) ?? null;
+    const previous = this.predecessorChildren().get(childId);
     if (
       previous == null
       || previous.role !== ComputationChildRole.Declared
@@ -1726,6 +1733,7 @@ export class ComputationRun implements KernelPublicationContext {
     ) {
       throw new Error(`Computation child ${child.childId} cannot be carried after candidate work has started.`);
     }
+    const beforeRebase = this.publications.markObservation();
     if (!this.outputsAreUnclaimed(outputMembers(previous))) return null;
     if (install && !this.hasClosedWriters(previous)) return null;
     const rebasedStructuralReferences = this.rebaseStructuralDependencies(previous.structuralDependencies);
@@ -1760,18 +1768,21 @@ export class ComputationRun implements KernelPublicationContext {
     ) {
       throw new Error(`Computation child ${child.childId} changed while its carry reads were being rebased.`);
     }
-    if (!this.outputsAreUnclaimed(outputMembers(previous))) return null;
+    // Every newly staged record or detail advances this candidate's marker.
+    // If rebasing staged nothing, the first occupancy check still holds.
+    if (this.publications.markObservation().nextMutationOrdinal !== beforeRebase.nextMutationOrdinal
+      && !this.outputsAreUnclaimed(outputMembers(previous))) return null;
 
     const rebasedCandidateReads: KernelStagedEntryRevision[] = [];
     const retainedDependencyReadKeys = new Set<string>();
     const retainedDependencyOutputs: KernelPublicationEntryDescriptor[] = [];
     for (const read of previous.candidateReads) {
-      const current = this.publications.readStagedRevision(read.surface, read.handle);
       if (read.state === ComputationCandidateReadState.Absent) {
-        if (current != null || !this.publications.isCandidateEntryAbsent(read.surface, read.handle)) return null;
+        if (!this.publications.isCandidateEntryAbsent(read.surface, read.handle)) return null;
         rebasedCandidateReads.push(KernelStagedEntryRevision.absent(read.surface, read.handle));
         continue;
       }
+      const current = this.publications.readStagedRevision(read.surface, read.handle);
       if (
         current == null
         || read.actualKind == null
@@ -1915,9 +1926,7 @@ export class ComputationRun implements KernelPublicationContext {
   ): readonly KernelDetailReference[] | null {
     const rebased: KernelDetailReference[] = [];
     for (const dependency of dependencies) {
-      const staged = this.publications.readStagedRevision(dependency.surface, dependency.handle);
-      const actualKind = staged?.actualKind
-        ?? this.structuralDependencyKind(dependency.surface, dependency.handle);
+      const actualKind = this.structuralDependencyKind(dependency.surface, dependency.handle);
       if (
         actualKind == null
         || (dependency.requiredDetailKind != null && dependency.requiredDetailKind !== actualKind)
@@ -2041,6 +2050,7 @@ export class ComputationRun implements KernelPublicationContext {
       // and the final child transition need the whole predecessor; leave
       // the registry, overlapping candidates and explicit carries untouched.
       this.previousState = null;
+      this.priorChildren = null;
       this.registry.finishRun(this);
     }
   }
@@ -2328,7 +2338,7 @@ export class ComputationRun implements KernelPublicationContext {
       .filter((candidate) => candidate.child.carriedState != null)
       .map((candidate) => candidate.child.childId));
     const previousChildren = this.previousState?.children ?? [];
-    const previousIds = new Set(previousChildren.map((child) => child.childId));
+    const previousIds = this.predecessorChildren();
     const transitions = [
       ...states.map((state) => new ComputationChildTransition(
         state.childId,
