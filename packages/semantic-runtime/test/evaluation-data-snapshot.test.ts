@@ -155,6 +155,64 @@ describe('shared data snapshot histories', () => {
     expect(readNumber(sourceChild, 'count')).toBe(1);
   });
 
+  test.each([false, true])('repairs foreign writes through a late cross-domain alias (metadata: %s)', tagged => {
+    const { host, metadata } = metadataHost();
+    const source = snapshot(object({ child: object({}) }), new StaticDataSnapshotPool(), host);
+    const fork = new StaticEvaluationSessionFork(host, 'complete', new StaticDataSnapshotPool());
+    const first = fork.forkValue(source);
+    // No target child has been read. The second parent captures an already
+    // historical value as live data, not through the imported root.
+    const child = readObject(source, 'child');
+    const second = fork.forkValue(object({ child }));
+    const reached = fork.forkValue(child);
+    const foreign = object({ count: number(1) });
+    reached.properties.set('injected', property('injected', foreign));
+    if (tagged) metadata.set(second, 'registered');
+
+    expect(fork.adoptExternal(second)).toBe(second);
+    expect(readObject(first, 'child')).toBe(reached);
+    expect(readObject(second, 'child')).toBe(reached);
+    const repaired = readObject(reached, 'injected');
+    repaired.properties.set('count', property('count', number(7)));
+    expect(readNumber(foreign, 'count')).toBe(1);
+    expect(fork.sourceValue(repaired)).toBe(foreign);
+    const copy = new StaticEvaluationSessionFork(host).forkValue(second);
+    expect(metadata.get(copy)).toBe(tagged ? 'registered' : undefined);
+    expect(readNumber(readObject(readObject(copy, 'child'), 'injected'), 'count')).toBe(7);
+  });
+
+  test('a second lazy parent read first cannot select a newer state for the same child', () => {
+    const host: StaticEvaluationRuntimeHost = {};
+    const fork = new StaticEvaluationSessionFork(host, 'complete', new StaticDataSnapshotPool());
+    const live = object({ count: number(1) });
+    const first = fork.forkValue(object({ child: live }));
+    live.properties.set('count', property('count', number(7)));
+    const second = fork.forkValue(object({ child: live }));
+    const child = readObject(second, 'child');
+    expect(readNumber(child, 'count')).toBe(1);
+    expect(readObject(first, 'child')).toBe(child);
+    expect(fork.forkValue(live)).toBe(child);
+    const next = new StaticEvaluationSessionFork(host);
+    expect(readNumber(readObject(next.forkValue(second), 'child'), 'count')).toBe(1);
+    expect(readNumber(live, 'count')).toBe(7);
+  });
+
+  test('an array alias preserves earlier state through another fork before either view is read', () => {
+    const host: StaticEvaluationRuntimeHost = {};
+    const leaf = object({ count: number(1) });
+    const first = new StaticEvaluationSessionFork(host, 'complete', new StaticDataSnapshotPool());
+    const list = first.forkValue(new EvaluationArrayValue([new EvaluationArrayElement(leaf, null)]));
+    leaf.properties.set('count', property('count', number(7)));
+    const wrapper = first.forkValue(object({ leaf }));
+    const next = new StaticEvaluationSessionFork(host, 'complete', new StaticDataSnapshotPool());
+    const later = next.forkValue(wrapper);
+    const copiedList = next.forkValue(list);
+    const copied = readObject(later, 'leaf');
+    expect(readNumber(copied, 'count')).toBe(1);
+    expect(copiedList.elements[0]!.value).toBe(copied);
+    expect(next.sourceValue(copied)).toBe(readObject(wrapper, 'leaf'));
+  });
+
   test('uses the earlier parent state when its live child is directly forked only after mutation', () => {
     const host: StaticEvaluationRuntimeHost = {};
     const liveChild = object({ count: number(1) });

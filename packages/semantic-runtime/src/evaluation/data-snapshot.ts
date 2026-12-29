@@ -170,7 +170,8 @@ export class StaticDataSnapshotDomain {
 export interface SnapshotSourceMapping {
   read(snapshot: StaticDataSnapshot): StaticDataSnapshotValue;
   peek(snapshot: StaticDataSnapshot): StaticDataSnapshotValue | null;
-  recordFor(value: EvaluationValue): StaticDataSnapshot | null;
+  /** Stable across lazy materialization, distinct for separate historical occurrences. */
+  identity(snapshot: StaticDataSnapshot): object;
 }
 
 interface DataSnapshotView {

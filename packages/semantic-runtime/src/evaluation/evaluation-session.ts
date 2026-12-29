@@ -83,6 +83,25 @@ const enum StaticEvaluationGraphRetentionKind {
 
 export type StaticEvaluationCallableEnvironmentPolicy = 'complete' | 'referenced-bindings';
 
+interface DataReservation {
+  readonly snapshot: StaticDataSnapshot;
+  readonly sources: SnapshotSourceMapping;
+  readonly domain: StaticDataSnapshotDomain;
+}
+
+// A materialized view and its still-lazy counterpart must name the same source
+// in the next fork. The stored snapshot alone cannot distinguish occurrences.
+function dataSourceIdentity(value: StaticDataSnapshotValue): object {
+  const view = dataSnapshotViewFor(value);
+  return view == null ? value : view.sources.identity(view.snapshot);
+}
+
+const liveDataSources: SnapshotSourceMapping = {
+  identity: snapshot => dataSourceIdentity(snapshot.source),
+  read: snapshot => snapshot.source,
+  peek: snapshot => snapshot.source,
+};
+
 export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage {
   private readonly environments = new WeakMap<ModuleEnvironmentRecord, ModuleEnvironmentRecord>();
   private readonly sourceEnvironments = new WeakMap<ModuleEnvironmentRecord, ModuleEnvironmentRecord>();
@@ -104,11 +123,7 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
   private readonly sourceRuntimeHost: StaticEvaluationRuntimeHost;
   private readonly dataSnapshotDomain: StaticDataSnapshotDomain;
   private readonly importedDataDomains = new WeakMap<StaticDataSnapshotDomain, StaticDataSnapshotDomain>();
-  private readonly pendingDataRoots: {
-    readonly snapshot: StaticDataSnapshot;
-    readonly sources: SnapshotSourceMapping;
-    readonly domain: StaticDataSnapshotDomain;
-  }[] = [];
+  private readonly dataReservations = new WeakMap<object, DataReservation>();
 
   constructor(
     runtimeHost: StaticEvaluationRuntimeHost,
@@ -184,13 +199,8 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
     }
 
     if (source.kind === EvaluationValueKind.Object || source.kind === EvaluationValueKind.Array) {
-      // An earlier lazy parent already captured this child's historical state, even if nobody has read it yet.
-      for (const pending of this.pendingDataRoots) {
-        const record = pending.sources.recordFor(source);
-        if (record != null && dataSnapshotIndex(pending.snapshot).get(record.source) === record) {
-          return this.restoreDataSnapshot(record, pending.sources, pending.domain) as TValue;
-        }
-      }
+      const pending = this.dataReservations.get(dataSourceIdentity(source));
+      if (pending != null) return this.restoreDataSnapshot(pending) as TValue;
     }
 
     const recorded = readPristineDataSnapshotView(source, this.sourceRuntimeHost);
@@ -204,12 +214,7 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
     }
     const captured = this.dataSnapshots?.capture(source, this.sourceRuntimeHost);
     if (captured != null) {
-      const index = dataSnapshotIndex(captured);
-      return this.restoreDataRoot(captured, {
-        read: (snapshot) => snapshot.source,
-        peek: (snapshot) => snapshot.source,
-        recordFor: (value) => index.get(value as StaticDataSnapshotValue) ?? null,
-      }, this.dataSnapshotDomain) as TValue;
+      return this.restoreDataRoot(captured, liveDataSources, this.dataSnapshotDomain) as TValue;
     }
 
     return this.forkMutableValue(source) as TValue;
@@ -220,26 +225,28 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
     sources: SnapshotSourceMapping,
     domain: StaticDataSnapshotDomain,
   ): StaticDataSnapshotValue {
-    const target = this.restoreDataSnapshot(snapshot, sources, domain);
-    this.pendingDataRoots.push({ snapshot, sources, domain });
-    // Establish aliases using identities only. Calling read here would expand every historical child.
+    // Reserve identity before exposing the parent. A child may first be reached
+    // through another, still lazy, root. Establish the dependency now, not on get.
     for (const record of dataSnapshotIndex(snapshot).values()) {
+      const key = sources.identity(record);
+      const first = this.dataReservations.get(key);
+      if (first != null) {
+        if (first.snapshot !== record) domain.changed();
+        else domain.dependsOn(first.domain);
+        continue;
+      }
+      this.dataReservations.set(key, { snapshot: record, sources, domain });
+      // A prior ordinary (non-snapshot) copy cannot participate in data sharing.
       const source = sources.peek(record);
-      const mapped = source == null ? null : this.values.get(source);
-      if (mapped == null) continue;
-      const view = dataSnapshotViewFor(mapped);
-      if (view == null || view.snapshot !== record) domain.changed();
-      else domain.dependsOn(view.domain);
+      if (source != null && (this.values.has(source) || evaluationValueBelongsToGraph(source, this))) domain.changed();
     }
-    return target;
+    return this.restoreDataSnapshot(this.dataReservations.get(sources.identity(snapshot))!);
   }
 
-  private restoreDataSnapshot(
-    snapshot: StaticDataSnapshot,
-    sources: SnapshotSourceMapping,
-    domain: StaticDataSnapshotDomain = this.dataSnapshotDomain,
-  ): StaticDataSnapshotValue {
+  private restoreDataSnapshot(reservation: DataReservation): StaticDataSnapshotValue {
+    const { snapshot, sources, domain } = reservation;
     const source = sources.read(snapshot);
+    if (evaluationValueBelongsToGraph(source, this)) return source;
     const existing = this.values.get(source);
     if (existing != null) {
       const existingDomain = dataSnapshotDomainFor(existing);
@@ -247,17 +254,14 @@ export class StaticEvaluationSessionFork implements StaticEvaluationForkLineage 
       else domain.dependsOn(existingDomain);
       return existing as StaticDataSnapshotValue;
     }
-    const resolve = (child: StaticDataSnapshot): StaticDataSnapshotValue =>
-      this.restoreDataSnapshot(child, sources, domain);
+
+    const identity = (child: StaticDataSnapshot) => this.dataReservations.get(sources.identity(child))!;
     const target = createDataSnapshotView(snapshot, domain, {
-      read: resolve,
-      peek: (child) => {
+      identity,
+      read: child => this.restoreDataSnapshot(identity(child)),
+      peek: child => {
         const original = sources.peek(child);
         return original == null ? null : this.values.get(original) as StaticDataSnapshotValue | undefined ?? null;
-      },
-      recordFor: (value) => {
-        const original = this.sourceValues.get(value);
-        return original == null ? null : sources.recordFor(original);
       },
     });
     // The stored state proved metadata absence at capture. A lazy read must not copy later live-source metadata.
