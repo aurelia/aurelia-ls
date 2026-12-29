@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { CancellationTokenSource, LSPErrorCodes } from "vscode-languageserver-protocol";
+import { CancellationTokenSource, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import { createMiddleware } from "../../out/client-middleware.js";
+import { EditorRequestTimings } from "../../out/core/editor-request-timing.js";
 import { EditorReadDelivery } from "../../out/core/editor-read-delivery.js";
 
 class Cancelled extends Error {}
@@ -35,7 +36,7 @@ function fixture() {
     middleware.provideHover!(view as never, { line: 1, character: 9 } as never, token.token, () => read() as never);
   const forward = async () => {};
   return {
-    request, hover, view, owner, peer, token,
+    request, hover, view, owner, peer, token, middleware,
     tokens: (read: () => Promise<unknown>) =>
       middleware.provideDocumentSemanticTokens!(view as never, token.token, () => read() as never),
     folding: (read: () => Promise<unknown>) =>
@@ -51,6 +52,168 @@ function fixture() {
     }, send),
   };
 }
+
+describe("interrupting obsolete diagnostic work", () => {
+  function pending(f: ReturnType<typeof fixture>, doc = f.view) {
+    const stop = gate();
+    const uri = doc.uri.toString();
+    let interrupted = 0;
+    const report = { kind: "full", resultId: "checked", items: [] };
+    const request = f.middleware.sendRequest!("textDocument/diagnostic", { textDocument: { uri } }, f.token.token,
+      (_method, _params, wire) => {
+        wire!.onCancellationRequested(() => interrupted++);
+        return stop.wait().then(() => report) as never;
+      });
+    return { interrupted: () => interrupted, release: stop.release, request, report };
+  }
+
+  test.each(["interrupted", "failure", "caller"])("the wire and provider outcomes remain distinct: %s", async kind => {
+    const f = fixture();
+    const timings = new EditorRequestTimings();
+    const middleware = timings.wrap("workspace", f.middleware);
+    const stop = gate();
+    const error = new ResponseError(kind === "failure" ? -32603 : LSPErrorCodes.RequestCancelled, "not delivered");
+    const result = middleware.provideDiagnostics!(f.view as never, undefined, f.token.token, (_doc, _prior, token) =>
+      middleware.sendRequest!("textDocument/diagnostic", { textDocument: { uri: f.view.uri.toString() } }, token,
+        () => stop.wait().then(() => { throw error; })) as never);
+    if (kind === "caller") f.token.cancel();
+    else await f.change();
+    stop.release();
+    await expect(result).rejects.toBe(error);
+    const read = timings.snapshot(() => "app").recent[0];
+    expect(read).toMatchObject({
+      outcome: kind === "caller" ? "cancelled" : kind === "failure" ? "rejected" : "withdrawn",
+      attempts: [{ rpcOutcome: "rejected" }],
+    });
+    expect(read?.withdrawal).toBe(kind === "interrupted" ? "input-changed" : undefined);
+  });
+
+  test("an acknowledged edit retires only the wire attempts it crossed, including the hidden companion", async () => {
+    const f = fixture();
+    const view = pending(f), owner = pending(f, f.owner);
+    const send = gate();
+    const change = f.change(send.wait);
+    expect(view.interrupted()).toBe(0);
+    const newer = pending(f);
+    send.release();
+    await change;
+    expect([view.interrupted(), owner.interrupted(), newer.interrupted()]).toEqual([1, 1, 0]);
+    expect(f.token.token.isCancellationRequested).toBe(false);
+    for (const item of [view, owner, newer]) item.release();
+    await Promise.all([view.request, owner.request, newer.request]);
+    await f.change();
+    expect(newer.interrupted()).toBe(0);
+  });
+
+  test("a Worker that returned too late cannot clear Problems, but the SDK can pull again", async () => {
+    const f = fixture();
+    const provided = (item: ReturnType<typeof pending>) =>
+      f.middleware.provideDiagnostics!(f.view as never, "prior", f.token.token, () => item.request as never);
+    const old = pending(f);
+    const first = provided(old);
+    await f.change();
+    old.release();
+    await expect(first).rejects.toBeInstanceOf(Cancelled);
+    expect(old.interrupted()).toBe(1);
+    const next = pending(f);
+    const second = provided(next);
+    next.release();
+    expect(await second).toBe(next.report);
+  });
+
+  test.each(["failed", "empty", "child", "replaced", "open", "close", "watch"] as const)(
+    "do not signal interruption across %s", async kind => {
+      const f = fixture(), old = pending(f);
+      if (kind === "failed") {
+        await expect(f.change(async () => { throw new Error("not posted"); })).rejects.toThrow("not posted");
+      } else if (kind === "empty") {
+        await f.middleware.didChange!({ document: f.view, contentChanges: [] } as never, async () => {});
+      } else if (kind === "child") await f.change(undefined, f.peer);
+      else if (kind === "replaced") { f.replace(); await f.change(); }
+      else if (kind === "open") await f.open();
+      else if (kind === "close") await f.close();
+      else await f.watch();
+      expect(old.interrupted()).toBe(0);
+      f.token.cancel();
+      expect(old.interrupted()).toBe(1);
+      old.release();
+      await old.request;
+    },
+  );
+});
+
+describe("passive dispatch across a synchronized edit", () => {
+  const tokens = "textDocument/semanticTokens/full";
+  const fold = "textDocument/foldingRange";
+  const highlights = "textDocument/documentHighlight";
+  function queue() {
+    const f = fixture();
+    const m = f.middleware;
+    const source = { textDocument: { uri: f.view.uri.toString() } };
+    const calls: string[] = [];
+    const send = async (method: string) => {
+      try {
+        return await m.sendRequest!(method, source, f.token.token, () => {
+          calls.push(method);
+          return Promise.resolve("accepted") as never;
+        });
+      } catch (error) {
+        // Mirror the SDK's cancellation for tokens vs non-participation
+        // for folding and highlights. No empty successful token response.
+        if ((error as { code?: number }).code !== LSPErrorCodes.ContentModified) throw error;
+        if (method === tokens) throw new Cancelled();
+        return null;
+      }
+    };
+    const ask = (method: string) => {
+      const read = () => send(method) as never;
+      if (method === tokens) return f.tokens(read);
+      if (method === fold) return f.folding(read);
+      return m.provideDocumentHighlights!(f.view as never, {} as never, f.token.token, read);
+    };
+    const busy = gate();
+    const leader = m.sendRequest!(highlights, source, f.token.token, () => busy.wait() as never);
+    return { ...f, calls, ask, send, leader, resume: busy.release };
+  }
+
+  test.each([tokens, fold, highlights])("a changed script withdraws parked %s before it rebuilds the template", async method => {
+    const h = queue();
+    const old = h.ask(method);
+    await h.change();
+    const next = h.ask(method);
+    expect(h.calls).toEqual([]);
+    h.resume();
+    await h.leader;
+    if (method === tokens) await expect(old).rejects.toBeInstanceOf(Cancelled);
+    else expect(await old).toBeNull();
+    expect(await next).toBe("accepted");
+    expect(h.calls).toEqual([method]);
+  });
+
+  test("a repair in the companion never loses the other queued action or claims a raw read", async () => {
+    const h = queue();
+    const old = expect(h.ask(tokens)).rejects.toBeInstanceOf(Cancelled);
+    const raw = h.send(tokens);
+    await h.change();
+    const action = h.middleware.sendRequest!("textDocument/codeAction", {
+      textDocument: { uri: h.view.uri.toString() }, context: { triggerKind: 2 },
+    }, h.token.token, () => { h.calls.push("actions"); return Promise.resolve(["fresh"]) as never; });
+    h.resume();
+    await old;
+    expect(await raw).toBe("accepted");
+    expect(await action).toEqual(["fresh"]);
+    expect(h.calls).toEqual([tokens, "actions"]);
+  });
+
+  test("a change routed to a different root cannot revoke this provider", async () => {
+    const h = queue();
+    const pending = h.ask(tokens);
+    await h.change(undefined, h.peer);
+    h.resume();
+    expect(await pending).toBe("accepted");
+    expect(h.calls).toEqual([tokens]);
+  });
+});
 
 describe("resource-scoped hover policy", () => {
   const schema = "aurelia-hover-policy/1";

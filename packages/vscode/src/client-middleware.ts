@@ -544,13 +544,26 @@ function contextualRequests(
       || ("aureliaFormWrite" in value && value.aureliaFormWrite === true));
   return (type, params, token, next) => {
     const method = typeof type === "string" ? type : type.method;
+    if (method === "textDocument/semanticTokens/full" || method === "textDocument/foldingRange"
+      || method === "textDocument/documentHighlight") {
+      // These passive projections have no replay. After a synchronized
+      // change, delivery would have to withdraw even a successful answer.
+      // Let the SDK cancel tokens or decline folding/highlights as usual.
+      const uri = (params as { textDocument?: { uri?: string } } | undefined)?.textDocument?.uri;
+      if (delivery().crossedInput(method, uri, token)) {
+        markReadWithdrawal("input-changed");
+        return Promise.reject(new ResponseError(LSPErrorCodes.ContentModified, "Inputs changed before dispatch."));
+      }
+    }
     if (method === "textDocument/hover" || method === "textDocument/diagnostic"
       || method === AureliaProtocolRequest.ResourceInventory || method === AureliaProtocolRequest.AnalysisLimitations) {
       const post = next;
       next = (request, values, cancellation) => {
-        const startup = delivery().startup;
-        const reply = post(request, values, cancellation);
-        startup.issued(method, values, cancellation, reply);
+        const active = delivery();
+        const reply = method === "textDocument/diagnostic"
+          ? active.diagnostic(cancellation, wire => post(request, values, wire))
+          : post(request, values, cancellation);
+        active.startup.issued(method, values, cancellation, reply);
         return reply;
       };
     }

@@ -1,10 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { CancellationToken } from "vscode";
+import { CancellationTokenSource } from "vscode-languageserver-protocol";
 import { TEMPLATE_LANGUAGE_IDS } from "../client-languages.js";
 import { untilContextCancellation } from "./context-readiness.js";
 import { beginReadWait, markReadWithdrawal, type ReadWithdrawal } from "./editor-request-timing.js";
 import type { WatchImpact } from "./watch-impact.js";
-import { isContentModifiedError } from "./lsp-facade.js";
+import { isContentModifiedError, isRequestCancelledError } from "./lsp-facade.js";
 import { StartupOwnership } from "./startup-ownership.js";
 
 // Bound waiting for local forwarding, not CPU work in the server.
@@ -25,6 +26,7 @@ interface Target {
 
 interface Attempt {
   readonly connection: symbol;
+  readonly revision: number;
   readonly method: string;
   readonly key: string;
   readonly token?: CancellationToken;
@@ -59,6 +61,7 @@ function hasSuggestions(value: unknown): boolean {
  * second read at that revision can still overtake a pending didChange. */
 export class EditorReadDelivery {
   readonly startup = new StartupOwnership();
+  readonly #pulls = new Set<CancellationTokenSource>();
   #revision = 0;
   #uncertain = 0;
   readonly #connection = Symbol();
@@ -70,6 +73,38 @@ export class EditorReadDelivery {
   #preview?: number;
 
   constructor(private readonly contextualRevision: () => number, private readonly watches?: WatchImpact) {}
+
+  /** The provider owns its token through conversion, support reporting and
+   * any SDK retry. Give only this wire attempt a second cancellation source:
+   * the Worker can poll it while synchronous work blocks the next didChange. */
+  async diagnostic<T>(caller: CancellationToken | undefined, send: (wire: CancellationToken | undefined) => Promise<T>): Promise<T> {
+    if (!caller || caller.isCancellationRequested) return send(caller);
+    const wire = new CancellationTokenSource();
+    const subscription = caller.onCancellationRequested(() => wire.cancel());
+    this.#pulls.add(wire);
+    try {
+      return await send(wire.token);
+    } catch (error) {
+      // The SDK's token is still live. Keep the failed RPC distinct from
+      // the reason its provider withdrew, without masking other failures.
+      if (wire.token.isCancellationRequested && !caller.isCancellationRequested && isRequestCancelledError(error)) {
+        markReadWithdrawal("input-changed");
+      }
+      throw error;
+    } finally {
+      this.#pulls.delete(wire);
+      subscription.dispose();
+      wire.dispose();
+    }
+  }
+
+  /** The queue can outlive a provider's inputs even if its own text
+   * didn't change. Match the exact invocation, not merely a shared token. */
+  crossedInput(method: string, key: string | undefined, token: CancellationToken | undefined): boolean {
+    const turn = invocation.getStore();
+    return turn?.connection === this.#connection && turn.method === method && turn.key === key
+      && turn.token === token && turn.revision !== this.#revision;
+  }
 
   invalidate(): void {
     this.#uncertain++;
@@ -85,10 +120,15 @@ export class EditorReadDelivery {
     this.#inputs.set(key, input);
     this.#pending++;
     input.pending++;
+    // A real edit already makes every earlier pull on this connection
+    // undeliverable, even for another file. Interrupt that work only after
+    // the SDK posts the edit, never a successor issued during the handoff.
+    const obsolete = kind === "change" && this.#pulls.size ? [...this.#pulls] : undefined;
     let sent = false;
     try {
       await send();
       sent = true;
+      if (obsolete) for (const pull of obsolete) if (this.#pulls.has(pull)) pull.cancel();
     } finally {
       // Another delta, or completion of an older open out of order, cannot
       // restore a missed base. Require a fresh full open or close on this URI.
@@ -201,7 +241,7 @@ export class EditorReadDelivery {
       const sync = this.#revision;
       const since = watches?.begin();
       const context = this.contextualRevision();
-      const turn: Attempt = { connection: this.#connection, method, key: target.key, token, modified: false, contextual: false };
+      const turn: Attempt = { connection: this.#connection, revision: sync, method, key: target.key, token, modified: false, contextual: false };
       let value: T | null;
       try {
         value = await invocation.run(turn, () => next(turn));
