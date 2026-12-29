@@ -697,3 +697,26 @@ async function withTemporaryApp(
     fs.rmSync(workspaceRoot, { recursive: true, force: true });
   }
 }
+
+test('a signal-free barrel connects direct apps and escaped method names still count', async () => {
+  await withTemporaryApp({
+    'src/left.ts': "import Aurelia from 'aurelia'; Aurelia.\\u0061pp({ host: document.body, component: {} });",
+    'src/right.ts': "import Aurelia from 'aurelia'; Aurelia.app({ host: document.body, component: {} });",
+    'src/shared.ts': "import './left'; export * from './right';",
+    'src/other.ts': "import Aurelia from 'aurelia'; new Aurelia().register({});",
+  }, async workspaceRoot => {
+    const runtime = await createSemanticRuntime({ workspaceRoot });
+    try {
+      const project = runtime.workspace.projects[0]!;
+      const policy = aureliaAppProjectEvaluationProfile.prepare().options.moduleResolutionPolicy!;
+      expect(readSemanticApplicationEntrypointSourcePreflight(project, policy)).toMatchObject({
+        activationSiteCount: 2, activationSourceCount: 2, entrypointClusterCount: 1,
+      });
+      const full = readSemanticProjectAppSourceSyntax(project);
+      expect(full.find(source => source.sourcePath.endsWith('other.ts'))?.signals)
+        .toEqual(expect.arrayContaining([expect.objectContaining({ signal: 'aurelia-constructor' })]));
+    } finally {
+      runtime.retireWorkspaceIncarnation();
+    }
+  });
+});

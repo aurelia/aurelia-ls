@@ -1635,35 +1635,24 @@ class StaticProjectEvaluationFrame {
     entryModuleKeys: readonly string[],
     build: EvaluationModuleGraphBuildResult,
   ): ReadonlyMap<string, readonly EvaluationModuleResolutionOpen[]> {
-    const reachability = entryModuleKeys.map((entryModuleKey) => ({
-      entryModuleKey,
-      reachable: reachableEvaluationModuleKeys(build.graph, entryModuleKey),
-    }));
     const unresolvedByEntry = new Map<string, EvaluationModuleResolutionOpen[]>(
-      entryModuleKeys.map((entryModuleKey) => [entryModuleKey, []]),
+      entryModuleKeys.map((key) => [key, []]),
     );
-    for (const { entryModuleKey, reachable } of reachability) {
-      this.recordSourceOrigin(
-        entryModuleKey,
-        StaticProjectEvaluationSourceOriginKind.StaticEvaluationRoot,
-        entryModuleKey,
-      );
-      for (const moduleKey of reachable) {
-        if (moduleKey !== entryModuleKey) {
-          this.recordSourceOrigin(
-            moduleKey,
-            StaticProjectEvaluationSourceOriginKind.ModuleGraphDependency,
-            entryModuleKey,
-          );
-        }
-      }
-    }
+    // No source has been published yet. Each root contributes once per
+    // reachable module even through re-exports, duplicate imports and cycles.
+    build.graph.visitEntryOrigins(entryModuleKeys, (entry, key) => {
+      const kind = key === entry
+        ? StaticProjectEvaluationSourceOriginKind.StaticEvaluationRoot
+        : StaticProjectEvaluationSourceOriginKind.ModuleGraphDependency;
+      const origin = new StaticProjectEvaluationSourceOrigin(kind, entry, this.admissionsByModuleKey.get(entry)?.path ?? null);
+      const prior = this.originsByModuleKey.get(key);
+      if (prior) prior.push(origin);
+      else this.originsByModuleKey.set(key, [origin]);
+    });
     for (const unresolved of build.unresolvedModules) {
-      const fromModuleKey = normalizeModuleKey(unresolved.fromModuleKey);
-      const owner = reachability.find((entry) => entry.reachable.has(fromModuleKey)) ?? null;
-      if (owner != null) {
-        unresolvedByEntry.get(owner.entryModuleKey)!.push(unresolved);
-      }
+      // Origins are still in entry order here, not public presentation order.
+      const owner = this.originsByModuleKey.get(normalizeModuleKey(unresolved.fromModuleKey))?.[0];
+      if (owner) unresolvedByEntry.get(owner.entryModuleKey)!.push(unresolved);
     }
     return unresolvedByEntry;
   }
@@ -1702,27 +1691,6 @@ class StaticProjectEvaluationFrame {
     this.sourceResultsByModuleKey.set(source.moduleKey, source);
   }
 
-  private recordSourceOrigin(
-    moduleKey: string,
-    kind: StaticProjectEvaluationSourceOriginKind,
-    entryModuleKey: string,
-  ): void {
-    const normalizedModuleKey = normalizeModuleKey(moduleKey);
-    const normalizedEntryModuleKey = normalizeModuleKey(entryModuleKey);
-    const entrySourcePath = this.admissionsByModuleKey.get(normalizedEntryModuleKey)?.path ?? null;
-    const origins = this.originsByModuleKey.get(normalizedModuleKey) ?? [];
-    if (origins.some((origin) =>
-      origin.kind === kind && origin.entryModuleKey === normalizedEntryModuleKey
-    )) {
-      return;
-    }
-    this.originsByModuleKey.set(normalizedModuleKey, [
-      ...origins,
-      new StaticProjectEvaluationSourceOrigin(kind, normalizedEntryModuleKey, entrySourcePath),
-    ]);
-    this.refreshPublishedSourceResultOrigins(normalizedModuleKey);
-  }
-
   private originsForModule(moduleKey: string): readonly StaticProjectEvaluationSourceOrigin[] {
     return [...(this.originsByModuleKey.get(normalizeModuleKey(moduleKey)) ?? [])]
       .sort((left, right) =>
@@ -1730,67 +1698,6 @@ class StaticProjectEvaluationFrame {
         || left.entryModuleKey.localeCompare(right.entryModuleKey)
       );
   }
-
-  private refreshPublishedSourceResultOrigins(moduleKey: string): void {
-    const existing = this.sourceResultsByModuleKey.get(moduleKey);
-    if (existing == null) {
-      return;
-    }
-    const refreshed = new StaticProjectEvaluationSourceResult(
-      existing.admission,
-      existing.moduleKey,
-      existing.sourceFile,
-      existing.evaluation,
-      existing.unresolvedModules,
-      this.originsForModule(moduleKey),
-      existing.packageOrigin,
-      existing.linkedImports,
-    );
-    const index = this.sources.indexOf(existing);
-    if (index !== -1) {
-      this.sources[index] = refreshed;
-    }
-    this.sourceResultsByModuleKey.set(moduleKey, refreshed);
-  }
-}
-
-function reachableEvaluationModuleKeys(
-  graph: EvaluationModuleGraph,
-  entryModuleKey: string,
-): ReadonlySet<string> {
-  const reachable = new Set<string>();
-  const visit = (moduleKey: string): void => {
-    const normalizedModuleKey = normalizeModuleKey(moduleKey);
-    if (reachable.has(normalizedModuleKey)) {
-      return;
-    }
-    reachable.add(normalizedModuleKey);
-    const record = graph.readModule(normalizedModuleKey);
-    if (record == null) {
-      return;
-    }
-    const moduleEdges = [
-      ...record.imports.map((entry) => ({
-        moduleSpecifier: entry.moduleSpecifier,
-        resolutionMode: entry.resolutionMode,
-      })),
-      ...record.exports.flatMap((entry) => entry.moduleSpecifier == null
-        ? []
-        : [{ moduleSpecifier: entry.moduleSpecifier, resolutionMode: entry.resolutionMode }]),
-    ];
-    for (const edge of moduleEdges) {
-      const linked = graph.readLinkedModule(
-        normalizedModuleKey,
-        edge.moduleSpecifier,
-        edge.resolutionMode,
-      );
-      if (linked != null) {
-        visit(linked);
-      }
-    }
-  };
-  visit(entryModuleKey);
-  return reachable;
 }
 
 function measureStaticProjectEvaluationPhase<TValue>(

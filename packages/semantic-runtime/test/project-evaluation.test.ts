@@ -627,3 +627,29 @@ const pressureRuntimeHost: StaticEvaluationRuntimeHost = {
     )]);
   },
 };
+
+test('converging re-exports and cycles keep all roots, with unresolved edges on the first reaching entry', () => {
+  const root = temporaryProject({
+    'z.ts': "import {value} from './barrel'; import './leaf'; export const last = value;",
+    'a.ts': "export * from './barrel';",
+    'barrel.ts': "export {value} from './leaf';",
+    'leaf.ts': "import './barrel'; import './missing'; export const value = 42;",
+  });
+  const project = bootWorkspace({
+    rootDir: root,
+    projects: [{
+      rootDir: root,
+      sourceFiles: ['z.ts', 'a.ts', 'barrel.ts', 'leaf.ts'].map(path => ({ path })),
+    }],
+  }).projects[0]!;
+  const result = new StaticProjectEvaluationPass().evaluate(project);
+  const leaf = result.sources.find(source => source.admission.path === 'leaf.ts')!;
+  expect(leaf.origins.map(origin => [origin.kind, origin.entryModuleKey, origin.entrySourcePath])).toEqual([
+    ['module-graph-dependency', 'a.ts', 'a.ts'],
+    ['module-graph-dependency', 'barrel.ts', 'barrel.ts'],
+    ['module-graph-dependency', 'z.ts', 'z.ts'],
+    ['static-evaluation-root', 'leaf.ts', 'leaf.ts'],
+  ]);
+  expect(result.sources.flatMap(source => source.unresolvedModules.map(edge =>
+    [source.admission.path, edge.fromModuleKey, edge.moduleSpecifier]))).toEqual([['z.ts', 'leaf.ts', './missing']]);
+});

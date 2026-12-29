@@ -263,6 +263,18 @@ function aureliaSourceSignals(project: ProjectBootFrame): readonly SemanticProje
 export function readSemanticProjectAppSourceSyntax(
   project: ProjectBootFrame,
 ): readonly SemanticProjectAppSourceSyntax[] {
+  return readAppSourceSyntax(project, false);
+}
+
+/** Preflight only consumes direct calls. Do not expose partial signal
+ * counts to project shape consumers. Still read and retain every root. */
+export function readSemanticProjectDirectActivations(
+  project: ProjectBootFrame,
+): readonly Pick<SemanticProjectAppSourceSyntax, 'sourcePath' | 'authoredDirectApplicationEntrypointCount'>[] {
+  return readAppSourceSyntax(project, true);
+}
+
+function readAppSourceSyntax(project: ProjectBootFrame, directOnly: boolean): readonly SemanticProjectAppSourceSyntax[] {
   const sourceText = new AuthoredSourceTextCache(project.rootDir, project.inputGeneration.host);
   const rows: SemanticProjectAppSourceSyntax[] = [];
   for (const source of project.sourceFiles) {
@@ -275,7 +287,10 @@ export function readSemanticProjectAppSourceSyntax(
     }
     const signalCounts = new Map<SemanticProjectAureliaSourceSignalKind, number>();
     let authoredDirectApplicationEntrypointCount = 0;
-    if (textCanContainAureliaFacadeSignal(authoredSource.text)) {
+    // The only eligible property identifier is "app". Escapes, including
+    // escaped parts of an identifier, always take the full syntax path.
+    if (textCanContainAureliaFacadeSignal(authoredSource.text)
+      && (!directOnly || authoredSource.text.includes('app') || authoredSource.text.includes('\\'))) {
       const sourceFile = ts.createSourceFile(
         source.path,
         authoredSource.text,

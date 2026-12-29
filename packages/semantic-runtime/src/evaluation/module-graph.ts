@@ -123,6 +123,28 @@ export class EvaluationModuleGraph {
       ?.get(evaluationModuleResolutionEdgeKey(moduleSpecifier, resolutionMode)) ?? null;
   }
 
+  /** Visit each (entry, reached module) once, including self. Use the
+   * already linked targets, never re-resolve or reconstruct import edges.
+   * Entry order determines which root first reaches an unresolved import. */
+  visitEntryOrigins(entries: readonly string[], accept: (entry: string, reached: string) => void): void {
+    const seenFrom = new Map<string, string>();
+    const pending: string[] = [];
+    for (const entry of new Set(entries.map(normalizeModuleKey))) {
+      pending.push(entry);
+      while (pending.length) {
+        const key = pending.pop()!;
+        if (seenFrom.get(key) === entry) continue;
+        seenFrom.set(key, entry);
+        accept(entry, key);
+        const edges = this.resolvedEdges.get(key);
+        if (!edges) continue;
+        for (const target of edges.values()) {
+          if (target != null) pending.push(normalizeModuleKey(target));
+        }
+      }
+    }
+  }
+
   /** A fresh graph with updated default-string exports. Never edit a graph
    * retained by an older evaluator or one of its runtime-host closures. */
   withHtmlSources(sources: ReadonlyMap<ts.SourceFile, ts.SourceFile>): EvaluationModuleGraph {

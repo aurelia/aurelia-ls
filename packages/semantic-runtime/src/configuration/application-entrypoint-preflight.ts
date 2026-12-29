@@ -3,7 +3,7 @@ import ts from 'typescript';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import {
-  readSemanticProjectAppSourceSyntax,
+  readSemanticProjectDirectActivations,
 } from '../boot/project-shape.js';
 import { StaticModuleEvaluationExpressionReader } from '../evaluation/expression-reader.js';
 import {
@@ -151,6 +151,13 @@ export function readSemanticApplicationEntrypointPreflight(
     if (!isEvaluatedProjectSource(source)) {
       continue;
     }
+    // Preflight asks only for AureliaApp. A registry helper lives in this
+    // syntax tree, but invocation evidence can come from another file.
+    // Retain every edge and origin for connectivity and uncertainty below.
+    if (!source.sourceFile.text.includes('app') && !source.sourceFile.text.includes('\\')
+      && !source.evaluation.invocations.some(invocation => invocation.node.getSourceFile() !== source.sourceFile)) {
+      continue;
+    }
     const observations = recognition.recognize(new ConfigurationRecognitionContext(
       source.sourceFile,
       source.moduleKey,
@@ -201,7 +208,7 @@ export function readSemanticApplicationEntrypointSourcePreflight(
     'semantic-application-entrypoint-source-preflight',
   );
   const outcome = project.inputGeneration.withReadScope(inputReadScope, () => {
-    const syntax = readSemanticProjectAppSourceSyntax(project);
+    const syntax = readSemanticProjectDirectActivations(project);
     const directActivations = syntax.map((source) => ({
       sourcePath: source.sourcePath,
       activationSiteCount: source.authoredDirectApplicationEntrypointCount,
@@ -223,10 +230,8 @@ export function readSemanticApplicationEntrypointSourcePreflight(
       moduleResolutionPolicy,
     );
     const graph = buildEvaluationModuleGraphForEntries(entryModuleKeys, host).graph;
-    const reachability = entryModuleKeys.map((entryModuleKey) => ({
-      entryModuleKey,
-      reachable: reachableEvaluationModuleKeys(graph, entryModuleKey),
-    }));
+    const origins = new Map(directActivations.map(source => [normalizeModuleKey(source.sourcePath), new Set<string>()]));
+    graph.visitEntryOrigins(entryModuleKeys, (entry, key) => origins.get(key)?.add(entry));
     const openExecutableModuleEdgeCount = countPotentialLocalNullModuleEdges(
       graph,
       project,
@@ -237,9 +242,7 @@ export function readSemanticApplicationEntrypointSourcePreflight(
         const moduleKey = normalizeModuleKey(source.sourcePath);
         return {
           activationSiteCount: source.activationSiteCount,
-          originEntryModuleKeys: new Set(reachability
-            .filter((entry) => entry.reachable.has(moduleKey))
-            .map((entry) => entry.entryModuleKey)),
+          originEntryModuleKeys: origins.get(moduleKey)!,
         };
       }), 'authored-direct', openExecutableModuleEdgeCount === 0 ? 'complete' : 'inconclusive',
       openExecutableModuleEdgeCount),
@@ -420,47 +423,6 @@ function isInertAssetModuleSpecifier(moduleSpecifier: string): boolean {
     default:
       return false;
   }
-}
-
-function reachableEvaluationModuleKeys(
-  graph: EvaluationModuleGraph,
-  entryModuleKey: string,
-): ReadonlySet<string> {
-  const reachable = new Set<string>();
-  const visit = (moduleKey: string): void => {
-    const normalizedModuleKey = normalizeModuleKey(moduleKey);
-    if (reachable.has(normalizedModuleKey)) {
-      return;
-    }
-    reachable.add(normalizedModuleKey);
-    const record = graph.readModule(normalizedModuleKey);
-    if (record == null) {
-      return;
-    }
-    for (const edge of [
-      ...record.imports.map((entry) => ({
-        moduleSpecifier: entry.moduleSpecifier,
-        resolutionMode: entry.resolutionMode,
-      })),
-      ...record.exports
-        .filter((entry) => entry.moduleSpecifier != null)
-        .map((entry) => ({
-          moduleSpecifier: entry.moduleSpecifier as string,
-          resolutionMode: entry.resolutionMode,
-        })),
-    ]) {
-      const target = graph.readLinkedModule(
-        normalizedModuleKey,
-        edge.moduleSpecifier,
-        edge.resolutionMode,
-      );
-      if (target != null) {
-        visit(target);
-      }
-    }
-  };
-  visit(entryModuleKey);
-  return reachable;
 }
 
 function setsIntersect(left: ReadonlySet<string>, right: ReadonlySet<string>): boolean {
