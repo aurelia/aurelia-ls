@@ -165,3 +165,44 @@ test('checkJs retains a script-local JSDoc type error and clears it after repair
   save('component.js', body.replace('{string}', '{number}'));
   expect((await pull('component.js')).value).toMatchObject({ rows: [] });
 }, 60_000);
+
+test.each([
+  { kind: 'attribute', code: 'AUR0507', span: "{ name: 'length', set: Number }" },
+  { kind: 'inherited', code: 'AUR0508', span: 'value' },
+  { kind: 'template-less', code: 'AUR0755', span: 'resolve(IViewFactory)' },
+])('a sibling view can report controller errors in the paired script ($kind)', async ({ kind, code, span }) => {
+  const { open, save, component, script } = desk();
+  // Only other.html activates Probe. There is no property binding or writer to desk-card.
+  const source = [
+    "import { bindable, customAttribute, IViewFactory } from '@aurelia/runtime-html';",
+    "import { observable } from '@aurelia/runtime';",
+    "import { resolve } from '@aurelia/kernel';",
+    component('Card', 'desk-card', 'panel.html'),
+    kind === 'inherited' ? 'export class Base { @observable @bindable value = 1; valueChanged() {} }'
+      : kind === 'template-less' ? "@customElement('bare-probe') export class Probe { factory = resolve(IViewFactory); }"
+        : "@customAttribute({ name: 'probe', bindables: [{ name: 'length', set: Number }] }) export class Probe extends Array<unknown> {}",
+  ].join('\n');
+  save('panel.ts', source);
+  if (kind === 'inherited') {
+    save('probe.ts', [
+      "import { customAttribute } from '@aurelia/runtime-html';",
+      "import { Base } from './panel';",
+      "@customAttribute('probe') export class Probe extends Base {}",
+    ].join('\n'));
+  }
+  const moduleName = kind === 'inherited' ? 'probe' : 'panel';
+  save('main.ts', "import { Probe } from './" + moduleName + "';\n"
+    + script.replace('register(StandardConfiguration)', 'register(StandardConfiguration, Probe)'));
+  save('desk.html', '<desk-card></desk-card><other-card></other-card>');
+  save('other.html', kind === 'template-less' ? '<bare-probe></bare-probe>' : '<b probe></b>');
+  const { pull, count } = await open();
+  await pull('panel.html');
+  expect(count()).toBe(1);
+  const start = source.indexOf(span);
+  expect((await pull('panel.ts')).value).toMatchObject({
+    rows: [{ frameworkErrorCode: code, source: { path: 'panel.ts', start, end: start + span.length } }],
+  });
+  expect(count()).toBeUndefined();
+  save('other.html', '<b></b>');
+  expect((await pull('panel.ts')).value).toMatchObject({ rows: [] });
+}, 60_000);

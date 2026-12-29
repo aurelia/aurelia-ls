@@ -8,6 +8,7 @@ import type { AddressHandle, IdentityHandle, ProductHandle } from '../kernel/han
 import type { ProductDetailReadView } from '../kernel/product-details.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { sourceFileAddressForAddress } from '../kernel/source-address.js';
+import type { ResourceDefinitionIndex } from '../resources/resource-definition-index.js';
 import type { CustomElementDefinition } from '../resources/custom-element-definition.js';
 import type { RouteConfigContextMaterializationProjectResult } from '../router/route-context-materialization.js';
 import { routeConfigContextsByComponentDefinition } from '../router/route-topology-index.js';
@@ -32,8 +33,9 @@ export function templateForScriptDiagnostic(
   frontDoor: TemplateCompilationFrontDoorEmission,
   typeSystem: TypeSystemProject,
   file: string,
+  definitions: ResourceDefinitionIndex | null,
 ): string | null {
-  if (!path.isAbsolute(file) || frontDoor.authoringCompilations.length
+  if (!definitions || !path.isAbsolute(file) || frontDoor.authoringCompilations.length
     || frontDoor.plan.cohortPlan.budgetOmittedTemplateSources.length) return null;
   const resolved = project.sourceOwnership.resolveWorkspacePath(file);
   if (resolved.kind !== 'resolved' || resolved.source.admission.role !== SourceFileRole.AppSource
@@ -55,6 +57,7 @@ export function templateForScriptDiagnostic(
   for (const node of classAndCallSites(source)) {
     if (ts.isClassDeclaration(node) && node.name) classes.add(node.name.text);
   }
+  const owners = new Set<ProductHandle>();
   let selected: string | null = null;
   for (const compilation of frontDoor.appCompilations) {
     const template = address(compilation.unit.templateSource.sourceAddressHandle);
@@ -66,9 +69,23 @@ export function templateForScriptDiagnostic(
       continue;
     }
     if (selected != null && selected !== template) return null;
+    if (!compilation.definition.productHandle) return null;
+    owners.add(compilation.definition.productHandle);
     selected = template;
   }
   if (!selected || !selected.endsWith('.html')) return null;
+  // Other views can activate a custom attribute or a template-less element
+  // and report issues in this script, even without binding its properties.
+  // Also check inherited bindables: their declaration can live elsewhere
+  // than the resource activated by the unselected view.
+  for (const { definition } of definitions.entries) {
+    if (definition.productHandle && owners.has(definition.productHandle)) continue;
+    const { target } = definition;
+    if (here(definition.sourceAddressHandle) || here(target.addressHandle) || here(target.declarationSourceAddressHandle)
+      || target.localName != null && classes.has(target.localName)) return null;
+    if ('bindables' in definition && definition.bindables.some(bindable => here(bindable.sourceAddressHandle)
+      || here(bindable.propertyTarget?.declarationSourceAddressHandle ?? null))) return null;
+  }
   const owner = project.sourceOwnership.resolveWorkspacePath(selected);
   return owner.kind === 'resolved' && owner.source.admission.role === SourceFileRole.Template
     && owner.source.admission.language === SourceLanguage.Html ? owner.source.hostPath : null;
@@ -132,6 +149,7 @@ export class TemplateRuntimeClosure {
     frontDoor: TemplateCompilationFrontDoorEmission,
     ordered: readonly TemplateResourceCompilationEmission[],
     typeSystem: TypeSystemProject,
+    resourceDefinitions: ResourceDefinitionIndex | null,
   ): TemplateRuntimeScope | null {
     const { project } = demand;
     // Keep occupancy in HTML identity space. Script demand cannot authorize
@@ -139,7 +157,7 @@ export class TemplateRuntimeClosure {
     const files: string[] = [];
     for (const source of demand.files) {
       const file = source.endsWith('.html') ? source
-        : templateForScriptDiagnostic(publication, project, frontDoor, typeSystem, source);
+        : templateForScriptDiagnostic(publication, project, frontDoor, typeSystem, source, resourceDefinitions);
       if (file == null) return null;
       files.push(file);
     }

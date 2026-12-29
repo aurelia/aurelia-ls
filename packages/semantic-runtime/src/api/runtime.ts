@@ -632,7 +632,7 @@ interface MountedCursorProposal {
  * do ordinary acquisition with a hint about the first input to recheck. */
 type DocumentPreflight = { readonly incumbent: ProjectBootFrame } | { readonly recheck: readonly string[] };
 
-type CacheProjection = 'editor-symbols' | 'compact-ownership' | 'editor-ownership'
+type CacheProjection = 'companion-diagnostics' | 'editor-symbols' | 'compact-ownership' | 'editor-ownership'
   | 'project-references' | 'editor-limitations' | 'editor-inventory' | 'task-availability';
 
 interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
@@ -2093,6 +2093,8 @@ export class SemanticRuntime {
         : projectReview ? 'editor-limitations'
         : inventory ? 'editor-inventory'
         : symbols ? 'editor-symbols'
+        : plan.documentDemand && request.kind === SemanticAppQueryKind.AppDiagnostics
+          && request.inquiryProfile === 'lsp-diagnostics' && !isTemplateDemand(plan) ? 'companion-diagnostics'
         : projectReferences ? 'project-references' : undefined);
     // A hover or automatic action may already have published a narrow
     // runtime for this input. Widen that runtime and serve outstanding
@@ -4979,13 +4981,19 @@ export class SemanticApp {
     }
     const projected = projection === 'editor-symbols' || projection === 'editor-ownership'
       || projection === 'editor-limitations' || projection === 'editor-inventory' || projection === 'task-availability';
-    if (this.committedEmission.documentProjection && !projected && !isTemplateDemand(plan)) return false;
+    // The script's issue rows (including observation errors) were produced
+    // independently of the project-wide getter inventory. Borrow them only
+    // for the exact companion pull. This is NOT a compiler-only projection:
+    // the owner and runtime coverage test below must still accept the script.
+    if (this.committedEmission.documentProjection && !projected && !isTemplateDemand(plan)
+      && !(scope && projection === 'companion-diagnostics')) return false;
     if (scope && !projected
       && !plan.documentDemand?.files.every(file => {
         if (scope.files.includes(file)) return true;
         if (file.endsWith('.html')) return false;
         const template = templateForScriptDiagnostic(this.runtime.workspace.store, this.project,
-          this.committedEmission.templates.frontDoor, this.committedEmission.typeSystem, file);
+          this.committedEmission.templates.frontDoor, this.committedEmission.typeSystem, file,
+          this.committedEmission.resourceIndex);
         return template != null && scope.files.includes(template);
       })) return false;
     if (plan.exactAuthoringScope && (this.cacheRequest.includeAuthoringTemplates !== includeAuthoringTemplates

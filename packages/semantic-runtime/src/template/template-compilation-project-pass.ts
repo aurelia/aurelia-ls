@@ -1197,7 +1197,7 @@ export class TemplateCompilationProjectPass {
     const authoring = this.schedules(frontDoor.authoringCompilations, frontDoor.plan, resourceDefinitions, closure);
     const authoringSchedules = closure ? [...authoring] : null;
     const scope = demand && closure && schedules && typeSystem ? closure.select(
-      demand, this.publication, frontDoor, schedules.flatMap(schedule => schedule.groups.flat()), typeSystem,
+      demand, this.publication, frontDoor, schedules.flatMap(schedule => schedule.groups.flat()), typeSystem, resourceDefinitions,
     ) : null;
     // Resolve the complete current order, incoming writers and selection
     // first. Never transfer a standalone world or combine different cohorts.
