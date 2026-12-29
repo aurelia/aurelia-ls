@@ -4,6 +4,8 @@ import type { SemanticResourceInventoryResult, SemanticRuntimeAnswer } from '../
 import { expect, test, vi } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { AureliaAppWorldProjectComputationAttempt } from '../src/configuration/app-analysis-computation.js';
+import { NodeSemanticRuntimeProjectInputHost } from '../src/kernel/project-input.js';
+import { SemanticRuntimeAnalysisCurrentnessError } from '../src/kernel/analysis-currentness.js';
 import { routerReviewApp } from './support/router-review-app.js';
 
 function panels(layout: 'mounted' | 'standalone' | 'interacting') {
@@ -440,4 +442,47 @@ test('a newly introduced standalone writer cannot be published merely to warm it
     expect(runtime.sessionAnalysisCacheOverview().value.cachedApps).toMatchObject([{ authoringTemplateSourceFileCount: 1 }]);
     expect((await runtime.answerAppQuery(hover(north))).value).toEqual(expected.value);
   } finally { discard.mockRestore(); runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('a widening request proves the shared ambient input once during acquisition and anew at publication', async () => {
+  const { root, north, south, hover, save, dispose } = panels('mounted');
+  save('ambient.d.ts', 'interface Invoice { total: number }');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    expect(await runtime.answerAppQuery(hover(north))).toMatchObject({ result: 'answered' });
+    const read = vi.spyOn(NodeSemanticRuntimeProjectInputHost.prototype, 'readFile');
+    const prepare = vi.spyOn(runtime.appAnalysisComputations, 'prepare');
+    const commit = vi.spyOn(AureliaAppWorldProjectComputationAttempt.prototype, 'commit');
+    expect(await runtime.answerAppQuery(hover(south))).toMatchObject({
+      result: 'answered', value: { selectedMemberName: 'title' },
+    });
+    const start = prepare.mock.invocationCallOrder[0]!;
+    const publish = commit.mock.invocationCallOrder[0]!;
+    const pulls = read.mock.calls.flatMap(([file], index) =>
+      path.basename(file) === 'ambient.d.ts' ? [read.mock.invocationCallOrder[index]!] : []);
+    expect(pulls.filter(n => n > start && n < publish)).toHaveLength(1);
+    expect(pulls.some(n => n > publish)).toBe(true);
+  } finally { vi.restoreAllMocks(); runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
+test('a silent edit after a successful probe prevents publishing the widened app', async () => {
+  const { root, north, south, hover, save, dispose } = panels('mounted');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    await runtime.answerAppQuery(hover(north));
+    const key = runtime.workspace.projects[0]!.projectKey;
+    const owner = runtime.appAnalysisComputations.authorityFor(key);
+    const incumbent = owner.admitted();
+    const acquire = runtime.projectEvaluations.acquire.bind(runtime.projectEvaluations);
+    vi.spyOn(runtime.projectEvaluations, 'acquire').mockImplementationOnce((...args) => {
+      save('south.html', '<p>${unknown}</p>');
+      return acquire(...args);
+    });
+    await expect(runtime.answerAppQuery(hover(south))).rejects.toBeInstanceOf(SemanticRuntimeAnalysisCurrentnessError);
+    expect(owner.admitted()).toBe(incumbent);
+    save('south.html', '<p>${title}</p>');
+    expect(await runtime.answerAppQuery(hover(south))).toMatchObject({
+      result: 'answered', value: { selectedMemberName: 'title' },
+    });
+  } finally { vi.restoreAllMocks(); runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);

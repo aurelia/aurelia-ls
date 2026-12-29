@@ -452,11 +452,9 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     replacementProof?: object,
   ) {
     project.requireCurrent();
-    const validationScope = new ComputationReadValidationScope();
-    const appEvaluationAccess = this.acquireSupportedAppEvaluation(
+    const { access: appEvaluationAccess, validationScope: evaluationScope } = this.acquireSupportedAppEvaluation(
       project,
       options.applicationEntrypointPolicy,
-      validationScope,
       replacementProof,
     );
     // The generation's cached preflight describes module evaluation only. An explicit activation adds
@@ -479,6 +477,8 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
         throw error;
       }
     }
+    // Explicit entry activation runs between acquisitions. Keep it outside the shared proof.
+    const validationScope = nominatedEvaluation == null ? evaluationScope : new ComputationReadValidationScope();
     const conventionToolingEvaluationAccess = this.projectEvaluations.acquire(
       project,
       resourceConventionToolingEvaluationProfile,
@@ -563,9 +563,8 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
       | `${SemanticApplicationEntrypointPolicy}`
       | null
       | undefined,
-    validationScope: ComputationReadValidationScope,
     replacementProof?: object,
-  ): StaticProjectEvaluationAccess<null> {
+  ): { access: StaticProjectEvaluationAccess<null>; validationScope: ComputationReadValidationScope } {
     const normalizedPolicy = normalizeSemanticApplicationEntrypointPolicy(policy);
     let sourcePreflightRead = false;
     const hasIncumbent = this.projectEvaluations.hasCommittedGeneration(
@@ -583,23 +582,13 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
       );
       sourcePreflightRead = true;
     }
-    // Prove cached evaluator currentness before the source-only guard samples the new input generation. This keeps a
-    // preflight read from changing which stale evaluator inputs must be compared during a replacement decision.
-    // Keep a failed incumbent probe out of the fresh scope that will own a replacement plus its ambient, convention,
-    // and TypeSystem acquisitions. Validation scopes memoize negative generation facts by computation locus.
-    // The earlier release check already failed for this evaluator. Do not retry its rebase.
-    // Recheck the source guard below. acquireReplacement consumes the token, checks the
-    // exact project/profile and reacquires on incumbent replacement with a fresh scope.
-    let currentProbe = replacementProof != null
-      ? { access: null, replacementProof }
-      : hasIncumbent
-        ? this.projectEvaluations.probeCurrent(
-            project,
-            aureliaAppProjectEvaluationProfile,
-            new ComputationReadValidationScope(),
-          )
-        : null;
-    const current = currentProbe?.access ?? null;
+    // An incumbent must be checked before the source-only guard changes the
+    // observed inputs. Without one that guard already ran above (if required).
+    // Only the failure of the earlier release probe can cross into this call.
+    const probeScope = new ComputationReadValidationScope();
+    const { access: current, replacementProof: failed } = replacementProof == null
+      ? this.projectEvaluations.probeCurrent(project, aureliaAppProjectEvaluationProfile, probeScope)
+      : { access: null, replacementProof };
     if (current != null) {
       if (normalizedPolicy !== SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs) {
         requireSupportedSemanticApplicationEntrypoints(
@@ -608,7 +597,9 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
           normalizedPolicy,
         );
       }
-      return current;
+      // The same synchronous acquisition of convention tooling and the checker
+      // can use the shared ambient proof. Publication checks everything again.
+      return { access: current, validationScope: probeScope };
     }
     if (
       !sourcePreflightRead
@@ -621,41 +612,24 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
           normalizedPolicy,
         );
       } catch (error) {
-        if (currentProbe?.replacementProof != null) {
-          this.projectEvaluations.retireProbedIncumbent(
-            project,
-            aureliaAppProjectEvaluationProfile,
-            currentProbe.replacementProof,
-          );
+        if (failed != null) {
+          this.projectEvaluations.retireProbedIncumbent(project, aureliaAppProjectEvaluationProfile, failed);
         }
         this.projectEvaluations.retireStaleProject(project);
         throw error;
       }
     }
-    currentProbe ??= this.projectEvaluations.probeCurrent(
-      project,
-      aureliaAppProjectEvaluationProfile,
-      new ComputationReadValidationScope(),
-    );
-    const lateCurrent = currentProbe.access;
-    if (lateCurrent != null) {
-      if (normalizedPolicy !== SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs) {
-        requireSupportedSemanticApplicationEntrypoints(
-          project.projectKey,
-          this.readEntrypointPreflight(lateCurrent.generation, () => lateCurrent.readBaseline()),
-          normalizedPolicy,
-        );
-      }
-      return lateCurrent;
-    }
-    if (currentProbe.replacementProof == null) {
+    if (failed == null) {
       throw new Error('Static project-evaluation currentness probe returned no access or replacement proof.');
     }
+    // A failed probe memoizes negative facts by locus. Never pass them to
+    // the replacement. For a handed-off failure probeScope is still unused.
+    const validationScope = replacementProof == null ? new ComputationReadValidationScope() : probeScope;
     const access = this.projectEvaluations.acquireReplacement(
       project,
       aureliaAppProjectEvaluationProfile,
       validationScope,
-      currentProbe.replacementProof,
+      failed,
     );
     if (normalizedPolicy !== SemanticApplicationEntrypointPolicy.AggregateIndependentGraphs) {
       try {
@@ -671,7 +645,7 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
         throw error;
       }
     }
-    return access;
+    return { access, validationScope };
   }
 
   private readSourceEntrypointPreflight(
