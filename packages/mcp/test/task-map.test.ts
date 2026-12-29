@@ -362,7 +362,7 @@ new Aurelia().register(StandardConfiguration).app({ host: document.body, compone
     expect(active).toMatchObject({ runtimeTemplateFileCount: 1 });
     const peer = await sessions.run(scope, ({ runtime }) => runtime.answerAppQuery({
       projectKey: active!.projectKey, kind: 'template-resource-availability', includeTypeSurfaces: true,
-      cursor: { filePath: path.join(app.root, 'audit.html'), offset: 6 },
+      cursor: { filePath: path.join(app.root, 'audit.html'), line: 0, character: 6, offset: 6 },
       inquiryProfile: 'mcp-orientation', appRetention: 'retain-app',
     }));
     expect(peer).toMatchObject({ result: 'answered', selection: 'exact',

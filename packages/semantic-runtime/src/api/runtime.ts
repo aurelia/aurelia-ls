@@ -473,6 +473,7 @@ import {
   type SemanticComputedObserverSourcesResult,
   type SemanticObservationIssuesResult,
   type SemanticObservedDependencyLocus,
+  SemanticObservedDependencyLocusKind,
   type SemanticProxyObservableEscapesResult,
   type SemanticRuntimeEffectObservedDependenciesResult,
   type SemanticRuntimeEffectResult,
@@ -3029,7 +3030,7 @@ export class SemanticRuntime {
   }
 
   private runtimeQueryClaimsForProfile(
-    profile: SemanticRuntimeInquiryProfile | string | null | undefined,
+    profile: string | null | undefined,
   ): QueryClaimGraph {
     const normalized = normalizeSemanticRuntimeInquiryProfile(profile ?? DEFAULT_SEMANTIC_RUNTIME_INQUIRY_PROFILE);
     const existing = this.queryClaimsByProfile.get(normalized);
@@ -5580,7 +5581,7 @@ export class SemanticApp {
   }
 
   private queryClaimsForProfile(
-    profile: SemanticRuntimeInquiryProfile | string | null | undefined,
+    profile: string | null | undefined,
   ): QueryClaimGraph {
     const normalized = normalizeSemanticRuntimeInquiryProfile(profile ?? DEFAULT_SEMANTIC_RUNTIME_INQUIRY_PROFILE);
     const existing = this.queryClaimsByProfile.get(normalized);
@@ -8038,7 +8039,7 @@ function canonicalizeOpenAppQueryForProject(
     ...(query.sourceFile == null
       ? {}
       : { sourceFile: { ...query.sourceFile, filePath: canonicalize(query.sourceFile.filePath) } }),
-    ...(query.observedDependencyLocus?.kind !== 'source-file'
+    ...(query.observedDependencyLocus?.kind !== SemanticObservedDependencyLocusKind.SourceFile
       ? {}
       : {
           observedDependencyLocus: {
@@ -8087,7 +8088,7 @@ function canonicalizeAppQuerySourceFields(
   return {
     ...(query.cursor == null ? {} : { cursor: canonicalizeSourceCursorInput(project, query.cursor) }),
     ...(query.sourceFile == null ? {} : { sourceFile: canonicalizeSourceFileInput(project, query.sourceFile) }),
-    ...(query.observedDependencyLocus?.kind !== 'source-file'
+    ...(query.observedDependencyLocus?.kind !== SemanticObservedDependencyLocusKind.SourceFile
       ? {}
       : {
           observedDependencyLocus: {
