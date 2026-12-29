@@ -29,7 +29,7 @@ export function account(trace) {
   const owner = vector(Uint16Array, trace.owner, trace.used);
   const bins = [[], ...trace.requests.map(() => [])];
   const decisions = bins.map(() => []);
-  const outside = [];
+  const outside = new Map([[0, bins[0]]]);
   let open = 0;
   for (const [i, r] of trace.requests.entries()) {
     assert.equal(r.slot, i + 1);
@@ -48,10 +48,13 @@ export function account(trace) {
     const event = { start, end, ...trace.labels[label[i]] };
     bins[slot].push(event);
     const r = trace.requests[slot - 1];
-    if (!r) outside.push(event);
-    else if (r.end != null && end > r.end) outside.push({ ...event, start: Math.max(start, r.end) });
+    if (r && r.end != null && end > r.end) {
+      if (!outside.has(slot)) outside.set(slot, []);
+      outside.get(slot).push({ ...event, start: Math.max(start, r.end) });
+    }
   }
-  const orphaned = occupancy(outside);
+  const orphaned = occupancy([...outside.values()].flat());
+  const sources = [...outside].map(([slot, events]) => ({ slot, overlap: occupancy(events) }));
   const rows = trace.requests.map(r => {
     const events = bins[r.slot];
     const row = { ...r, events: events.length, decisions: decisions[r.slot] };
@@ -64,8 +67,15 @@ export function account(trace) {
     assert.equal(cost.fsConsumers.reduce((n, t) => n + t.calls, 0),
       cost.totals.reduce((n, t) => n + (t.kind === 'fs' ? t.calls : 0), 0));
     assert(!cost.invalid);
-    const late = events.filter(t => t.end > r.end).map(t => ({ ...t, start: Math.max(r.end, t.start) }));
-    return { ...row, cost, after: { events: late.length, ...occupancy(late)() },
+    // A gap can contain another message's work, not charged to this one.
+    // Sources can overlap each other. Only their union is a share of the gap.
+    const gaps = cost.timeline.filter(t => t.kind === 'gap');
+    const gapOverlap = orphaned(gaps);
+    gapOverlap.sources = gapOverlap.observedMs > 0
+      ? sources.map(({ slot, overlap }) => ({ slot, ...overlap(gaps) })).filter(t => t.observedMs > 0)
+      : [];
+    const late = outside.get(r.slot) ?? [];
+    return { ...row, cost, gapOverlap, after: { events: late.length, ...occupancy(late)() },
       unrelatedOrLate: orphaned([r]) };
   });
   return {

@@ -80,6 +80,9 @@ function handler(row) {
   if (!cost) return title + note('Still pending at capture.');
   const { elapsedMs, coveredMs, gapMs, ambiguousMs, fsMs, fsAmbiguousMs, totals } = cost;
   const owners = totals.filter(t => t.kind !== 'fs');
+  const overlap = row.gapOverlap;
+  const origin = overlap?.sources.map(t =>
+    (t.slot ? '#' + Number(t.slot) : 'unowned') + ': ' + duration(t.observedMs));
   const files = totals.filter(t => t.kind === 'fs');
   const consumers = (cost.fsConsumers ?? []).map(t =>
     `<tr><th scope="row">${esc(t.name ?? t.kind)}</th><td>${esc(t.operation ?? 'ambiguous')}</td><td>${esc(t.calls)}</td><td>${duration(t.ms)}</td></tr>`);
@@ -87,6 +90,8 @@ function handler(row) {
   return title + `<strong>${duration(elapsedMs)}</strong>` +
     note(`${duration(coveredMs)} attributed + ${duration(gapMs)} gap + ${duration(ambiguousMs)} ambiguous.
       Filesystem: ${duration(fsMs)} inside this interval, not extra.`) +
+    (origin?.length ? note(`During ${duration(overlap.observedMs)} of the gap, late or unowned work was observed.
+      Sources may overlap: ${origin.join(' · ')}. This is not proof of blocking.`) : '') +
     (owners.length ? costs(owners, elapsedMs) : '') +
     (files.length ? fold('Filesystem operations · ' + duration(fsMs),
       costs(files, fsMs) + note('Ambiguous filesystem overlap: ' + duration(fsAmbiguousMs))) : '') +

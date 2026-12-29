@@ -40,6 +40,9 @@ test('exclusive wall costs reconcile; FS is a subset and unrelated work is not l
   assert.equal(first.decisions[0].reason, 'expired');
   assert.equal(next.cost.coveredMs, 2);
   assert.equal(next.cost.gapMs, 8);
+  assert.equal(next.gapOverlap.observedMs, 5);
+  assert.deepEqual(next.gapOverlap.sources.map(s => [s.slot, s.observedMs]), [[0, 3], [1, 5]]);
+  assert.equal(first.gapOverlap.observedMs, 0);
   assert.equal(next.unrelatedOrLate.observedMs, 5);
   assert.deepEqual(next.decisions, []);
   assert.equal(unowned.decisions[0].reason, 'init');
