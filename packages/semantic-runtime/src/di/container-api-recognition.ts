@@ -1,13 +1,12 @@
 import ts from 'typescript';
 
-import type { ProjectBootFrame } from '../boot/frames.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
   unwrapExpression,
 } from '../evaluation/ts-syntax.js';
 import {
   normalizeTypeSystemSourceFileName,
-  typeSystemSourcePathIndex,
+  checkerSourceSites,
 } from '../type-system/source-path-index.js';
 import {
   checkerPropertySymbol,
@@ -68,24 +67,11 @@ export class DiContainerApiCallSite {
 }
 
 /** Read direct calls to Aurelia's `IContainer`/`Container` API from admitted project source. */
-export function readDiContainerApiCallSites(
-  project: ProjectBootFrame,
-  typeSystem: TypeSystemProject,
-): readonly DiContainerApiCallSite[] {
-  const sourcePathByFileName = typeSystemSourcePathIndex(project, typeSystem);
-  return project.sourceFiles.flatMap((source) => {
-    const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    return sourceFile == null
-      ? []
-      : readSourceFileContainerApiCallSites(
-        source.path,
-        source.addressHandle,
-        sourceFile,
-        typeSystem,
-        sourcePathByFileName,
-      );
-  });
-}
+export const readDiContainerApiCallSites = checkerSourceSites(
+  (source, file, types, paths) => readSourceFileContainerApiCallSites(
+    source.path, source.addressHandle, file, types, paths,
+  ),
+);
 
 function readSourceFileContainerApiCallSites(
   sourcePath: string,

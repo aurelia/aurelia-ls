@@ -37,7 +37,7 @@ import { checkerPropertySymbol } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import {
   normalizeTypeSystemSourceFileName,
-  typeSystemSourcePathIndex,
+  checkerSourceSites,
 } from '../type-system/source-path-index.js';
 import {
   ConfigurationFrameworkErrorCode,
@@ -148,26 +148,11 @@ export class ScopeApiIssueMaterializer {
   }
 }
 
-function readScopeApiCallSites(
-  project: ProjectBootFrame,
-  typeSystem: TypeSystemProject,
-): readonly ScopeApiCallSite[] {
-  const sourcePathByFileName = typeSystemSourcePathIndex(project, typeSystem);
-  return project.sourceFiles.flatMap((source) => {
-    const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    return sourceFile == null
-      ? []
-      : readSourceFileScopeApiCallSites(
-        {
-          sourcePath: source.path,
-          sourceFileAddressHandle: source.addressHandle,
-          sourceFile,
-        },
-        typeSystem,
-        sourcePathByFileName,
-      );
-  });
-}
+const readScopeApiCallSites = checkerSourceSites(
+  (source, file, types, paths) => readSourceFileScopeApiCallSites(
+    { sourcePath: source.path, sourceFileAddressHandle: source.addressHandle, sourceFile: file }, types, paths,
+  ),
+);
 
 function readSourceFileScopeApiCallSites(
   context: TypeScriptSourceSiteContext,
@@ -210,7 +195,7 @@ function recordScopeApiCallSite(
     node,
     {
       methodKind,
-      nullishArgument,
+      nullishArgument: Object.freeze(nullishArgument),
       receiverText: access.expression.getText(context.sourceFile),
     },
   ));

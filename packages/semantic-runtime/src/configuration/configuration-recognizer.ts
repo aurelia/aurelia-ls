@@ -127,7 +127,17 @@ const APP_TASK_MODULES = new Set([
 
 const APP_TASK_SLOT_NAMES = new Set<string>(APP_TASK_SLOTS);
 
+interface RegistryCandidate {
+  readonly node: ts.FunctionLikeDeclaration;
+  afterSubtree: number;
+}
+
+// Syntax and lexical imports belong to one exact evaluator tree. A later
+// execution can expose different functions through a module namespace.
+const configurationSyntax = new WeakMap<ts.SourceFile, ImportedBindings>();
+
 class ImportedBindings {
+  readonly registryCandidates: RegistryCandidate[] = [];
   readonly appTaskIdentifiers = new Set<string>();
   readonly appTaskNamespaces = new Set<string>();
   readonly registrationIdentifiers = new Set<string>();
@@ -215,8 +225,10 @@ function readConfigurationSequences(
 ): readonly ConfigurationSequenceObservation[] {
   const registrySequences: ConfigurationSequenceObservation[] = [];
 
-  const visit = (node: ts.Node): void => {
-    const registryFunction = readRegistryFunctionSource(node, bindings, namespaceRegistries);
+  const candidates = bindings.registryCandidates;
+  for (let index = 0; index < candidates.length;) {
+    const candidate = candidates[index++]!;
+    const registryFunction = readRegistryFunctionSource(candidate.node, bindings, namespaceRegistries);
     if (registryFunction != null) {
       const registrySteps = readRegistryFunctionSteps(context, bindings, registryFunction.functionLike);
       registrySequences.push(new ConfigurationSequenceObservation(
@@ -225,13 +237,11 @@ function readConfigurationSequences(
         registryFunction.localName,
         registrySteps,
       ));
-      return;
+      // The selected registry owns its nested steps; do not emit them again.
+      index = candidate.afterSubtree;
     }
+  }
 
-    ts.forEachChild(node, visit);
-  };
-
-  visit(context.sourceFile);
   const global = readGlobalConfigurationObservations(context, bindings);
   return [
     ...globalSequenceForObservations(context, global.steps, global.preparations),
@@ -845,6 +855,8 @@ function recognizeBuilderMutationCall(
 }
 
 function readImportedBindings(sourceFile: ts.SourceFile): ImportedBindings {
+  const prior = configurationSyntax.get(sourceFile);
+  if (prior) return prior;
   const bindings = new ImportedBindings();
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) {
@@ -901,7 +913,8 @@ function readImportedBindings(sourceFile: ts.SourceFile): ImportedBindings {
       }
     }
   }
-  collectContainerIdentifiers(sourceFile, bindings);
+  collectConfigurationSyntax(sourceFile, bindings);
+  configurationSyntax.set(sourceFile, bindings);
   return bindings;
 }
 
@@ -1970,7 +1983,7 @@ function readReceiverExpressionName(
     : null;
 }
 
-function collectContainerIdentifiers(
+function collectConfigurationSyntax(
   sourceFile: ts.SourceFile,
   bindings: ImportedBindings,
 ): void {
@@ -1993,7 +2006,12 @@ function collectContainerIdentifiers(
     ) {
       bindings.containerIdentifiers.add(node.name.text);
     }
+    const candidate = ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)
+      || ts.isArrowFunction(node) || ts.isFunctionExpression(node)
+      ? { node, afterSubtree: 0 } : null;
+    if (candidate) bindings.registryCandidates.push(candidate);
     ts.forEachChild(node, visit);
+    if (candidate) candidate.afterSubtree = bindings.registryCandidates.length;
   };
 
   visit(sourceFile);

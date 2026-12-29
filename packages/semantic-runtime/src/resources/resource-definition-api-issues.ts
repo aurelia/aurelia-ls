@@ -29,7 +29,7 @@ import {
 } from '../evaluation/ts-syntax.js';
 import {
   normalizeTypeSystemSourceFileName,
-  typeSystemSourcePathIndex,
+  checkerSourceSites,
 } from '../type-system/source-path-index.js';
 import { symbolForExpression } from '../type-system/checker-node-helpers.js';
 import type { TypeSystemProject } from '../type-system/project.js';
@@ -65,7 +65,7 @@ class SourceDeclarationReference {
     readonly start: number,
     readonly end: number,
     readonly name: string | null,
-  ) {}
+  ) { Object.freeze(this); }
 }
 
 class ResourceDefinitionApiCallSite {
@@ -188,24 +188,11 @@ export class ResourceDefinitionApiIssueMaterializer {
   }
 }
 
-function readResourceDefinitionApiCallSites(
-  project: ProjectBootFrame,
-  typeSystem: TypeSystemProject,
-): readonly ResourceDefinitionApiCallSite[] {
-  const sourcePathByFileName = typeSystemSourcePathIndex(project, typeSystem);
-  return project.sourceFiles.flatMap((source) => {
-    const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    return sourceFile == null
-      ? []
-      : readSourceFileResourceDefinitionApiCallSites(
-        source.path,
-        source.addressHandle,
-        sourceFile,
-        typeSystem.checker,
-        sourcePathByFileName,
-      );
-  });
-}
+const readResourceDefinitionApiCallSites = checkerSourceSites(
+  (source, file, types, paths) => readSourceFileResourceDefinitionApiCallSites(
+    source.path, source.addressHandle, file, types.checker, paths,
+  ),
+);
 
 function readSourceFileResourceDefinitionApiCallSites(
   sourcePath: string,

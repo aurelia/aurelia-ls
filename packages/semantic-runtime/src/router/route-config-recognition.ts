@@ -33,6 +33,7 @@ import {
   readPropertyName,
   readReferenceName,
   unwrapExpression,
+  classAndCallSites,
 } from '../evaluation/ts-syntax.js';
 import type { EvaluatedProjectSource, StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
 import { isEvaluatedProjectSource } from '../evaluation/project-evaluation.js';
@@ -828,7 +829,7 @@ function recognizeRouteConfigs(
     }
   }
   const observations: RouteConfigObservation[] = [];
-  const visit = (node: ts.Node): void => {
+  for (const node of classAndCallSites(context.sourceFile)) {
     if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
       observations.push(...recognizeRouteDecorators(context, bindings, node));
     }
@@ -841,9 +842,7 @@ function recognizeRouteConfigs(
         }
       }
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(context.sourceFile);
+  }
   for (const executions of executionsByCall.values()) {
     for (const execution of executions) {
       const configured = recognizeRouteConfigureCall(

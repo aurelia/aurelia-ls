@@ -1,5 +1,6 @@
 import ts from 'typescript';
 
+import { checkerSourceSites } from '../type-system/source-path-index.js';
 import type { ProjectBootFrame } from '../boot/frames.js';
 import {
   readImportedExportName,
@@ -115,18 +116,9 @@ export class ProxyObservableEscapeMaterializer {
   }
 }
 
-function readProxyObservableEscapeSites(
-  project: ProjectBootFrame,
-  typeSystem: TypeSystemProject,
-): readonly ProxyObservableEscapeSite[] {
-  return project.sourceFiles.flatMap((source) => {
-    const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    if (sourceFile == null) {
-      return [];
-    }
-    return readSourceFileProxyObservableEscapeSites(source.path, source.addressHandle, sourceFile);
-  });
-}
+const readProxyObservableEscapeSites = checkerSourceSites(
+  (source, file) => readSourceFileProxyObservableEscapeSites(source.path, source.addressHandle, file),
+);
 
 function readSourceFileProxyObservableEscapeSites(
   sourcePath: string,

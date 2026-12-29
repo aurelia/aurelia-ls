@@ -1,6 +1,6 @@
 import ts from 'typescript';
 
-import type { ProjectBootFrame } from '../boot/frames.js';
+import { checkerSourceSites } from '../type-system/source-path-index.js';
 import {
   hasAccessorModifier,
 } from '../evaluation/ts-syntax.js';
@@ -35,22 +35,9 @@ export class DiInjectDecoratorSite {
 }
 
 /** Read `@inject`-family decorator sites that match the kernel invalid decorator-context path exactly. */
-export function readInvalidDiInjectDecoratorSites(
-  project: ProjectBootFrame,
-  typeSystem: TypeSystemProject,
-): readonly DiInjectDecoratorSite[] {
-  return project.sourceFiles.flatMap((source) => {
-    const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    return sourceFile == null
-      ? []
-      : readSourceFileInvalidDiInjectDecoratorSites(
-          source.path,
-          source.addressHandle,
-          sourceFile,
-          typeSystem,
-        );
-  });
-}
+export const readInvalidDiInjectDecoratorSites = checkerSourceSites(
+  (source, file, types) => readSourceFileInvalidDiInjectDecoratorSites(source.path, source.addressHandle, file, types),
+);
 
 function readSourceFileInvalidDiInjectDecoratorSites(
   sourcePath: string,

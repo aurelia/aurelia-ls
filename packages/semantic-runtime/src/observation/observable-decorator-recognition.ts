@@ -1,6 +1,6 @@
 import ts from 'typescript';
 
-import type { ProjectBootFrame } from '../boot/frames.js';
+import { checkerSourceSites } from '../type-system/source-path-index.js';
 import type { AddressHandle } from '../kernel/handles.js';
 import {
   readImportedExportName,
@@ -11,7 +11,6 @@ import {
   readObjectPropertyExpression,
   unwrapExpression,
 } from '../evaluation/ts-syntax.js';
-import type { TypeSystemProject } from '../type-system/project.js';
 import {
   decoratedTargetName,
   sourceDecoratorTargetKind,
@@ -142,17 +141,9 @@ export function observableDescriptorRecognitionForMember(
 }
 
 /** Read invalid @observable decorator sites that match runtime observable.ts invalid-context throws exactly. */
-export function readInvalidObservableDecoratorSites(
-  project: ProjectBootFrame,
-  typeSystem: TypeSystemProject,
-): readonly ObservableDecoratorSite[] {
-  return project.sourceFiles.flatMap((source) => {
-    const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    return sourceFile == null
-      ? []
-      : readSourceFileInvalidObservableDecoratorSites(source.path, source.addressHandle, sourceFile, typeSystem.checker);
-  });
-}
+export const readInvalidObservableDecoratorSites = checkerSourceSites(
+  (source, file, types) => readSourceFileInvalidObservableDecoratorSites(source.path, source.addressHandle, file, types.checker),
+);
 
 function readSourceFileInvalidObservableDecoratorSites(
   sourcePath: string,

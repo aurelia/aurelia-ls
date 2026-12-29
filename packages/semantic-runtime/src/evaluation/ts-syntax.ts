@@ -413,3 +413,26 @@ export function readReferenceSeed(
     candidateName: null,
   };
 }
+
+type ClassOrCall = ts.ClassLikeDeclaration | ts.CallExpression;
+const classesAndCalls = new WeakMap<ts.SourceFile, readonly ClassOrCall[]>();
+
+/**
+ * Syntax candidates shared by resource and route recognition, in compiler traversal order.
+ * An unchanged evaluator tree can outlive a link or execution. Reachability, module
+ * bindings and evaluated carriers must still be observed in the current activation.
+ */
+export function classAndCallSites(file: ts.SourceFile): readonly ClassOrCall[] {
+  const prior = classesAndCalls.get(file);
+  if (prior) return prior;
+  const sites: ClassOrCall[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node) || ts.isCallExpression(node)) {
+      sites.push(node);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  classesAndCalls.set(file, Object.freeze(sites));
+  return sites;
+}

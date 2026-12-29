@@ -25,6 +25,7 @@ import type {
   SemanticRuntimeProjectInputRead,
   SemanticRuntimeProjectInputReadScope,
 } from '../kernel/project-input.js';
+import { ImmutableMapView } from '../kernel/immutable-map-view.js';
 import { sourceTextContentRevision } from '../kernel/source-text-revision.js';
 import { ProjectModuleResolver, type ProjectPackageEdge, type ProjectPackageSelector } from '../project-analysis/project-module-resolution.js';
 import { typeSystemProjectOptions } from './project-options.js';
@@ -59,6 +60,8 @@ import {
 } from './declaration-source.js';
 import type { TypeSystemProgramSourceCatalog } from './program-source-authority.js';
 import {
+  type AdmittedProgramSources,
+  normalizeTypeSystemSourceFileName,
   typeSystemBootSourceAdmissionIndex,
   typeSystemEvaluationSourceAdmissionIndex,
 } from './source-path-index.js';
@@ -217,6 +220,7 @@ export function typeSystemEvaluatedSourceSnapshot(
 
 /** Current TypeScript Program/checker epoch for one booted project frame. */
 export class TypeSystemProject {
+  #admissionPaths?: AdmittedProgramSources;
   private readonly moduleExportsBySpecifier = new Map<string, ReadonlyMap<string, ts.Symbol> | null>();
   private readonly programNodeRemapCache = new WeakMap<ts.Node, ts.Node | null>();
   private readonly programNodeRemapSpanIndexesByPath = new Map<string, ReadonlyMap<string, ts.Node>>();
@@ -312,13 +316,18 @@ export class TypeSystemProject {
     // admissions and exact syntax nodes. Old app views must retain their own inverse maps.
     const sources = typeSystemSourceFileIndexes(snapshot.sources);
     const configured = new Map<ProjectCompilerConfiguration, TypeSystemProject>();
-    const rebind = (owner: TypeSystemProject) => new TypeSystemProject(
-      owner.epoch, owner.project, snapshot.evaluation, snapshot.revision,
-      owner.program, owner.checker, owner.configDiagnostics, owner.configFilePath, owner.profile,
-      owner.programSources, sources.byModuleKey, sources.moduleKeyByPath, owner.programSourceFilesByPath,
-      owner.overlaySourcesByPath, owner.overlaySourcePaths, owner.diagnosticSourcePaths,
-      owner.inputReadScope, owner.moduleResolver, configured, owner.compilerConfigPath,
-    );
+    const rebind = (owner: TypeSystemProject) => {
+      const current = new TypeSystemProject(
+        owner.epoch, owner.project, snapshot.evaluation, snapshot.revision,
+        owner.program, owner.checker, owner.configDiagnostics, owner.configFilePath, owner.profile,
+        owner.programSources, sources.byModuleKey, sources.moduleKeyByPath, owner.programSourceFilesByPath,
+        owner.overlaySourcesByPath, owner.overlaySourcePaths, owner.diagnosticSourcePaths,
+        owner.inputReadScope, owner.moduleResolver, configured, owner.compilerConfigPath,
+      );
+      // The exact Program and boot admissions survived; evaluator aliases need not have.
+      if (owner.#admissionPaths) current.#admissionPaths = owner.#admissionPaths;
+      return current;
+    };
     for (const [config, owner] of this.configuredCheckers) configured.set(config, rebind(owner));
     return rebind(this);
   }
@@ -339,8 +348,30 @@ export class TypeSystemProject {
     return this.programSourceFilesByPath.get(strictCanonicalHostPath(fileName, 'Program source')) ?? null;
   }
 
+  /** Join the admitted paths to this exact Program once, in both directions. */
+  readAdmittedProgramSources(sources: readonly SourceFileAdmission[]): AdmittedProgramSources {
+    const own = sources === this.project.sourceFiles;
+    if (own && this.#admissionPaths) return this.#admissionPaths;
+    const byProjectPath = new Map<string, ts.SourceFile | null>();
+    const byProgramPath = new Map<string, string>();
+    for (const source of sources) {
+      const file = this.readProgramSourceFileByProjectPath(source.path);
+      byProjectPath.set(source.path, file);
+      if (file != null) byProgramPath.set(normalizeTypeSystemSourceFileName(file.fileName), source.path);
+    }
+    // Never hand the mutable lookup behind strict project-path reads to a caller.
+    const joined = Object.freeze({
+      lookup: byProjectPath.get.bind(byProjectPath),
+      byProgramPath: new ImmutableMapView(byProgramPath),
+    });
+    if (own) this.#admissionPaths = joined;
+    return joined;
+  }
+
   /** Read one Program source from an explicitly project-relative admission/query path. */
   readProgramSourceFileByProjectPath(projectPath: string): ts.SourceFile | null {
+    const admitted = this.#admissionPaths?.lookup(projectPath);
+    if (admitted !== undefined) return admitted;
     return this.readProgramSourceFileByHostPath(
       resolveStrictRelativePath(this.project.rootDir, projectPath, 'project-relative Program source'),
     );

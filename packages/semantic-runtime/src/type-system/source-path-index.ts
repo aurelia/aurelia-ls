@@ -1,8 +1,9 @@
 import path from 'node:path';
+import type ts from 'typescript';
 
 import type { ProjectBootFrame, SourceFileAdmission } from '../boot/frames.js';
 import type { StaticProjectEvaluationResult } from '../evaluation/project-evaluation.js';
-import { normalizeHostPath } from '../kernel/source-address.js';
+import { normalizeHostPath, type SourceSpanSite } from '../kernel/source-address.js';
 import type { TypeSystemProject } from './project.js';
 import { canonicalTypeSystemPath } from './source-file-path.js';
 import { canonicalTypeSystemRelativePath } from './source-file-path.js';
@@ -42,19 +43,18 @@ function indexTypeSystemSourceAdmission(
   admissions.set(canonicalTypeSystemPath(path.resolve(project.rootDir, source.path)), source);
 }
 
+/** The boot-admission join belongs to one exact Program, including its misses. */
+export interface AdmittedProgramSources {
+  readonly lookup: (projectPath: string) => ts.SourceFile | null | undefined;
+  readonly byProgramPath: ReadonlyMap<string, string>;
+}
+
 /** Build a project-source lookup for TypeScript Program source files in the current checker epoch. */
 export function typeSystemSourcePathIndex(
   project: ProjectBootFrame,
   typeSystem: TypeSystemProject,
 ): ReadonlyMap<string, string> {
-  const paths = new Map<string, string>();
-  for (const source of project.sourceFiles) {
-    const sourceFile = typeSystem.readProgramSourceFileByProjectPath(source.path);
-    if (sourceFile != null) {
-      paths.set(normalizeTypeSystemSourceFileName(sourceFile.fileName), source.path);
-    }
-  }
-  return paths;
+  return typeSystem.readAdmittedProgramSources(project.sourceFiles).byProgramPath;
 }
 
 /** Normalize a TypeScript source-file name for checker-epoch path maps. */
@@ -63,4 +63,33 @@ export function normalizeTypeSystemSourceFileName(fileName: string): string {
   return path.isAbsolute(normalized)
     ? canonicalTypeSystemPath(normalized)
     : canonicalTypeSystemRelativePath(normalized);
+}
+
+/**
+ * Keep a checker-only source scan for the lifetime of the exact Program and its
+ * admitted files. Not suitable for evaluator nodes, configuration, framework
+ * selection, or published values. A fresh overlay has a distinct checker.
+ */
+export function checkerSourceSites<T extends SourceSpanSite>(
+  read: (
+    source: SourceFileAdmission,
+    file: ts.SourceFile,
+    typeSystem: TypeSystemProject,
+    paths: ReadonlyMap<string, string>,
+  ) => readonly T[],
+): (project: ProjectBootFrame, typeSystem: TypeSystemProject) => readonly T[] {
+  const cache = new WeakMap<AdmittedProgramSources, readonly T[]>();
+  return (project, typeSystem) => {
+    const admitted = typeSystem.readAdmittedProgramSources(project.sourceFiles);
+    const prior = cache.get(admitted);
+    if (prior) return prior;
+    const sites = project.sourceFiles.flatMap(source => {
+      const file = admitted.lookup(source.path);
+      return file == null ? [] : read(source, file, typeSystem, admitted.byProgramPath);
+    });
+    // The scanner seals any nested owned data. Never freeze Program nodes.
+    for (const site of sites) Object.freeze(site);
+    cache.set(admitted, Object.freeze(sites));
+    return sites;
+  };
 }

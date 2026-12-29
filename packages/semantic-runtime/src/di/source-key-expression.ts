@@ -50,19 +50,19 @@ export function readNullishKeyArguments(
   node: ts.CallExpression,
   sourceFile: ts.SourceFile,
 ): readonly DiNullishKeyArgument[] {
-  return node.arguments.flatMap((argument, index) => {
+  return Object.freeze(node.arguments.flatMap((argument, index) => {
     const current = unwrapExpression(argument);
     const kind = nullishExpressionKind(current);
     return kind == null
       ? []
-      : [{
+      : [Object.freeze({
         index,
         kind,
         text: argument.getText(sourceFile),
         start: argument.getStart(sourceFile),
         end: argument.end,
-      }];
-  });
+      })];
+  }));
 }
 
 export function containerLookupKeyKindForExpression(

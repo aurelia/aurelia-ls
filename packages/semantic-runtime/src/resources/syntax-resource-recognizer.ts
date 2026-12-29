@@ -1,4 +1,5 @@
 import ts from 'typescript';
+import { classAndCallSites } from '../evaluation/ts-syntax.js';
 import { evaluationAbruptCompletionSummary } from '../evaluation/completion.js';
 import {
   EvaluationTargetResolutionKind,
@@ -34,17 +35,14 @@ function recognizeAttributePatterns(
 ): readonly ResourceRecognitionObservation[] {
   const reachedCalls = new Set(context.evaluation.invocations.map((invocation) => invocation.node).filter(ts.isCallExpression));
   const observations: ResourceRecognitionObservation[] = [];
-  const visit = (node: ts.Node): void => {
+  for (const node of classAndCallSites(context.sourceFile)) {
     if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
       observations.push(...recognizeAttributePatternDecorators(context, node));
     }
     if (ts.isCallExpression(node) && reachedCalls.has(node) && isAttributePatternCreateCall(node)) {
       observations.push(recognizeAttributePatternCreate(context, node));
     }
-    ts.forEachChild(node, visit);
-  };
-
-  visit(context.sourceFile);
+  }
   return observations;
 }
 

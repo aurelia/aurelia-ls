@@ -7,7 +7,7 @@ import {
   StaticEvaluationExpressionReader,
 } from '../evaluation/expression-reader.js';
 import { ModuleEnvironmentRecord } from '../evaluation/environment.js';
-import { unwrapExpression } from '../evaluation/ts-syntax.js';
+import { classAndCallSites, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { EvaluationValueKind } from '../evaluation/values.js';
 import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import { KernelVocabulary } from '../kernel/vocabulary.js';
@@ -66,7 +66,7 @@ function recognizeNamedResources(
   const reachedCalls = new Set(context.evaluation.invocations.map((invocation) => invocation.node).filter(ts.isCallExpression));
   const defineCallTargets = collectDefineCallTargets(context, resourceKind, reachedCalls);
   const observations: ResourceRecognitionObservation[] = [];
-  const visit = (node: ts.Node): void => {
+  for (const node of classAndCallSites(context.sourceFile)) {
     if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
       if (!isNestedInFunctionLike(node)) {
         observations.push(...recognizeClassCarriers(context, node, resourceKind, defineCallTargets));
@@ -78,10 +78,7 @@ function recognizeNamedResources(
         observations.push(observation);
       }
     }
-    ts.forEachChild(node, visit);
-  };
-
-  visit(context.sourceFile);
+  }
   observations.push(...recognizeEvaluatedClassBindings(context, resourceKind));
   return observations;
 }
@@ -92,16 +89,14 @@ function collectDefineCallTargets(
   reachedCalls: ReadonlySet<ts.CallExpression>,
 ): ReadonlySet<ts.ClassLikeDeclarationBase> {
   const targets = new Set<ts.ClassLikeDeclarationBase>();
-  const visit = (node: ts.Node): void => {
+  for (const node of classAndCallSites(context.sourceFile)) {
     if (ts.isCallExpression(node) && reachedCalls.has(node)) {
       const target = readDefineCallTargetClass(context, node, wantedKind);
       if (target != null) {
         targets.add(target);
       }
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(context.sourceFile);
+  }
   return targets;
 }
 
