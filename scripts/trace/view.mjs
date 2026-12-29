@@ -118,7 +118,9 @@ function profile(p) {
       ${esc(p.gcEvents)} GC events, ${duration(p.gcUnionMs)} total observed GC union.`) + rows.join('');
 }
 
-export function render({ build, report, baseline, client, profiles = [] }) {
+export function render({ build, report, baseline, client, profiles = [], calls }) {
+  const files = calls?.rows.filter(r => r.kind === 'fs');
+  const count = field => files.reduce((total, row) => total + row[field], 0);
   const { rows, join } = report;
   const editor = !Array.isArray(join);
   const name = editor ? 'VS Code ' + build.editor : 'stdio · ' + build.scenario;
@@ -152,6 +154,8 @@ export function render({ build, report, baseline, client, profiles = [] }) {
     ${Number.isFinite(client?.hostBusy) && Number.isFinite(baseline.hostBusy)
       ? 'Host busy: ' + Math.round(100 * client.hostBusy) + '% observed · ' + Math.round(100 * baseline.hostBusy) + '% control<br>' : ''}
     ${esc(report.used)} spans · ${esc(report.open)} open · ${report.complete ? 'recording reconciled' : 'partial recording'}
+    ${files ? note(`All slots: ${count('closed')} closed FS calls, including ${count('sameTick')} on one clock tick.
+      Only positive durations contribute to the tables.`) : ''}
     ${editor ? ' · clock ' + esc(join.clock.status) + ' (' + duration(join.clock.widthMs) + ' window)' +
       ' · ' + esc(join.omittedReads) + ' omitted reads' : ''}
     ${fold('Reading this trace', note('Select a step. Each bar is a share of its own interval. Own time excludes nested work; inclusive rows overlap. Async lifetimes measure elapsed time, not CPU. Overlap does not prove blocking.') +

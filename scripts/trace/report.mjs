@@ -3,7 +3,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { account, joinStdio } from './account.mjs';
+import { account, decodeRecording, joinStdio } from './account.mjs';
+import { occurrences } from './occurrences.mjs';
 import { joinEditor } from './editor-join.mjs';
 import { sampleSummary } from './profile.mjs';
 
@@ -14,12 +15,14 @@ export function readReport(directory) {
   const build = read('build');
   assert.equal(build.schema, schema);
   const trace = read('recording');
-  const ledger = account(trace);
+  const vectors = decodeRecording(trace);
+  const ledger = account(trace, vectors);
+  const calls = occurrences(trace, vectors);
   if (build.editor) {
     const baseline = read('baseline'), client = read('client');
     assert.deepEqual(client.gestures.map(g => g.name), baseline.gestures.map(g => g.name));
     const join = joinEditor({ ...client, requests: trace.requests, timebase: trace.timebase, drift: trace.drift });
-    return { build, baseline, client, report: { ...ledger, join }, profiles: [] };
+    return { build, baseline, client, report: { ...ledger, join }, profiles: [], calls };
   }
   const baseline = read('plain');
   const host = mode => {
@@ -41,7 +44,7 @@ export function readReport(directory) {
     assert.equal(samples.mapHash, build.hashes.controlMap);
     return sampleSummary(samples, run.requests);
   });
-  return { build, baseline, client, report: { ...ledger, join }, profiles };
+  return { build, baseline, client, report: { ...ledger, join }, profiles, calls };
 }
 
 export function checkReport({ build, report }) {

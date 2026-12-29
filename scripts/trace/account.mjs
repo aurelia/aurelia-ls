@@ -15,7 +15,7 @@ function vector(Type, encoded, n) {
   return new Type(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
 }
 
-export function account(trace) {
+export function decodeRecording(trace) {
   assert.equal(trace.schema, SCHEMA);
   assert(Number.isSafeInteger(trace.used) && trace.used > 0 && trace.used <= trace.capacity);
   assert(trace.capacity <= 4_000_000);
@@ -27,6 +27,11 @@ export function account(trace) {
   const ends = vector(Float64Array, trace.end, trace.used);
   const label = vector(Uint16Array, trace.label, trace.used);
   const owner = vector(Uint16Array, trace.owner, trace.used);
+  return { starts, ends, label, owner };
+}
+
+export function account(trace, vectors = decodeRecording(trace)) {
+  const { starts, ends, label, owner } = vectors;
   const bins = [[], ...trace.requests.map(() => [])];
   const decisions = bins.map(() => []);
   const outside = new Map([[0, bins[0]]]);

@@ -52,7 +52,9 @@ pnpm test:trace
 node scripts/trace/check.mjs PATH_TO_EVIDENCE
 ```
 
-The check replays the accounting from the saved recording, client histories and optional samples, then compares it to **report.json**. It needs built protocol modules, not a running editor. It checks consistency, not authenticity. The raw timing vectors are for local use on the same machine architecture.
+The check replays the accounting from the saved recording, client histories and optional samples, then compares it to **report.json** and, when present, **calls.json**. It needs built protocol modules, not a running editor. It checks consistency, not authenticity. The raw timing vectors are for local use on the same machine architecture.
+
+Use **calls.json** to compare how much work ran. Its counts include closed calls that started and ended on the same clock tick. On a busy machine, the number of calls with measurable duration can change even when both builds do exactly the same work. Slot zero is unowned. A call retains its original slot even if it ran after reply. Never give zero-duration calls a guessed time or add late work to the next handler.
 
 [sites.mjs](sites.mjs) names emitted code which the lab must find. Decision hooks match specific branches and must change if their owners change. A missing site, truncated recording, hidden extra question or different result should fail loudly. Run a real history after changing a hook; isolated math tests can't prove the hook is reached. If a probe changes the answer or the schedule, keep that evidence but don't use the run to claim a speedup.
 

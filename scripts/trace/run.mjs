@@ -55,6 +55,7 @@ async function contextualize(run) {
 const finish = () => {
   const evidence = readReport(output);
   const { report, profiles } = evidence;
+  write('calls', evidence.calls);
   write('report', { ...report, profiles });
   writeFileSync(path.join(output, 'index.html'), render(evidence), { flag: 'wx' });
   console.log('Trace:', report.used, 'events;', report.open, 'open spans.');
