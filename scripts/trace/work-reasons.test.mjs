@@ -111,21 +111,29 @@ test('a document can defer observation, install a proven supplement or expand it
   const source = code('configuration/app-world-project-pass');
   const branch = part(source, 'if (!preTemplate.computedObserverSources) {',
     "const inputs = this.project.inputGeneration.createReadScope('aurelia-app-analysis:template-runtime');");
-  const run = Function('__trace', 'preTemplate', 'phase', 'AureliaAppAnalysisPhaseLocus', 'AureliaAppAnalysisPhase', branch);
-  for (const [hasPrior, install] of [[false, false], [true, true], [true, false]]) {
+  const run = Function('__trace', 'preTemplate', 'phase', 'AureliaAppAnalysisPhaseLocus', 'AureliaAppAnalysisPhase', 'frontDoor', branch);
+  for (const [hasPrior, install, accessor] of [[false, false, false], [false, false, true], [true, true, true], [true, false, false]]) {
     const trace = capture();
-    const preTemplate = { appWorld: {} }, prior = {}, fresh = {};
+    const preTemplate = { appWorld: {}, resourceIndex: {} }, prior = {}, fresh = {};
+    const frontDoor = { authoringCompilations: [] };
     let attempts = 0, expands = 0;
     const pass = {
       project: {}, documentProjection: true, incumbent: { preTemplate, observerSupplement: hasPrior ? prior : null },
+      expectsAuthoringAccessor(resources, selected) {
+        assert(!hasPrior);
+        assert.equal(resources, preTemplate.resourceIndex);
+        assert.equal(selected, frontDoor.authoringCompilations);
+        return accessor;
+      },
       publication: { tryInstallChild() { attempts++; return install ? {} : null; } },
       expandObservation() { expands++; return fresh; },
     };
-    run.call(pass, trace, preTemplate, {}, class {}, {});
+    run.call(pass, trace, preTemplate, {}, class {}, {}, frontDoor);
+    const deferred = !hasPrior && !accessor;
     assert.equal(attempts, Number(hasPrior));
-    assert.equal(expands, Number(hasPrior && !install));
-    assert.equal(pass.observerSupplement, !hasPrior ? undefined : install ? prior : fresh);
-    assert.deepEqual(trace.hits, !hasPrior ? [['observers.document-only']] : install ? [['observers.supplement-installed']] : []);
+    assert.equal(expands, Number(!deferred && !install));
+    assert.equal(pass.observerSupplement, deferred ? undefined : install ? prior : fresh);
+    assert.deepEqual(trace.hits, deferred ? [['observers.document-only']] : install ? [['observers.supplement-installed']] : []);
   }
 });
 
