@@ -1,7 +1,7 @@
 import path from 'node:path';
 import ts from 'typescript';
 
-import { isParameterProperty } from '../evaluation/ts-syntax.js';
+import { localChecker, localScripts, type Snapshot } from '../type-system/local-script-checker.js';
 import { parseBrowserTemplateFragmentDraft } from '../template/browser-template-parser.js';
 import { BrowserTemplateDraftNodeKind, type BrowserTemplateNodeDraft } from '../template/browser-template-draft.js';
 import { ExpressionParser } from '../expression/expression-parser.js';
@@ -9,10 +9,7 @@ import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js
 import type { ExpressionAstNode, Identifier } from '../expression/ast.js';
 import { readSourceImportBindings, readImportedExportName } from '../evaluation/import-bindings.js';
 
-export interface Snapshot {
-  readonly path: string;
-  readonly text: string;
-}
+export type { Snapshot } from '../type-system/local-script-checker.js';
 
 export interface LocalPreviewRequest {
   readonly template: Snapshot;
@@ -165,100 +162,21 @@ export function previewLocalMember(
   if (!owner?.node.name) return null;
   const checker = localChecker(byName, owner.node.getSourceFile(), scripts);
   if (!checker) return null;
-  const root = checker.getTypeAtLocation(owner.node.name);
   const { steps, repeat, base } = selection;
-  const trace = (from: ts.Type, path: readonly Identifier[]) => {
-    let type = from;
-    let declaration: ts.Declaration | undefined;
-    for (const step of path) {
-      if (/^\$(?:this|parent|host|event|index|first|last|middle|odd|even|length|previous|context|root|current|args|item)$/.test(step.name) || type.isUnionOrIntersection()) return null;
-      const symbol = type.getProperty(step.name);
-      if (!symbol || symbol.declarations?.length !== 1) return null;
-      declaration = symbol.valueDeclaration;
-      if (!declaration || ts.canHaveModifiers(declaration)
-        && ts.getModifiers(declaration)?.some(m => m.kind === ts.SyntaxKind.PrivateKeyword
-          || m.kind === ts.SyntaxKind.ProtectedKeyword || m.kind === ts.SyntaxKind.StaticKeyword)) return null;
-      type = checker.getTypeOfSymbolAtLocation(symbol, declaration);
-      if (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never | ts.TypeFlags.TypeParameter)) return null;
-    }
-    return declaration && { declaration, type };
-  };
-  let current = root;
-  let targets = steps;
-  if (repeat && repeat.alias === steps[0]?.name) {
-    const source = trace(root, repeat.items);
-    const decl = source?.declaration;
-    if (!decl || !(ts.isPropertyDeclaration(decl) || ts.isPropertySignature(decl)
-      || ts.isGetAccessorDeclaration(decl) || ts.isParameter(decl) && isParameterProperty(decl))
-      || !decl.type || ('questionToken' in decl && decl.questionToken)) return null;
-    const array = ts.isTypeOperatorNode(decl.type) && decl.type.operator === ts.SyntaxKind.ReadonlyKeyword
-      ? decl.type.type
-      : decl.type;
-    if (!ts.isArrayTypeNode(array)) return null;
-    current = checker.getTypeFromTypeNode(array.elementType);
-    if (current.flags & (ts.TypeFlags.TypeParameter | ts.TypeFlags.Unknown | ts.TypeFlags.Any)) return null;
-    targets = steps.slice(1);
-  }
-  const result = trace(current, targets);
-  if (!result || !(ts.isPropertyDeclaration(result.declaration) || ts.isPropertySignature(result.declaration)
-    || (ts.isParameter(result.declaration) && isParameterProperty(result.declaration))
-    || ts.isGetAccessorDeclaration(result.declaration) || ts.isPropertyAssignment(result.declaration))
-    || !ts.isIdentifier(result.declaration.name)) return null;
+  const item = repeat?.alias === steps[0]?.name ? repeat : null;
+  const names = (item ? steps.slice(1) : steps).map(step => step.name);
+  const collection = item?.items.map(step => step.name);
+  const contextual = (name: string) => /^\$(?:this|parent|host|event|index|first|last|middle|odd|even|length|previous|context|root|current|args|item)$/.test(name);
+  if (names.some(contextual) || collection?.some(contextual)) return null;
+  const result = checker.member(owner.node.name, names, collection);
+  if (!result) return null;
   const token = steps.at(-1)!;
   const start = base + token.span.start, end = base + token.span.end;
   if (template.text.slice(start, end) !== token.name) return null;
-  const name = result.declaration.name, file = name.getSourceFile();
+  const { name, type } = result;
+  const file = name.getSourceFile();
   if (name.getText(file) !== token.name) return null;
-  const type = checker.typeToString(result.type);
-  if (!type || type === '{}' || /\b(?:any|unknown)\b/.test(type)) return null;
   return { kind: 'local-member', owner: owner.node.name.text, basis: owner.basis, name: token.name, type, start, end,
     expression: steps.map(s => s.name).join('.'),
     declaration: { path: path.normalize(file.fileName), start: name.getStart(file), end: name.end } };
-}
-
-export function localScripts(scripts: readonly Snapshot[]) {
-  const byName = new Map<string, ts.SourceFile>();
-  const fileKey = (name: string) => path.normalize(name);
-  for (const script of scripts) {
-    if (!path.isAbsolute(script.path) || !/\.[jt]s$/.test(script.path)) continue;
-    const key = fileKey(script.path);
-    if (byName.has(key)) return null;
-    const file: ts.SourceFile & { readonly parseDiagnostics?: readonly ts.Diagnostic[] } =
-      ts.createSourceFile(key, script.text, ts.ScriptTarget.Latest, true);
-    // Error recovery can invent a complete-looking decorator or leave
-    // an unterminated type on an otherwise identifiable field.
-    if (file.parseDiagnostics?.length !== 0) return null;
-    byName.set(key, file);
-  }
-  return byName;
-}
-
-/** No ts.sys, plugins, workspace resolution or evaluation. Input text is
- * the complete universe for this deliberately tentative local reading. */
-export function localChecker(byName: ReadonlyMap<string, ts.SourceFile>, root: ts.SourceFile, supplied: readonly Snapshot[]) {
-  const fileKey = (name: string) => path.normalize(name);
-  const options = { noLib: true, noEmit: true, types: [], allowJs: true, strict: true,
-    target: ts.ScriptTarget.Latest, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler };
-  const host: ts.CompilerHost = {
-    getSourceFile: name => byName.get(fileKey(name)), getDefaultLibFileName: () => '',
-    readFile: name => byName.get(fileKey(name))?.text, fileExists: name => byName.has(fileKey(name)),
-    getCurrentDirectory: () => path.dirname(root.fileName), useCaseSensitiveFileNames: () => true,
-    getCanonicalFileName: name => name, getNewLine: () => '\n', writeFile: () => {},
-    resolveModuleNames: (names, from) => names.map(name => {
-      if (!localImport.test(name)) return undefined;
-      const base = path.resolve(path.dirname(from), name);
-      // A .js spelling can point at a TS source. Do not select between competing supplied declarations.
-      const stem = base.endsWith('.js') ? base.slice(0, -3) : base;
-      const candidates = [base, stem + '.ts', stem + '.d.ts', stem + '.js'];
-      // Unsupported JSX files and case variants may veto a guess but
-      // never authorize one. This is not the application's resolver.
-      const rivals = new Set([...candidates, stem + '.tsx', stem + '.jsx'].map(f => f.toLowerCase()));
-      if (supplied.filter(f => rivals.has(fileKey(f.path).toLowerCase())).length !== 1) return undefined;
-      const selected = candidates.find(f => byName.has(f));
-      return selected ? { resolvedFileName: selected } : undefined;
-    }),
-  };
-  const program = ts.createProgram([root.fileName], options, host);
-  if (program.getSyntacticDiagnostics().length) return null;
-  return program.getTypeChecker();
 }

@@ -3,13 +3,14 @@
 // handle, diagnostic, edit or navigation authority is issued on this path.
 import path from 'node:path';
 import ts from 'typescript';
-import { readImportedExportName, readSourceImportBindings, resolveValueAlias, type SourceImportBindings } from '../evaluation/import-bindings.js';
+import { readImportedExportName, readSourceImportBindings, type SourceImportBindings } from '../evaluation/import-bindings.js';
 import { hasStaticModifier, readEffectiveObjectProperty, unwrapExpression } from '../evaluation/ts-syntax.js';
+import { localChecker, localScripts } from '../type-system/local-script-checker.js';
 import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
 import { BrowserTemplateDraftNodeKind, type BrowserTemplateNodeDraft } from '../template/browser-template-draft.js';
 import { parseBrowserTemplateFragmentDraft } from '../template/browser-template-parser.js';
 import {
-  localChecker, localScripts, localTemplateOwner, previewLocalMember,
+  localTemplateOwner, previewLocalMember,
   type LocalMemberPreview, type LocalPreviewRequest,
 } from './local-template-member.js';
 
@@ -136,14 +137,8 @@ function chooseOwner(
   if (!deps || !ts.isArrayLiteralExpression(deps) || !deps.elements.every(ts.isIdentifier)) return null;
   const checker = localChecker(files, root, request.scripts);
   if (!checker) return null;
-  const declared = new Set<ts.Declaration>();
-  for (const entry of deps.elements) {
-    const symbol = checker.getSymbolAtLocation(entry);
-    if (!symbol) return null;
-    // A type-only import or re-export cannot select a runtime dependency.
-    const target = resolveValueAlias(checker, symbol);
-    if (target?.valueDeclaration) declared.add(target.valueDeclaration);
-  }
+  const declared = checker.dependencyDeclarations(deps.elements);
+  if (!declared) return null;
   const direct = matches.filter(m => declared.has(m.owner));
   return direct.length === 1 ? direct[0]! : null;
 }
