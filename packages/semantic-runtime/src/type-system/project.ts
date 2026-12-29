@@ -301,6 +301,11 @@ export class TypeSystemProject {
     return this.configuredCheckers.size === 0 ? [this] : [...this.configuredCheckers.values()];
   }
 
+  /** A retained Program's boot frame can predate the current, successfully rebased input scope. */
+  hasCurrentInputScope(generation: SemanticRuntimeProjectInputGeneration): boolean {
+    return this.inputReadScope.belongsTo(generation);
+  }
+
   readRegisteredInputs(): readonly SemanticRuntimeProjectInputRead[] {
     return this.inputReadScope.readRegisteredInputs();
   }
@@ -986,9 +991,27 @@ export class TypeSystemProjectBuilder {
         return owner == null || project.compilerOptions.configurationForFile(owner) === config;
       }),
     );
-    const previousProgram = config == null
-      ? reusablePreviousProgram(project, buildOptions.previousProject ?? null)
-      : undefined;
+    // Only the private template checker on a single compiler configuration can use this proof.
+    const base = buildOptions.templateImportBase;
+    const templateBase = config == null && base && buildOptions.templateDiagnosticsOnly
+      && !buildOptions.previousProject && buildOptions.overlaySources?.length
+      && buildOptions.overlaySources.every(source => source.declarationImportsOnly)
+      && base.hasCurrentInputScope(project.inputGeneration) && base.project.rootDir === project.rootDir
+      && base.project.compilerOptions.configuredProjects.length <= 1
+      && project.compilerOptions.configuredProjects.length <= 1
+      && base.project.compilerOptions.revision === project.compilerOptions.revision
+      && isDeepStrictEqual(base.program.getCompilerOptions(), options)
+      ? base
+      : null;
+    const layout = templateBase ? overlaySources.map(source => [
+      source.fileName, source.compilerContextFile, source.scriptKind, source.declarationImportsOnly,
+    ] as const) : [];
+    const previousProgram = templateBase
+      ? previousTemplateProgram(templateBase, project.inputGeneration, evaluatedSourceSnapshot.revision,
+        layout, rootNames, inputReadScope, host)
+      : config == null
+        ? reusablePreviousProgram(project, buildOptions.previousProject ?? null)
+        : undefined;
     const program = measureTypeSystemProjectPhase(
       phases,
       'program',
@@ -1014,7 +1037,7 @@ export class TypeSystemProjectBuilder {
       overlaySourcePaths,
       programSourceFilesByPath,
     );
-    return new TypeSystemProject(
+    const result = new TypeSystemProject(
       typeSystemProjectEpochForChecker(checker),
       project,
       evaluatedSourceSnapshot.evaluation,
@@ -1059,7 +1082,69 @@ export class TypeSystemProjectBuilder {
       configuredCheckers,
       config?.configFilePath ?? null,
     );
+    if (templateBase) {
+      // One structural hint per live base. Never read its checker answers or mappings.
+      templateProgramHints.set(templateBase.program, {
+        program, inputs: inputReadScope, resolver: moduleResolver, revision: evaluatedSourceSnapshot.revision, layout,
+      });
+    }
+    return result;
   }
+}
+
+type TemplateProgramLayout = readonly (readonly [
+  string, TypeSystemOverlaySource['compilerContextFile'], TypeSystemOverlaySource['scriptKind'],
+  TypeSystemOverlaySource['declarationImportsOnly'],
+])[];
+
+const templateProgramHints = new WeakMap<ts.Program, {
+  readonly program: ts.Program;
+  readonly inputs: SemanticRuntimeProjectInputReadScope;
+  readonly resolver: ProjectModuleResolver;
+  readonly revision: string;
+  readonly layout: TemplateProgramLayout;
+}>();
+
+function previousTemplateProgram(
+  base: TypeSystemProject,
+  generation: SemanticRuntimeProjectInputGeneration,
+  revision: string,
+  layout: TemplateProgramLayout,
+  rootNames: readonly string[],
+  inputs: SemanticRuntimeProjectInputReadScope,
+  host: ts.CompilerHost,
+): ts.Program | undefined {
+  const hint = templateProgramHints.get(base.program);
+  if (!hint || hint.revision !== revision || !isDeepStrictEqual(hint.layout, layout)
+    || !isDeepStrictEqual(hint.program.getRootFileNames(), rootNames)) return undefined;
+
+  // A linked entry establishes its owner for subsequent #imports and self references. A prior
+  // resolution inside TS does not replay that registration on this build's fresh resolver.
+  if (hint.resolver.readSourceLinks().length) return undefined;
+
+  // A prior overlay may have host observations the base never made, including negative package probes.
+  // Read its scope now (checker queries can add reads). Transfer only the current base's actual witnesses.
+  const available = new Map(base.readRegisteredInputs().map(read => [read.readKey, read]));
+  const covered: SemanticRuntimeProjectInputRead[] = [];
+  for (const before of hint.inputs.readRegisteredInputs()) {
+    const current = available.get(before.readKey);
+    if (!current || current.kind !== before.kind || current.observedRevision !== before.observedRevision
+      || !isDeepStrictEqual(current.value, before.value)) return undefined;
+    covered.push(current);
+  }
+  generation.requireCurrent();
+  for (const read of covered) {
+    inputs.observe(read);
+    generation.observeScopedRead(read);
+  }
+  // TS still requests each source, checks changed imports and creates a new checker. Keep the
+  // separate library invalidation hook and the fresh resolver for everything TS asks for.
+  host.hasInvalidatedResolutions = resolutionsCovered;
+  return hint.program;
+}
+
+function resolutionsCovered(): boolean {
+  return false;
 }
 
 function reusablePreviousProgram(
@@ -1728,8 +1813,8 @@ function createTypeSystemCompilerHost(
     ).typescript);
   };
   compilerHost.getModuleResolutionCache = () => moduleResolver.getModuleResolutionCache();
-  // A fresh resolver is scoped to the fresh input receipt. Never let Program reuse retain an edge from an older
-  // receipt: a linked package may have been retargeted even when the containing source text is unchanged.
+  // Recheck by default: a linked package may have been retargeted even when the script is unchanged.
+  // Only previousTemplateProgram can override this after proving current coverage and excluding links.
   compilerHost.hasInvalidatedResolutions = () => true;
   // TypeScript 5.9 and 6 consult a separate host hook for @typescript/lib-* replacements.
   // It is not in CompilerHost's public declarations. Recheck both hits and misses under

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { ProjectModuleResolver } from '../src/project-analysis/project-module-resolution.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { moduleSpecifierForGeneratedTypeScriptSource } from '../src/type-system/generated-type-expression.js';
 import { TypeSystemOverlaySourceBuilder } from '../src/type-system/overlay.js';
@@ -203,6 +204,31 @@ test('share exact project scripts with template checkers without sharing augment
       declare module './model.ts' { interface Warm { tag: string } interface Cold { tag: boolean } }`);
     expect(answer(augmented, 'warm.ts')).toEqual({ type: 'string', codes: [] });
     expect(answer(augmented, 'cold.ts')).toEqual({ type: 'boolean', codes: [] });
+    // Same root set and module requests, different declarations. Ask TS to reuse the
+    // structure only: its prior checker must keep answering with the original augmentation.
+    const resolutions = vi.spyOn(ProjectModuleResolver.prototype, 'resolveModuleName');
+    const visitedConsumer = () => resolutions.mock.calls.some(([name, from]) =>
+      name === './model' && path.basename(from) === 'cold.ts');
+    try {
+      const updated = overlay(`import type { Warm } from './model.ts';
+        declare module './model.ts' { interface Warm { tag: boolean } interface Cold { tag: number } }`);
+      expect(updated.checker).not.toBe(augmented.checker);
+      expect(answer(updated, 'cold.ts')).toEqual({ type: 'number', codes: [] });
+      expect(answer(augmented, 'cold.ts')).toEqual({ type: 'boolean', codes: [] });
+      expect(visitedConsumer()).toBe(false);
+
+      // An overlay-only negative probe cannot be vouched for by the active base.
+      const absent = '/// <reference path="./overlay-only-input.d.ts" />\nexport {};';
+      const previous = overlay(absent);
+      expect(previous.program.getSemanticDiagnostics(previous.readProgramSourceFileByProjectPath('view.ts')!)
+        .some(d => d.code === 6053)).toBe(true);
+      resolutions.mockClear();
+      const retry = overlay(absent);
+      expect(visitedConsumer()).toBe(true);
+      expect(answer(retry, 'cold.ts')).toEqual(missing);
+      expect(answer(updated, 'cold.ts')).toEqual({ type: 'number', codes: [] });
+    } finally { resolutions.mockRestore(); }
+
     const standalone = overlay('export {};', false);
     for (const project of [base, original, standalone]) {
       expect(project.checker).not.toBe(augmented.checker);

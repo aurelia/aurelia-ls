@@ -26,6 +26,7 @@ import {
   clearTypeSystemCompilerHostSourceFileCache,
   readTypeSystemCompilerHostSourceFileCacheOverview,
 } from '../src/type-system/compiler-host-source-file-cache.js';
+import { TypeSystemOverlaySourceBuilder } from '../src/type-system/overlay.js';
 import { TypeSystemProjectBuilder } from '../src/type-system/project.js';
 
 const temporaryRoots: string[] = [];
@@ -161,6 +162,67 @@ describe('type-system project module resolution', () => {
     expect(typeSystem.isProjectEditableProgramSourceFileByHostPath(importSource)).toBe(false);
     expect(typeSystem.isProjectEditableProgramSourceFileByHostPath(requireSource)).toBe(false);
   }, 30_000);
+
+  test('replay linked owner registration before a reparsed JS helper resolves a package import', async () => {
+    const fixture = temporaryRoot();
+    const app = path.join(fixture, 'app');
+    const kit = path.join(fixture, 'packages', 'kit');
+    const entry = path.join(app, 'src', 'main.ts');
+    const helper = path.join(kit, 'src', 'helper.js');
+    writeJson(path.join(app, 'package.json'), { name: 'app', type: 'module', dependencies: { kit: '1.0.0' } });
+    writeJson(path.join(app, 'tsconfig.json'), {
+      compilerOptions: {
+        target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler',
+        strict: true, allowJs: true, checkJs: true, noEmit: true, noLib: true, types: [],
+      },
+      files: ['src/main.ts'],
+    });
+    writeText(entry, "import { value } from 'kit'; export const end = value;");
+    writeJson(path.join(kit, 'package.json'), {
+      name: 'kit', version: '1.0.0', type: 'module',
+      exports: { '.': { types: './dist/types/index.d.ts' } },
+      imports: { '#internal': { types: './dist/types/internal.d.ts' } },
+    });
+    writeJson(path.join(kit, 'tsconfig.json'), {
+      compilerOptions: { rootDir: 'src', declarationDir: 'dist/types', allowJs: true },
+    });
+    writeText(path.join(kit, 'src', 'index.ts'), "export { value } from './helper.js';");
+    writeText(helper, "export { value } from '#internal';");
+    writeText(path.join(kit, 'src', 'internal.ts'), "export const value = 'ok';");
+    linkDirectory(kit, path.join(app, 'node_modules', 'kit'));
+
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: app,
+      projects: [{ projectKey: 'app', rootDir: app, sourceFiles: [{ path: 'src/main.ts', role: SourceFileRole.AppSource }] }],
+    });
+    try {
+      const project = runtime.workspace.projects[0]!;
+      const evaluation = runtime.projectEvaluations.acquire(project, aureliaAppProjectEvaluationProfile).readBaseline();
+      const builder = new TypeSystemProjectBuilder(runtime.frameworkSupport);
+      const base = builder.build(project, evaluation);
+      const overlay = (text: string) => builder.build(project, evaluation, {
+        templateImportBase: base, templateDiagnosticsOnly: true,
+        overlaySources: [{
+          ...new TypeSystemOverlaySourceBuilder({
+            kind: 'semantic-checker-surface', originKey: 'view', fileName: path.join(app, 'view.ts'),
+            compilerContextFile: entry,
+          }).appendLine(text).build(),
+          declarationImportsOnly: true,
+        }],
+      });
+      const first = overlay('export {};');
+      const changed = overlay("import type { end } from './src/main.ts'; export type Check = typeof end;");
+      expect(changed.program.getSourceFile(entry)).toBe(first.program.getSourceFile(entry));
+      expect(changed.program.getSourceFile(helper)).not.toBe(first.program.getSourceFile(helper));
+      for (const owner of [changed, first, base]) {
+        expect(unresolvedModuleDiagnostics(owner, helper)).toEqual([]);
+        const source = owner.program.getSourceFile(entry)!;
+        const module = owner.checker.getSymbolAtLocation(source)!;
+        const end = owner.checker.getExportsOfModule(module).find(s => s.name === 'end')!;
+        expect(owner.checker.typeToString(owner.checker.getTypeOfSymbolAtLocation(end, source))).toBe('"ok"');
+      }
+    } finally { runtime.retireWorkspaceIncarnation(); }
+  });
 
   test('re-resolves a cached declaration edge when a linked package junction is retargeted', async () => {
     clearTypeSystemCompilerHostSourceFileCache('all');
