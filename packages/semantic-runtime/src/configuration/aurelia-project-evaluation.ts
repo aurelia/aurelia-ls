@@ -33,4 +33,5 @@ export const aureliaAppProjectEvaluationProfile = new StaticProjectEvaluationCom
   '2',
   'Aurelia app-source static evaluation with configuration and DI intrinsics.',
   () => new StaticProjectEvaluationComputationPreparation(aureliaProjectEvaluationOptions(), null),
+  true,
 );

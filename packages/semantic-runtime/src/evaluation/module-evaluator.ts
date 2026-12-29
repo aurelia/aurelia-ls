@@ -24,6 +24,7 @@ import {
   type EvaluationModuleRecord,
 } from './module-graph.js';
 import {
+  type EvaluationStringValue,
   EvaluationBoundaryKind,
   EvaluationBoundaryObjectValue,
   EvaluationBoundaryValue,
@@ -63,6 +64,43 @@ export interface StaticModuleExternalValueResolver {
   ): EvaluationValue | null;
 }
 
+/** Observation only during synchronous module evaluation; not a capability to use old values. */
+export class HtmlExecutionReads {
+  readonly unobserved = new WeakSet<ts.SourceFile>();
+  private readonly reads = new Set<EvaluationStringValue>();
+  private readonly exports: { file: ts.SourceFile; value: EvaluationStringValue; text: string }[] = [];
+  private tracking = true;
+  private readonly runtime = new WeakSet<ts.SourceFile>();
+
+  dynamic(file: ts.SourceFile | undefined): void {
+    if (file == null || !file.fileName.endsWith('.html')) return;
+    this.runtime.add(file);
+    this.unobserved.delete(file);
+  }
+
+  offer(file: ts.SourceFile, result: StaticModuleEvaluationResult): void {
+    if (!this.tracking || !file.fileName.endsWith('.html')) return;
+    const value = result.environment.readValue('default');
+    if (value?.kind !== EvaluationValueKind.String || value.node?.getSourceFile() !== file) return;
+    const text = value.value;
+    this.exports.push({ file, value, text });
+    Object.defineProperty(value, 'value', { configurable: true, enumerable: true, get: () => {
+      this.reads.add(value);
+      return text;
+    } });
+  }
+
+  finish(): void {
+    this.tracking = false;
+    for (const { file, value, text } of this.exports) {
+      Object.defineProperty(value, 'value', { configurable: true, enumerable: true, writable: true, value: text });
+      if (!this.reads.has(value) && !this.runtime.has(file)) this.unobserved.add(file);
+    }
+    this.exports.length = 0;
+    this.reads.clear();
+  }
+}
+
 /** Evaluates module records with import/export linkage over an already-built module graph. */
 export class StaticModuleGraphEvaluator {
   private readonly moduleResults = new Map<string, StaticModuleEvaluationResult>();
@@ -83,6 +121,7 @@ export class StaticModuleGraphEvaluator {
     readonly externalValueResolver: StaticModuleExternalValueResolver | null = null,
     /** Immutable data states shared by modules in this evaluation generation. */
     private readonly dataSnapshots: StaticDataSnapshotPool = new StaticDataSnapshotPool(),
+    private readonly htmlUses?: HtmlExecutionReads,
   ) {
     this.evaluatorRuntimeHost = {
       ...runtimeHost,
@@ -103,8 +142,12 @@ export class StaticModuleGraphEvaluator {
 
   /** Evaluate several entry modules while preserving one shared module/value identity domain. */
   evaluateEntries(entryModuleKeys: readonly string[]): StaticModuleGraphEvaluationResult {
-    for (const entryModuleKey of entryModuleKeys) {
-      this.evaluateModule(entryModuleKey);
+    try {
+      for (const entryModuleKey of entryModuleKeys) {
+        this.evaluateModule(entryModuleKey);
+      }
+    } finally {
+      this.htmlUses?.finish();
     }
     return new StaticModuleGraphEvaluationResult(new Map(this.moduleResults), [...this.openValues]);
   }
@@ -138,6 +181,7 @@ export class StaticModuleGraphEvaluator {
           imports,
           dependencyCompletion,
         );
+    this.htmlUses?.offer(record.sourceFile, result);
     this.moduleResults.set(moduleKey, result);
     this.evaluatingModules.delete(moduleKey);
     return result;
@@ -392,6 +436,7 @@ export class StaticModuleGraphEvaluator {
         );
       return new StaticEvaluationRuntimeValueResult(value, null);
     }
+    this.htmlUses?.dynamic(this.graph.readModule(targetModuleKey)?.sourceFile);
     const result = this.evaluateModule(targetModuleKey);
     if (result == null) {
       const record = this.graph.readModule(targetModuleKey);
@@ -454,6 +499,7 @@ export class StaticModuleGraphEvaluator {
           [],
         ), node);
     }
+    this.htmlUses?.dynamic(this.graph.readModule(targetModuleKey)?.sourceFile);
     const result = this.evaluateModule(targetModuleKey);
     if (result == null) {
       return EvaluationPromiseValue.open(new EvaluationValueEvidence(

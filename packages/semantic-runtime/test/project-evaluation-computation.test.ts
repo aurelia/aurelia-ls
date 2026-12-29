@@ -46,6 +46,85 @@ afterEach(() => {
 });
 
 describe('reusable project evaluation computations', () => {
+  test('only the adjacent evaluator can witness direct template transport, never an old closure or grant', async () => {
+    const { runtime, project, root } = await createEvaluationRuntime();
+    const inputs = runtime.workspace.projectInputAuthority;
+    const acquire = () => runtime.projectEvaluations.acquire(
+      project.forInputGeneration(inputs.capture(project)), aureliaAppProjectEvaluationProfile,
+    );
+    const file = path.join(root, 'view.html');
+    writeFileSync(path.join(root, 'entry.ts'), [
+      "import template from './view.html';",
+      "import { customElement } from '@aurelia/runtime-html';",
+      "const show = () => import('./other');",
+      "@customElement({ name: 'desk-app', template }) export class Board {}",
+    ].join('\n'));
+    writeFileSync(file, 'old');
+    const before = acquire();
+    const old = before.forkSession();
+    const text = (result: StaticProjectEvaluationResult) => {
+      const cls = evaluatedBinding(result, 'entry.ts', 'Board');
+      if (cls.kind !== EvaluationValueKind.Class) throw new Error('Expected evaluated class.');
+      return cls.environment.readValue('template');
+    };
+    writeFileSync(file, 'new');
+    const edited = acquire();
+    const pair = edited.generation.readHtmlRenewal(before.generation);
+    expect(pair).toHaveLength(1);
+    expect(pair?.[0]?.before.text).toContain('"old"');
+    expect(pair?.[0]?.after.text).toContain('"new"');
+    expect(text(edited.forkSession())).toMatchObject({ value: 'new' });
+    expect(text(old)).toMatchObject({ value: 'old' });
+    expect(before.generation.isCurrent()).toBe(false);
+    writeFileSync(file, 'old');
+    const undo = acquire();
+    expect(undo.generation.readHtmlRenewal(edited.generation)).toHaveLength(1);
+    expect(undo.generation.readHtmlRenewal(before.generation)).toBeNull();
+    expect(edited.generation.readHtmlRenewal(before.generation)).toBeNull();
+    expect(text(undo.forkSession())).toMatchObject({ value: 'old' });
+
+    writeFileSync(path.join(root, 'globals.d.ts'), 'declare const SECOND_AMBIENT: number;');
+    writeFileSync(file, 'new');
+    expect(acquire().generation.readHtmlRenewal(undo.generation)).toBeNull();
+  });
+
+  test('declines executed, latent, hidden and multiply-linked HTML readers even beside the shorthand', async () => {
+    const { runtime, project, root } = await createEvaluationRuntime();
+    const inputs = runtime.workspace.projectInputAuthority;
+    const acquire = () => runtime.projectEvaluations.acquire(
+      project.forInputGeneration(inputs.capture(project)), aureliaAppProjectEvaluationProfile,
+    );
+    for (const extra of [
+      "export const branch = template === 'old' ? 1 : 2;",
+      "export const read = () => template;",
+      "export const branch = templ\\u0061te === 'old' ? 1 : 2;",
+      "const s = './view.html'; export const hidden = () => import(s);",
+      "const s = './view.html'; export const hidden = () => require(s);",
+      "export const hidden = () => import('./view.html');",
+      "export { default as alias } from './view.html';",
+      "import * as other from './view.html';",
+    ]) {
+      writeFileSync(path.join(root, 'entry.ts'), [
+        "import template from './view.html';",
+        "import { customElement } from '@aurelia/runtime-html';",
+        "@customElement({ name: 'desk-app', template }) export class Board {}",
+        extra,
+      ].join('\n'));
+      const file = path.join(root, 'view.html');
+      writeFileSync(file, 'old');
+      const before = acquire();
+      const session = before.forkSession();
+      writeFileSync(file, 'new');
+      const after = acquire();
+      expect(after.generation.readHtmlRenewal(before.generation), extra).toBeNull();
+      expect(evaluatedBinding(session, 'entry.ts', 'template')).toMatchObject({ value: 'old' });
+      expect(evaluatedBinding(after.readBaseline(), 'entry.ts', 'template')).toMatchObject({ value: 'new' });
+      if (extra.startsWith('export const branch')) {
+        expect(evaluatedBinding(after.readBaseline(), 'entry.ts', 'branch')).toMatchObject({ value: 2 });
+      }
+    }
+  });
+
   test('renews links without sharing HTML exports, invocation arguments or dynamic imports', async () => {
     const { runtime, project, root } = await createEvaluationRuntime();
     const inputs = runtime.workspace.projectInputAuthority;

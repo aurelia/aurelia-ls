@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { observeSemanticRuntimePhase } from '../telemetry/phase.js';
-import type ts from 'typescript';
+import ts from 'typescript';
+import { EvaluationValueKind } from './values.js';
 import type {
   ProjectBootFrame,
   SourceFileAdmission,
@@ -56,9 +57,11 @@ import {
   type ResolvedEvaluationModuleOrigin,
   ResolvedEvaluationModuleSourceScope,
 } from './package-origin.js';
-import { StaticModuleGraphEvaluator, type StaticModuleGraphEvaluationResult } from './module-evaluator.js';
+import { HtmlExecutionReads, StaticModuleGraphEvaluator, type StaticModuleGraphEvaluationResult } from './module-evaluator.js';
 import type { StaticModuleExternalValueResolver } from './module-evaluator.js';
 import {
+  EvaluationImportKind,
+  type EvaluationImportEntry,
   normalizeModuleKey,
   type EvaluationModuleGraph,
   type EvaluationModuleRecord,
@@ -385,6 +388,7 @@ export class StaticProjectEvaluationComputationProfile<TContext> implements Comp
     readonly revision: string,
     readonly summary: string,
     private readonly prepareRun: () => StaticProjectEvaluationComputationPreparation<TContext>,
+    readonly trackHtmlTransport = false,
   ) {
     this.readKey = `static-project-evaluation-profile:${key}`;
     this.observedRevision = revision;
@@ -409,6 +413,7 @@ export class StaticProjectEvaluationComputationProfile<TContext> implements Comp
           this.revision,
           this.summary,
           this.prepareRun,
+          this.trackHtmlTransport,
         )
       : null;
   }
@@ -768,6 +773,16 @@ export class StaticProjectEvaluationGeneration<TContext> implements ComputationR
     return this.baseline;
   }
 
+  /** Adjacent module-transport evidence only. Keep the current generation guard
+   * and use a fresh evaluation for every callable, lexical or module-host read. */
+  readHtmlRenewal(previous: StaticProjectEvaluationGeneration<unknown>): readonly HtmlRenewal[] | null {
+    const changes = renewedHtml.get(this)?.get(previous);
+    if (!changes || !this.owner.isAdmitted(this) || !this.project.inputGeneration.isCurrent()) return null;
+    const before = executionReads.get(previous)?.usage;
+    const after = executionReads.get(this)?.usage;
+    return changes.every(c => before?.unobserved.has(c.before) && after?.unobserved.has(c.after)) ? changes : null;
+  }
+
   /** Fork one candidate-owned evaluator graph from the admitted reusable baseline. */
   forkSession(scope?: ComputationReadValidationScope): StaticProjectEvaluationResult {
     this.requireCurrent(scope);
@@ -1062,6 +1077,7 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
       const preparation = profile.prepare();
       const old = authority.committedGeneration();
       const links: EvaluationLinkAttempt = {
+        usage: profile.trackHtmlTransport ? new HtmlExecutionReads() : undefined,
         previous: old != null && old.project.sharesModuleLayout(project)
           ? this.graphs.get(old) : undefined,
       };
@@ -1102,6 +1118,10 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
       );
       this.sourcesByGeneration.set(generation, result.sources);
       if (links.next) this.graphs.set(generation, links.next);
+      if (links.usage && links.next) {
+        executionReads.set(generation, { source: result, usage: links.usage, ambient: ambientAccess.generation, profile });
+        if (old) certifyRenewal(generation, old, result, links);
+      }
       return new StaticProjectEvaluationAccess(
         generation,
         StaticProjectEvaluationAcquisitionKind.Computed,
@@ -1307,7 +1327,119 @@ interface EvaluationLinks {
   readonly policy: string;
 }
 
+interface HtmlRenewal {
+  readonly before: ts.SourceFile;
+  readonly after: ts.SourceFile;
+}
+
+type EvaluatorGeneration = StaticProjectEvaluationGeneration<unknown>;
+const executionReads = new WeakMap<EvaluatorGeneration, {
+  readonly source: StaticProjectEvaluationResult;
+  readonly usage: HtmlExecutionReads;
+  readonly ambient: StaticEvaluationAmbientGlobalGeneration;
+  readonly profile: StaticProjectEvaluationComputationProfile<unknown>;
+}>();
+const renewedHtml = new WeakMap<EvaluatorGeneration, WeakMap<EvaluatorGeneration, readonly HtmlRenewal[]>>();
+
+/** Require the actual immutable default value in both runs. A matching import name alone
+ * cannot distinguish a shadowed declaration, an open dependency or a different exporter. */
+function transportsTemplate(
+  source: StaticProjectEvaluationResult,
+  file: ts.SourceFile,
+  record: EvaluationModuleRecord,
+  entry: EvaluationImportEntry,
+): boolean {
+  const local = entry.localName;
+  if (local == null || !ts.isIdentifier(entry.node)) return false;
+  const module = source.sources.find(s => s.sourceFile === record.sourceFile)?.evaluation;
+  const imported = module?.environment.readOwnBinding(local);
+  const target = source.sources.find(s => s.sourceFile === file)?.evaluation?.environment.readOwnBinding('default');
+  if (target == null || imported == null || imported.importTarget != null || imported.mutable || target.mutable || imported.declaration !== entry.node.parent
+    || imported.value !== target.value || imported.openSeams.length || target.openSeams.length) return false;
+  const value = target.value;
+  return value.kind === EvaluationValueKind.String && value.node?.getSourceFile() === file
+    && ts.isStringLiteral(value.node) && value.node.text === value.value;
+}
+
+/** One direct path to a named class annotation. No barrel, namespace, secondary consumer,
+ * same-key computed import/require, property indirection, or other reference even in late code. */
+function templateAnnotation(record: EvaluationModuleRecord, entry: EvaluationImportEntry): boolean {
+  if (entry.importKind !== EvaluationImportKind.Default || entry.localName !== 'template') return false;
+  let found: ts.Identifier | undefined;
+  let refused = false;
+  function visit(node: ts.Node): void {
+    if (refused) return;
+    if (ts.isIdentifier(node) && node.text === 'require' || node.kind === ts.SyntaxKind.ImportKeyword && (
+      !ts.isCallExpression(node.parent) || !ts.isStringLiteralLike(node.parent.arguments[0] ?? node)
+      || !record.imports.some(edge => edge.importKind === EvaluationImportKind.DynamicImport && edge.node === node.parent)
+    )) {
+      refused = true;
+      return;
+    }
+    if (ts.isIdentifier(node) && node.text === entry.localName && node !== entry.node) {
+      if (found) refused = true;
+      found = node;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(record.sourceFile);
+  if (refused || !found) return false;
+  const shorthand = found.parent;
+  if (!ts.isShorthandPropertyAssignment(shorthand) || shorthand.objectAssignmentInitializer) return false;
+  const object = shorthand.parent;
+  if (!ts.isObjectLiteralExpression(object)) return false;
+  const call = object.parent;
+  if (!ts.isCallExpression(call) || call.arguments.length !== 1 || call.arguments[0] !== object
+    || !ts.isIdentifier(call.expression) || !ts.isDecorator(call.parent)) return false;
+  const owner = call.parent.parent;
+  if (!ts.isClassDeclaration(owner) || !owner.name || owner.parent !== record.sourceFile) return false;
+  const name = call.expression.text;
+  const imports = record.imports.filter(i => i.localName === name);
+  return imports.length === 1 && imports[0]!.exportName === 'customElement'
+    && ['aurelia', '@aurelia/runtime-html'].includes(imports[0]!.moduleSpecifier);
+}
+
+function certifyRenewal(
+  generation: EvaluatorGeneration,
+  previous: EvaluatorGeneration,
+  current: StaticProjectEvaluationResult,
+  links: EvaluationLinkAttempt,
+): void {
+  const old = executionReads.get(previous);
+  const next = executionReads.get(generation);
+  const changed = links.changed;
+  const graph = links.next?.build.graph;
+  if (!old || !next || old.profile !== next.profile || old.ambient !== next.ambient || !graph || !changed?.size) return;
+  const byKey = new Map<string, HtmlRenewal>();
+  const records = graph.readModules();
+  const beforeByAfter = new Map([...changed].map(([before, after]) => [after, before]));
+  for (const { moduleKey, sourceFile } of records) {
+    const before = beforeByAfter.get(sourceFile);
+    if (!before) continue;
+    if (!old.usage.unobserved.has(before) || !next.usage.unobserved.has(sourceFile)) return;
+    byKey.set(moduleKey, { before, after: sourceFile });
+  }
+  if (byKey.size !== changed.size) return;
+  const seen = new Set<HtmlRenewal>();
+  for (const record of records) {
+    for (const entry of record.exports) {
+      if (entry.moduleSpecifier != null && byKey.has(graph.readLinkedModule(record.moduleKey, entry.moduleSpecifier, entry.resolutionMode) ?? '')) return;
+    }
+    for (const entry of record.imports) {
+      const pair = byKey.get(graph.readLinkedModule(record.moduleKey, entry.moduleSpecifier, entry.resolutionMode) ?? '');
+      if (!pair) continue;
+      if (seen.has(pair) || !templateAnnotation(record, entry)
+        || !transportsTemplate(old.source, pair.before, record, entry)
+        || !transportsTemplate(current, pair.after, record, entry)) return;
+      seen.add(pair);
+    }
+  }
+  if (seen.size === changed.size) renewedHtml.set(generation, new WeakMap([[previous, [...seen]]]));
+}
+
 interface EvaluationLinkAttempt {
+  readonly usage?: HtmlExecutionReads;
+  changed?: ReadonlyMap<ts.SourceFile, ts.SourceFile>;
   readonly previous?: EvaluationLinks;
   next?: EvaluationLinks;
 }
@@ -1450,6 +1582,7 @@ class StaticProjectEvaluationFrame {
         this.runtimeHost,
         this.options.externalValueResolver,
         this.dataSnapshots,
+        this.links?.usage,
       ).evaluateEntries(entryModuleKeys),
       (result) => result.modules.size,
     );
@@ -1512,6 +1645,7 @@ class StaticProjectEvaluationFrame {
     current.requireCurrent();
     for (const read of reads) if (!('htmlModuleKey' in read)) this.inputReadScope.observe(read);
     for (const read of body.readRegisteredInputs()) this.inputReadScope.observe(read);
+    if (this.links) this.links.changed = replacements;
     const graph = old.build.graph.withHtmlSources(replacements);
     const build = new EvaluationModuleGraphBuildResult(graph, old.build.unresolvedModules);
     return { build, reads, policy: old.policy, origins: old.origins };
