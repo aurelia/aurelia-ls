@@ -95,6 +95,13 @@ Which other callers would notice a change to the default?
 with `aurelia_rename` **without** `newName`. One takes you to the
 code that applies the date in Schedule.
 
+**Does your app choose the component at runtime?** Ask your agent to run
+`aurelia_check` with the template's `filePath`. If it says **Authoring
+only**, a matching declaration doesn't tell you which class the app
+uses. Check the registration and try each branch before editing.
+[Check the whole project](docs/task-comparison.md#compare-saved-checks)
+after saving. A file check can miss warnings in other templates.
+
 **Checking a native control?** Use `aurelia_explain` on `checked.bind`
 in the saved template. Look for `formWrite` in the structured answer.
 For a checkbox bound to an array, checking the box can add an item
@@ -234,6 +241,9 @@ examples, such as `callback-context` in portal markup. Keep
 `callbackContext` in JavaScript.
 
 ## Develop from source
+
+This checkout builds [MCP 0.5.2](release-notes/mcp-v0.5.2.md).
+The [published install](#install-the-published-release) above is 0.5.1.
 
 From a [prepared checkout](../../docs/development.md#build-from-source),
 try the [calendar lookup](#ask-about-a-binding) without a coding client.

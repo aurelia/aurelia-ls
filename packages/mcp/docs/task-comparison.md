@@ -427,6 +427,16 @@ type is not a guarantee, and the declared mode isn't necessarily the
 effective mode at a particular use. Check selection and coverage before
 interpreting the rows. Matching tag names alone don't identify the owner.
 
+**Which component runs?** The text of an `aurelia_explain` reply can
+say `template=authoring` even with `selection=exact` and
+`coverage=complete`. That's a match for editing the template, not proof
+of registration. Follow `checkCall` if offered, or use `aurelia_check`
+on the saved template. If it says **Authoring only**, check the caller's
+dependencies and what the app registers at startup. If a setting can
+select [a different component under the same tag](../../../docs/getting-started.md#check-a-binding-in-your-own-app),
+verify both before renaming a bindable. A recheck doesn't test those
+branches.
+
 To list references, call `aurelia_rename` without `newName`. To preview a
 rename, add `newName` and optionally `expectedText`, the exact selected
 spelling. The latter is not necessarily the property name. Check
@@ -578,6 +588,15 @@ process. It uses `since` with that fixed baseline, **not** the preceding
 call. Repeat after further saves to compare back to the same point. Use
 `nextCall` to page the differences on a single save. Take another
 baseline if you want to measure a repair from the broken state.
+
+**Did the same component get the value?** A comparison can say
+“no reported differences” even when the answer is no. For example,
+in `<rate-cell amount.bind="row.cost">`, ask `aurelia_explain` about
+`amount` before and after the edit. Compare the **Property** paths,
+not just the class names. Two classes called `RateCell` can declare
+`amount` in different files. Follow `bindablesCall` when offered to
+compare the types. The old binding can pass a number to a numeric
+input and the new one can pass text to a string input. Both can be valid.
 
 - The task compares reported messages and locations including duplicate
   counts, not inferred causes. An absent location belongs to the old save;

@@ -16,6 +16,10 @@ on a binding or a link and press **F1** for the Command Palette.
 
 ## Getting started
 
+Hover over a custom element in an HTML template. In **0.8.0**, you
+may see **Name match:** in the status bar first. Leave the pointer in
+place. The hover card can name a [different component](#hover).
+
 In a binding like `value.bind="station"`, press **F12** on `station` to
 go to its declaration. Use **Shift+F12** to find references or **F2**
 to rename it directly.
@@ -31,8 +35,8 @@ Check your version under **Extensions → Aurelia 2** (`AureliaEffect.aurelia-2`
 Inspect Binding and Inspect Routing Context need **0.7.0** or later.
 Version **0.7.3** adds [rename checks for shared code](#when-a-rename-stops).
 If you also use [Aurelia MCP](https://github.com/aurelia/aurelia-ls/blob/main/packages/mcp/README.md),
-your agent needs **0.5.1** for those checks. Updating the extension
-doesn't change the edits an older server can propose.
+your agent needs **0.5.1** or later for those checks. Updating the
+extension doesn't change the edits an older server can propose.
 
 ## Rename
 
@@ -451,18 +455,36 @@ Don't assume a short list means the other callers have gone away.
 
 ### Hover
 
-Hover a binding to see its type. In a large app, the first hover can
-still take a while. [Check the status bar](#a-hover-takes-a-long-time-or-never-appears)
-before moving the pointer away.
+While you wait for a hover card, the status bar can show a temporary
+preview from the template and nearby scripts. On short lines, you may
+also see it beside the code.
 
-In a nested `repeat.for`, hover `$this` for the current context or a
-`$parent` for the context at that step out.
+- **Name match:** A nearby class declares a matching element or attribute.
+- **Possible:** A property or bindable might match the binding here.
+
+Suppose a class next to the template declares `<date-picker>`, but the
+report registers a calendar from a different folder under the same name.
+The preview can name the nearby class. The hover card can show the
+one the report registered.
+
+If the card says **Authoring match**, Aurelia found a declaration it
+can use to check the template. **App use unconfirmed** means it couldn't
+establish which class the app uses here. Run
+[**Aurelia: Check Active File**](#did-i-fix-it) and check the
+[registration](#resource-discovery) before changing either class.
+
+Hover a binding to see its type. In a nested `repeat.for`, hover `$this`
+for the current context or `$parent` for the context one level out.
 On a call, you may see which overload matched and what types a generic
 function received. Member cards can include documentation and deprecation
 notices from the source.
 
-On a bindable, the declaration tells you its default mode. The **use** tells
-you which mode applies at that binding. Hover a route ID or path to see
+A bindable's declaration gives its default mode. Hover over the bound
+attribute to check the mode at that use. **Mode for this authoring
+match** describes the matching declaration. If your app registers a
+different class at runtime, its default can differ.
+
+Hover a route ID or path to see
 [where the router starts looking](#review-a-router-link). If Aurelia
 can't settle a question that affects the answer, the card can include
 a short explanation. For the full list of bindables and origins, open
@@ -927,10 +949,13 @@ VS Code couldn't find the server entry point. Check the extension installation.
 
 ### A hover takes a long time or never appears
 
-If you just opened a template, look at the status bar:
+The first hover in a large app can still take a long time. Look at
+the status bar:
 
 - **Starting Aurelia…** refers to a workspace folder containing the active
   template. Other folders can start separately.
+- **Name match:** or **Possible:** is a [temporary preview](#hover).
+  It can disappear before you get a hover card.
 - **Aurelia hover pending…** means the editor is still waiting for Aurelia.
   This message can take a moment to appear. Leave the pointer in place
   while you wait, even if the hover just says **Loading...**.

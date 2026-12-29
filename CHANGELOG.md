@@ -1,5 +1,30 @@
 # Changelog
 
+## VS Code 0.8.0 and MCP 0.5.2
+
+[VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/mcp-v0.5.2.md) · [Current downloads](README.md)
+
+**Can you replace `value.two-way` with `value.bind`?** Suppose your app
+chooses between two `<date-picker>` components at startup. Both write
+back to the form with `.two-way`, but only one does by default. Switch
+to `.bind` and the other picker can show the new date while the form
+saves the old one.
+
+VS Code can now show a temporary **Name match** before the hover card
+appears. If the card on `date-picker` says **App use unconfirmed**, the
+editor found a declaration but couldn’t tell which picker the app uses.
+[Check both registrations](docs/getting-started.md#check-a-binding-in-your-own-app)
+before relying on the default.
+
+MCP and the CLI now do less repeated work when you inspect a binding
+and compare diagnostics across saves in one session. VS Code sees
+unsaved edits; MCP and the CLI read files on disk.
+
+**Renaming a bindable?** If neither `Aurelia.register(...plugins)`
+nor local dependencies tell the tools which picker receives `value`,
+both tools can now refuse a rename that would change the shared
+template but only one picker.
+
 ## VS Code 0.7.3 and MCP 0.5.1
 
 [VS Code changelog](packages/vscode/CHANGELOG.md) · [MCP and CLI changes](packages/mcp/release-notes/mcp-v0.5.1.md) · [Current downloads](README.md)

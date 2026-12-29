@@ -43,7 +43,7 @@ Check where each report binds to the picker, not the input inside it.
 **In VS Code**, install [Aurelia 2](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2)
 (`AureliaEffect.aurelia-2`, version 0.7.3) and open your copy of `report-export`.
 Press **F12** on `date-picker` to find its class. Go back and hover
-over `value` to see the **effective mode** at that use.
+over `value`. Look for the binding direction on the hover card.
 
 **Prefer a coding agent?** [Install Aurelia MCP 0.5.1](../packages/mcp/README.md#install-the-published-release)
 and [connect your client](../packages/mcp/docs/providers/README.md).
@@ -141,6 +141,19 @@ as someone makes a selection, or only when they confirm it?
 Find where the caller passes that value to the control. In VS Code,
 press **F12** on the tag, then go back and hover over the bound attribute.
 Or ask your agent for [the same lookup with MCP](../packages/mcp/README.md#ask-about-a-binding).
+
+In the 0.8.0 source build of the extension, you may see **Name match:**
+or **Possible:** in the status bar. That's a temporary hint from nearby
+code. Wait for the hover card. If the card says **App use unconfirmed**,
+the editor found a declaration but couldn't establish that the app uses
+it here. Check the caller's dependencies and what the app registers at
+startup.
+
+**Can you shorten `value.two-way` to `value.bind`?** Suppose a setting
+chooses between the two calendars. Both can show Friday. With
+`.two-way`, both send Friday back. With `.bind`, only `ReportCalendar`
+does. Check the CSV under both settings before relying on a default.
+
 If the class and binding mode look right, check what the control writes.
 Does it update the bindable or just the text it displays?
 

@@ -1,5 +1,52 @@
 # Changelog
 
+## 0.8.0
+
+### Which component does this tag use?
+
+While a template hover is pending, the status bar can now show a
+nearby declaration. On short lines you may see it next to the code
+too. **Name match** points to a class and file. **Possible** can
+show a bindable or a member’s declared type.
+
+Leave the pointer in place for the hover card. The preview hasn’t
+checked registration. The card can name a different class if the
+app registers one from another folder.
+
+Hover over the **tag** in this example. If the card says **Authoring
+match** and **App use unconfirmed**, Aurelia found a matching
+declaration but couldn’t confirm the app uses it.
+
+```html
+<date-picker value.two-way="day"></date-picker>
+```
+
+The explicit `.two-way` sends changes back to the form. One picker
+might do that by default, while another only reads `day`. Before
+switching to `value.bind`, check which picker the app registers.
+
+**Renaming a bindable?** If Aurelia can’t tell which picker
+`Aurelia.register(...plugins)` selects and no local dependency
+settles it, the extension can now refuse to rename `value` in the
+shared template and just one picker. Check both registrations even
+if you get a rename preview.
+
+### Editing a template
+
+- The extension can now accept a hover request on the active template
+  earlier in startup, before the folder’s hover provider is ready.
+  If you hovered before the extension started and nothing appeared,
+  [ask again](https://github.com/aurelia/aurelia-ls/blob/main/packages/vscode/README.md#a-hover-takes-a-long-time-or-never-appears).
+- An automatic check could interrupt **Quick Fix** just as you opened
+  the menu on a new problem. Your request can now go ahead of those
+  checks. When you select a fix, Aurelia rechecks the proposed edit.
+- When you change a binding or undo the edit, Aurelia can reuse
+  unchanged component declarations. The first hover and subsequent
+  checks can still take a long time in a large app.
+- An imported name in a component’s `aliases` array could stop
+  analysis. Aurelia now continues checking even when it can’t
+  resolve the alias list.
+
 ## 0.7.3
 
 ### A TypeScript rename could leave a blank column
