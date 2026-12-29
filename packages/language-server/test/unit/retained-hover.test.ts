@@ -7,14 +7,14 @@ import { observeSemanticRuntimePhases } from "@aurelia-ls/semantic-runtime";
 import { expect, test, vi } from "vitest";
 import {
   CancellationToken, LSPErrorCodes, type DocumentDiagnosticParams, type DocumentDiagnosticReport,
-  type Hover, type HoverParams,
+  type CompletionList, type CompletionParams, type Hover, type HoverParams,
 } from "vscode-languageserver/node";
 import { TextDocument } from "vscode-languageserver-textdocument";
 
 import { routerReviewApp } from "../../../semantic-runtime/test/support/router-review-app.js";
 import { createServerContext } from "../../src/context.js";
 import { registerDiagnosticHandlers } from "../../src/handlers/diagnostics.js";
-import { handleHover, registerFeatureHandlers } from "../../src/handlers/features.js";
+import { handleCompletion, handleHover, registerFeatureHandlers } from "../../src/handlers/features.js";
 import { readLifecycleSupportSnapshot, registerLifecycleHandlers, shutdownLifecycle } from "../../src/handlers/lifecycle.js";
 import { WatchedFileValues } from "../../src/runtime/watched-file-values.js";
 
@@ -50,13 +50,15 @@ function fixture() {
     range: { start: document.positionAt(start), end: document.positionAt(start + 5) },
   });
   let hover!: (params: HoverParams, token: CancellationToken) => Promise<Hover | null>;
+  let menu!: (params: CompletionParams, token: CancellationToken) => Promise<CompletionList>;
   let pull!: (params: DocumentDiagnosticParams, token: CancellationToken) => Promise<DocumentDiagnosticReport>;
   const ctx = createServerContext({
     connection: {
       onInitialize: vi.fn(), onInitialized: vi.fn(), onShutdown: vi.fn(), sendNotification: vi.fn(),
       onDidChangeConfiguration: vi.fn(), onDidChangeWatchedFiles: vi.fn(),
       onHover(handler: typeof hover) { hover = handler; },
-      onCompletion: vi.fn(), onDefinition: vi.fn(), onReferences: vi.fn(), onDocumentHighlight: vi.fn(),
+      onCompletion(handler: typeof menu) { menu = handler; },
+      onDefinition: vi.fn(), onReferences: vi.fn(), onDocumentHighlight: vi.fn(),
       onPrepareRename: vi.fn(), onRenameRequest: vi.fn(), onCodeAction: vi.fn(), onCodeActionResolve: vi.fn(),
       onDocumentSymbol: vi.fn(), onWorkspaceSymbol: vi.fn(), onSelectionRanges: vi.fn(), onFoldingRanges: vi.fn(),
       onRequest: vi.fn(),
@@ -81,6 +83,8 @@ function fixture() {
     pull: () => pull({ textDocument: { uri } }, CancellationToken.None),
     hover: (token = CancellationToken.None) => hover(params, token),
     generic: () => ctx.semanticRuntime.runRequest(null, op => handleHover(ctx, params, op)),
+    menu: (token = CancellationToken.None) => menu(params, token),
+    ordinaryMenu: () => ctx.semanticRuntime.runRequest(null, op => handleCompletion(ctx, params, op)),
     replace() {
       document = TextDocument.create(uri, "html", 1, view);
       ctx.presentations.metadata(uri);
@@ -134,24 +138,50 @@ test("only the registered terminal hover checks a closed supplier once, and stil
   } finally { await f.close(); }
 }, 60_000);
 
-test("a replacement editor or cancellation at release cannot inherit the provisional card or trigger a retry", async () => {
+test("a complete menu proves its edit once and does not keep a stale type or range", async () => {
+  const f = fixture();
+  try {
+    await f.pull();
+    const ordinary = vi.spyOn(f.ctx.semanticRuntime, "runRequest");
+    const list = await f.menu();
+    const pick = (menu: CompletionList) => menu.items.find(item => item.label === "total");
+    expect(list.isIncomplete).toBe(false);
+    expect(pick(list)).toMatchObject({
+      detail: expect.stringContaining("number"),
+      textEdit: { range: f.card("number").range, newText: "total" },
+    });
+    expect(ordinary).not.toHaveBeenCalled();
+    expect(list).toEqual(await f.ordinaryMenu());
+    ordinary.mockClear();
+    f.save(f.preferred, "string");
+    const changed = await f.menu();
+    expect(pick(changed)?.detail).toContain("string");
+    expect(ordinary).toHaveBeenCalledOnce();
+    expect(changed).toEqual(await f.ordinaryMenu());
+  } finally { await f.close(); }
+}, 60_000);
+
+test.each(["hover", "menu"] as const)("a withdrawn %s cannot escape validation or trigger a retry", async kind => {
   const f = fixture();
   let stop = () => {};
   try {
     expect(await f.pull()).toMatchObject({ kind: "full", items: [] });
     const ordinary = vi.spyOn(f.ctx.semanticRuntime, "runRequest");
-    for (const change of ["replace", "cancel"]) {
+    for (const change of ["replace", "cancel", "epoch-after-release", "cancel-after-release"]) {
       let interrupted = false;
+      let cancelled = false;
       stop = observeSemanticRuntimePhases((phase, step) => {
         if (phase !== "operation-validation" || step !== "completed" || interrupted) return;
         interrupted = true;
         if (change === "replace") f.replace();
+        if (change === "epoch-after-release") queueMicrotask(() => f.ctx.semanticRuntime.invalidateRequests());
+        if (change === "cancel-after-release") queueMicrotask(() => { cancelled = true; });
       });
-      await expect(f.hover({
+      await expect(f[kind]({
         ...CancellationToken.None,
-        get isCancellationRequested() { return change === "cancel" && interrupted; },
+        get isCancellationRequested() { return (change === "cancel" && interrupted) || cancelled; },
       })).rejects.toMatchObject({
-        code: change === "replace" ? LSPErrorCodes.ContentModified : LSPErrorCodes.RequestCancelled,
+        code: change.startsWith("cancel") ? LSPErrorCodes.RequestCancelled : LSPErrorCodes.ContentModified,
       });
       stop();
       expect(interrupted).toBe(true);

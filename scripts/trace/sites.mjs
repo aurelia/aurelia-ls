@@ -134,7 +134,7 @@ export const sites = new Map(Object.entries({
     route-instruction-materialization.evaluateRouterSourceExpression`,
   'runtime/semantic-runtime-session': `
     SemanticRuntimeLspSession.appDiagnostics SemanticRuntimeLspSession.runDiagnosticRequest
-    SemanticRuntimeLspSession.runRequest SemanticRuntimeLspSession.tryPresentHover SemanticRuntimeLspSession.templateCompletions
+    SemanticRuntimeLspSession.runRequest SemanticRuntimeLspSession.tryPresentCursor SemanticRuntimeLspSession.templateCompletions
     SemanticRuntimeLspSession.templateCursorInfo`,
   'template/template-compilation-project-pass': `
     TemplateCompilationProjectPass.activatePlannedFamilies

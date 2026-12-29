@@ -3,7 +3,6 @@ import type {
   SemanticRuntimeAnswer,
   SemanticRuntimeOptions,
   SemanticRuntimeSourceCursorInput,
-  SemanticTemplateCursorInfoResult,
   SemanticRuntimeSessionAnalysisCacheClearResult,
   SemanticRuntimeSessionAnalysisCacheClearRequest,
   SemanticRuntimeSessionAnalysisCacheOverviewRequest,
@@ -21,8 +20,8 @@ import {
 } from './analysis-receipt.js';
 import { SemanticRuntime } from './runtime.js';
 import { observeSemanticRuntimePhase } from '../telemetry/phase.js';
-import { ManagedSemanticWorkspaceOperationScope, prepareEditorHover } from './managed-operation-scope.js';
-import { presentEditorHover } from './editor-hover.js';
+import { ManagedSemanticWorkspaceOperationScope, prepareEditorCursor } from './managed-operation-scope.js';
+import { presentEditorCursor, type CursorPresentation } from './editor-cursor.js';
 import {
   semanticRuntimeOptionsForWorkspaceDescriptor,
   semanticWorkspaceDescriptorForRuntimeOptions,
@@ -426,15 +425,16 @@ export class ManagedSemanticWorkspaceSession {
   }
 
   /**
-   * @internal Terminal projection for the built-in hover presenter only.
+   * @internal Terminal projection for the built-in cursor presenters only.
    * No managed callback or query may consume the provisional cursor. Both
    * adapters must be synchronous and effect-free: an unissued presentation
    * can be discarded. Only the combined receipt authorizes a result.
    */
-  [presentEditorHover]<T>(
+  [presentEditorCursor]<T>(
+    kind: CursorPresentation['kind'],
     file: string,
     locate: (text: string) => SemanticRuntimeSourceCursorInput,
-    present: (cursor: Pick<SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>, 'result' | 'selection' | 'value'>) => T,
+    present: (cursor: CursorPresentation) => T,
     assertCurrent: () => void,
   ): { readonly value: T } | undefined {
     const incarnation = this.admittedIncarnation();
@@ -450,13 +450,13 @@ export class ManagedSemanticWorkspaceSession {
         const identity = this.activeTemplateIdentity!(file);
         if (!identity) return;
         const sequence = this.inputs.authority.currentEventSequence;
-        const candidate = runtime[prepareEditorHover](file, locate, runtime.createAnalysisReceiptBuilder());
+        const candidate = runtime[prepareEditorCursor](kind, file, locate, runtime.createAnalysisReceiptBuilder());
         if (!candidate) return;
         const { receipt } = candidate;
         try {
           assertCurrent();
           const value = present(candidate.cursor);
-          if (isPromiseLike(value)) throw new TypeError('An immediate hover cannot suspend.');
+          if (isPromiseLike(value)) throw new TypeError('An immediate cursor projection cannot suspend.');
           assertCurrent();
           observeSemanticRuntimePhase('operation-validation', () => this.validateOperationEgress(incarnation, receipt));
           // A completion observer may invalidate the otherwise successful proof.

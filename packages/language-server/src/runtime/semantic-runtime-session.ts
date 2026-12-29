@@ -78,8 +78,8 @@ import { stableDigest } from "../utils/stable-digest.js";
 import { loadExtensionHostTestSemanticWorkspaceDescriptor } from "./extension-host-test-topology.js";
 import type { AureliaSupportSemanticSessionSnapshot, RouterComparison } from "../protocol.js";
 import { SourceDocument } from "./source-document.js";
-import { presentEditorHover } from "@aurelia-ls/semantic-runtime/editor-hover";
-import { mapSemanticRuntimeTemplateHover } from "../mapping/lsp-types.js";
+import { presentEditorCursor } from "@aurelia-ls/semantic-runtime/editor-cursor";
+import { mapSemanticRuntimeTemplateCompletions, mapSemanticRuntimeTemplateHover } from "../mapping/lsp-types.js";
 
 export interface SemanticRuntimeLspOpenDocumentMetadata {
   readonly uri: DocumentUri;
@@ -684,8 +684,9 @@ export class SemanticRuntimeLspSession {
     return disposal;
   }
 
-  /** One registered hover, not an arbitrary operation or retained response. */
-  tryPresentHover(
+  /** One registered cursor read, not an arbitrary operation or retained response. */
+  tryPresentCursor(
+    kind: "hover" | "completion",
     uri: DocumentUri,
     position: Position,
     cancelled: (() => boolean) | null,
@@ -707,23 +708,30 @@ export class SemanticRuntimeLspSession {
       let document: SourceDocument;
       return semanticRuntimeLspOperationScopes.run(scope, () => {
         let refusal: string | undefined;
-        const result = state.workspace.session[presentEditorHover](file, text => {
+        const result = state.workspace.session[presentEditorCursor](kind, file, text => {
           document = new SourceDocument(Object.freeze({ ...metadata, text }));
           return { filePath: file, line: position.line, character: position.character, offset: document.offsetAt(position) };
-        }, answer => {
-          const mapped = mapSemanticRuntimeTemplateHover(answer, {
-            documentUris: this.documentUris, originDocument: document, position,
-          });
-          if (!mapped.failures.length) return mapped.value;
-          refusal = mapped.failures.join(" ");
+        }, cursor => {
+          const options = { documentUris: this.documentUris, originDocument: document, position };
+          if (cursor.kind === "completion") {
+            const mapped = mapSemanticRuntimeTemplateCompletions(cursor.answer, options);
+            if (mapped.value) return { kind: cursor.kind, value: mapped.value };
+            refusal = "completion edit mapping was blocked: " + mapped.failures.join(" ");
+          } else {
+            const mapped = mapSemanticRuntimeTemplateHover(cursor.answer, options);
+            if (!mapped.failures.length) return { kind: cursor.kind, value: mapped.value };
+            refusal = "hover mapping was blocked: " + mapped.failures.join(" ");
+          }
           return undefined;
         }, scope.assertActive);
         scope.assertActive();
         if (!result) return;
         if (result.value === undefined) {
-          throw new ResponseError(LSPErrorCodes.RequestFailed, `Aurelia hover mapping was blocked: ${refusal}`);
+          throw new ResponseError(LSPErrorCodes.RequestFailed, `Aurelia ${refusal ?? "cursor mapping failed."}`);
         }
-        return { value: result.value };
+        // The operation lease ends here. Retain only the request guard
+        // for the turn between the synchronous read and protocol delivery.
+        return { ...result.value, assertActive: () => this.assertRequestStateActive(state) };
       });
     } catch (error) {
       // Only a private proof failure can be re-admitted, never the loss

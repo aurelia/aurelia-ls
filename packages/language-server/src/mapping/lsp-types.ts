@@ -656,7 +656,7 @@ const COMPLETION_KIND_BY_SEMANTIC_RUNTIME_CANDIDATE = {
 >>;
 
 export function mapSemanticRuntimeTemplateCompletions(
-  answer: SemanticRuntimeAnswer<SemanticTemplateCompletionResult>,
+  answer: Pick<SemanticRuntimeAnswer<SemanticTemplateCompletionResult>, "result" | "value">,
   options: {
     readonly documentUris: WorkspaceDocumentUris;
     readonly originDocument: TextDocument;

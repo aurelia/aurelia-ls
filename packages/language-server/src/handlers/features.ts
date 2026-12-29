@@ -82,6 +82,7 @@ import { handleSemanticTokensFull } from "./semantic-tokens.js";
 import {
   runSemanticRuntimeDocumentRequest,
   runSemanticRuntimeRequest,
+  type ImmediateDocumentRead,
   type SemanticRuntimeDocumentAdmissionFailure,
 } from "./request-guard.js";
 import { semanticRequestRefusal, SemanticRuntimeLspRequestAbortedError, type SemanticRuntimeLspOperation } from "../runtime/semantic-runtime-session.js";
@@ -637,9 +638,17 @@ function refusedResolvedCodeAction(
 // ============================================================================
 
 export function registerFeatureHandlers(ctx: ServerContext): void {
-  ctx.connection.onCompletion((params, token) => documentRequest(ctx, "completion", token, params.textDocument.uri,
-    (): CompletionList => ({ isIncomplete: false, items: [] }),
-    (guard) => handleCompletion(ctx, params, guard)));
+  ctx.connection.onCompletion((params, token) => {
+    const uri = params.textDocument.uri;
+    const current = capturePresentation(ctx, uri);
+    return documentRequest(ctx, "completion", token, uri,
+      (): CompletionList => ({ isIncomplete: false, items: [] }),
+      guard => handleCompletion(ctx, params, guard), current, undefined, cancelled => {
+        if (!isTemplateDocument({ uri }) || ctx.presentations.inspect(uri)?.issue) return;
+        const hit = ctx.semanticRuntime.tryPresentCursor?.("completion", uri, params.position, cancelled, current);
+        return hit?.kind === "completion" ? hit : undefined;
+      });
+  });
   ctx.connection.onHover(async (params, token) => {
     const uri = params.textDocument.uri;
     const assertCurrent = capturePresentation(ctx, uri);
@@ -652,7 +661,8 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
       return hover;
     }, assertCurrent, undefined, target != null || !isTemplateDocument({ uri }) ? undefined : cancelled => {
       if (ctx.presentations.inspect(uri)?.issue) return;
-      return ctx.semanticRuntime.tryPresentHover?.(uri, params.position, cancelled, assertCurrent);
+      const hit = ctx.semanticRuntime.tryPresentCursor?.("hover", uri, params.position, cancelled, assertCurrent);
+      return hit?.kind === "hover" ? hit : undefined;
     });
   });
   ctx.connection.onDefinition((params, token) => documentRequest(ctx, "definition", token, params.textDocument.uri,
@@ -772,7 +782,7 @@ function documentRequest<T>(
   handler: (operation: SemanticRuntimeLspOperation) => T | Promise<T>,
   assertCurrent?: () => void,
   preflight?: (operation: SemanticRuntimeLspOperation) => Promise<T | undefined>,
-  immediate?: (cancelled: (() => boolean) | null) => { readonly value: T } | undefined,
+  immediate?: ImmediateDocumentRead<T>,
 ): Promise<T> {
   // Standard LSP document requests carry no Aurelia project selector. Multiple exact owners must therefore fall back
   // neutrally; project-aware custom requests use their own wrapper and preserve the candidate set for user selection.

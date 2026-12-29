@@ -106,7 +106,7 @@ export async function runSemanticRuntimeDocumentRequest<T>(
     /** An optional independent read. Undefined requires fresh admission
      * for the normal request; no receipt or authority crosses this boundary. */
     readonly preflight?: (operation: SemanticRuntimeLspOperation) => Promise<T | undefined>;
-    readonly immediate?: (cancelled: (() => boolean) | null) => { readonly value: T } | undefined;
+    readonly immediate?: ImmediateDocumentRead<T>;
   } = {},
 ): Promise<T> {
   const observation = beginSupportObservation(ctx, feature, uri);
@@ -132,12 +132,16 @@ export async function runSemanticRuntimeDocumentRequest<T>(
           return await read(operation);
         },
       );
+    let assertActive: (() => void) | undefined;
     const result = await runServerOperation(ctx, () => {
       if (options.immediate && !token.isCancellationRequested && ctx.ownsDocument(uri)) {
         options.assertCurrent?.();
         try {
           const hit = options.immediate(semanticRuntimeCancellationProbe(token));
-          if (hit) return Promise.resolve(hit.value);
+          if (hit) {
+            assertActive = hit.assertActive;
+            return Promise.resolve(hit.value);
+          }
         } catch (error) {
           // A discarded private proposal has issued nothing. Still refresh
           // dependent views on a previously silent change, then admit once.
@@ -153,6 +157,7 @@ export async function runSemanticRuntimeDocumentRequest<T>(
         return early === undefined ? admitted(request) : early;
       });
     });
+    assertActive?.();
     options.assertCurrent?.();
     observation.finish({ outcome: "succeeded" });
     return result;
@@ -163,6 +168,9 @@ export async function runSemanticRuntimeDocumentRequest<T>(
     throw requestFailure(ctx, feature, failure, uri);
   }
 }
+
+export type ImmediateDocumentRead<T> = (cancelled: (() => boolean) | null) =>
+  { readonly value: T; readonly assertActive: () => void } | undefined;
 
 /**
  * Run a diagnostic pull without laundering server-side invalidation into an empty report.

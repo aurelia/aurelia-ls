@@ -7,7 +7,7 @@ import type { ManagedSemanticWorkspaceSession } from './managed-workspace-sessio
 import type { PreparedResourceInventory, ResourceInventoryIssuer } from './resource-discovery.js';
 
 const scopes = new AsyncLocalStorage<ManagedSemanticWorkspaceOperationScope>();
-export const prepareEditorHover = Symbol('prepare-editor-hover');
+export const prepareEditorCursor = Symbol('prepare-editor-cursor');
 
 const editorCursorFields = new Set([
   'kind', 'sourceFilePath', 'cursor', 'analysisDepth', 'templateAnalysisBreadth', 'diagnosticProjection',

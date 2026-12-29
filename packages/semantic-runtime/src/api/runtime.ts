@@ -10,7 +10,8 @@ import {
   type SemanticProjectShape,
 } from '../boot/project-shape.js';
 import { safeIsDirectory } from '../boot/host-files.js';
-import { ManagedSemanticWorkspaceOperationScope, prepareEditorHover } from './managed-operation-scope.js';
+import { ManagedSemanticWorkspaceOperationScope, prepareEditorCursor } from './managed-operation-scope.js';
+import type { CursorPresentation } from './editor-cursor.js';
 import { mountedHoverSelection, readMountedHover, type MountedSelection } from './mounted-hover.js';
 import {
   SemanticRuntimeProjectInputAuthority,
@@ -2251,7 +2252,8 @@ export class SemanticRuntime {
    * cursor from a complete, already selected document. This never approves
    * a result: the caller must validate the sealed receipt after projection.
    */
-  [prepareEditorHover](
+  [prepareEditorCursor](
+    kind: CursorPresentation['kind'],
     file: string,
     locate: (text: string) => SemanticRuntimeSourceCursorInput,
     builder: SemanticRuntimeAnalysisReceiptBuilder,
@@ -2265,11 +2267,16 @@ export class SemanticRuntime {
     if (text == null) return;
     const cursor = locate(text);
     if (cursor.filePath !== file) return;
-    const candidate = this.documentProposal({
-      kind: SemanticAppQueryKind.TemplateCursorInfo, cursor, sourceFilePath: file, inquiryProfile: 'lsp-cursor',
-      diagnosticProjection: 'type-projection', analysisDepth: SemanticAppAnalysisDepth.BindingObservation,
-      includeAuthoringTemplates: true, appRetention: 'retain-app',
-    }, true);
+    const request: SemanticRuntimeAppQueryRequest = {
+      cursor, sourceFilePath: file, inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+      ...(kind === 'hover' ? {
+        kind: SemanticAppQueryKind.TemplateCursorInfo, diagnosticProjection: 'type-projection',
+        analysisDepth: SemanticAppAnalysisDepth.BindingObservation, includeAuthoringTemplates: true,
+      } : {
+        kind: SemanticAppQueryKind.TemplateCompletions, page: { cursor: null }, pagePolicy: { templateCompletions: 'all' },
+      }),
+    };
+    const candidate = this.documentProposal(request, kind === 'hover');
     if (!candidate || 'compiler' in candidate || !candidate.cachedApp || candidate.plan.planningReads.length) return;
     const { plan, cachedApp: app, canonicalRequest: query, cacheKey } = candidate;
     const subject = plan.documentDemand?.subject;
@@ -2281,15 +2288,27 @@ export class SemanticRuntime {
         const tx = new SemanticAnswerTransaction();
         try {
           const answer = this.materializeAnalysisAnswer(tx, builder, [input], () =>
-            app.answerRoutedQuery(query, null, tx)) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
+            app.answerRoutedQuery(query, request.pagePolicy ?? null, tx));
           try {
             if (answer.result !== SemanticRuntimeAnswerResult.Answered) return;
+            // Only the ordinary operation can drain pages or report open
+            // completion coverage. Don't issue a prefix as a complete menu.
+            const { result, selection, value } = answer;
+            let presentation: CursorPresentation;
+            if (kind === 'completion') {
+              const menu = value as SemanticTemplateCompletionResult;
+              // templateCompletionRows returns null for this exact unbounded request.
+              if (answer.page != null || answer.coverage !== SemanticRuntimeAnswerCoverage.Complete
+                || menu.missingInputs.length) return;
+              presentation = { kind, answer: { result, value: menu } };
+            } else {
+              presentation = { kind, answer: { result, selection, value: value as SemanticTemplateCursorInfoResult } };
+            }
             receipt = builder.seal();
             probe.requireCoveredBy(receipt.projectInputReads);
             // No executable lease or navigable answer is lent to the presenter.
-            const { result, selection, value } = answer;
             return {
-              receipt, cursor: { result, selection, value },
+              receipt, cursor: presentation,
               accept: () => {
                 if (this.appsByCacheKey.get(cacheKey) !== app) return false;
                 this.lastDocumentByGeneration.set(app.analysisGenerationReference, subject);

@@ -78,10 +78,11 @@ const selectionReasons = {
       after('recheck = error.changedReadKeys;', mark('selection.changed-input'));
       before('return answer(acquire(recheck));', mark('selection.reacquire'));
     } else if (key === 'api/managed-workspace-session') {
-      before('const value = present(candidate.cursor);', mark('hover.prepared'));
+      const decision = label => 'if (kind === "hover") { ' + mark('hover.' + label) + ' } else { ' + mark('completion.' + label) + ' }';
+      before('const value = present(candidate.cursor);', decision('prepared'));
       const release = body.match(/if \(value !== undefined && !candidate\.accept\(\)\)\s+return;/g);
       assert.equal(release?.length, 1, 'Expected one immediate hover acceptance');
-      after(release[0], 'if (value === undefined) { ' + mark('hover.refused') + ' } else { ' + mark('hover.validated') + ' }');
+      after(release[0], 'if (value === undefined) { ' + decision('refused') + ' } else { ' + decision('validated') + ' }');
     } else if (key === 'template/template-compilation-project-pass') {
       before('cohortResources.push(...render());', mark('group.unsegmented'));
       before('cohortResources.push(...fresh);', mark('group.executed'));
