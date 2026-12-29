@@ -3,7 +3,7 @@
 // handle, diagnostic, edit or navigation authority is issued on this path.
 import path from 'node:path';
 import ts from 'typescript';
-import { readImportedExportName, readSourceImportBindings, type SourceImportBindings } from '../evaluation/import-bindings.js';
+import { readImportedExportName, readSourceImportBindings, resolveValueAlias, type SourceImportBindings } from '../evaluation/import-bindings.js';
 import { hasStaticModifier, readEffectiveObjectProperty, unwrapExpression } from '../evaluation/ts-syntax.js';
 import { bindableAttributeNameForProperty } from '../resources/bindable-attribute.js';
 import { BrowserTemplateDraftNodeKind, type BrowserTemplateNodeDraft } from '../template/browser-template-draft.js';
@@ -140,8 +140,9 @@ function chooseOwner(
   for (const entry of deps.elements) {
     const symbol = checker.getSymbolAtLocation(entry);
     if (!symbol) return null;
-    const target = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
-    if (target.valueDeclaration) declared.add(target.valueDeclaration);
+    // A type-only import or re-export cannot select a runtime dependency.
+    const target = resolveValueAlias(checker, symbol);
+    if (target?.valueDeclaration) declared.add(target.valueDeclaration);
   }
   const direct = matches.filter(m => declared.has(m.owner));
   return direct.length === 1 ? direct[0]! : null;

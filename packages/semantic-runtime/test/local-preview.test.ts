@@ -58,6 +58,25 @@ test('pick the class first: the wrong declaration cannot win by supplying the re
   }
 });
 
+test('an erased dependency cannot break a tie between two local declarations', () => {
+  const reexport = choose('Card');
+  const erasedOwner = (prefix: string) => source('panel.ts', panel.text.replace('import { Total }', prefix));
+  const barrel = (prefix: string) => source('choice.ts', reexport.text.replace('export { CardTotal', prefix));
+  for (const [owner, choice] of [
+    [erasedOwner('import type { Total }'), reexport],
+    [erasedOwner('import { type Total }'), reexport],
+    [panel, barrel('export type { CardTotal')],
+    [panel, barrel('export { type CardTotal')],
+  ] as const) {
+    const scripts = [owner, choice, card, cash];
+    expect(read(view, 'order-total', scripts)).toBeNull();
+    expect(read(view, 'amount', scripts)).toBeNull();
+  }
+  const live = [panel, reexport, card, cash];
+  expect(read(view, 'order-total', live)).toMatchObject({ owner: 'CardTotal' });
+  expect(read(view, 'amount', live)).toMatchObject({ owner: 'CardTotal', property: 'amount' });
+});
+
 test('respect literal aliases and decorator imports; do not read recovered syntax as a declaration', () => {
   const alias = (field: string) => [source('card.ts', component('CardTotal', field))];
   expect(read(view, 'amount', alias("@input({ attribute: 'amount' }) total?: number;"))).toMatchObject({
