@@ -43,7 +43,12 @@ export function account(trace, vectors = decodeRecording(trace)) {
   }
   for (const d of trace.decisions) {
     assert(valid(d.at) && decisions[d.slot]);
-    decisions[d.slot].push({ at: d.at, reason: d.reason });
+    const decision = { at: d.at, reason: d.reason };
+    if (d.count !== undefined) {
+      assert(Number.isSafeInteger(d.count) && d.count >= 0, 'Invalid decision count');
+      decision.count = d.count;
+    }
+    decisions[d.slot].push(decision);
   }
   for (let i = 0; i < starts.length; i++) {
     const start = starts[i], end = ends[i], slot = owner[i];

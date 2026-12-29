@@ -45,6 +45,14 @@ The desktop harness starts two disposable development windows with separate prof
 
 `--sample cpu` or `--sample allocation` starts another fresh stdio process on the **control** server. `both` runs them separately. The process samples itself; it doesn't attach to a running workspace. Sample counts aren't milliseconds. A stack is grouped by its nearest mapped LS module; `leaves` in the report also records the executing category, such as TypeScript or Node. A CPU sample near an endpoint or overlapping two requests goes in an explicit uncertainty bucket. Allocation weights are estimates for the entire replay, including collected objects, not retained heap or per-request timestamps. GC is an interval union, not additional time.
 
+### Did the fast path actually run?
+
+Some decisions carry a **count**. Sum `decision.count` for the same reason within a request, not the number of rows. A zero is an observed count; a missing row is not. These numbers describe work, not time saved.
+
+- **Template checks.** For each completed overlay Program, `compiler.overlay.script-returned` counts host returns of base Program trees. Compare it with `script-parsed` for ordinary in-memory scripts. `offered-but-parsed` is a subset of those parses: a candidate existed but didn't pass every guard. `generated-parsed` counts generated overlays separately. This covers host calls through Program creation, not distinct files, disk dependencies or checker reuse.
+- **Entrypoints.** `preflight.direct.sources` counts sources with direct activations, not call sites. `no-graph` skips only the direct connectivity graph. The evaluator may still build a graph. `preflight.evaluated.skipped` and `scanned` divide evaluated sources by whether preflight ran recognition. `graph.entry-module-pairs` counts actual origin callbacks, including each root reaching itself, not distinct modules.
+- **Observer inventory.** `observers.deferred` is a planning choice, not proof the work went away. Look for `observers.document-only`, `observers.supplement-installed` or the time in `expandObservation`. A `lookup-required` followed by `retry-full` means the request tried the document path and paid for a broader retry.
+
 ## Maintain the evidence
 
 ```sh

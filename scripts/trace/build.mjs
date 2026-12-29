@@ -13,6 +13,7 @@ import { recognitionReasons } from './recognition-reasons.mjs';
 import { widthHook } from './width-reasons.mjs';
 import { inputReasons } from './input-reasons.mjs';
 import { compilerReasons } from './compiler-reasons.mjs';
+import { workReasons } from './work-reasons.mjs';
 import { EDITOR_READ_METHODS } from '../../packages/language-server/out/worker-request-protocol.js';
 
 export const root = path.resolve(import.meta.dirname, '../..');
@@ -122,6 +123,20 @@ export function instrumentScopes(key, code, wanted) {
   return code;
 }
 
+const reasons = [evaluationReasons, recognitionReasons, compilerReasons, selectionReasons, widthHook, inputReasons, workReasons];
+
+export function instrumentOwner(key, source, hooks = reasons) {
+  let body = instrumentTransport(key, source.replaceAll('\r\n', '\n'));
+  for (const hook of hooks) if (hook.keys.includes(key)) {
+    body = hook.instrument(key, body, (reason, count) => {
+      assert.match(reason, /^[a-z0-9._:-]+$/i);
+      if (count !== undefined) assert.match(count, /^[a-zA-Z_]+(?:\.[a-zA-Z_]+)?$/);
+      return '__trace.mark(' + JSON.stringify(reason) + (count === undefined ? '' : ', ' + count) + ');';
+    });
+  }
+  return instrumentScopes(key, body, sites.get(key));
+}
+
 function probes(foundation, hooks) {
   const found = new Set();
   return { name: 'execution-accounting', setup(build) {
@@ -135,14 +150,7 @@ function probes(foundation, hooks) {
       if (!key || !(sites.has(key) || special.includes(key) || hooks.some(h => h.keys.includes(key)))) return;
       assert(!found.has(key), 'Duplicate instrumented module: ' + key);
       found.add(key);
-      let body = instrumentTransport(key, readFileSync(file, 'utf8').replaceAll('\r\n', '\n'));
-      for (const hook of hooks) if (hook.keys.includes(key)) {
-        body = hook.instrument(key, body, reason => {
-          assert.match(reason, /^[a-z0-9._:-]+$/i);
-          return '__trace.mark(' + JSON.stringify(reason) + ');';
-        });
-      }
-      body = instrumentScopes(key, body, sites.get(key));
+      const body = instrumentOwner(key, readFileSync(file, 'utf8'), hooks);
       return { contents: "import { clock as __trace } from 'aurelia-trace-clock';\n" + body, loader: 'js' };
     });
     build.onEnd(result => {
@@ -171,7 +179,7 @@ export async function buildPair(directory, {
   if (expectHash != null) assert.equal(base, expectHash, 'Not the requested unmodified server');
   const foundation = { methods, phaseNames, capacity, files, marker: workerDirectory ? realpathSync.native(workerDirectory) : null };
   const server = await emit(path.join(directory, 'observed'), [
-    probes(foundation, [evaluationReasons, recognitionReasons, compilerReasons, selectionReasons, widthHook, inputReasons, ...hooks]),
+    probes(foundation, [...reasons, ...hooks]),
   ]);
   const hashes = { control: base, controlMap: digest(readFileSync(control + '.map')), server: digest(readFileSync(server)),
     map: digest(readFileSync(server + '.map')), esbuild: esbuild.version };

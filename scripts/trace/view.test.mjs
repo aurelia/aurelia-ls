@@ -6,7 +6,7 @@ import { render } from './view.mjs';
 const build = { node: 'v22', scenario: 'edit', hashes: { control: 'abc', server: 'def' } };
 const request = {
   direction: 'request', method: 'textDocument/hover', seq: 4, slot: 1, start: 5, end: 15,
-  decisions: [{ at: 8, reason: 'checker.reused' }],
+  decisions: [{ at: 8, reason: 'checker.reused' }, { at: 9, reason: 'compiler.overlay.script-parsed', count: 0 }],
   after: { observedMs: 2 }, unrelatedOrLate: { observedMs: 0 },
   cost: partition({ start: 5, end: 15, events: [
     { name: 'outer', kind: 'scope', start: 6, end: 15 },
@@ -46,6 +46,7 @@ test('preserves signed residuals, exclusive wall, FS subset and decision offsets
   assert.match(html, /inner<\/th>[^]*?60.000%">6.00<\/td>\s*<td>2.00<\/td>/);
   assert.match(html, /outer<\/th>[^]*?30.000%">3.00<\/td>\s*<td>0.00<\/td><td>9.00<\/td>/);
   assert.match(html, /3.00 ms<\/time>checker.reused/);
+  assert.match(html, /4.00 ms<\/time>compiler.overlay.script-parsed: <b>0<\/b>/);
   assert.match(html, /cancelled-before-dispatch · -32800/);
   assert.match(html, /GC overlap: 4.00 ms/);
   assert.match(html, /&lt;img src=x&gt;/);

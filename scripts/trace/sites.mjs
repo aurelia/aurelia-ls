@@ -26,7 +26,7 @@ export const sites = new Map(Object.entries({
     template-completion.readTemplateDiagnosticProjection template-completion.scanTemplateDiagnostics
     template-completion.templateOverlayChecker`,
   'boot/project-shape': `
-    project-shape.readSemanticProjectAppSourceSyntax`,
+    project-shape.readSemanticProjectAppSourceSyntax project-shape.readSemanticProjectDirectActivations`,
   'boot/source-world': `
     SemanticSourceWorldInputReceipt.validate source-world.resolveSemanticSourceWorld`,
   'configuration/app-analysis-computation': `
@@ -41,9 +41,11 @@ export const sites = new Map(Object.entries({
     AureliaAppWorldProjectPass.constructAndEmit AureliaAppWorldProjectPass.constructPostTemplate
     AureliaAppWorldProjectPass.constructPreTemplate AureliaAppWorldProjectPass.executePostTemplate
     AureliaAppWorldProjectPass.executeTemplateRuntime AureliaAppWorldProjectPass.finishApplication
-    AureliaAppWorldProjectPass.prepareAuthoring AureliaAppWorldProjectPass.prepareCompiler`,
+    AureliaAppWorldProjectPass.prepareAuthoring AureliaAppWorldProjectPass.prepareCompiler
+    AureliaAppWorldProjectPass.expandObservation`,
   'configuration/application-entrypoint-preflight': `
-    application-entrypoint-preflight.readSemanticApplicationEntrypointPreflight`,
+    application-entrypoint-preflight.readSemanticApplicationEntrypointPreflight
+    application-entrypoint-preflight.readSemanticApplicationEntrypointSourcePreflight`,
   'di/world-constructor': `
     DiWorldConstructor.construct`,
   'evaluation/data-snapshot': `
@@ -56,7 +58,7 @@ export const sites = new Map(Object.entries({
   'evaluation/expression-reader': `
     StaticEvaluationExpressionReader.readObjectProperty StaticEvaluationExpressionReader.evaluateExpression`,
   'evaluation/module-graph': `
-    module-graph.readEvaluationModuleRecord`,
+    EvaluationModuleGraph.visitEntryOrigins module-graph.readEvaluationModuleRecord`,
   'evaluation/module-host': `
     FileSystemEvaluationModuleSourceHost.readSourceFile FileSystemEvaluationModuleSourceHost.resolveModuleSpecifier
     FileSystemEvaluationModuleSourceHost.readLinkedHtml`,
@@ -145,7 +147,7 @@ export const sites = new Map(Object.entries({
   'type-system/diagnostics': `
     diagnostics.readTypeSystemOverlayDiagnostics`,
   'type-system/project': `
-    project.measureTypeSystemProjectPhase TypeSystemProjectBuilder.build`,
+    project.templateImportFiles project.measureTypeSystemProjectPhase TypeSystemProjectBuilder.build`,
   'type-system/project-computation': `
     TypeSystemProjectComputationService.acquire
     TypeSystemProjectComputationService.acquireForAppCandidate`,

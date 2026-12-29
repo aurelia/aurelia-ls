@@ -105,13 +105,15 @@ export function createRecorder({
       phases.get(name).push(token);
     } else close(phases.get(name)?.pop(), at);
   }
-  function mark(reason) {
+  function mark(reason, count) {
     if (sealed) return;
-    if (decisions.length === markLimit) {
+    if (decisions.length === markLimit || (count !== undefined && (!Number.isSafeInteger(count) || count < 0))) {
       dropped.decisions++;
       return;
     }
-    decisions.push({ slot: slot(), at: now(), reason });
+    const decision = { slot: slot(), at: now(), reason };
+    if (count !== undefined) decision.count = count;
+    decisions.push(decision);
   }
 
   // Slot, RPC id and server sequence are different identities. A notification

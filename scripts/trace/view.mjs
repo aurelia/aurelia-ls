@@ -86,7 +86,8 @@ function handler(row) {
   const files = totals.filter(t => t.kind === 'fs');
   const consumers = (cost.fsConsumers ?? []).map(t =>
     `<tr><th scope="row">${esc(t.name ?? t.kind)}</th><td>${esc(t.operation ?? 'ambiguous')}</td><td>${esc(t.calls)}</td><td>${duration(t.ms)}</td></tr>`);
-  const marks = decisions.map(d => `<li><time>${duration(d.at - row.start)}</time>${esc(d.reason)}</li>`);
+  const marks = decisions.map(d => `<li><time>${duration(d.at - row.start)}</time>${esc(d.reason)}` +
+    (d.count === undefined ? '' : `: <b>${esc(d.count)}</b>`) + '</li>');
   return title + `<strong>${duration(elapsedMs)}</strong>` +
     note(`${duration(coveredMs)} attributed + ${duration(gapMs)} gap + ${duration(ambiguousMs)} ambiguous.
       Filesystem: ${duration(fsMs)} inside this interval, not extra.`) +
