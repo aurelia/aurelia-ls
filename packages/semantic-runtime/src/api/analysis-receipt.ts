@@ -437,6 +437,7 @@ export class SemanticRuntimeAnalysisReceiptBuilder {
       || !receipt.isRuntimeIncarnationCurrent()
       || receipt.basis.semanticWorkspaceKey !== this.sourceWorld.semanticWorkspaceKey
       || receipt.basis.sourceWorldRevision !== this.sourceWorld.sourceWorldRevision
+      || SemanticRuntimeProjectInputRead.changedNotifiedText(receipt.projectInputReads)
       || !receipt.validate().isCurrent
     ) {
       return false;

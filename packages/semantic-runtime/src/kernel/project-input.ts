@@ -406,6 +406,25 @@ export class SemanticRuntimeProjectInputRead implements ComputationRead {
     };
   }
 
+  /** Only a negative shortcut for reusing a completed operation. Try one notified
+   * value before the whole proof. A notification alone cannot decide a miss,
+   * and even identical text must still pass every ordinary check. */
+  static changedNotifiedText(reads: readonly SemanticRuntimeProjectInputRead[]): boolean {
+    for (const read of reads) {
+      if (read.kind === SemanticRuntimeProjectInputReadKind.FileContent
+        && read.observedEventSequence !== read.authority.currentEventSequence
+        && read.authority.mayHaveChanged(read.descriptor, read.observedEventSequence)) {
+        const sequence = read.authority.currentEventSequence;
+        if (!read.validateObservedValue().isCurrent) return true;
+        // The extra pull precedes receipt.validate(). Preserve its fence even
+        // if a reentrant notification leaves identical bytes at another input.
+        return sequence !== read.authority.currentEventSequence
+          && reads.some(other => read.authority.mayHaveChanged(other.descriptor, sequence));
+      }
+    }
+    return false;
+  }
+
   /** @internal Validate a sealed receipt in order. Only adjacent
    * existence or realpath pulls can share a physical observation. The caller
    * retains the enclosing event fence and every distinct read key. */
