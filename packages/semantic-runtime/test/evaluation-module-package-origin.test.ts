@@ -989,3 +989,31 @@ function expectRejectedPackageEscape(
     boundariesBefore + 1,
   );
 }
+
+test('only admissible package source candidates join the proof for an external declaration', () => {
+  const app = temporaryRoot();
+  const entry = path.join(app, 'src', 'main.ts');
+  const vendor = path.join(app, 'node_modules', 'vendor');
+  const source = path.join(vendor, 'src', 'index.ts');
+  const unused = path.join(vendor, 'dist', 'unrelated.js');
+  writeText(entry, 'import { label } from "vendor";');
+  writeJson(path.join(vendor, 'package.json'), {
+    name: 'vendor', version: '1.0.0', type: 'module',
+    exports: {
+      '.': { types: './dist/index.d.ts', import: './dist/index.js' },
+      './other': './dist/unrelated.js',
+      './source': './src/index.ts',
+    },
+  });
+  writeText(path.join(vendor, 'dist', 'index.d.ts'), 'export declare const label: string;');
+  writeText(path.join(vendor, 'dist', 'index.js'), 'export const label = "not evaluated";');
+  const before = evaluationHost(app);
+  expect(before.host.resolveModuleSpecifier(entry, 'vendor', ts.ModuleKind.ESNext)).toBeNull();
+  writeText(unused, 'throw Error("do not run")');
+  expect(before.generation.validateRegisteredInputValues().isCurrent).toBe(true);
+  writeText(source, 'export const label = "new";');
+  expect(before.generation.validateRegisteredInputValues().isCurrent).toBe(false);
+  const selected = evaluationHost(app).host.resolveModuleSpecifier(entry, 'vendor', ts.ModuleKind.ESNext);
+  expect(selected).not.toBeNull();
+  expectModuleIdentity(app, selected!, source);
+});

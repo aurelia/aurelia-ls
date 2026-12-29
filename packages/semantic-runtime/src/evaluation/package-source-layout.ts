@@ -82,8 +82,8 @@ export class EvaluationPackageSourceLayout {
       for (const candidate of candidateEvaluationModulePaths(path.join(packageRoot, candidateBase))) {
         if (
           isEvaluationModulePath(candidate)
-          && this.fileSystem.fileExists(candidate)
           && isAuthoredPackageSourceModule(candidate, packageRoot)
+          && this.fileSystem.fileExists(candidate)
         ) {
           const sourcePath = this.fileSystem.realpath(candidate);
           this.declarationSourcePathCache.set(cacheKey, sourcePath);
@@ -272,7 +272,7 @@ function packageEntrypointIsAuthoredSource(
 ): boolean {
   const base = path.resolve(packageRoot, entrypoint);
   return candidateEvaluationModulePaths(base).some((candidate) =>
-    fileSystem.fileExists(candidate) && isAuthoredPackageSourceModule(candidate, packageRoot)
+    isAuthoredPackageSourceModule(candidate, packageRoot) && fileSystem.fileExists(candidate)
   );
 }
 
