@@ -1819,6 +1819,40 @@ describe("computation lifecycle", () => {
     store.retirePublicationManifest(replacement.manifest, owner);
   });
 
+  test("prospective compiler siblings share only the current candidate's common owner projection", () => {
+    const store = new KernelStore("sibling-owner-basis");
+    const writer = "test:sibling-owner" as KernelPublicationWriterId;
+    const owner = store.handles.address("sibling:owner");
+    const other = store.handles.address("sibling:other");
+    const file = (handle: AddressHandle) => new SourceFileAddress(handle, "test", "page.html", SourceLanguage.Html);
+    store.publish(publication("files", [file(owner), file(other)]));
+    const local = new MaterializationRecord(store.handles.materialization("local"), owner);
+    const foreign = new MaterializationRecord(store.handles.materialization("foreign"), owner);
+    const unrelated = new MaterializationRecord(store.handles.materialization("unrelated"), other);
+    const staged = new StagedKernelPublicationContext(store, KernelPublicationManifest.empty, writer);
+    const first = staged.createProspectiveCarryReadView([]);
+    const second = staged.createProspectiveCarryReadView([]);
+    const inspect = vi.spyOn(store, "readMaterializationsByOwner");
+    try {
+      expect(first.readMaterializationsByOwner(owner)).toEqual([]);
+      staged.publish(publication("other", [unrelated]));
+      expect(second.readMaterializationsByOwner(owner)).toEqual([]);
+      expect(inspect).toHaveBeenCalledTimes(1);
+
+      staged.publish(publication("same-owner", [local]));
+      expect(first.readMaterializationsByOwner(owner)).toEqual([local]);
+      expect(second.readMaterializationsByOwner(owner)).toEqual([local]);
+      const mark = store.markLifetime();
+      store.publish(publication("foreign", [foreign]));
+      expect(first.readMaterializationsByOwner(owner)).toEqual(expect.arrayContaining([local, foreign]));
+      expect(second.readMaterializationsByOwner(owner)).toHaveLength(2);
+      store.disposeSince(mark);
+      expect(second.readMaterializationsByOwner(owner)).toEqual([local]);
+      expect(staged.previewMaterializationOwnerCandidate(owner).committedRecords).toEqual([]);
+    } finally { inspect.mockRestore(); }
+  });
+
+
   test("distinguishes prospective carry projections over the same staged base", () => {
     const store = new KernelStore("prospective-carry-projection-identity");
     const owner = {};

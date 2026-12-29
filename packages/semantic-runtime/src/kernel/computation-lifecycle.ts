@@ -1891,15 +1891,16 @@ export class ComputationRun implements KernelPublicationContext {
     for (const output of previous.outputs) {
       if (this.registry.childProducerFor(output.readKey) !== previous.childId) return null;
     }
-    const installedCount = install
-      ? previous.outputs.reduce((n, output) => n + Number(output.surface === KernelPublicationSurface.Record), 0)
-      : 0;
-    // Ordinarily read-key order groups normalized rows at the end. On a
-    // collation tie or interleaved surfaces, keep the full preview order.
-    const suffix = installedCount > 0 && previous.outputs.findIndex(
+    // Preview the child's own frozen record suffix together, even for an
+    // ordinary carry. The store verifies its identity and lifetime after
+    // deciding all dependencies and details. A mixed order stays scalar.
+    // Only an installation may omit those records from the final plan.
+    const records = previous.outputs.reduce((n, output) => n + Number(output.surface === KernelPublicationSurface.Record), 0);
+    const installedCount = install ? records : 0;
+    const suffix = records > 0 && previous.outputs.findIndex(
       output => output.surface === KernelPublicationSurface.Record,
-    ) === previous.outputs.length - installedCount;
-    const targets = suffix ? previous.outputs.slice(0, -installedCount) : previous.outputs;
+    ) === previous.outputs.length - records;
+    const targets = suffix ? previous.outputs.slice(0, -records) : previous.outputs;
     const preview = this.previewCarryDecisions(
       this.publications.toDecisionPreviewCandidate(
         `preview:${this.computationId}:run:${this.runSequence}:child:${child.childId}`,

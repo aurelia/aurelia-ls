@@ -226,3 +226,49 @@ test('late interruption of a sibling transfer preserves the admitted outputs and
     workspace.clear();
   } finally { workspace.close(); }
 }, 60_000);
+
+test('an edit carries the unopened sibling, not the old attribute mapper or its source offsets', async () => {
+  const workspace = await desk();
+  const { diagnose, save, app, store } = workspace;
+  const initial = '<input type="text" value.bind="caption">';
+  const changed = '<!--📦-->\r\n<input type="checkbox" value.bind="caption"><b>${gone}</b>';
+  const compiled = (name: string) => app().emission.templates.frontDoor.appCompilations
+    .find(row => row.definition.name === name)!;
+  const check = (html: string, type: string, mode: string) => {
+    const row = compiled('invoice-row');
+    expect(row.unit.templateSource.markup).toBe(html);
+    const attr = row.html.attributes.find(item => item.rawName === 'value.bind')!;
+    const start = html.indexOf('caption');
+    expect(store.read(attr.valueAddressHandle!)).toMatchObject({ start, end: start + 'caption'.length });
+    expect(row.attributeOwnerProgression.siteForAttribute(attr.productHandle)?.ownerView?.getAttribute('type')).toBe(type);
+    expect(row.bindingCommandLowering.instructions).toContainEqual(
+      expect.objectContaining({ targetProperty: 'value', bindingMode: mode }),
+    );
+  };
+  try {
+    save('invoice.html', initial);
+    const first = await diagnose('invoice');
+    check(initial, 'text', 'two-way');
+    const before = compiled('invoice-row').compiledTemplate;
+    const sibling = compiled('ledger-row').compiledTemplate;
+    save('invoice.html', changed);
+    const edited = await diagnose('invoice');
+    expect(receipt(first)?.isCurrent()).toBe(false);
+    const start = changed.indexOf('gone');
+    const missing = expect.objectContaining({
+      diagnosticKind: 'missing-expression-member',
+      source: expect.objectContaining({ path: 'invoice.html', start, end: start + 4 }),
+    });
+    expect(edited).toMatchObject({ result: 'answered', value: { rows: expect.arrayContaining([missing]) } });
+    expect(compiled('invoice-row').compiledTemplate === before).toBe(false);
+    expect(compiled('ledger-row').compiledTemplate === sibling).toBe(true);
+    check(changed, 'checkbox', 'to-view');
+    save('invoice.html', initial);
+    expect((await diagnose('invoice')).value).toEqual(first.value);
+    expect(receipt(edited)?.isCurrent()).toBe(false);
+    check(initial, 'text', 'two-way');
+    expect(compiled('ledger-row').compiledTemplate === sibling).toBe(true);
+    checkOwnership(workspace.state());
+    workspace.clear();
+  } finally { workspace.close(); }
+}, 60_000);

@@ -364,11 +364,11 @@ class StagedKernelProspectiveCarryReadView implements KernelProspectiveCarryRead
     this.refreshOwnerSnapshots();
     const existing = this.ownerSnapshots.get(ownerHandle);
     if (existing != null) return existing;
-    const records = new Map(
-      this.publications.previewMaterializationOwnerCandidate(ownerHandle).records
-        .map((record) => [record.handle, record]),
-    );
-    for (const record of this.materializationsByOwner.get(ownerHandle) ?? []) {
+    const base = this.publications.previewMaterializationOwnerCandidate(ownerHandle).records;
+    const overlay = this.materializationsByOwner.get(ownerHandle);
+    if (!overlay) return base;
+    const records = new Map(base.map((record) => [record.handle, record]));
+    for (const record of overlay) {
       records.set(record.handle, record);
     }
     const snapshot = Object.freeze(
@@ -917,6 +917,10 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
     MaterializationOwnerHandle,
     MaterializationRecord[]
   >();
+  // Many compiler families ask about the same DI container and resources.
+  // Cache only the common staged base, never a child's prospective overlay.
+  private readonly ownerBase = new Map<MaterializationOwnerHandle, StagedKernelMaterializationOwnerRead>();
+  private ownerBaseRevision = -1;
   private readonly observedMaterializationOwners = new Set<MaterializationOwnerHandle>();
   private readonly prospectiveCarryReadViews = new WeakSet<KernelProspectiveCarryReadView>();
   private readonly previousRecordHandles: ReadonlySet<KernelRecordHandle>;
@@ -1051,13 +1055,20 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
   /** Inspect one exact owner set without freezing candidate absence during speculative carry preflight. */
   previewMaterializationOwnerCandidate(ownerHandle: MaterializationOwnerHandle): StagedKernelMaterializationOwnerRead {
     this.requireCurrent();
-    const committed = new Map(
-      this.store.readMaterializationsByOwner(ownerHandle)
-        .filter((record) => !this.previousRecordHandles.has(record.handle))
-        .map((record) => [record.handle, record]),
-    );
-    const previous = this.store.readMaterializationsByOwner(ownerHandle)
-      .filter((record) => this.previousRecordHandles.has(record.handle));
+    // The committed clock includes withdrawals. Staging is append-only:
+    // only a materialization added under this owner can change its base.
+    const revision = this.store.readProjectionRevision().committedMutationOrdinal;
+    if (revision !== this.ownerBaseRevision) {
+      this.ownerBase.clear();
+      this.ownerBaseRevision = revision;
+    }
+    const previousRead = this.ownerBase.get(ownerHandle);
+    if (previousRead) return previousRead;
+    const visible = this.store.readMaterializationsByOwner(ownerHandle);
+    const committed = new Map(visible
+      .filter(record => !this.previousRecordHandles.has(record.handle))
+      .map(record => [record.handle, record]));
+    const previous = visible.filter(record => this.previousRecordHandles.has(record.handle));
     const staged = [...this.stagedMaterializationsByOwner.get(ownerHandle) ?? []]
       .sort((left, right) => left.handle.localeCompare(right.handle));
     for (const record of staged) {
@@ -1065,12 +1076,14 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
     }
     const committedRecords = [...committed.values()].sort((left, right) => left.handle.localeCompare(right.handle));
     const records = [...committedRecords, ...staged].sort((left, right) => left.handle.localeCompare(right.handle));
-    return new StagedKernelMaterializationOwnerRead(
+    const result = new StagedKernelMaterializationOwnerRead(
       records,
       committedRecords,
       staged,
       [...new Set([...previous, ...staged].map((record) => record.handle))].sort(),
     );
+    this.ownerBase.set(ownerHandle, result);
+    return result;
   }
 
   /** Create the staged-plus-prospective projection retained by one prior child's rebased domain reads. */
@@ -1454,6 +1467,7 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
 
       for (const record of visible) {
         if (record.kind !== 'materialization-record') continue;
+        this.ownerBase.delete(record.ownerHandle);
         const records = this.stagedMaterializationsByOwner.get(record.ownerHandle);
         if (records == null) {
           this.stagedMaterializationsByOwner.set(record.ownerHandle, [record]);

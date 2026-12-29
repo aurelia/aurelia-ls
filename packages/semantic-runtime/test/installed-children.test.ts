@@ -563,7 +563,7 @@ test("a rebuilt dependency can authorize ordinary carry without authorizing inst
   expect(result.publications.map(p => p.decision)).toEqual(["retain", "retain"]);
 });
 
-test("even a record-only install still checks the exact row under the preview barrier", () => {
+test.each(["tryInstallChild", "tryCarryChild"] as const)("record-only %s checks the exact row under the preview barrier", method => {
   const { store, source, seed, begin } = world();
   const previous = seed("prior.html");
   const original = store.read(source);
@@ -579,17 +579,17 @@ test("even a record-only install still checks the exact row under the preview ba
   const missing = intercept(null);
   const first = begin();
   try {
-    first.withChildPartition(() => expect(first.tryInstallChild(compiler)).toBeNull());
+    first.withChildPartition(() => expect(first[method](compiler)).toBeNull());
     expect(missing).toHaveBeenCalled();
   } finally { missing.mockRestore(); first.abort(); }
   const copy = intercept(file(source, "prior.html"));
   const second = begin();
   try {
-    expect(() => second.withChildPartition(() => second.tryInstallChild(compiler))).toThrow(/exact committed record/);
+    expect(() => second.withChildPartition(() => second[method](compiler))).toThrow(/exact committed record/);
   } finally { copy.mockRestore(); second.abort(); }
   expect(store.read(source)).toBe(original);
   const last = begin();
-  last.withChildPartition(() => expect(last.tryInstallChild(compiler)?.previousState).toBe(
+  last.withChildPartition(() => expect(last[method](compiler)?.previousState).toBe(
     previous.children.find(c => c.locus.reconciliationKey === compiler.reconciliationKey),
   ));
   commit(last);
