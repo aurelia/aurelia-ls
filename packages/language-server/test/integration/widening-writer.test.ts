@@ -49,9 +49,18 @@ test("the first jump in a child follows its parent's current writer before works
     }]);
     const report = await pullDiagnosticReport(fee, previous);
     previous = report.resultId;
-    expect(report.kind === "full" ? report.items : report.retainedItems).toMatchObject([{
-      code: "missing-expression-member", range: Range.create(1, 13, 1, 17), message: expect.stringContaining("toll"),
-    }]);
+    // The warning stays put, but a retained suggestion would point to the wrong class.
+    const path = "src/" + target;
+    expect(report).toMatchObject({
+      kind: "full",
+      items: [{
+        code: "missing-expression-member", range: Range.create(1, 13, 1, 17), message: expect.stringContaining("toll"),
+        data: { semanticRuntime: { suggestion: {
+          targetMemberName: "toll",
+          actionTarget: { source: { path, anchor: { path }, start: 13, end: 18 } },
+        } } },
+      }],
+    });
 
     // Ask last: the broader request could mask a lost parent on the first child question.
     const references = await connection.sendRequest(ReferencesRequest.type, { ...at, context: { includeDeclaration: true } });

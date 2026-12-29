@@ -2,14 +2,16 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { SemanticResourceInventoryResult, SemanticRuntimeAnswer } from '../src/api/contracts.js';
 import { expect, test, vi } from 'vitest';
+import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { AureliaAppWorldProjectComputationAttempt } from '../src/configuration/app-analysis-computation.js';
 import { NodeSemanticRuntimeProjectInputHost } from '../src/kernel/project-input.js';
 import { SemanticRuntimeAnalysisCurrentnessError } from '../src/kernel/analysis-currentness.js';
+import { canonicalTypeSystemPath } from '../src/type-system/source-file-path.js';
 import { routerReviewApp } from './support/router-review-app.js';
 
-function panels(layout: 'mounted' | 'standalone' | 'interacting') {
-  const app = routerReviewApp();
+function panels(layout: 'mounted' | 'standalone' | 'interacting', resolution: 'declarations' | 'installed' = 'declarations') {
+  const app = routerReviewApp(resolution);
   const names = ['North', 'South', 'West'];
   const files = names.map(name => path.join(app.root, name.toLowerCase() + '.html'));
   const markup = '<p>${title}</p> <p>${missing}</p> <p>${unknown}</p>';
@@ -301,8 +303,12 @@ function projectReview(projectKey: string) {
   } as const;
 }
 
-test.each(['mounted', 'standalone'] as const)('a negative project review preserves active %s runtime and diagnostic pages', async layout => {
-  const { root, north, diagnostic, hover, dispose } = panels(layout);
+test.each(['mounted', 'standalone', 'installed', 'checked'] as const)('a negative project review preserves active %s runtime and diagnostic pages', async layout => {
+  const installed = layout === 'installed' || layout === 'checked';
+  const { root, north, diagnostic, hover, save, dispose } = panels(
+    layout === 'standalone' ? layout : 'mounted', installed ? 'installed' : 'declarations',
+  );
+  if (layout === 'checked') save('north.html', readFileSync(north, 'utf8') + '<let value.bind="title"></let>');
   const runtime = await createSemanticRuntime({ workspaceRoot: root });
   const projectKey = runtime.workspace.projects[0]!.projectKey;
   const authority = runtime.appAnalysisComputations.authorityFor(projectKey);
@@ -324,11 +330,42 @@ test.each(['mounted', 'standalone'] as const)('a negative project review preserv
     })).toMatchObject({ result: 'answered', page: { returnedRows: 1 } });
     expect(await runtime.answerAppQuery(hover(north))).toMatchObject({ value: { selectedMemberName: 'title' } });
     expect(authority.current()).toBe(generation);
+    const deferred = generation.emission.preTemplate.appWorld.framework?.pendingSpelling?.size;
     const broad = await runtime.answerAppQuery({ ...query, inquiryProfile: 'mcp-orientation' });
     expect(generation.isAdmitted()).toBe(false);
     expect(broad.value).toEqual(review.value);
     expect(broad.page).toEqual(review.page);
-    if (layout === 'mounted') expect(broad.analysisBasis).toEqual(review.analysisBasis);
+    if (layout === 'standalone') return;
+    // The configuration alone excludes every review finding. A full app
+    // additionally verifies alternate compiler entries, unless the active
+    // template already needed that evidence (e.g. a let instruction).
+    const narrow = receipt(review)!;
+    const full = receipt(broad)!;
+    const revisions = (reads: readonly { readKey: string; observedRevision: string }[]) =>
+      reads.map(read => [read.readKey, read.observedRevision]);
+    expect(full.basis.semanticWorkspaceKey).toBe(narrow.basis.semanticWorkspaceKey);
+    expect(full.basis.sourceWorldRevision).toBe(narrow.basis.sourceWorldRevision);
+    expect(revisions(full.semanticFactReads)).toEqual(revisions(narrow.semanticFactReads));
+    const seen = new Set(narrow.projectInputReads.map(read => read.readKey));
+    expect(revisions(full.projectInputReads.filter(read => seen.has(read.readKey))))
+      .toEqual(revisions(narrow.projectInputReads));
+    const extra = full.projectInputReads.filter(read => !seen.has(read.readKey));
+    if (layout === 'installed') expect(deferred).toBeTruthy();
+    if (layout === 'checked') expect(deferred).toBeFalsy();
+    if (!deferred) {
+      expect(extra).toEqual([]);
+      expect(broad.analysisBasis).toEqual(review.analysisBasis);
+      return;
+    }
+    const variants = new Set(authority.current()!.emission.preTemplate.framework.packages.flatMap(row =>
+      row.manifest && row.build?.variantFiles
+        ? row.build.variantFiles.map(file => canonicalTypeSystemPath(path.resolve(path.dirname(row.manifest!), file)))
+        : []));
+    expect(variants.size).toBeGreaterThan(0);
+    expect(extra.map(({ kind, descriptor }) => [kind,
+      'fileName' in descriptor ? canonicalTypeSystemPath(descriptor.fileName) : null,
+    ]).sort()).toEqual([...variants].flatMap(file => [['file-content', file], ['realpath', file]]).sort());
+    expect(full.basis.semanticModelRevision).not.toBe(narrow.basis.semanticModelRevision);
   } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
 
