@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import ts from 'typescript';
 import type {
   SemanticRuntimeCountRow,
@@ -140,6 +141,43 @@ export const TYPE_SYSTEM_COMPILER_HOST_SOURCE_FILE_CACHE_LIMITS = Object.freeze(
   sourceTextCharacters: 32 * 1_024 * 1_024,
 } satisfies TypeSystemCompilerHostSourceFileCacheLimits);
 
+// TypeScript assigns these additional fields to the returned SourceFile *after* getSourceFile.
+// Even under Bundler, two CommonJS implied formats can select different import modes in node_modules.
+// Keep this internal shape local, as for hasInvalidatedLibResolutions in the compiler host.
+interface ScriptPackageEvidence {
+  readonly packageJsonLocations?: readonly string[];
+  readonly packageJsonScope?: {
+    readonly packageDirectory: string;
+    readonly contents: { readonly packageJsonContent: object };
+  };
+}
+
+export function sameScriptPackage(
+  file: ts.SourceFile,
+  input: ts.CreateSourceFileOptions | ts.ScriptTarget,
+  matched?: WeakMap<object, object>,
+): boolean {
+  const prior = file as ts.SourceFile & ScriptPackageEvidence;
+  const next = (typeof input === 'number' ? {} : input) as ScriptPackageEvidence;
+  if (!isDeepStrictEqual(prior.packageJsonLocations, next.packageJsonLocations)) return false;
+  const a = prior.packageJsonScope;
+  const b = next.packageJsonScope;
+  if (a == null || b == null) return a === b;
+  if (a === b || matched?.get(a) === b) return true;
+  if (a.packageDirectory == null || a.packageDirectory !== b.packageDirectory) return false;
+  const first = a.contents?.packageJsonContent;
+  const second = b.contents?.packageJsonContent;
+  if (first == null || second == null) return false;
+  // Compiler-parsed JSON only, not the resolver's mutable memo fields. Preserve condition order, too.
+  try {
+    if (!isDeepStrictEqual(first, second) || JSON.stringify(first) !== JSON.stringify(second)) return false;
+  } catch {
+    return false;
+  }
+  matched?.set(a, b);
+  return true;
+}
+
 export class TypeSystemCompilerHostSourceFileCache {
   /** In insertion order, promoted on hits, so the first entry is the least recently used warm carrier. */
   private readonly sourceFiles = new Map<string, TypeSystemCompilerHostSourceFileCacheEntry>();
@@ -202,7 +240,7 @@ export class TypeSystemCompilerHostSourceFileCache {
       compilerOptions,
     );
     const existing = this.sourceFiles.get(key);
-    if (existing?.sourceRevision === sourceRevision) {
+    if (existing?.sourceRevision === sourceRevision && sameScriptPackage(existing.sourceFile, languageVersionOrOptions)) {
       // Promote a hit so capacity trimming retains the dependencies that active workspaces are actually reusing.
       this.sourceFiles.delete(key);
       this.sourceFiles.set(key, existing);

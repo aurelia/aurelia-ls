@@ -11,6 +11,50 @@ import { canonicalTypeSystemPath } from '../src/type-system/source-file-path.js'
 const projectRoot = path.resolve('virtual-source-file-cache-project');
 
 describe('type-system compiler-host SourceFile cache', () => {
+  test('keep live import modes isolated across equal-format package scope changes', () => {
+    const cache = new TypeSystemCompilerHostSourceFileCache();
+    const root = projectRoot.replaceAll('\\', '/');
+    const folder = root + '/node_modules/model';
+    const entry = folder + '/index.ts';
+    const options: ts.CompilerOptions = {
+      strict: true, noLib: true, types: [], noEmit: true, target: ts.ScriptTarget.ESNext,
+      module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
+    };
+    function build(manifest?: string) {
+      const files = new Map([
+        [entry, "import { value } from './m.mjs'; export const answer = value;"],
+        [folder + '/m.mts', 'export const value = 42;'],
+      ]);
+      if (manifest != null) files.set(folder + '/package.json', manifest);
+      const host: ts.CompilerHost = {
+        fileExists: file => files.has(file), readFile: file => files.get(file), directoryExists: () => true,
+        getCurrentDirectory: () => root, getNewLine: () => '\n', useCaseSensitiveFileNames: () => true,
+        getCanonicalFileName: file => file, getDefaultLibFileName: () => '', writeFile: () => {},
+        getSourceFile(name, input, _error, fresh) {
+          const text = files.get(name);
+          return text == null ? undefined : cache.readOrCreate(name, input, options, root, fresh, text,
+            () => ts.createSourceFile(name, text, input, true));
+        },
+      };
+      const program = ts.createProgram([entry], options, host);
+      program.getTypeChecker();
+      const source = program.getSourceFile(entry)!;
+      return { source, codes: () => program.getSemanticDiagnostics(source).map(d => d.code) };
+    }
+    const absent = build();
+    const earlier = build('{}');
+    const same = build('{}');
+    const later = build('{"type":"commonjs"}');
+    expect(later.source.impliedNodeFormat).toBe(earlier.source.impliedNodeFormat);
+    expect(later.codes()).toEqual([]);
+    // Query only now: overwriting packageJsonScope would change the import mode and produce TS2307.
+    expect(earlier.codes()).toEqual([]);
+    expect(absent.codes()).toEqual([]);
+    expect(same.source).toBe(earlier.source);
+    expect(absent.source).not.toBe(earlier.source);
+    expect(later.source).not.toBe(earlier.source);
+  });
+
   test('keeps only the current revision for one path and parse-option identity', () => {
     const cache = new TypeSystemCompilerHostSourceFileCache({
       entries: 8,
