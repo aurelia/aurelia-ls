@@ -94,7 +94,10 @@ import {
   checkerTypeMemberVisibilityKind,
 } from '../type-system/checker-member-surface.js';
 import { checkerTypeMemberSourceAddressHandle } from '../type-system/checker-type-member-source.js';
-import { readOrProjectCheckerTypeMembersInProjection } from '../type-system/checker-type-member-surface.js';
+import {
+  readOrProjectCheckerTypeMembersInProjection,
+  selectCheckerTypeMemberInProjection,
+} from '../type-system/checker-type-member-surface.js';
 import type { CheckerTypeProjector } from '../type-system/checker-projector.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import type { FrameworkCapabilityDemand } from '../framework/capability-demand.js';
@@ -790,6 +793,7 @@ class TemplateCompletionCursorContextBuilder {
           this.store,
           this.expressionWorld.projector,
           semanticValueSite,
+          'value-type',
         )?.valueType ?? null;
     const missingInputs = this.frameworkCapabilityMissingInputs(offset);
     if (bindingEnvironment?.openReason != null) {
@@ -2726,7 +2730,7 @@ function bindableValueHasKnownScalarDomain(
   projector: CheckerTypeProjector,
   site: TemplateValueSite,
 ): boolean {
-  const member = bindableTypeMember(store, projector, site);
+  const member = bindableTypeMember(store, projector, site, 'value-type');
   const carrier = member?.carrier;
   return carrier?.valueType == null ? false : isKnownScalarType(carrier.checker, carrier.valueType);
 }
@@ -3138,7 +3142,7 @@ function bindableAttributeValueCandidates(
   projector: CheckerTypeProjector,
   site: TemplateValueSite,
 ): readonly TemplateCompletionCandidate[] {
-  const member = bindableTypeMember(store, projector, site);
+  const member = bindableTypeMember(store, projector, site, 'completion-owner');
   if (member == null) {
     return [];
   }
@@ -3165,6 +3169,7 @@ function bindableTypeMember(
   store: KernelStore,
   projector: CheckerTypeProjector,
   site: TemplateValueSite,
+  demand: 'value-type' | 'completion-owner',
 ): CheckerTypeMember | null {
   const ownerDefinitionHandle = site.bindable?.reference.ownerDefinitionProductHandle ?? null;
   const bindableName = site.bindable?.reference.name ?? null;
@@ -3177,9 +3182,14 @@ function bindableTypeMember(
     return null;
   }
   const targetType = store.productDetails.read(TypeSystemProductDetails.TypeShape, targetTypeProductHandle);
-  const members = targetType == null
-    ? []
-    : readOrProjectCheckerTypeMembersInProjection(projector, targetType, targetTypeProductHandle);
+  if (targetType == null) return null;
+  // Context and scalar-domain tests consume only this bindable's value.
+  // Completion candidates also carry the enumerable owner's product handle.
+  if (demand === 'value-type') {
+    const member = selectCheckerTypeMemberInProjection(projector, targetType, bindableName, 'single-declaration');
+    return member === 'present' ? null : member;
+  }
+  const members = readOrProjectCheckerTypeMembersInProjection(projector, targetType, targetTypeProductHandle);
   return members.find((member) => member.name === bindableName) ?? null;
 }
 

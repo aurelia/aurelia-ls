@@ -1,5 +1,7 @@
 import path from 'node:path';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
+import { CheckerTypeMemberProjectionPolicy, CheckerTypeProjector } from '../src/type-system/checker-projector.js';
+import { TypeSystemProductDetails } from '../src/type-system/product-details.js';
 import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
 import type { SemanticAppDiagnosticsResult, SemanticTemplateCompletionResult, SemanticTemplateCursorInfoResult } from '../src/api/contracts.js';
 import { createSemanticRuntime } from '../src/api/runtime.js';
@@ -184,4 +186,49 @@ test('a bindable spread cannot substitute its object member for the ordinary uni
     });
     expect((await inspect('length')).selectedMember).toEqual(first.selectedMember);
   } finally { close(); }
+}, 60_000);
+
+test('a bindable context asks for its own value, not every member of the controller', async () => {
+  const app = routerReviewApp();
+  const view = '<price-tag mode.bind="invoice.mode"></price-tag><rate-card mode="cash"></rate-card>';
+  const declaration = `import { Aurelia, StandardConfiguration, customElement, bindable } from '@aurelia/runtime-html';
+    import template from './app.html';
+    @customElement({ name: 'rate-card', aliases: ['price-tag'], template: '<p>Fee</p>' })
+    export class Rate { @bindable mode!: 'cash' | 'debit'; @bindable shipping = 0; unrelated = false; }
+    @customElement({ name: 'desk-app', template, dependencies: [Rate] }) export class Board {
+      invoice = { mode: 'cash' as const };
+    }
+    new Aurelia().register(StandardConfiguration).app({ host: document.body, component: Board }).start();`;
+  app.save('app.html', view);
+  app.save('app.ts', declaration);
+  const runtime = await createSemanticRuntime({ workspaceRoot: app.root });
+  const filePath = path.join(app.root, 'app.html');
+  const at = (offset: number) => ({
+    sourceFilePath: filePath, inquiryProfile: 'mcp-orientation', appRetention: 'retain-app',
+    cursor: { filePath, line: 0, offset, character: offset },
+  } as const);
+  const explain = () => runtime.answerAppQuery({ ...at(view.indexOf('.mode') + 2), kind: 'template-cursor-info' });
+  const read = vi.spyOn(CheckerTypeProjector.prototype, 'ensureProjection');
+  try {
+    const first = await explain();
+    expect((first.value as SemanticTemplateCursorInfoResult).selectedMember).toMatchObject({ name: 'mode' });
+    read.mockClear();
+    expect((await explain()).value).toEqual(first.value);
+    expect(read.mock.calls.some(([request]) => request.type.getSymbol()?.name === 'Rate'
+      && request.memberProjection === CheckerTypeMemberProjectionPolicy.Eager)).toBe(false);
+
+    // Literal completion candidates expose a navigable owner. That surface still
+    // needs every member, not the one value required by an expression context.
+    const options = { ...at(view.indexOf('cash')), kind: 'template-completions', detail: 'handles' } as const;
+    const complete = await runtime.answerAppQuery(options);
+    const candidates = (complete.value as SemanticTemplateCompletionResult).candidates;
+    expect(candidates.map(row => row.name)).toEqual(['cash', 'debit']);
+    const owner = candidates[0]!.handles!.productHandle!;
+    expect(runtime.workspace.store.productDetails.read(TypeSystemProductDetails.TypeShape, owner)?.members
+      .map(row => row.name)).toEqual(expect.arrayContaining(['mode', 'shipping', 'unrelated']));
+    app.save('app.ts', declaration.replace("'debit'", "'other'"));
+    expect(receipt(complete)?.isCurrent()).toBe(false);
+    const fresh = await runtime.answerAppQuery(options);
+    expect((fresh.value as SemanticTemplateCompletionResult).candidates.map(row => row.name)).toEqual(['cash', 'other']);
+  } finally { read.mockRestore(); runtime.retireWorkspaceIncarnation(); app.dispose(); }
 }, 60_000);
