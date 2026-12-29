@@ -23,7 +23,7 @@ import { AureliaCommand } from "./product-contract.js";
 import type { ClientLogger } from "./log.js";
 import type { SupportReportService } from "./support-report.js";
 import { hasSynchronizedLanguage, SCRIPT_LANGUAGE_IDS, TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
-import { EditorReadDelivery } from "./core/editor-read-delivery.js";
+import { EditorReadDelivery, observedDiagnostic } from "./core/editor-read-delivery.js";
 import { activeOwnershipRead } from "./core/active-template-ownership.js";
 import { startupMember, startupRegistration, watchStartupGesture } from "./core/startup-providers.js";
 import { RelatedSourceHandoff } from "./core/related-source-handoff.js";
@@ -561,7 +561,8 @@ function contextualRequests(
       next = (request, values, cancellation) => {
         const active = delivery();
         const reply = method === "textDocument/diagnostic"
-          ? active.diagnostic(cancellation, wire => post(request, values, wire))
+          ? active.diagnostic(cancellation, wire => post(request, values, wire),
+            (values as { textDocument?: { uri?: string } } | undefined)?.textDocument?.uri)
           : post(request, values, cancellation);
         active.startup.issued(method, values, cancellation, reply);
         return reply;
@@ -766,6 +767,7 @@ function providerMiddleware(
       const observationId = nextExtensionHostObservationId("host-tail-diagnostics");
       if (observationId == null) return provideDiagnostics(document, previousResultId, token, next);
       const documentIdentity = observedDocumentIdentity(document);
+      const revision = inputRevision();
       emitExtensionHostObservation({
         source: "language-client-provider",
         observationId,
@@ -774,11 +776,12 @@ function providerMiddleware(
         epochMilliseconds: Date.now(),
         monotonicMilliseconds: performance.now(),
         ...documentIdentity,
-        inputRevision: inputRevision(),
+        inputRevision: revision,
         previousResultIdPresent: previousResultId !== undefined,
       });
+      const attempt = { uri: documentIdentity.uri, token, interruptedAt: undefined as number | undefined };
       try {
-        const report = await provideDiagnostics(document, previousResultId, token, next);
+        const report = await observedDiagnostic.run(attempt, () => provideDiagnostics(document, previousResultId, token, next));
         emitExtensionHostObservation({
           source: "language-client-provider",
           observationId,
@@ -794,6 +797,10 @@ function providerMiddleware(
         });
         return report;
       } catch (error) {
+        const serverRetriggerRequested = diagnosticServerRetriggerRequested(error);
+        const withdrawnAtInputRevision = error instanceof vscode.CancellationError
+          && !token.isCancellationRequested && !serverRetriggerRequested
+          ? withdrawals.get(error) ?? attempt.interruptedAt : undefined;
         emitExtensionHostObservation({
           source: "language-client-provider",
           observationId,
@@ -804,8 +811,9 @@ function providerMiddleware(
           ...documentIdentity,
           cancellationRequested: token.isCancellationRequested,
           errorName: error instanceof Error ? error.name : "Error",
-          serverRetriggerRequested: diagnosticServerRetriggerRequested(error),
-          withdrawnAtInputRevision: error instanceof Error ? withdrawals.get(error) : undefined,
+          serverRetriggerRequested,
+          withdrawnAtInputRevision: withdrawnAtInputRevision != null && withdrawnAtInputRevision > revision
+            ? withdrawnAtInputRevision : undefined,
         });
         throw error;
       }

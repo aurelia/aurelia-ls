@@ -41,6 +41,15 @@ interface Attempt {
 // by a potentially shared cancellation token or exposing them on the wire.
 const invocation = new AsyncLocalStorage<Attempt>();
 
+// The SDK replaces a rejected JSON-RPC request with its own CancellationError.
+// Carry the local interruption evidence only within that observed provider
+// invocation, never across attempts which happen to share the same token.
+export const observedDiagnostic = new AsyncLocalStorage<{
+  readonly uri: string;
+  readonly token: CancellationToken;
+  interruptedAt?: number;
+}>();
+
 /** The converter can outlive the wire reply. Commit the extra projection only
  * if this provider attempt survives conversion, policy and currentness. */
 export function onAcceptedHover(uri: string, token: CancellationToken, accept: () => void): boolean {
@@ -77,7 +86,11 @@ export class EditorReadDelivery {
   /** The provider owns its token through conversion, support reporting and
    * any SDK retry. Give only this wire attempt a second cancellation source:
    * the Worker can poll it while synchronous work blocks the next didChange. */
-  async diagnostic<T>(caller: CancellationToken | undefined, send: (wire: CancellationToken | undefined) => Promise<T>): Promise<T> {
+  async diagnostic<T>(
+    caller: CancellationToken | undefined,
+    send: (wire: CancellationToken | undefined) => Promise<T>,
+    uri?: string,
+  ): Promise<T> {
     if (!caller || caller.isCancellationRequested) return send(caller);
     const wire = new CancellationTokenSource();
     const subscription = caller.onCancellationRequested(() => wire.cancel());
@@ -89,6 +102,10 @@ export class EditorReadDelivery {
       // the reason its provider withdrew, without masking other failures.
       if (wire.token.isCancellationRequested && !caller.isCancellationRequested && isRequestCancelledError(error)) {
         markReadWithdrawal("input-changed");
+        const observation = observedDiagnostic.getStore();
+        if (observation?.token === caller && observation.uri === uri) {
+          observation.interruptedAt = this.contextualRevision();
+        }
       }
       throw error;
     } finally {

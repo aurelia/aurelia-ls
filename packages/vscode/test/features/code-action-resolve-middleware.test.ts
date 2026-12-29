@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { LSPErrorCodes } from "vscode-languageserver-protocol";
+import { CancellationTokenSource, LSPErrorCodes, ResponseError } from "vscode-languageserver-protocol";
 import { AureliaCommand } from "../../out/product-contract.js";
 import { createMiddleware } from "../../out/client-middleware.js";
 import { EXTENSION_HOST_OBSERVATION_EVENT } from "../../out/extension-host-observation.js";
@@ -923,6 +923,52 @@ describe("Extension Host tail observation middleware", () => {
       process.off(EXTENSION_HOST_OBSERVATION_EVENT, record);
     }
   });
+
+  test.each(["edit", "companion", "caller", "other failure", "no interruption", "other document"] as const)(
+    "authenticates only an observed wire interruption across SDK error conversion: %s", async kind => {
+      enableTailObservation();
+      const events: Record<string, unknown>[] = [];
+      const record = (event: Record<string, unknown>) => events.push(event);
+      const caller = new CancellationTokenSource();
+      process.on(EXTENSION_HOST_OBSERVATION_EVENT, record);
+      try {
+        const { middleware, vscode, source, document } = createHarness();
+        const converted = new vscode.CancellationError();
+        const read = middleware.provideDiagnostics!(source as never, undefined, caller.token, async (_, _previous, token) => {
+          const uri = (kind === "other document" ? document : source).uri.toString();
+          try {
+            await middleware.sendRequest!("textDocument/diagnostic", { textDocument: { uri } }, token, async (_method, _params, wire) => {
+              if (kind === "caller") caller.cancel();
+              if (kind !== "no interruption") {
+                const changed = kind === "companion" ? document : source;
+                changed.version++;
+                await middleware.didChange!({ document: changed, contentChanges: [{}] } as never, async () => {});
+              }
+              expect(wire?.isCancellationRequested).toBe(kind !== "no interruption");
+              throw new ResponseError(kind === "other failure" ? -32603 : LSPErrorCodes.RequestCancelled, "interrupted");
+            });
+          } catch (error) {
+            // The SDK throws a new error, not the LSP ResponseError. Even a
+            // Canceled-shaped failure must not authenticate an unrelated RPC.
+            expect(error).toBeInstanceOf(ResponseError);
+            throw converted;
+          }
+          throw new Error("expected a rejected pull");
+        });
+        await expect(read).rejects.toBe(converted);
+        expect(events).toHaveLength(2);
+        expect(events[0]).toMatchObject({ phase: "request", inputRevision: 0 });
+        expect(events[1]).toMatchObject({
+          phase: "failed", errorName: "Canceled", cancellationRequested: kind === "caller", serverRetriggerRequested: false,
+        });
+        if (kind === "edit" || kind === "companion") expect(events[1]?.["withdrawnAtInputRevision"]).toBe(1);
+        else expect(events[1]).not.toHaveProperty("withdrawnAtInputRevision");
+      } finally {
+        process.off(EXTENSION_HOST_OBSERVATION_EVENT, record);
+        caller.dispose();
+      }
+    },
+  );
 
   test("distinguishes server retriggers from client-token diagnostic cancellation", async () => {
     enableTailObservation();
