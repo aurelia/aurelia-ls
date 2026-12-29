@@ -123,3 +123,30 @@ test('an imported HTML value can change a registered name independently of its r
     } finally { issued.receipt.dispose(); }
   } finally { await workspace.dispose(); dispose(); }
 }, 60_000);
+
+test('sparse queries do not spend an untouched suffix and later misses extend the same index', () => {
+  const admit = sources();
+  const first = admit('tile.html');
+  const later = admit('tile-view.html');
+  const tail = admit('unused.html');
+  let visits = 0;
+  Object.defineProperty(tail, 'path', { get() { visits++; return 'unused.html'; } });
+  const root = path.resolve('project');
+  const index = new ResourceRecognitionContextIndex().forAdmissions(root, [first, later, tail]);
+  const pair = () => index.pairCandidates(index.pairKey('tile.html'), index.pairKey('tile-view.html'));
+  for (const match of pair()) {
+    expect(match).toBe(first);
+    break;
+  }
+  expect(index.moduleKey(new Set(['tile.html']))).toBe(first.path);
+  expect(index.imported(path.join(root, 'tile.html'), 'owner.ts')).toBe(first);
+  expect(visits).toBe(0);
+  expect([...pair()]).toEqual([first, later]);
+  expect(index.moduleKey(new Set(['missing']))).toBeNull();
+  expect(index.imported(path.join(root, 'missing.html'), 'owner.ts')).toBeNull();
+  expect(visits).toBe(3);
+  expect([...pair()]).toEqual([first, later]);
+  expect(index.moduleKey(new Set(['unused.html', 'tile-view.html']))).toBe(later.path);
+  expect(index.imported(path.join(root, 'unused.html'), 'owner.ts')).toBe(tail);
+  expect(visits).toBe(3);
+});

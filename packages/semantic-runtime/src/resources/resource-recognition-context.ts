@@ -23,8 +23,10 @@ import type { ResourceRecognitionObservation } from './resource-observation.js';
 export class ResourceSourceIndex {
   private readonly hostPaths = new Map<string, SourceFileAdmission>();
   private examined = 0;
-  private templates?: Map<string, number[]>;
-  private modules?: Map<string, number>;
+  private readonly templates = new Map<string, number[]>();
+  private readonly modules = new Map<string, number>();
+  private nextTemplate = 0;
+  private nextModule = 0;
 
   constructor(
     readonly root: string | null,
@@ -55,20 +57,20 @@ export class ResourceSourceIndex {
 
   /** Preserve interleaving and duplicates: the first match wins unversioned;
    * versioned selection can replace one side until it has both. */
-  pairCandidates(base: string, view: string): SourceFileAdmission[] {
-    if (!this.templates) {
-      const templates = new Map<string, number[]>();
-      for (const [index, source] of this.files.entries()) {
-        if (source.language !== SourceLanguage.Html || source.role !== SourceFileRole.Template) continue;
-        const key = this.pairKey(source.path);
-        const entries = templates.get(key);
-        if (entries) entries.push(index);
-        else templates.set(key, [index]);
-      }
-      this.templates = templates;
+  *pairCandidates(base: string, view: string): Iterable<SourceFileAdmission> {
+    const known = [...(this.templates.get(base) ?? []), ...(this.templates.get(view) ?? [])];
+    for (const index of known.sort((a, b) => a - b)) yield this.files[index]!;
+    // Let the caller's stopping rule decide how far the first search must go.
+    while (this.nextTemplate < this.files.length) {
+      const index = this.nextTemplate++;
+      const source = this.files[index]!;
+      if (source.language !== SourceLanguage.Html || source.role !== SourceFileRole.Template) continue;
+      const key = this.pairKey(source.path);
+      const entries = this.templates.get(key);
+      if (entries) entries.push(index);
+      else this.templates.set(key, [index]);
+      if (key === base || key === view) yield source;
     }
-    return [...(this.templates.get(base) ?? []), ...(this.templates.get(view) ?? [])]
-      .sort((a, b) => a - b).map(index => this.files[index]!);
   }
 
   pairKey(file: string): string {
@@ -79,17 +81,17 @@ export class ResourceSourceIndex {
 
   /** Relative template imports are case-sensitive. Admission order wins, not extension or candidate order. */
   moduleKey(candidates: ReadonlySet<string>): string | null {
-    if (!this.modules) {
-      const modules = new Map<string, number>();
-      for (const [index, source] of this.files.entries()) {
-        const key = normalizeProjectModulePath(source.path);
-        if (!modules.has(key)) modules.set(key, index);
-      }
-      this.modules = modules;
-    }
     let first = this.files.length;
     for (const key of candidates) first = Math.min(first, this.modules.get(key) ?? first);
-    return this.files[first]?.path ?? null;
+    if (first < this.files.length) return this.files[first]!.path;
+    while (this.nextModule < this.files.length) {
+      const index = this.nextModule++;
+      const source = this.files[index]!;
+      const key = normalizeProjectModulePath(source.path);
+      if (!this.modules.has(key)) this.modules.set(key, index);
+      if (candidates.has(key)) return source.path;
+    }
+    return null;
   }
 }
 
