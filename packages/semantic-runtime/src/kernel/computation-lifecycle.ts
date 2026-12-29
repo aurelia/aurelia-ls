@@ -16,6 +16,7 @@ import {
   type KernelPublicationEntryDescriptor,
   type KernelPublicationDecisionPreviewCandidate,
   type KernelPublicationReplacement,
+  type KernelProspectiveCarryReadView,
   type KernelPublicationWriterId,
   KernelStagedEntryRevision,
   type SealedKernelPublicationCandidate,
@@ -737,7 +738,7 @@ class SealedComputationRead implements ComputationRead {
     return SealedComputationRead.from(read).source;
   }
 
-  private static hasKernelRebaseAuthority(read: ComputationRead): boolean {
+  static hasKernelRebaseAuthority(read: ComputationRead): boolean {
     return read instanceof ComputationMaterializationOwnerRead
       || read instanceof ComputationRecordRead
       || read instanceof ComputationProductDetailRead
@@ -1697,6 +1698,115 @@ export class ComputationRun implements KernelPublicationContext {
     return this.priorChildren ??= new Map(this.previousState?.children.map(child => [child.childId, child]));
   }
 
+  private independentPredecessor(locus: ComputationLocus): ComputationChildState | null {
+    const id = computationChildId(this.computationId, locus);
+    const child = this.predecessorChildren().get(id);
+    // A computed result or candidate value from another child would require
+    // a separate equivalence proof. Structural links are checked on publish.
+    return child?.role === ComputationChildRole.Declared && child.scc.kind === ComputationChildSccKind.Singleton
+      && child.hasOnlyRevisionedReads && !child.candidateReads.length && !child.resultDependencies.length
+      && !child.reads.some(read => SealedComputationRead.sourceOf(read) instanceof ComputationMaterializationOwnerRead)
+      ? child : null;
+  }
+
+  private childStarted(child: MutableComputationChild): boolean {
+    return child.carriedState != null || child.hasCompletedPreparation || child.resultFrozen
+      || child.activeScopeDepth > 0 || child.readsByKey.size > 0 || child.stagedReadsByKey.size > 0
+      || child.structuralReferencesByKey.size > 0 || child.resultDependenciesByProducerId.size > 0
+      || child.openReadsByKey.size > 0 || this.publications.hasStagedActivityFrom(child.childId);
+  }
+
+  /** @internal Domain inputs of the exact prior writer, not a way to
+   * recover or authorize any of its kernel reads. */
+  previousChildReads(locus: ComputationLocus): readonly ComputationRead[] | null {
+    this.requirePreparing();
+    const prior = this.independentPredecessor(snapshotComputationLocus(locus));
+    if (!prior) return null;
+    return prior.reads.map(SealedComputationRead.sourceOf)
+      .filter(read => !SealedComputationRead.hasKernelRebaseAuthority(read));
+  }
+
+  /** @internal Incrementally execute a domain writer with unchanged output
+   * membership. The domain owns the derivation of the new payload from the
+   * enumerated input changes. The kernel checks the remaining inputs, exact
+   * ownership and normal publication. This is NOT a child carry: downstream
+   * readers of the old result cannot assume that result is still available. */
+  tryReissueChild(
+    locus: ComputationLocus,
+    replacements: KernelPublicationPlan,
+    changed: readonly { readonly before: ComputationRead; readonly after: ComputationRead }[],
+    additional: readonly ComputationRead[],
+    rebaseRead: (read: ComputationRead) => ComputationRead | null | undefined,
+  ): boolean {
+    this.requirePreparing();
+    const key = snapshotComputationLocus(locus);
+    const prior = this.independentPredecessor(key);
+    if (!prior || !this.hasClosedWriters(prior)) return false;
+    const outputs = outputMembers(prior);
+    const child = this.childrenById.get(prior.childId);
+    if ((child && this.childStarted(child)) || !this.outputsAreUnclaimed(outputs)
+      || outputs.some(output => this.registry.childProducerFor(output.readKey) !== prior.childId)) return false;
+
+    const inputs = new Map<string, SealedComputationRead>();
+    const include = (next: SealedComputationRead): boolean => {
+      const current = inputs.get(next.readKey) ?? this.readsByKey.get(next.readKey);
+      if (current && (current.domain !== next.domain || current.observedRevision !== next.observedRevision
+        || SealedComputationRead.sourceOf(current) !== SealedComputationRead.sourceOf(next))) return false;
+      if (!inputs.has(next.readKey)) inputs.set(next.readKey, next);
+      return true;
+    };
+    // Preflight under the same mutation exclusion as an exact rebase. No
+    // candidate writes, occupied child or accepted dependency on refusal.
+    this.carryReadRebaseActive = true;
+    let unchanged: KernelProspectiveCarryReadView | null;
+    try {
+      const updates = new Map(changed.map(({ before, after }) => [before, after]));
+      if (updates.size !== changed.length) return false;
+      for (const read of prior.reads) {
+        const source = SealedComputationRead.sourceOf(read);
+        const replacement = updates.get(source);
+        if (replacement) {
+          if (SealedComputationRead.hasKernelRebaseAuthority(source)
+            || SealedComputationRead.hasKernelRebaseAuthority(SealedComputationRead.sourceOf(replacement))) return false;
+          const next = SealedComputationRead.from(replacement);
+          if (next.domain !== read.domain || next.readKey !== read.readKey || !include(next)) return false;
+          // An already observed upstream generation is the very same
+          // validator (checked by include), not a new proof obligation
+          // here. Both the writer and its caller still pay at commit.
+          if (!this.readsByKey.has(next.readKey) && !next.validate().isCurrent) return false;
+          updates.delete(source);
+        } else {
+          const existing = this.readsByKey.get(read.readKey);
+          const equivalent = existing?.domain === read.domain && existing.observedRevision === read.observedRevision
+            ? existing : null;
+          const next = SealedComputationRead.rebase(read, rebaseRead, equivalent);
+          if (!next || !include(next)) return false;
+        }
+      }
+      if (updates.size) return false;
+      for (const read of additional) {
+        const next = SealedComputationRead.from(read);
+        if (SealedComputationRead.hasKernelRebaseAuthority(SealedComputationRead.sourceOf(next))
+          || !include(next) || (!this.readsByKey.has(next.readKey) && !next.validate().isCurrent)) return false;
+      }
+      // Validation can synchronously publish another generation. Check
+      // before looking up any prior payload in the now-current store.
+      this.carryReadRebaseActive = false;
+      this.requirePreparing();
+      this.carryReadRebaseActive = true;
+      unchanged = this.publications.prepareReissue(outputs, replacements);
+    } finally {
+      this.carryReadRebaseActive = false;
+    }
+    if (!unchanged) return false;
+    this.withChild(key, () => {
+      for (const read of inputs.values()) this.observe(read);
+      this.publish(replacements);
+      this.publications.carryFrom(prior.childId, unchanged);
+    });
+    return true;
+  }
+
   private tryReuseChild(
     locus: ComputationLocus,
     rebaseRead: ComputationReadRebaser | null,
@@ -1719,18 +1829,7 @@ export class ComputationRun implements KernelPublicationContext {
     }
 
     const child = this.childFor(capturedLocus, ComputationChildRole.Declared);
-    if (
-      child.carriedState != null
-      || child.hasCompletedPreparation
-      || child.resultFrozen
-      || child.activeScopeDepth > 0
-      || child.readsByKey.size > 0
-      || child.stagedReadsByKey.size > 0
-      || child.structuralReferencesByKey.size > 0
-      || child.resultDependenciesByProducerId.size > 0
-      || child.openReadsByKey.size > 0
-      || this.publications.hasStagedActivityFrom(child.childId)
-    ) {
+    if (this.childStarted(child)) {
       throw new Error(`Computation child ${child.childId} cannot be carried after candidate work has started.`);
     }
     const beforeRebase = this.publications.markObservation();
@@ -1754,18 +1853,7 @@ export class ComputationRun implements KernelPublicationContext {
       rebasedReads.push(SealedComputationRead.from(rebased));
     }
 
-    if (
-      child.carriedState != null
-      || child.hasCompletedPreparation
-      || child.resultFrozen
-      || child.activeScopeDepth > 0
-      || child.readsByKey.size > 0
-      || child.stagedReadsByKey.size > 0
-      || child.structuralReferencesByKey.size > 0
-      || child.resultDependenciesByProducerId.size > 0
-      || child.openReadsByKey.size > 0
-      || this.publications.hasStagedActivityFrom(child.childId)
-    ) {
+    if (this.childStarted(child)) {
       throw new Error(`Computation child ${child.childId} changed while its carry reads were being rebased.`);
     }
     // Every newly staged record or detail advances this candidate's marker.

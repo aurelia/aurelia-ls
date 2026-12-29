@@ -51,7 +51,7 @@ import {
 import { readSemanticRuntimeDetailDensityRows } from '../telemetry/detail-density.js';
 import type { CurrentnessAuthority, GenerationAuthority } from './generation-authority.js';
 import { KernelPublicationSurface } from './publication-surface.js';
-import type { KernelDetailReferenceClosure } from './detail-references.js';
+import { sameKernelDetailReferences, type KernelDetailReferenceClosure } from './detail-references.js';
 import type { KernelPublicationDecisionKind } from './publication-comparison.js';
 
 export {
@@ -1539,6 +1539,72 @@ export class StagedKernelPublicationContext implements KernelPublicationContext,
       this.carriedOutputsByKey.set(key, { ...output, index: this.carriedOutputsByKey.size });
     }
     return reads;
+  }
+
+  /** Partition a writer's exact output set. The caller publishes changed
+   * rows afresh and stages the rest under ordinary explicit retention,
+   * without declaring the child result itself equivalent. */
+  prepareReissue(
+    outputs: readonly KernelPublicationEntryDescriptor[],
+    changes: KernelPublicationPlan,
+  ): KernelProspectiveCarryReadView | null {
+    this.assertPreparing();
+    if (changes.productDetailAdmissionSnapshots.length || changes.hotDetailAdmissionSnapshots.length) return null;
+    const records = new Map(changes.batch.records.map(row => [row.handle, row]));
+    const products = new Map(changes.productDetails.map(row => [row.productHandle, row]));
+    const hot = new Map(changes.hotDetails.map(row => [row.handle, row]));
+    if (records.size !== changes.batch.records.length || products.size !== changes.productDetails.length
+      || hot.size !== changes.hotDetails.length) return null;
+    const kept: KernelPublicationEntryDescriptor[] = [];
+    for (const output of outputs) {
+      switch (output.surface) {
+        case KernelPublicationSurface.Record: {
+          const handle = output.handle as KernelRecordHandle;
+          const row = records.get(handle);
+          if (!row) kept.push(output);
+          else if (row.kind !== output.detailKind) return null;
+          records.delete(handle);
+          break;
+        }
+        case KernelPublicationSurface.ProductDetail: {
+          const handle = output.handle as ProductHandle;
+          const row = products.get(handle);
+          if (!row) kept.push(output);
+          else if (row.admission !== KernelDetailAdmission.Required
+            || row.slot !== this.previousProductDetailForCarry(output).slot) return null;
+          products.delete(handle);
+          break;
+        }
+        case KernelPublicationSurface.HotDetail: {
+          const handle = output.handle as HotDetailHandle;
+          const row = hot.get(handle);
+          if (!row) kept.push(output);
+          else {
+            const prior = this.previousHotDetailForCarry(output);
+            if (row.slot !== prior.slot || row.ownerProductHandle !== prior.ownerProductHandle
+              || row.admission !== KernelDetailAdmission.Required) return null;
+          }
+          hot.delete(handle);
+          break;
+        }
+      }
+    }
+    if (records.size || products.size || hot.size) return null;
+    const view = this.createProspectiveCarryReadView(kept);
+    // A changed closure on a retained object isn't an implicit replacement.
+    // The writer must explicitly account for that mutation.
+    for (const output of kept) {
+      if (output.surface === KernelPublicationSurface.ProductDetail) {
+        const prior = this.previousProductDetailForCarry(output);
+        const row = view.readProductDetailPublication(output.handle as ProductHandle)!;
+        if (!sameKernelDetailReferences(prior.references, row.references)) return null;
+      } else if (output.surface === KernelPublicationSurface.HotDetail) {
+        const prior = this.previousHotDetailForCarry(output);
+        const row = view.readHotDetailPublication(output.handle as HotDetailHandle)!;
+        if (!sameKernelDetailReferences(prior.references, row.references)) return null;
+      }
+    }
+    return view;
   }
 
   private previousRecordForCarry(output: KernelPublicationEntryDescriptor): KernelStoreRecord {
