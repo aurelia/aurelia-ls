@@ -3257,6 +3257,7 @@ export class SemanticRuntime {
       const demand = plan.documentDemand;
       const attempt = this.appAnalysisComputations.prepare(project, demand ? {
         ...plan,
+        documentProjection: isTemplateDemand(plan),
         runtimeTemplateFiles: demand.files,
         previousTemplateDiagnostics: demand.previousDiagnostics,
         authoringTemplateSourceFiles: demand.supplementalSource
@@ -3314,7 +3315,7 @@ export class SemanticRuntime {
       },
       this.inspectRenamePeer,
     );
-    this.appsByCacheKey.set(appCacheKey(plan, committedEmission.templates.runtimeScope != null), app);
+    this.appsByCacheKey.set(appCacheKey(plan, committedEmission.documentProjection || committedEmission.templates.runtimeScope != null), app);
     this.lastProjectUse.set(app, ++this.projectUseOrdinal);
     return app;
   }
@@ -4828,6 +4829,8 @@ export class SemanticApp {
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     const scope = this.committedEmission.templates.runtimeScope;
+    if (this.committedEmission.documentProjection && !isTemplateDemand(plan) && projection !== 'editor-ownership'
+      && projection !== 'editor-limitations' && projection !== 'editor-inventory') return false;
     if (scope && projection !== 'editor-ownership' && projection !== 'editor-limitations' && projection !== 'editor-inventory'
       && !plan.documentDemand?.files.every(file => scope.files.includes(file))) return false;
     if (plan.exactAuthoringScope && (this.cacheRequest.includeAuthoringTemplates !== includeAuthoringTemplates
@@ -4850,11 +4853,11 @@ export class SemanticApp {
     const emission = this.appGeneration.readCommittedEmission();
     const { templates } = emission;
     const budgetOmitted = templates.cohortPlan.budgetOmittedTemplateSources.length > 0;
-    if (scope && projection === 'editor-inventory') return templates.mountedCatalog != null;
+    if ((scope || this.committedEmission.documentProjection) && projection === 'editor-inventory') return templates.mountedCatalog != null;
     // A project review may keep the active document generation only when
     // the complete pre-template evidence rules out every candidate. A single
     // possible finding (even if suppressed) needs the ordinary full graph.
-    if (projection === 'editor-limitations' && (scope || templates.frontDoor.authoringCompilations.length > 0)) {
+    if (projection === 'editor-limitations' && (scope || this.committedEmission.documentProjection || templates.frontDoor.authoringCompilations.length > 0)) {
       return !budgetOmitted
         && configurationExcludesAnalysisLimitations(emission.configuration.readConfiguration(), this.runtime.workspace.store);
     }
@@ -7689,6 +7692,14 @@ function editorTemplateSubject(
   const selected = plan.project.sourceOwnership.resolveWorkspacePath(subject);
   return selected.kind === 'resolved' && selected.source.admission.role === SourceFileRole.Template
     ? selected.source.hostPath : null;
+}
+
+// A script may consume some of the same compiled templates. It is not
+// authorization to omit the application observer inventory for that request.
+function isTemplateDemand(plan: SemanticAppOpenPlan): boolean {
+  const subject = plan.documentDemand?.subject;
+  return !!subject && subject.endsWith('.html')
+    && plan.project.sourceOwnership.admissionForHostPath(subject)?.role === SourceFileRole.Template;
 }
 
 function appCacheKey(plan: SemanticAppOpenPlan, scoped = false): string {

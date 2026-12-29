@@ -1,3 +1,4 @@
+import { checkerSymbolHasStringKey } from './checker-member-surface.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import { localKeyPart } from '../kernel/local-key.js';
 import type { ProductDetailReadView } from '../kernel/product-details.js';
@@ -73,6 +74,26 @@ export function selectCheckerTypeMemberInProjection(
     request, memberName, demand === 'presence' ? 'presence' : 'declaration',
     demand === 'single-declaration' ? typeShape : undefined,
   );
+}
+
+/** A declaration target is not an observation of whether a later consumer
+ * publishes the enclosing enumerable surface. Do not record that negative read. */
+export function bindableDeclarationMember(
+  projector: CheckerTypeProjector,
+  owner: CheckerTypeShape,
+  name: string,
+): CheckerTypeMember | null {
+  const carrier = owner.carrier;
+  if (!owner.members.length && carrier && !checkerTypeShapeIsSyntheticRuntimeArray(owner)
+    && carrier.checker.getNonNullableType(carrier.type) === carrier.type) {
+    const symbol = carrier.type.getProperties().find(candidate =>
+      candidate.getName() === name && checkerSymbolHasStringKey(candidate));
+    if (!symbol) return null;
+    const member = projector.ensureOwnedMember(owner, symbol);
+    if (member.carrier?.symbol === symbol) return member;
+  }
+  return readOrProjectCheckerTypeMembersInProjection(projector, owner, owner.productHandle)
+    .find(member => member.name === name) ?? null;
 }
 
 function memberSurfaceRequest(

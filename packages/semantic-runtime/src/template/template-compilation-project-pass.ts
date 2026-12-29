@@ -71,7 +71,7 @@ import {
   runtimeBoundControllerValueTableForTemplateResources,
 } from '../observation/runtime-bound-controller-value.js';
 import type {
-  ComputedObserverSourceProjectResult,
+  ComputedObserverLookup,
 } from '../observation/computed-observer-source.js';
 import { StateStoreVisibility } from '../state/state-store-visibility.js';
 import {
@@ -406,7 +406,7 @@ export interface TemplateCompilationProjectOptions {
   readonly projectKey?: string;
   readonly telemetry?: SemanticRuntimeTelemetryOptions | null;
   /** Pre-template computed-source authority available to controller observer setup. */
-  readonly computedObserverSources?: ComputedObserverSourceProjectResult | null;
+  readonly computedObserverSources?: ComputedObserverLookup | null;
 }
 
 /** Immutable pre-template plan shared by family compilation and post-template runtime analysis. */
@@ -1518,7 +1518,7 @@ export class TemplateCompilationProjectPass {
     typeSystem: TypeSystemProject | null,
     sourceValueActivationView: DiProviderActivationView | null,
     resourceDefinitions: ResourceDefinitionIndex | null,
-    computedObserverSources: ComputedObserverSourceProjectResult | null,
+    computedObserverSources: ComputedObserverLookup | null,
     runtimeAnalysisDepth: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}`,
     runtimeAnalysisBreadth: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}`,
     expressionWorld: CheckerExpressionTypeWorld,
@@ -2087,7 +2087,7 @@ export class TemplateCompilationProjectPass {
     typeSystem: TypeSystemProject | null,
     sourceValueActivationView: DiProviderActivationView | null,
     resourceDefinitions: ResourceDefinitionIndex | null,
-    computedObserverSources: ComputedObserverSourceProjectResult | null,
+    computedObserverSources: ComputedObserverLookup | null,
     analysisDepth: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}` = DEFAULT_SEMANTIC_APP_ANALYSIS_DEPTH,
     analysisBreadth: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}` = DEFAULT_SEMANTIC_TEMPLATE_ANALYSIS_BREADTH,
     expressionWorld: CheckerExpressionTypeWorld | null = null,

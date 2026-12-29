@@ -69,7 +69,7 @@ import {
 import {
   ComputedObserverRuntimeKind,
   type ComputedObserverSource,
-  type ComputedObserverSourceProjectResult,
+  type ComputedObserverLookup,
 } from './computed-observer-source.js';
 import {
   ObservableDescriptorRecognitionState,
@@ -676,7 +676,7 @@ export class ObserverLocator {
     private readonly store: KernelStore,
     projector: CheckerTypeProjector,
     private readonly configuration: ObserverLocatorConfiguration = ObserverLocatorConfiguration.empty,
-    private readonly computedObserverSources: ComputedObserverSourceProjectResult | null = null,
+    private readonly computedObserverSources: ComputedObserverLookup | null = null,
   ) {
     this.projector = projector;
     this.typeAccess = new CheckerTypeShapeAccess(store, projector);

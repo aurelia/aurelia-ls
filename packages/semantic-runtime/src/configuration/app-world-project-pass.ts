@@ -242,8 +242,10 @@ import type {
 import {
   ComputedObserverSourceMaterializer,
 } from '../observation/computed-observer-source-materializer.js';
-import type {
-  ComputedObserverSourceProjectResult,
+import { observationImportVeto } from '../observation/trackable-method-dependency-recognition.js';
+import {
+  type ComputedObserverSourceProjectResult,
+  type ComputedObserverLookup,
 } from '../observation/computed-observer-source.js';
 import {
   ProxyObservableEscapeMaterializer,
@@ -345,6 +347,8 @@ export interface AureliaAppWorldProjectProfile {
 }
 
 export interface AureliaAppWorldProjectOptions {
+  /** Internal document product; never infer this from a request's filename. */
+  readonly documentProjection?: boolean;
   /** Exact, canonically selected document demand; never a source hint or a substitute for project admission. */
   readonly runtimeTemplateFiles?: readonly string[];
   /** Non-authoritative, active-only template pulls from the last diagnostic wave. */
@@ -371,6 +375,7 @@ export interface AureliaAppWorldProjectOptions {
 export const enum AureliaAppAnalysisPhase {
   /** Project evaluation, TypeScript, resources, configuration, DI, and compiler-world planning. */
   PreTemplate = 'pre-template',
+  SourceObservation = 'source-observation',
   /** Request-specific standalone compiler world, never part of the app-only carry. */
   AuthoringCompiler = 'authoring-compiler',
   /** Shared runtime/checker analysis over the complete recursive template-family front doors. */
@@ -410,7 +415,7 @@ export class AureliaAppWorldPreTemplateEmission {
     readonly evaluationIssues: EvaluationIssueProjectResult,
     readonly sourceObservation: ObservationSourceIssueProjectResult,
     readonly computedObservation: ComputedObservationProjectResult,
-    readonly computedObserverSources: ComputedObserverSourceProjectResult,
+    readonly computedObserverSources: ComputedObserverSourceProjectResult | null,
     readonly runtimeEffects: RuntimeEffectProjectResult,
     readonly proxyObservableEscapes: ProxyObservableEscapeProjectResult,
     readonly resources: ResourceRecognitionProjectResult,
@@ -545,8 +550,13 @@ export class AureliaAppWorldProjectEmission {
   get typeSystem(): TypeSystemProject { return this.preTemplate.typeSystem; }
   get evaluationIssues(): EvaluationIssueProjectResult { return this.preTemplate.evaluationIssues; }
   get observation(): ObservationSourceIssueProjectResult { return this.postTemplate.observation; }
+  get documentProjection(): boolean { return !this.preTemplate.computedObserverSources && !this.observerSupplement; }
   get computedObservation(): ComputedObservationProjectResult { return this.preTemplate.computedObservation; }
-  get computedObserverSources(): ComputedObserverSourceProjectResult { return this.preTemplate.computedObserverSources; }
+  get computedObserverSources(): ComputedObserverSourceProjectResult {
+    const sources = this.preTemplate.computedObserverSources ?? this.observerSupplement;
+    if (sources == null) throw new Error('Computed observer inventory requires the full application.');
+    return sources;
+  }
   get runtimeEffects(): RuntimeEffectProjectResult { return this.preTemplate.runtimeEffects; }
   get proxyObservableEscapes(): ProxyObservableEscapeProjectResult { return this.preTemplate.proxyObservableEscapes; }
   get resources(): ResourceRecognitionProjectResult { return this.preTemplate.resources; }
@@ -579,6 +589,7 @@ export class AureliaAppWorldProjectEmission {
     /** Aggregate timing profile for x-raying this orchestration pass during app-pressure runs. */
     readonly profile: AureliaAppWorldProjectProfile,
     private readonly store: KernelStore,
+    readonly observerSupplement: ComputedObserverSourceProjectResult | null = null,
   ) {}
 
   /** Bind run-local checker/template state to the app generation admitted after the outer transaction commits. */
@@ -590,6 +601,7 @@ export class AureliaAppWorldProjectEmission {
       this.postTemplate.forCommittedGeneration(authority),
       this.profile,
       this.store,
+      this.observerSupplement,
     );
   }
 }
@@ -633,6 +645,7 @@ export class AureliaTemplateOwnershipEmission {
 /** Compose the current project-level Aurelia semantic passes over one booted project frame. */
 export class AureliaAppWorldProjectPass {
   private readonly started = performance.now();
+  private readonly documentProjection: boolean;
   private readonly runtimeTemplateFiles: readonly string[];
   private readonly previousTemplateDiagnostics?: readonly string[];
   private readonly analysisDepth: SemanticAppAnalysisDepth;
@@ -672,6 +685,7 @@ export class AureliaAppWorldProjectPass {
     );
     this.includeAuthoringTemplates = options.includeAuthoringTemplates === true;
     this.runtimeTemplateFiles = Object.freeze([...(options.runtimeTemplateFiles ?? [])]);
+    this.documentProjection = !!options.documentProjection && this.runtimeTemplateFiles.length > 0;
     this.previousTemplateDiagnostics = options.previousTemplateDiagnostics;
     this.includeCompilerOccurrencePrecedents = options.includeCompilerOccurrencePrecedents === true;
     this.authoringTemplateSourceFiles = options.authoringTemplateSourceFiles ?? [];
@@ -778,7 +792,8 @@ export class AureliaAppWorldProjectPass {
       const emission = this.project.inputGeneration.withReadScope(
         preTemplateInputs,
         () => this.constructPreTemplate(templatePass, preTemplateInputs,
-          (catalog || this.runtimeTemplateFiles.length > 0) && this.canDeferSpelling),
+          (catalog || this.runtimeTemplateFiles.length > 0) && this.canDeferSpelling,
+          catalog || this.documentProjection),
       );
       for (const read of this.upstreamReads) {
         this.publication.observe(read);
@@ -792,6 +807,26 @@ export class AureliaAppWorldProjectPass {
       return emission;
     });
     return { preTemplate, installed: false };
+  }
+
+  /** A full request can use the document's compiler but must supply
+   * project source observations before starting the complete runtime. */
+  private expandObservation(previous: AureliaAppWorldPreTemplateEmission, owner: AureliaAppAnalysisPhaseLocus) {
+    const locus = new AureliaAppAnalysisPhaseLocus(this.project.projectKey, AureliaAppAnalysisPhase.SourceObservation);
+    const generation = this.project.inputGeneration;
+    const inputs = generation.createReadScope('aurelia-app-analysis:source-observation');
+    return this.publication.withChild(locus, () => {
+      this.publication.observeChildResult(owner);
+      const result = generation.withReadScope(inputs, () => {
+        const types = previous.typeSystem;
+        const world = new CheckerExpressionTypeWorld(this.store, new CheckerTypeProjector(this.store, this.publication));
+        const framework = previous.appWorld.framework!.project;
+        return this.materializeComputedObserverSources(types, world, framework);
+      });
+      for (const read of this.upstreamReads) this.publication.observe(read);
+      for (const read of inputs.readRegisteredInputs()) this.publication.observe(read);
+      return result;
+    });
   }
 
   constructAndEmit(): AureliaAppWorldProjectEmission {
@@ -888,6 +923,7 @@ export class AureliaAppWorldProjectPass {
       postTemplate,
       this.profile(),
       this.store,
+      this.observerSupplement,
     );
   }
 
@@ -912,6 +948,7 @@ export class AureliaAppWorldProjectPass {
     templatePass: TemplateCompilationProjectPass,
     inputs: SemanticRuntimeInputReadScope,
     deferSpelling: boolean,
+    deferObservers: boolean,
   ): AureliaAppWorldPreTemplateEmission {
     const evaluation = this.evaluation;
     const typeSystem = this.typeSystem;
@@ -950,7 +987,11 @@ export class AureliaAppWorldProjectPass {
     const sourceObservation = this.materializeObservationSourceIssues(typeSystem, framework.project);
     const runtimeEffects = this.materializeRuntimeEffects(typeSystem, sourceExpressionWorld, classDependencies, framework.project);
     const computedObservation = this.materializeComputedObservationDefinitions(typeSystem, framework.project);
-    const computedObserverSources = this.materializeComputedObserverSources(typeSystem, sourceExpressionWorld, framework.project);
+    // A compiler inventory has no observer reader. A declined inventory
+    // takes the same expansion as a later project request.
+    const computedObserverSources = deferObservers
+      ? null
+      : this.materializeComputedObserverSources(typeSystem, sourceExpressionWorld, framework.project);
     const appWorld = this.composeAppWorld(configuration, resources, resourceIndex, typeSystem, framework);
     const routerOptions = this.materializeRouterOptions(configuration, appWorld);
     const routes = this.convergeRouteConfigs(routeConfigContributions, resourceIndex, configuration, routerOptions);
@@ -1036,6 +1077,7 @@ export class AureliaAppWorldProjectPass {
     const previous = this.incumbent;
     if (
       previous == null
+      || previous.preTemplate.computedObserverSources == null
       || this.runtimeTemplateFiles.length > 0
       || preTemplate.frameworkKey !== previous.preTemplate.frameworkKey
       || preTemplate.analysisDepth !== previous.analysisDepth
@@ -1058,6 +1100,8 @@ export class AureliaAppWorldProjectPass {
     );
   }
 
+  private observerSupplement: ComputedObserverSourceProjectResult | null = null;
+
   private executeTemplateRuntime(
     locus: AureliaAppAnalysisPhaseLocus,
     templatePass: TemplateCompilationProjectPass,
@@ -1065,6 +1109,20 @@ export class AureliaAppWorldProjectPass {
     frontDoor: TemplateCompilationFrontDoorEmission,
     installed: boolean,
   ): TemplateCompilationProjectEmission {
+    // The pre-template phase is the reusable compiler. A project may expand
+    // it without changing what is installed under that child. On later carry,
+    // a separate observation supply must prove its own dependencies again.
+    const phase = new AureliaAppAnalysisPhaseLocus(this.project.projectKey, AureliaAppAnalysisPhase.SourceObservation);
+    if (!preTemplate.computedObserverSources) {
+      const prior = this.incumbent?.preTemplate.appWorld === preTemplate.appWorld ? this.incumbent.observerSupplement : null;
+      if (!this.documentProjection || prior) {
+        this.observerSupplement = prior
+          && this.publication.tryInstallChild(phase, read => this.project.inputGeneration.rebaseComputationRead(read)) != null
+          ? prior : this.expandObservation(preTemplate, new AureliaAppAnalysisPhaseLocus(
+            this.project.projectKey, AureliaAppAnalysisPhase.PreTemplate,
+          ));
+      }
+    }
     const inputs = this.project.inputGeneration.createReadScope('aurelia-app-analysis:template-runtime');
     return this.publication.withChild(locus, () => {
       const emission = this.project.inputGeneration.withReadScope(
@@ -1076,7 +1134,10 @@ export class AureliaAppWorldProjectPass {
           this.templateCompilationOptions(
             preTemplate.evaluation,
             preTemplate.stateBase,
-            preTemplate.computedObserverSources,
+            preTemplate.computedObserverSources ?? this.observerSupplement ?? {
+              observationImportVeto: observationImportVeto(preTemplate.appWorld.framework?.project),
+              readComputedObserverForMember() { throw new NeedsObserverSources(); },
+            },
           ),
           this.runtimeTemplateFiles.length
             ? {
@@ -1085,6 +1146,9 @@ export class AureliaAppWorldProjectPass {
               }
             : undefined,
           installed && this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey
+            // A carried group may depend on the result of a lookup, including a miss.
+            // A document without a supplement could not have consumed one.
+            && (!this.incumbent.observerSupplement || this.incumbent.observerSupplement === this.observerSupplement)
             && this.incumbent.analysisDepth === preTemplate.analysisDepth
             && this.incumbent.templateAnalysisBreadth === preTemplate.templateAnalysisBreadth
             ? this.incumbent.templates : undefined,
@@ -1106,7 +1170,7 @@ export class AureliaAppWorldProjectPass {
   ): AureliaAppWorldPostTemplateEmission | null {
     const previous = this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey
       ? this.incumbent.postTemplate : null;
-    if (previous == null || templates.runtimeScope || previous.templates.runtimeScope) {
+    if (previous == null || this.incumbent?.preTemplate.computedObserverSources == null || templates.runtimeScope || previous.templates.runtimeScope) {
       return null;
     }
     const templateContainerChainFacts = preTemplate.appWorld.containerChainFacts.withContainers(
@@ -1263,7 +1327,7 @@ export class AureliaAppWorldProjectPass {
   private templateCompilationOptions(
     evaluation: StaticProjectEvaluationResult,
     state: StateProjectResult,
-    computedObserverSources: ComputedObserverSourceProjectResult,
+    computedObserverSources: ComputedObserverLookup | null,
   ): TemplateCompilationProjectOptions {
     return {
       projectKey: this.project.projectKey,
@@ -1905,3 +1969,7 @@ function measureAppWorldProjectPhase<TValue>(
 ): TValue {
   return measureSemanticRuntimePhase(phases, name, kernel, telemetry, read);
 }
+
+// An actual target accessor, not a source getter read, requests a member
+// through ObserverLocator. Refuse the uncommitted attempt at that point.
+export class NeedsObserverSources extends Error {}

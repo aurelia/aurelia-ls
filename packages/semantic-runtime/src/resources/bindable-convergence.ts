@@ -37,7 +37,7 @@ import {
   type EvaluationValue,
 } from '../evaluation/values.js';
 import { checkerPropertySymbol, checkerValueImportName } from '../type-system/checker-node-helpers.js';
-import { readOrProjectCheckerTypeMembersInProjection } from '../type-system/checker-type-member-surface.js';
+import { bindableDeclarationMember } from '../type-system/checker-type-member-surface.js';
 import { CheckerTypeProjector } from '../type-system/checker-projector.js';
 import { checkerTypeMemberSourceAddressHandle } from '../type-system/checker-type-member-source.js';
 import { TypeSystemProductDetails } from '../type-system/product-details.js';
@@ -1020,12 +1020,9 @@ function bindableMemberTarget(
     : publication.readProductDetail(TypeSystemProductDetails.TypeShape, targetTypeProductHandle);
   const member = targetType == null
     ? null
-    : readOrProjectCheckerTypeMembersInProjection(
-        new CheckerTypeProjector(store, publication),
-        targetType,
-        targetType.productHandle,
-      )
-      .find((candidate) => candidate.name === memberName) ?? null;
+    : bindableDeclarationMember(
+        new CheckerTypeProjector(store, publication), targetType, memberName,
+      );
   return member == null
     ? null
     : new ResourceTargetReference(

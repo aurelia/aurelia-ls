@@ -45,6 +45,7 @@ import {
 import {
   AureliaAppWorldProjectPass,
   AureliaAppWorldProjectEmission,
+  NeedsObserverSources,
   type CompilerProjection,
   type AureliaTemplateOwnershipEmission,
   type AureliaAppWorldProjectOptions,
@@ -417,10 +418,19 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
     options: AureliaAppWorldProjectOptions = {},
     replacementProof?: object,
   ): AureliaAppWorldProjectComputationAttempt {
-    const { run, authority, locus, candidate } = this.build(project, options, pass => pass.constructAndEmit(), replacementProof);
+    const { run, authority, locus, candidate } = this.prepareApplication(project, options, replacementProof);
     return new AureliaAppWorldProjectComputationAttempt(
       run, authority, () => this.typeSystemProjects.compactProgramSources(), locus, candidate,
     );
+  }
+
+  private prepareApplication(project: ProjectBootFrame, options: AureliaAppWorldProjectOptions, proof?: object) {
+    try {
+      return this.build(project, options, pass => pass.constructAndEmit(), proof);
+    } catch (error) {
+      if (!options.documentProjection || !(error instanceof NeedsObserverSources)) throw error;
+      return this.build(project, { ...options, documentProjection: false }, pass => pass.constructAndEmit());
+    }
   }
 
   publishCompilerProjection(

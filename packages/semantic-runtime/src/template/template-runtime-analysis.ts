@@ -100,7 +100,7 @@ import {
 } from './runtime-rendering-materializer.js';
 import type { RuntimeBindingIssue } from './runtime-binding-issue.js';
 import type {
-  ComputedObserverSourceProjectResult,
+  ComputedObserverLookup,
 } from '../observation/computed-observer-source.js';
 import type { TemplateRuntimeAnalysisProjectContext } from './template-runtime-analysis-context.js';
 import {
@@ -137,7 +137,7 @@ export class TemplateRuntimeAnalysisRequest {
     /** Project resource index for runtime resource lookup and component-valued binding resolution. */
     readonly resourceDefinitions: ResourceDefinitionIndex | null = null,
     /** Pre-template computed observer sources keyed by exact checker member identity. */
-    readonly computedObserverSources: ComputedObserverSourceProjectResult | null = null,
+    readonly computedObserverSources: ComputedObserverLookup | null = null,
     /** Analysis depth requested by the app-world inquiry. */
     readonly analysisDepth: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}` = DEFAULT_SEMANTIC_APP_ANALYSIS_DEPTH,
     /** Template runtime graph breadth requested by the app-world inquiry. */

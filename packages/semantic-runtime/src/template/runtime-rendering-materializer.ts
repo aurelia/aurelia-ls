@@ -120,7 +120,7 @@ import type {
 import type { ResourceDefinitionIndex } from '../resources/resource-definition-index.js';
 import type { TypeSystemProject } from '../type-system/project.js';
 import type {
-  ComputedObserverSourceProjectResult,
+  ComputedObserverLookup,
 } from '../observation/computed-observer-source.js';
 import type { CheckerExpressionTypeWorld } from '../type-system/expression-type-world.js';
 import { ObserverLocator } from '../observation/observer-locator.js';
@@ -205,7 +205,7 @@ export interface RuntimeRenderingMaterializationRequest {
   /** Current TypeChecker epoch available to controller hydration observer setup, when available. */
   readonly typeSystem: TypeSystemProject | null;
   /** Computed getter sources available to exact controller observer selection. */
-  readonly computedObserverSources: ComputedObserverSourceProjectResult | null;
+  readonly computedObserverSources: ComputedObserverLookup | null;
   /** Shared checker projection/cache world for this complete app-analysis generation. */
   readonly expressionWorld: CheckerExpressionTypeWorld;
   /** Optional fine-grained telemetry sink owned by the surrounding inquiry profile. */

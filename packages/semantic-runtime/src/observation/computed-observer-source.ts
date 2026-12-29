@@ -85,6 +85,10 @@ export class ComputedObserverObservedDependency {
   ) {}
 }
 
+/** Templates need the provider policy and exact target lookup, not the inventory. */
+export type ComputedObserverLookup = Pick<ComputedObserverSourceProjectResult,
+  'observationImportVeto' | 'readComputedObserverForMember'>;
+
 export class ComputedObserverSourceProjectResult {
   private readonly computedObserversByMemberDeclaration: ReadonlyMap<IdentityHandle, ComputedObserverSource>;
 
