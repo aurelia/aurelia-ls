@@ -28,9 +28,9 @@ function resetDistDir() {
 const watch = process.argv.includes("--watch");
 const minify = process.argv.includes("--minify");
 
-const { extensionOptions, serverOptions } = bundleOptions(packageDir, distDir, minify);
+const bundles = Object.values(bundleOptions(packageDir, distDir, minify));
 
-// Copy TypeScript to dist/node_modules so the language server can find it at runtime.
+// Copy TypeScript to dist/node_modules for both the language server and preview Worker.
 // TypeScript must be external (not bundled) because it resolves lib.d.ts files relative
 // to its installation location. We use realpathSync to follow pnpm symlinks.
 function copyRuntimeAssets() {
@@ -89,8 +89,7 @@ async function watchBundles() {
   };
 
   try {
-    contexts.push(await esbuild.context(extensionOptions));
-    contexts.push(await esbuild.context(serverOptions));
+    for (const options of bundles) contexts.push(await esbuild.context(options));
     process.once("SIGINT", stopAndExit);
     process.once("SIGTERM", stopAndExit);
     await Promise.all(contexts.map((context) => context.watch()));
@@ -99,7 +98,7 @@ async function watchBundles() {
       return;
     }
     copyRuntimeAssets();
-    console.log("Watching extension and language server bundles.");
+    console.log("Watching extension, preview and language server bundles.");
   } catch (error) {
     try {
       await stop();
@@ -114,10 +113,7 @@ async function watchBundles() {
 if (watch) {
   await watchBundles();
 } else {
-  await Promise.all([
-    esbuild.build(extensionOptions),
-    esbuild.build(serverOptions),
-  ]);
+  await Promise.all(bundles.map(options => esbuild.build(options)));
   copyRuntimeAssets();
   console.log("Build complete.");
 }

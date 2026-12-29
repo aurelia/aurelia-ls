@@ -834,6 +834,7 @@ describe("Extension Host support runner", () => {
       writeContractFiles(productRoot, {
         "package.json": "{\"publisher\":\"AureliaEffect\",\"name\":\"aurelia-2\",\"version\":\"0.5.1\"}\n",
         "dist/extension.cjs": "module.exports = 'extension';\n",
+        "dist/preview.cjs": "module.exports = 'preview';\n",
         "dist/server/main.cjs": "module.exports = 'server';\n",
       });
       const receipt = Object.freeze({
@@ -1100,6 +1101,7 @@ describe("Extension Host support runner", () => {
       writeContractFiles(root, {
         "package.json": "{\"name\":\"fixture\"}\n",
         "dist/extension.cjs": "module.exports = 'extension';\n",
+        "dist/preview.cjs": "module.exports = 'preview';\n",
         "dist/server/main.cjs": "module.exports = 'server';\n",
       });
       const baseline = readStaticContractHash(root);
@@ -1107,12 +1109,16 @@ describe("Extension Host support runner", () => {
       expect(baseline).toBe(expectedStaticContractHash(root));
 
       writeFileSync(join(root, "dist", "server", "main.cjs"), "module.exports = 'changed';\n");
-      expect(readStaticContractHash(root)).not.toBe(baseline);
+      const changedServer = readStaticContractHash(root);
+      expect(changedServer).not.toBe(baseline);
+      writeFileSync(join(root, "dist", "preview.cjs"), "module.exports = 'other';\n");
+      expect(readStaticContractHash(root)).not.toBe(changedServer);
 
       const ancestorRoot = join(root, "ancestor-contract");
       writeContractFiles(ancestorRoot, {
         "package.json": "{\"name\":\"ancestor\"}\n",
         "dist/extension.cjs": "module.exports = 'extension';\n",
+        "dist/preview.cjs": "module.exports = 'preview';\n",
         "dist/server/main.cjs": "module.exports = 'server';\n",
       });
       const realDist = join(ancestorRoot, "dist-real");
@@ -1139,6 +1145,7 @@ describe("Extension Host support runner", () => {
       writeContractFiles(root, {
         "package.json": "{\"name\":\"fixture\"}\n",
         "dist/extension.cjs": "module.exports = 'extension';\n",
+        "dist/preview.cjs": "module.exports = 'preview';\n",
         "dist/server/main.cjs": "module.exports = 'server';\n",
       });
       const runner = await import(pathToFileURL(runnerPath).href);
@@ -3461,7 +3468,7 @@ function normalize(value: string): string {
 function expectedStaticContractHash(root: string): string {
   const hash = createHash("sha256");
   hash.update(Buffer.from("aurelia-extension-host-static-contract/1\0", "utf8"));
-  for (const relativePath of ["dist/extension.cjs", "dist/server/main.cjs", "package.json"]) {
+  for (const relativePath of ["dist/extension.cjs", "dist/preview.cjs", "dist/server/main.cjs", "package.json"]) {
     const pathBytes = Buffer.from(relativePath, "utf8");
     const contents = readFileSync(join(root, ...relativePath.split("/")));
     const pathLength = Buffer.alloc(4);

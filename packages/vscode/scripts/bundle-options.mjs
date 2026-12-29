@@ -27,6 +27,15 @@ export function bundleOptions(packageDir, distDir, minify) {
     external: ["vscode"],
   };
 
+  // The local preview runs in its own Node Worker, not in the extension
+  // host or the server. Resolve the same installed TypeScript as the server.
+  const previewOptions = {
+    ...commonOptions,
+    entryPoints: [join(packageDir, "../language-server/out/local-preview-worker.js")],
+    outfile: join(distDir, "preview.cjs"),
+    external: ["typescript"],
+  };
+
   // Language server bundle - use .cjs to avoid ESM/CJS conflict
   // TypeScript must be external so it can resolve its lib.d.ts files at runtime
   const serverOptions = {
@@ -40,5 +49,5 @@ export function bundleOptions(packageDir, distDir, minify) {
     },
     external: ["typescript"],
   };
-  return { extensionOptions, serverOptions };
+  return { extensionOptions, previewOptions, serverOptions };
 }

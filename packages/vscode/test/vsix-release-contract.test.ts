@@ -138,6 +138,7 @@ const defaultPayloads = Object.freeze({
   "extension/snippets/html.code-snippets": "{}\n",
   "extension/syntaxes/aurelia-html.tmLanguage.json": "{}\n",
   "extension/dist/extension.cjs": "exports.activate = () => {};\n",
+  "extension/dist/preview.cjs": "exports.preview = () => {};\n",
   "extension/dist/server/main.cjs": "exports.main = () => {};\n",
   "extension/dist/schemas/aurelia.project.schema.json": "{}\n",
   "extension/dist/schemas/aurelia.project.jsonc.schema.json": "{}\n",
@@ -309,6 +310,7 @@ describe("VSIX archive attestation", () => {
     const missingServer = await archiveForFixture(fixture, {}, new Set([
       "extension/dist/server/main.cjs",
     ]));
+    const missingPreview = await archiveForFixture(fixture, {}, new Set(["extension/dist/preview.cjs"]));
     const staleFixture = syntheticFixture({ "extension/dist/stale.cjs": "stale" }, false);
     const driftedPackage = await archiveForFixture(fixture, {}, new Set(), new Map([
       ["extension/package.json", Buffer.from(`${defaultPayloads["extension/package.json"]} `)],
@@ -319,8 +321,13 @@ describe("VSIX archive attestation", () => {
     const driftedDist = await archiveForFixture(fixture, {}, new Set(), new Map([
       ["extension/dist/extension.cjs", Buffer.from("malicious\n")],
     ]));
+    const driftedPreview = await archiveForFixture(fixture, {}, new Set(), new Map([
+      ["extension/dist/preview.cjs", Buffer.from("old preview\n")],
+    ]));
 
     await expect(artifact.inspectVsixBuffer(missingServer, fixture)).rejects.toThrow(/missing/u);
+    await expect(artifact.inspectVsixBuffer(missingPreview, fixture)).rejects.toThrow(/missing.*preview\.cjs/iu);
+    await expect(artifact.inspectVsixBuffer(driftedPreview, fixture)).rejects.toThrow(/differs.*preview\.cjs/iu);
     await expect(artifact.inspectVsixBuffer(await archiveForFixture(staleFixture), staleFixture))
       .rejects.toThrow(/unexpected/u);
     await expect(artifact.inspectVsixBuffer(driftedPackage, fixture))
@@ -758,6 +765,21 @@ describe("VSIX release surface", () => {
     expect(vscodePackage.dependencies.typescript).toBe("6.0.3");
   });
 
+  test.each([false, true])("builds the preview as a separate Node worker (minify=%s)", async minify => {
+    const { bundleOptions } = await import(new URL("../scripts/bundle-options.mjs", import.meta.url).href);
+    const root = path.resolve("test extension");
+    const dist = path.join(root, "dist");
+    const { extensionOptions, previewOptions, serverOptions } = bundleOptions(root, dist, minify);
+    expect(previewOptions).toMatchObject({
+      bundle: true, minify, sourcemap: true, platform: "node", format: "cjs",
+      entryPoints: [path.join(root, "../language-server/out/local-preview-worker.js")],
+      outfile: path.join(dist, "preview.cjs"),
+      external: ["typescript"],
+    });
+    expect(previewOptions.external).toEqual(serverOptions.external);
+    expect(extensionOptions.external).toEqual(["vscode"]);
+  });
+
   test("uses root-scoped development rules and excludes VSIX files at every depth", () => {
     const ignore = readFileSync(ignoreUrl, "utf8");
     for (const rule of [
@@ -801,6 +823,7 @@ describe("VSIX release surface", () => {
       "test/vsix-release-contract.test.ts",
       "node_modules/typescript/lib/typescript.js",
       "dist/extension.cjs.map",
+      "dist/preview.cjs.map",
       "nested/aurelia-2.vsix",
       "aurelia-2.vsix",
       "tsconfig.json",
@@ -813,6 +836,7 @@ describe("VSIX release surface", () => {
     }
     for (const candidate of [
       "dist/extension.cjs",
+      "dist/preview.cjs",
       "dist/server/main.cjs",
       "dist/node_modules/typescript/lib/typescript.js",
       "package.json",
@@ -841,6 +865,7 @@ describe("VSIX release surface", () => {
       "extension/snippets/html.code-snippets",
       "extension/syntaxes/aurelia-html.tmLanguage.json",
       "extension/dist/extension.cjs",
+      "extension/dist/preview.cjs",
       "extension/dist/server/main.cjs",
       "extension/dist/schemas/aurelia.project.schema.json",
       "extension/dist/schemas/aurelia.project.jsonc.schema.json",
@@ -871,6 +896,12 @@ describe("VSIX release surface", () => {
     const artifact = await loadArtifactModule();
     const valid = canonicalInputFixture();
     expect(() => artifact.expectedArchiveEntries(valid.extensionRoot, valid.options)).not.toThrow();
+
+    for (const name of ["preview.cjs", "preview.cjs.map"]) {
+      const missing = canonicalInputFixture();
+      unlinkSync(path.join(missing.extensionRoot, "dist", name));
+      expect(() => artifact.expectedArchiveEntries(missing.extensionRoot, missing.options)).toThrow(/preview\.cjs/u);
+    }
 
     const missingSource = canonicalInputFixture();
     unlinkSync(path.join(missingSource.typescriptRoot, "lib", "typescript.js"));
@@ -1174,6 +1205,8 @@ function canonicalInputFixture() {
     "syntaxes/aurelia-html.tmLanguage.json": "{}\n",
     "dist/extension.cjs": "extension\n",
     "dist/extension.cjs.map": "{}\n",
+    "dist/preview.cjs": "preview\n",
+    "dist/preview.cjs.map": "{}\n",
     "dist/server/main.cjs": "server\n",
     "dist/server/main.cjs.map": "{}\n",
   };

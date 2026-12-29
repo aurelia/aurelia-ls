@@ -27,8 +27,10 @@ async function stage({ directory, root, server, control, clientTrace }) {
   copy(realpathSync(path.join(pkg, "node_modules/typescript")), path.join(dist, "node_modules/typescript"));
   copy(server ?? control, path.join(dist, "server/main.cjs"));
   const { build } = createRequire(path.join(pkg, "package.json"))("esbuild");
+  const { extensionOptions, previewOptions } = bundleOptions(pkg, dist, true);
+  await build({ ...previewOptions, logLevel: "silent" });
   await build({
-    ...bundleOptions(pkg, dist, true).extensionOptions, logLevel: "silent",
+    ...extensionOptions, logLevel: "silent",
     plugins: clientTrace ? [clientRecorder(path.join(directory, "client.json"))] : [],
   });
   return scratch;

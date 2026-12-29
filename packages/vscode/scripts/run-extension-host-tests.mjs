@@ -32,7 +32,7 @@ import { editorProfileArguments } from "./editor-profile.mjs";
 import { publicationSubtreeContentShape } from "../test/extension-host/resource-discovery-host-driver.cjs";
 import { createTestSelection } from "../test/extension-host/test-completion.cjs";
 import { pageDrainMainSource } from "../test/fixtures/resource-discovery-page-drain.mjs";
-import { extensionHostStaticContractSha256 } from "./extension-host-static-contract.mjs";
+import { extensionHostStaticContractFiles, extensionHostStaticContractSha256 } from "./extension-host-static-contract.mjs";
 import { minimumVSCodeVersion } from "./extension-host-version-contract.mjs";
 import {
   artifactPaths,
@@ -7374,11 +7374,7 @@ export function extensionHostRunnerPlanReceipt(plan) {
               fixtureMaterializedFileCount: fixturePlan.materializedFileCount,
               fixtureMaterializedLinkCount: fixturePlan.materializedLinkCount,
               sourceManifestSha256: fixturePlan.sourceManifestSha256,
-              builtStaticContractPresent: [
-                "dist/extension.cjs",
-                "dist/server/main.cjs",
-                "package.json",
-              ].every((relativePath) => regularNonSymbolicFileExists(
+              builtStaticContractPresent: extensionHostStaticContractFiles.every((relativePath) => regularNonSymbolicFileExists(
                 join(extensionDevelopmentPath, ...relativePath.split("/")),
               )),
             }

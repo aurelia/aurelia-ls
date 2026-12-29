@@ -415,6 +415,7 @@ describe("installed VSIX release gate", () => {
     const gate = await loadGate();
     for (const mutation of [
       "payload",
+      "preview",
       "installer-metadata",
       "missing-installer-metadata",
       "linked-installer-metadata",
@@ -425,8 +426,8 @@ describe("installed VSIX release gate", () => {
       harness.dependencies.installVsix = async (invocation: any) => {
         const result = await install(invocation);
         const productPath = path.join(harness.layout.extensionsDirectory, "aureliaeffect.aurelia-2-0.5.0");
-        const target = mutation === "payload"
-          ? path.join(productPath, "dist", "extension.cjs")
+        const target = mutation === "payload" || mutation === "preview"
+          ? path.join(productPath, "dist", mutation === "payload" ? "extension.cjs" : "preview.cjs")
           : path.join(productPath, ".vsixmanifest");
         if (mutation === "missing-installer-metadata") {
           unlinkSync(target);
@@ -1093,6 +1094,7 @@ function installedHarness(gate: any, prefix: string) {
   }, null, 2)}\n`;
   const bundleBytes = "module.exports = {};\n";
   const serverBytes = "module.exports = { server: true };\n";
+  const previewBytes = "module.exports = { preview: true };\n";
   const installerManifestBytes = "<PackageManifest Version=\"2.0.0\" />\n";
   const archiveBytes = Buffer.from("synthetic-vsix");
   const artifactPath = path.join(archiveRoot, "aurelia-2-0.5.0-0123456789ab.vsix");
@@ -1135,6 +1137,7 @@ function installedHarness(gate: any, prefix: string) {
         },
       },
       { path: "extension/dist/extension.cjs", bytes: Buffer.byteLength(bundleBytes), sha256: gate.sha256(bundleBytes) },
+      { path: "extension/dist/preview.cjs", bytes: Buffer.byteLength(previewBytes), sha256: gate.sha256(previewBytes) },
       { path: "extension/dist/server/main.cjs", bytes: Buffer.byteLength(serverBytes), sha256: gate.sha256(serverBytes) },
     ],
   };
@@ -1190,6 +1193,7 @@ function installedHarness(gate: any, prefix: string) {
       }, null, "\t"));
       writeFileSync(path.join(productPath, ".vsixmanifest"), installerManifestBytes);
       writeFileSync(path.join(productPath, "dist", "extension.cjs"), bundleBytes);
+      writeFileSync(path.join(productPath, "dist", "preview.cjs"), previewBytes);
       writeFileSync(path.join(productPath, "dist", "server", "main.cjs"), serverBytes);
       return { exitCode: 0, signal: null, stdout: "installed\n", stderr: "" };
     },

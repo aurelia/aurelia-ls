@@ -1,10 +1,8 @@
 import type { CancellationToken, Disposable, Event, StatusBarItem, TextDocument, WorkspaceFolder } from "vscode";
+import { HOVER_NOTICE_MS, HoverPreview } from "./core/hover-preview.js";
 import { TEMPLATE_LANGUAGE_IDS } from "./client-languages.js";
 import type { VscodeApi } from "./vscode-api.js";
 import { workspaceFolderContainsUri } from "./workspace-activation.js";
-
-// Keep ordinary hovers quiet. This is a presentation delay, not a request deadline.
-const HOVER_NOTICE_MS = 1_500;
 
 function release(owned: Disposable[]) {
   for (const resource of owned) {
@@ -16,14 +14,45 @@ function release(owned: Disposable[]) {
  * must not hide a different folder's live hover (or vice versa). */
 export class TemplateActivity {
   #item?: StatusBarItem;
-  #owner?: symbol;
+  #notice?: { owner: symbol; text: string; label: string; tooltip?: string };
+  #local?: { text: string; label: string; tooltip: string };
   #withdrawHover?: () => void;
+  readonly preview: HoverPreview;
 
-  constructor(private readonly vscode: VscodeApi, private readonly sessionsChanged: Event<unknown>) {}
+  constructor(private readonly vscode: VscodeApi, private readonly sessionsChanged: Event<unknown>) {
+    this.preview = new HoverPreview(vscode, sessionsChanged);
+  }
+
+  readonly showPreview = (summary: string, assumption: string): Disposable => {
+    const label = "Aurelia preview. " + summary + ". " + assumption;
+    const local = { text: summary, label, tooltip: label };
+    this.#local = local;
+    const close = () => {
+      if (this.#local === local) {
+        this.#local = undefined;
+        this.#render();
+      }
+    };
+    try { this.#render(); }
+    catch (error) { close(); throw error; }
+    return { dispose: close };
+  };
 
   #show(owner: symbol, text: string, label: string, tooltip?: string) {
-    if (this.#owner === owner) return;
-    this.#owner = owner;
+    if (this.#notice?.owner === owner) return;
+    this.#notice = { owner, text, label, tooltip };
+    this.#render();
+  }
+
+  #render() {
+    const notice = this.#local ?? this.#notice;
+    if (!notice) {
+      const item = this.#item;
+      this.#item = undefined;
+      if (item) release([item]);
+      return;
+    }
+    const { text, label, tooltip } = notice;
     // Sit to the left of the editor's line/column and language indicators.
     const item = this.#item ??= this.vscode.window.createStatusBarItem("templateActivity", this.vscode.StatusBarAlignment.Right, 110);
     item.name = "Aurelia Template Activity";
@@ -34,10 +63,9 @@ export class TemplateActivity {
   }
 
   #hide(owner: symbol) {
-    if (this.#owner !== owner) return;
-    const item = this.#item;
-    this.#owner = this.#item = undefined;
-    if (item) release([item]);
+    if (this.#notice?.owner !== owner) return;
+    this.#notice = undefined;
+    this.#render();
   }
 
   /** One session start, not a claim that the active file belongs to a project. */

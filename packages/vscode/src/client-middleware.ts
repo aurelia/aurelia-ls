@@ -105,7 +105,7 @@ export function createMiddleware(
     return currentDelivery().forward(key, kind, send, cleanScript);
   }
   function deliver<T>(method: string, document: TextDocument, token: CancellationToken, read: () => T | PromiseLike<T>,
-    completionPosition?: Position, invoked = false) {
+    position?: Position, invoked = false) {
     const key = document.uri.toString();
     // A withdrawn token projection is cancellation, not a successful empty
     // token list. Folding providers can signal non-participation with null.
@@ -124,11 +124,15 @@ export function createMiddleware(
     const target = capture();
     const registration = target.incarnation == null ? lease : undefined;
     const early = registration && TEMPLATE_LANGUAGE_IDS.has(document.languageId)
-      && (method === "textDocument/hover" || startupMember(document, completionPosition)) ? registration : undefined;
+      && (method === "textDocument/hover" || startupMember(document, position)) ? registration : undefined;
     if (registration?.starting && !early) return Promise.resolve(null);
     const pending = early ? client.startingProvider?.(document) : client.initialConfirmation;
     const gesture = pending && early ? watchStartupGesture(vscode, early, document, token, hoverInterest) : undefined;
     let endHover: (() => void) | undefined;
+    let currentForPreview = target.current;
+    if (early && gesture && raw) {
+      currentForPreview = () => target.sameBuffer() && startupRegistration(raw, method) === early;
+    }
     const confirm = target.incarnation == null && pending ? async () => {
       const stop = beginReadWait("confirmation");
       try {
@@ -137,6 +141,7 @@ export function createMiddleware(
         if (!accepted || !target.sameBuffer()) return null;
         const live = capture();
         const current = () => live.current() && (!gesture || gesture.current());
+        currentForPreview = current;
         if (hoverInterest) endHover = client.templateActivity?.hover(document, gesture?.token ?? token, hoverInterest, current);
         return { ...live, key, current };
       } finally {
@@ -153,7 +158,14 @@ export function createMiddleware(
     // Observe the whole invocation, not individual retries. Return the original
     // promise without an extra async step after delivery's final currency check.
     if (hoverInterest) {
-      const finish = () => endHover?.();
+      const activity = client.templateActivity;
+      // The authoritative read has already started. This observer is not
+      // part of its request, converter, result or acknowledgement path.
+      const endPreview = activity && position && (!confirm || gesture)
+        ? activity.preview.begin(document, position, gesture?.token ?? token, hoverInterest,
+          () => currentForPreview(), activity.showPreview)
+        : undefined;
+      const finish = () => { endHover?.(); endPreview?.(); };
       void result.then(finish, finish);
     }
     if (gesture) void result.then(gesture.dispose, gesture.dispose);
@@ -163,7 +175,7 @@ export function createMiddleware(
     ...providers,
     sendRequest: prioritizeEditorReads(vscode, client, reads, contextualRequests(vscode, client, currentDelivery, observeRequest)),
     provideHover: (doc, pos, token, next) =>
-      reads.run(() => deliver("textDocument/hover", doc, token, () => next(doc, pos, token))),
+      reads.run(() => deliver("textDocument/hover", doc, token, () => next(doc, pos, token), pos)),
     provideDefinition: (doc, pos, token, next) =>
       deliver("textDocument/definition", doc, token, () => next(doc, pos, token)),
     provideReferences: (doc, pos, context, token, next) =>

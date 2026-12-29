@@ -13,6 +13,10 @@
     "./protocol": {
       "import": "./out/protocol.js",
       "types": "./out/protocol.d.ts"
+    },
+    "./preview-input": {
+      "import": "./out/local-preview-input.js",
+      "types": "./out/local-preview-input.d.ts"
     }
   },
   "license": "MIT",

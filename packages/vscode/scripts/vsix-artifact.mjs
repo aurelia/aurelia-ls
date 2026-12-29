@@ -50,6 +50,8 @@ const supportMapPath = "dist/server/main.cjs.map";
 const bundleOutputs = Object.freeze([
   "dist/extension.cjs",
   "dist/extension.cjs.map",
+  "dist/preview.cjs",
+  "dist/preview.cjs.map",
   "dist/server/main.cjs",
   supportMapPath,
 ]);

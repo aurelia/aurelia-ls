@@ -2401,6 +2401,7 @@ export async function authenticateHeadBundles({ plan }, dependencies = {}) {
   }
   for (const [label, target] of [
     ["extension bundle", path.join(extensionDistPath, "extension.cjs")],
+    ["preview Worker bundle", path.join(extensionDistPath, "preview.cjs")],
     ["server bundle", path.join(extensionDistPath, "server", "main.cjs")],
   ]) {
     if (!existsSync(target)) throw new Error(`IDE build produced no ${label}: ${target}`);
@@ -2564,6 +2565,7 @@ function resolvePnpmEntrypoint() {
 async function captureEnvironmentSnapshot(outputRoot) {
   const cpu = os.cpus()[0] ?? null;
   const extensionBundle = path.join(extensionDevelopmentPath, "dist", "extension.cjs");
+  const previewBundle = path.join(extensionDevelopmentPath, "dist", "preview.cjs");
   const serverBundle = path.join(extensionDevelopmentPath, "dist", "server", "main.cjs");
   return {
     gitHead: await gitText(["rev-parse", "HEAD"]),
@@ -2588,6 +2590,7 @@ async function captureEnvironmentSnapshot(outputRoot) {
       electronHelperSha256: await fileSha256(electronHelperPath),
       suiteSha256: await fileSha256(extensionTestsPath),
       extensionBundleSha256: await fileSha256(extensionBundle),
+      previewBundleSha256: await fileSha256(previewBundle),
       serverBundleSha256: await fileSha256(serverBundle),
       fixtureSha256: await directorySha256(sourceWorkspace),
       pnpmLockSha256: await fileSha256(path.join(repoRoot, "pnpm-lock.yaml")),

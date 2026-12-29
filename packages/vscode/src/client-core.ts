@@ -852,6 +852,7 @@ export class AureliaLanguageClient {
   }
 
   #handleActivationFileChange(uri: Uri, changeType: FileChangeType): void {
+    this.#templateActivity.preview.invalidate();
     const topology = readWorkspaceActivationTopology(this.#vscode);
     const owner = globalActivationTopologyOwner(topology, uri);
     if (owner == null || !this.#acceptingLifecycleRequests) return;
@@ -1901,9 +1902,16 @@ export class AureliaLanguageClient {
   #createSessionWatchers(folder: WorkspaceFolder): FileSystemWatcher[] {
     return [
       "**/*.{html,css,json,ts,tsx,js,jsx,mts,cts,mjs,cjs}",
-    ].map((glob) => this.#vscode.workspace.createFileSystemWatcher(
-      new this.#vscode.RelativePattern(folder, glob),
-    ));
+    ].map(glob => {
+      const watcher = this.#vscode.workspace.createFileSystemWatcher(new this.#vscode.RelativePattern(folder, glob));
+      // These listeners share the watcher's lifetime. SDK forwarding
+      // starts only after initialization, and can itself be batched.
+      const withdraw = () => this.#templateActivity.preview.invalidate();
+      watcher.onDidCreate(withdraw);
+      watcher.onDidChange(withdraw);
+      watcher.onDidDelete(withdraw);
+      return watcher;
+    });
   }
 
   #workspaceMayUseAutomaticRestart(workspaceKey: string): boolean {
@@ -2385,6 +2393,7 @@ export class AureliaLanguageClient {
   }
 
   #advanceLifecycleIntent(): LifecycleIntent {
+    this.#templateActivity.preview.invalidate();
     const previous = this.#lifecycleIntent;
     const next = createLifecycleIntent(previous.generation + 1);
     this.#lifecycleIntent = next;

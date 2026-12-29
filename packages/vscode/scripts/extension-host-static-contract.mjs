@@ -6,6 +6,7 @@ export const extensionHostStaticContractSchema =
   "aurelia-extension-host-static-contract/1";
 export const extensionHostStaticContractFiles = Object.freeze([
   "dist/extension.cjs",
+  "dist/preview.cjs",
   "dist/server/main.cjs",
   "package.json",
 ]);
