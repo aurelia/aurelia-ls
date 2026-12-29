@@ -331,3 +331,66 @@ describe("editor read delivery", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("a modifier preview splits the two halves of one hover retry", () => {
+  afterEach(() => vi.useRealTimers());
+
+  function preview() {
+    vi.useFakeTimers();
+    const delivery = new EditorReadDelivery(() => 0);
+    const caller = new CancellationTokenSource();
+    const interest = new CancellationTokenSource();
+    const script = {};
+    const forward = (kind: "open" | "close") => delivery.forward("owner.ts", kind, async () => {}, script);
+    const read = vi.fn(async () => "fresh").mockImplementationOnce(async () => {
+      await forward("open");
+      return "before reveal";
+    });
+    const run = () => delivery.read("textDocument/hover", {
+      key: "owner.html", language: "html", current: () => true, hoverInterest: interest.token,
+    }, caller.token, read);
+    return { delivery, caller, interest, read, run, forward };
+  }
+
+  test("a clean definition closes after the first result but before the only retry", async () => {
+    const h = preview();
+    const pending = h.run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.read).toHaveBeenCalledOnce();
+    await h.forward("close");
+    expect(await pending).toBe("fresh");
+    expect(h.read).toHaveBeenCalledTimes(2);
+  });
+
+  test("an opener that stays gets one fresh answer, not an indefinite wait", async () => {
+    const h = preview();
+    const pending = h.run();
+    await vi.runAllTimersAsync();
+    expect(await pending).toBe("fresh");
+    expect(h.read).toHaveBeenCalledTimes(2);
+  });
+
+  test.each(["editor", "caller", "invalidated"] as const)("withdraw on %s during preview", async mode => {
+    const h = preview();
+    const pending = h.run();
+    await vi.advanceTimersByTimeAsync(0);
+    if (mode === "editor") h.interest.cancel();
+    if (mode === "caller") h.caller.cancel();
+    if (mode === "invalidated") h.delivery.invalidate();
+    expect(await pending).toBeNull();
+    expect(h.read).toHaveBeenCalledOnce();
+  });
+
+  test("another open during recovery cannot purchase a third request", async () => {
+    const h = preview();
+    h.read.mockImplementationOnce(async () => {
+      await h.forward("open");
+      return "second stale answer";
+    });
+    const pending = h.run();
+    await vi.advanceTimersByTimeAsync(0);
+    await h.forward("close");
+    expect(await pending).toBeNull();
+    expect(h.read).toHaveBeenCalledTimes(2);
+  });
+});

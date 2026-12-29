@@ -220,6 +220,24 @@ export class EditorReadDelivery {
           }
           if (!settled || watches.waiting(since)) return withdraw(watches.uncertain(since) ? "watch-uncertain" : "watch-pending");
         }
+        // A modifier gesture can briefly open a definition under the
+        // pointer. If the clean open alone overtook this answer, give its
+        // close a chance to arrive before spending the single fresh read.
+        // Never accept the old answer, even when both were clean.
+        const interest = target.hoverInterest;
+        if (hover && !attempt && value != null && !turn.contextual && !turn.modified && token && interest
+          && this.#revision === sync + 1 && this.#cleanOpen && this.contextualRevision() === context
+          && this.#uncertain === uncertain && current() && !interest.isCancellationRequested) {
+          recovering = true;
+          let cancel!: () => void;
+          const ready = new Promise<void>(resolve => { cancel = resolve; });
+          const timer = setTimeout(cancel, HOVER_RETRY_DELAY_MS);
+          try {
+            await this.#awaitAdmission({ ready, cancel }, token, interest);
+          } finally {
+            clearTimeout(timer);
+          }
+        }
       } catch (error) {
         if (!turn.modified || !hover || attempt || !current()) throw error;
         markReadWithdrawal("stale-result");
