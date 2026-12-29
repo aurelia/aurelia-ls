@@ -811,13 +811,14 @@ export class AureliaAppWorldProjectPass {
         : this.ownership?.preTemplate.frameworkKey === preTemplate.frameworkKey ? this.ownership.frontDoor : null,
       prepared.installed ? preTemplate.appTemplatePlan.cohortPlan : null,
     );
-    return this.finishApplication(templatePass, preTemplate, frontDoor);
+    return this.finishApplication(templatePass, preTemplate, frontDoor, prepared.installed);
   }
 
   private finishApplication(
     templatePass: TemplateCompilationProjectPass,
     preTemplate: AureliaAppWorldPreTemplateEmission,
     frontDoor: TemplateCompilationFrontDoorEmission,
+    installed = false,
   ): AureliaAppWorldProjectEmission {
     const templateRuntimeLocus = new AureliaAppAnalysisPhaseLocus(
       this.project.projectKey,
@@ -834,7 +835,7 @@ export class AureliaAppWorldProjectPass {
         templateCompilerReadRebaserForFrontDoor(frontDoor, this.project),
       ) != null
         ? carriedTemplateRuntime
-        : this.executeTemplateRuntime(templateRuntimeLocus, templatePass, preTemplate, frontDoor);
+        : this.executeTemplateRuntime(templateRuntimeLocus, templatePass, preTemplate, frontDoor, installed);
     const carriedPostTemplate = this.prepareCarriedPostTemplate(preTemplate, templates);
     const postTemplate = carriedPostTemplate != null
       && this.publication.tryCarryChild(
@@ -1006,6 +1007,7 @@ export class AureliaAppWorldProjectPass {
     templatePass: TemplateCompilationProjectPass,
     preTemplate: AureliaAppWorldPreTemplateEmission,
     frontDoor: TemplateCompilationFrontDoorEmission,
+    installed: boolean,
   ): TemplateCompilationProjectEmission {
     const inputs = this.project.inputGeneration.createReadScope('aurelia-app-analysis:template-runtime');
     return this.publication.withChild(locus, () => {
@@ -1026,6 +1028,10 @@ export class AureliaAppWorldProjectPass {
                 previousDiagnostics: this.previousTemplateDiagnostics,
               }
             : undefined,
+          installed && this.incumbent?.preTemplate.frameworkKey === preTemplate.frameworkKey
+            && this.incumbent.analysisDepth === preTemplate.analysisDepth
+            && this.incumbent.templateAnalysisBreadth === preTemplate.templateAnalysisBreadth
+            ? this.incumbent.templates : undefined,
         )),
       );
       for (const read of this.upstreamReads) {

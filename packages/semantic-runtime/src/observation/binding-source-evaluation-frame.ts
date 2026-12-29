@@ -33,23 +33,44 @@ import { sourceExpressionForSourceAddress } from '../type-system/source-address-
  * statement/depth/callback budgets and makes observation diverge from the original module-evaluation envelope.
  */
 export class RuntimeBindingSourceEvaluationFrame {
-  private readonly sourcesByFileName = new Map<string, EvaluatedProjectSource>();
+  // Frames for different resources can share one evaluator fork. Share only
+  // its source lookup and the fact of use, never evaluators or DI sessions.
+  private static readonly byFork = new WeakMap<StaticProjectEvaluationResult, {
+    sources?: ReadonlyMap<string, EvaluatedProjectSource>;
+    executed: boolean;
+  }>();
+
+  static executedIn(evaluation: StaticProjectEvaluationResult): boolean {
+    return this.byFork.get(evaluation)?.executed === true;
+  }
+
+  private readonly fork;
   private readonly evaluatorsByModuleKey = new Map<string, StaticEvaluator>();
   private readonly activationSession: DiProviderActivationSession | null;
   private activeContainer: Container | null = null;
 
   constructor(
-    evaluation: StaticProjectEvaluationResult,
+    private readonly evaluation: StaticProjectEvaluationResult,
     activationView: DiProviderActivationView | null = null,
   ) {
     this.activationSession = activationView?.createSession() ?? null;
-    for (const source of evaluation.sources) {
+    const forks = RuntimeBindingSourceEvaluationFrame.byFork;
+    this.fork = forks.get(evaluation) ?? { executed: false };
+    forks.set(evaluation, this.fork);
+  }
+
+  private get sourcesByFileName(): ReadonlyMap<string, EvaluatedProjectSource> {
+    if (this.fork.sources) return this.fork.sources;
+    const sources = new Map<string, EvaluatedProjectSource>();
+    for (const source of this.evaluation.sources) {
       if (!isEvaluatedProjectSource(source)) {
         continue;
       }
-      this.sourcesByFileName.set(normalizeModuleKey(source.sourceFile.fileName), source);
-      this.sourcesByFileName.set(normalizeModuleKey(source.moduleKey), source);
+      sources.set(normalizeModuleKey(source.sourceFile.fileName), source);
+      sources.set(normalizeModuleKey(source.moduleKey), source);
     }
+    this.fork.sources = sources;
+    return sources;
   }
 
   /** Runs a source-value read with the DI container visible to cached StaticEvaluator resolve hooks. */
@@ -168,6 +189,7 @@ export class RuntimeBindingSourceEvaluationFrame {
   }
 
   private evaluatorForSource(source: EvaluatedProjectSource): StaticEvaluator {
+    this.fork.executed = true;
     const moduleKey = normalizeModuleKey(source.moduleKey);
     let evaluator = this.evaluatorsByModuleKey.get(moduleKey);
     if (evaluator === undefined) {

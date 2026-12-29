@@ -1,4 +1,5 @@
 import { performance } from 'node:perf_hooks';
+import { RuntimeBindingSourceEvaluationFrame } from '../observation/binding-source-evaluation-frame.js';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type { AureliaAppWorldEmission } from '../configuration/app-world-composer.js';
@@ -50,6 +51,7 @@ import type { FrameworkSupportCatalogs } from '../framework/framework-support-au
 import type { GenerationAuthority } from '../kernel/generation-authority.js';
 import type {
   ComputationChildCarry,
+  ComputationLocus,
   ComputationRead,
   ComputationReadRebaseContext,
   ComputationReadRebaser,
@@ -805,6 +807,8 @@ export class TemplateCompilationProjectEmission {
     /** Nested timing profile for template front-door and runtime-analysis pressure. */
     readonly profile: TemplateCompilationProjectProfile,
     readonly runtimeScope: TemplateRuntimeScope | null = null,
+    /** A runtime group which executed source could have changed the shared evaluator fork. */
+    readonly reusableContributions = false,
   ) {}
 
   /** Attach canonical compiler definitions and a store-backed expression world after this generation commits. */
@@ -862,6 +866,7 @@ export class TemplateCompilationProjectEmission {
         compilerOrder: Object.freeze(compilerOrder),
         ownershipDefinitions: Object.freeze(compilerOrder.map(row => row.definition)),
       }),
+      this.reusableContributions,
     );
   }
 }
@@ -1074,6 +1079,7 @@ export class TemplateCompilationProjectPass {
     resourceDefinitions: ResourceDefinitionIndex | null = null,
     options: TemplateCompilationProjectOptions = {},
     demand?: TemplateRuntimeDemand,
+    incumbent?: TemplateCompilationProjectEmission,
   ): TemplateCompilationProjectEmission {
     const started = performance.now();
     const evaluation = options.evaluation?.forkSession() ?? null;
@@ -1107,6 +1113,14 @@ export class TemplateCompilationProjectPass {
     const scope = demand && closure && schedules && typeSystem ? closure.select(
       demand, this.publication, frontDoor, schedules.flatMap(schedule => schedule.groups.flat()), typeSystem,
     ) : null;
+    // Resolve the complete current order, incoming writers and selection
+    // first. Never transfer a standalone world or combine different cohorts.
+    const previous = incumbent?.reusableContributions && incumbent.runtimeScope
+      && frontDoor.hasSameMembershipAs(incumbent.frontDoor)
+      ? incumbent : undefined;
+    const contributions = demand && schedules?.length === 1 && !frontDoor.authoringCompilations.length
+      && (scope != null || previous != null)
+      ? { project: demand.project, frontDoor, previous } : undefined;
     const resources = this.analyzeCompiledResources(
       schedules ?? app,
       scope,
@@ -1120,6 +1134,7 @@ export class TemplateCompilationProjectPass {
       runtimeAnalysisBreadth,
       expressionWorld,
       phaseRecorder,
+      contributions,
     );
     const authoringResources = this.analyzeCompiledResources(
       authoringSchedules ?? authoring,
@@ -1146,6 +1161,7 @@ export class TemplateCompilationProjectPass {
         templateCompilationProfile(started, phaseRecorder.phases),
       ),
       scope,
+      scope != null && contributions != null && evaluation != null && !RuntimeBindingSourceEvaluationFrame.executedIn(evaluation),
     );
   }
 
@@ -1433,50 +1449,102 @@ export class TemplateCompilationProjectPass {
     runtimeAnalysisBreadth: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}`,
     expressionWorld: CheckerExpressionTypeWorld,
     phases: TemplateCompilationPhaseRecorder,
+    contributions?: {
+      readonly project: ProjectBootFrame;
+      readonly frontDoor: TemplateCompilationFrontDoorEmission;
+      readonly previous?: TemplateCompilationProjectEmission;
+    },
   ): readonly TemplateResourceRuntimeAnalysisEmission[] {
     const resources: TemplateResourceRuntimeAnalysisEmission[] = [];
     const families = scope ? new Set(scope.families) : null;
     for (const { projectContext, groups } of schedules) {
       const cohortResources: TemplateResourceRuntimeAnalysisEmission[] = [];
+      let prefix = contributions?.previous;
+      let prior: ComputationLocus | null = null;
       for (const group of groups) {
         if (families && !families.has(group[0]!.familyOwnerHandle)) continue;
-        const predecessorBoundControllerValues = runtimeBoundControllerValueTableForTemplateResources(
-          cohortResources,
-        );
-        // A resource-local SCC deliberately does not render peer views. Predecessor writers are therefore an
-        // incomplete specialization basis for every member of a cycle; fall back to each declared bindable type rather
-        // than narrowing from whichever external writer happened to reach the SCC first.
-        const recursivelyWritten = group.length > 1 || group[0]!.compiledTemplate.instructions.some(instruction =>
-          instruction instanceof HydrateElementInstruction && instruction.definitionProductHandle != null
-          && instruction.definitionProductHandle === group[0]!.definition.productHandle);
-        const boundControllerValues = runtimeAnalysisBreadth === 'resource-local' && recursivelyWritten
-          ? RuntimeBoundControllerValueTable.empty
-          : predecessorBoundControllerValues;
-        const groupResources = group.map((compilation) =>
-          new TemplateResourceRuntimeAnalysisEmission(
-            compilation,
-            phases.measure(
-              'runtime-analysis',
-              () => this.analyzeResource(
-                compilation,
-                projectContext,
-                projectKey,
-                evaluation,
-                typeSystem,
-                sourceValueActivationView,
-                resourceDefinitions,
-                computedObserverSources,
-                runtimeAnalysisDepth,
-                runtimeAnalysisBreadth,
-                expressionWorld,
-                phases.telemetry,
-                boundControllerValues,
+        const render = () => {
+          const predecessorBoundControllerValues = runtimeBoundControllerValueTableForTemplateResources(
+            cohortResources,
+          );
+          // A resource-local SCC deliberately does not render peer views. Predecessor writers are therefore an
+          // incomplete specialization basis for every member of a cycle; fall back to each declared bindable type rather
+          // than narrowing from whichever external writer happened to reach the SCC first.
+          const recursivelyWritten = group.length > 1 || group[0]!.compiledTemplate.instructions.some(instruction =>
+            instruction instanceof HydrateElementInstruction && instruction.definitionProductHandle != null
+            && instruction.definitionProductHandle === group[0]!.definition.productHandle);
+          const boundControllerValues = runtimeAnalysisBreadth === 'resource-local' && recursivelyWritten
+            ? RuntimeBoundControllerValueTable.empty
+            : predecessorBoundControllerValues;
+          return group.map((compilation) =>
+            new TemplateResourceRuntimeAnalysisEmission(
+              compilation,
+              phases.measure(
+                'runtime-analysis',
+                () => this.analyzeResource(
+                  compilation,
+                  projectContext,
+                  projectKey,
+                  evaluation,
+                  typeSystem,
+                  sourceValueActivationView,
+                  resourceDefinitions,
+                  computedObserverSources,
+                  runtimeAnalysisDepth,
+                  runtimeAnalysisBreadth,
+                  expressionWorld,
+                  phases.telemetry,
+                  boundControllerValues,
+                ),
               ),
-            ),
-          )
-        );
-        cohortResources.push(...groupResources);
+            )
+          );
+        };
+        if (!contributions) {
+          cohortResources.push(...render());
+          continue;
+        }
+
+        // Retain a contiguous prefix of whole scheduled groups, never an
+        // arbitrary matching resource after a new predecessor or changed SCC.
+        const first = cohortResources.length;
+        const locus = {
+          kind: 'template-runtime-contribution',
+          reconciliationKey: group[0]!.localKey,
+          summary: 'Runtime contribution from ' + group[0]!.definition.name,
+        };
+        const generation = contributions.project.inputGeneration;
+        const previous = prefix?.resources;
+        // The kernel owns its own observations. Only rebase exact project
+        // inputs here; decline an unexpected compiler or other domain read.
+        if (previous && group.every((row, i) => previous[first + i]?.compilation.localKey === row.localKey)
+          && this.publication.tryInstallChild(locus, read => generation.rebaseComputationRead(read) ?? null)) {
+          for (const row of group) {
+            cohortResources.push(previous[cohortResources.length]!.forCarriedGeneration(row, expressionWorld));
+          }
+        } else {
+          prefix = undefined;
+          const reads = generation.createReadScope('document-runtime:' + locus.reconciliationKey);
+          const fresh = this.publication.withChild(locus, () => {
+            // The first group requires the same compiler products. Each
+            // successor consumes the complete result of the preceding prefix.
+            if (prior) {
+              this.publication.observeChildResult(prior);
+            } else {
+              for (const family of contributions.frontDoor.families) {
+                this.publication.observeChildResult(new TemplateCompilationLocus(contributions.project.projectKey, family.ownerHandle));
+              }
+            }
+            const result = generation.withReadScope(reads, render);
+            for (const read of reads.readRegisteredInputs()) this.publication.observe(read);
+            return result;
+          });
+          cohortResources.push(...fresh);
+        }
+        prior = locus;
       }
+      if (prior) this.publication.observeChildResult(prior);
+
       resources.push(...cohortResources);
     }
     return resources;

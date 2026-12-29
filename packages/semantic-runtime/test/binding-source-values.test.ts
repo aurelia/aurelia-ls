@@ -8,6 +8,7 @@ import { ExpressionParser } from '../src/expression/expression-parser.js';
 import { ExpressionParseResultKind } from '../src/expression/parse-result-algebra.js';
 import { NodeSemanticRuntimeProjectInputHost, SemanticRuntimeProjectInputAuthority } from '../src/kernel/project-input.js';
 import { RuntimeBindingSourceValueEvaluationContext } from '../src/observation/binding-source-value-evaluation-context.js';
+import { RuntimeBindingSourceEvaluationFrame } from '../src/observation/binding-source-evaluation-frame.js';
 import { RuntimeBindingSourceValueEvaluator } from '../src/observation/binding-source-value-evaluator.js';
 import { MutableProjectSourceOverlay } from './support/incremental-conformance.js';
 
@@ -303,3 +304,19 @@ test('real let bindings keep the selected record across a model change and undo,
     }
   } finally { session.retireWorkspaceIncarnation(); }
 }, 90_000);
+
+test('binding frames for the same file use the values from their own evaluation fork', async () => {
+  const app = await runtime.openApp({ analysisDepth: 'binding-observation' });
+  const first = app.emission.evaluation.forkSession();
+  const next = app.emission.evaluation.forkSession();
+  const source = first.readEvaluatedSources().find(s => path.basename(s.sourceFile.fileName) === 'app.ts')!;
+  const replacement = next.readEvaluatedSources().find(s => s.moduleKey === source.moduleKey)!;
+  const prior = new RuntimeBindingSourceEvaluationFrame(first);
+  const later = new RuntimeBindingSourceEvaluationFrame(next);
+  expect(source.evaluation.environment).not.toBe(replacement.evaluation.environment);
+  expect(prior.sourceForNode(source.sourceFile)).toBe(source);
+  expect(later.sourceForNode(source.sourceFile)).toBe(replacement);
+  expect(new RuntimeBindingSourceEvaluationFrame(first).sourceForNode(replacement.sourceFile)).toBe(source);
+  expect(RuntimeBindingSourceEvaluationFrame.executedIn(first)).toBe(false);
+  expect(RuntimeBindingSourceEvaluationFrame.executedIn(next)).toBe(false);
+});
