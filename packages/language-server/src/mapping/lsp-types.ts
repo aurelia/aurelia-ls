@@ -2071,7 +2071,9 @@ function semanticRuntimeBindableHoverSelection(
     && bindable.mode !== "default"
     && bindable.mode !== usageMode.value.effectiveMode;
   const defaultMode = defaultDiffersFromEffective
-    ? { prefix: `Default mode: ${mode}.` }
+    ? { prefix: authoringHoverSite(value, documentUris)
+      ? `Default for this authoring match: ${mode}.`
+      : `Default mode: ${mode}.` }
     : null;
   // The exact usage claim outranks declaration/navigation context when the renderer must shed detail.
   if (usageMode.value.context != null) {
@@ -2259,9 +2261,15 @@ function semanticRuntimeResourceHoverSelection(
   const canonicalName = definition.name;
   const isAlias = canonicalName != null
     && canonicalName !== matchedName;
+  const authoring = !("kind" in value) && (isElement || definition.resourceKind === "custom-attribute")
+    && authoringHoverSite(value, documentUris);
   const implementation = definition.targetName != null
     && semanticExactSourceReference(definition.targetSource) != null
-    ? { prefix: "Implementation:", value: definition.targetName, suffix: "." }
+    ? {
+      prefix: authoring ? "Authoring match:" : "Implementation:",
+      value: definition.targetName,
+      suffix: authoring ? ". App use unconfirmed." : ".",
+    }
     : null;
   const context: HoverCardContextLine[] = [{
     prefix: isAlias ? `Aurelia ${kind}. Alias for:` : `Aurelia ${kind}.`,
@@ -2897,6 +2905,16 @@ interface SemanticRuntimeBindableUsageModePresentation {
   readonly context: HoverCardContextLine | null;
 }
 
+/** A precise editor match is not proof of the application's registration.
+ * Scope the claim at this use, not the declaration or its member reads. */
+function authoringHoverSite(
+  value: SemanticTemplateCursorInfoResult,
+  documentUris: WorkspaceDocumentUris,
+): boolean {
+  return value.template.compilationLane === "authoring"
+    && semanticRuntimeExactSourceContains(value.template.source, value.activeSource, documentUris);
+}
+
 function semanticRuntimeBindableUsageModePresentation(
   value: SemanticTemplateCursorInfoResult,
   runtimeAuthoredCommand: string | null,
@@ -3084,10 +3102,23 @@ function semanticRuntimeBindableUsageModePresentation(
       return semanticRuntimeInvalidBindableUsageMode();
   }
 
+  // An explicit direction survives a different registration; an inferred default may not.
+  const templateOnly = (authority === "bindable-default" || authority === "framework-fallback")
+    && authoringHoverSite(value, documentUris);
+  const direction = `${effectiveModeLabel} (${authorityLabel}).`;
+  // Name the owner behind this default. An earlier name match may have
+  // pointed elsewhere. Aliased properties already name it in “Maps to”.
+  const definition = value.selectedDefinition;
+  const owner = templateOnly && bindable.attribute === bindable.name
+    && (definition?.resourceKind === "custom-element" || definition?.resourceKind === "custom-attribute")
+    && semanticExactSourceReference(definition.targetSource) != null
+    ? definition.targetName : null;
   return {
     value: {
       effectiveMode,
-      context: { prefix: `Effective mode: ${effectiveModeLabel} (${authorityLabel}).` },
+      context: owner
+        ? { prefix: "Authoring match:", value: owner, suffix: `. Mode: ${direction} App use unconfirmed.` }
+        : { prefix: templateOnly ? `Mode for this authoring match: ${direction}` : `Effective mode: ${direction}` },
     },
     failures: [],
   };

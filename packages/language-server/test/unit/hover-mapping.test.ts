@@ -1212,6 +1212,75 @@ describe("bounded semantic hover mapping", () => {
     expect(markdown(literalUnknown)).not.toContain("incomplete");
   });
 
+  test("an exact authoring match does not establish which component the app uses", () => {
+    const text = '<date-picker value.bind="day"></date-picker>';
+    const tag = harness(text, "date-picker");
+    const selectedDefinition = definition({
+      name: "date-picker",
+      matchedName: "date-picker",
+      targetName: "SharedCalendar",
+      targetSource: source("src/shared-calendar.ts", 12, 26),
+    });
+    const html = {
+      nodeKind: "element",
+      tagName: "date-picker",
+      tagNameSource: tag.activeSource,
+      attributeName: "value.bind",
+      attributeSource: textSource(text, 'value.bind="day"'),
+      attributeValue: "day",
+      attributeValueSource: textSource(text, "day", "value"),
+    };
+    const use = { siteKind: "element-name", selectedDefinition, html };
+    const template = { compilationLane: "authoring", source: source("src/hover.html", 0, text.length, "range") };
+    const editor = tag.map({ ...use, template });
+    const app = tag.map({ ...use, template: { ...template, compilationLane: "app-runtime" } });
+    expect(markdown(editor)).toContain("Authoring match: `SharedCalendar`. App use unconfirmed.");
+    expect(markdown(editor)).not.toContain("Implementation:");
+    expect(markdown(app)).toContain("Aurelia custom element. Implementation: `SharedCalendar`.");
+    expect(mountedTag(tag, use)).toEqual(app);
+    expect(editor.value?.range).toEqual(app.value?.range);
+
+    const value = harness(text, "value");
+    const command = textSource(text, "bind", "command");
+    const bind = {
+      ...use,
+      siteKind: "attribute-name",
+      selectedBindable: bindable({
+        name: "value", attribute: "value", mode: "default", valueType: "string",
+        usagePresentationKind: "bindable-attribute", usageModeLocus: "attribute",
+        usageModeTargetSource: value.activeSource, usageModeCommand: "bind",
+        usageModeCommandSource: command, usageModeCommandKind: "built-in",
+        usageEffectiveMode: "toView", usageModeAuthority: "framework-fallback", usageModeSource: command,
+      }),
+    };
+    const local = value.map({ ...bind, template });
+    const runtime = value.map({ ...bind, template: { ...template, compilationLane: "app-runtime" } });
+    expect(markdown(local)).toContain("Authoring match: `SharedCalendar`. Mode: to view (framework fallback). App use unconfirmed.");
+    const unbacked = value.map({ ...bind, template, selectedDefinition: { ...selectedDefinition, targetSource: null } });
+    expect(markdown(unbacked)).not.toContain("SharedCalendar");
+    expect(markdown(unbacked)).toContain("Mode for this authoring match: to view (framework fallback).");
+    expect(markdown(runtime)).toContain("Effective mode: to view (framework fallback).");
+    expect(markdown(runtime)).not.toContain("unconfirmed");
+    expect(local.value?.range).toEqual(runtime.value?.range);
+
+    const explicit = harness(text.replace("value.bind", "value.two-way"), "value");
+    const markup = explicit.document.getText();
+    const twoWay = textSource(markup, "two-way", "command");
+    const directed = explicit.map({
+      ...bind,
+      template: { compilationLane: "authoring", source: textSource(markup, "value.two-way") },
+      html: {
+        ...html, attributeName: "value.two-way", attributeSource: textSource(markup, 'value.two-way="day"'),
+        attributeValueSource: textSource(markup, "day", "value"),
+      },
+      selectedBindable: {
+        ...bind.selectedBindable, mode: "toView", usageModeCommand: "two-way", usageModeCommandSource: twoWay,
+        usageEffectiveMode: "twoWay", usageModeAuthority: "explicit-command", usageModeSource: twoWay,
+      },
+    });
+    expect(markdown(directed)).toContain("Effective mode: two way (explicit command). Default for this authoring match: to view.");
+  });
+
   test("leads with the exact resource alias and keeps canonical identity in one context line", () => {
     const test = harness("<template><legacy-card></legacy-card></template>", "legacy-card");
     const mapped = test.map({
