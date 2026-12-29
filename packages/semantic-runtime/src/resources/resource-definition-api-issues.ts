@@ -19,7 +19,7 @@ import {
   type SourceSpanAddressPublication,
 } from '../kernel/source-address.js';
 import {
-  KernelStore,
+  type KernelStore,
   KernelStoreBatch,
   type KernelStoreReadView,
   type KernelStoreRecord,

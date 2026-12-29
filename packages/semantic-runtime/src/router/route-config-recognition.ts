@@ -76,7 +76,7 @@ import { RouterFrameworkErrorCode } from './framework-error-code.js';
 import {
   RouteableComponentKind,
   RouteableComponentModel,
-  RouteableComponentReference,
+  type RouteableComponentReference,
   RouteConfigContributionModel,
   RouteConfigExecutionKind,
   RouteConfigFieldState,

@@ -21,7 +21,7 @@ import {
   type SourceSpanSite,
 } from '../kernel/source-address.js';
 import {
-  KernelStore,
+  type KernelStore,
   KernelStoreBatch,
   type KernelStoreRecord,
 } from '../kernel/store.js';
@@ -43,7 +43,7 @@ import {
   ConfigurationFrameworkErrorCode,
 } from './framework-error-code.js';
 import {
-  ConfigurationIssue,
+  type ConfigurationIssue,
   ConfigurationIssueKind,
   ConfigurationIssuePhase,
 } from './configuration-issue.js';

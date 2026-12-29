@@ -27,9 +27,13 @@ test('a base acquisition does not re-read host input to explain a miss',()=>{
   ]){
     const hits=[];
     let n=0;
-    const run=Function('mark','return ({'+method+'}).tryRebaseCurrentInputGeneration')(x=>hits.push(x));
-    const host={evaluation:{},evaluatedSourceRevision:1,inputReadScope:{tryRebaseCurrentInScope(){n++;return current}}};
-    const answer=run.call(host,{}, {revision:rev,evaluation:host.evaluation},{});
+    // The rebound project carries a private admitted-source index, so the
+    // isolated emitted method needs its original lexical class boundary.
+    const Project=Function('mark','return class { #admissionPaths; '+method+' }')(x=>hits.push(x));
+    const host=Object.assign(new Project(), {
+      evaluation:{},evaluatedSourceRevision:1,inputReadScope:{tryRebaseCurrentInScope(){n++;return current}},
+    });
+    const answer=host.tryRebaseCurrentInputGeneration({}, {revision:rev,evaluation:host.evaluation},{});
     assert.equal(answer,label==='same-evaluator'?host:null);
     assert.equal(n,reads);
     assert.deepEqual(hits,['compiler.base.'+label]);
