@@ -15,6 +15,15 @@ interface Registration {
   retire(): void;
 }
 
+// Close the early selector to new calls in the same turn in which the
+// packaged SDK provider becomes available, not when initialize completes.
+const initialHover = new WeakMap<LanguageClient, () => void>();
+
+export function onInitialHoverRegistration(client: LanguageClient, registered: () => void): Disposable {
+  initialHover.set(client, registered);
+  return { dispose() { initialHover.delete(client); } };
+}
+
 const registrations = new WeakMap<object, Map<string, Registration>>();
 const retired = new WeakSet<object>();
 export function startupRegistration(client: object, method: string): Registration | undefined {
@@ -40,7 +49,7 @@ export function startupMember(document: TextDocument, position: Position | undef
  * gesture to this open lifetime even if a mode switch reuses the same
  * document object and version. Keep observing through SDK conversion. */
 export function watchStartupGesture(
-  vscode: VscodeApi, registration: Registration, document: TextDocument,
+  vscode: VscodeApi, registration: Registration | undefined, document: TextDocument,
   caller: CancellationToken, interest: CancellationToken | undefined,
 ) {
   const source = new vscode.CancellationTokenSource();
@@ -48,12 +57,12 @@ export function watchStartupGesture(
   const matches = (d: TextDocument) => d === document || d.uri.toString() === document.uri.toString();
   const listeners: Disposable[] = [];
   const dispose = () => {
-    registration.pending.delete(revoke);
+    registration?.pending.delete(revoke);
     for (const listener of listeners) listener.dispose();
     source.dispose();
   };
   try {
-    registration.pending.add(revoke);
+    registration?.pending.add(revoke);
     listeners.push(caller.onCancellationRequested(revoke));
     if (interest) listeners.push(interest.onCancellationRequested(revoke));
     else if (vscode.window.activeTextEditor?.document === document) {
@@ -65,7 +74,12 @@ export function watchStartupGesture(
       if (matches(e.document) && e.contentChanges?.length !== 0) revoke();
     }));
     if (caller.isCancellationRequested || interest?.isCancellationRequested) revoke();
-    return { token: source.token, current: () => !registration.starting && !source.token.isCancellationRequested, dispose };
+    return {
+      token: source.token,
+      current: () => !registration?.starting && !source.token.isCancellationRequested,
+      cancel: revoke,
+      dispose,
+    };
   } catch {
     dispose();
     return undefined;
@@ -120,6 +134,7 @@ function earlierProvider(client: LanguageClient, feature: Provider, method: stri
       const current = registrations.get(client) ?? new Map<string, Registration>();
       current.set(method, lease);
       registrations.set(client, current);
+      if (hover) initialHover.get(client)?.();
     },
     preInitialize: (capabilities, selector) => feature.preInitialize?.(capabilities, selector),
     initialize(capabilities, selector) {

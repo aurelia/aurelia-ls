@@ -34,6 +34,7 @@ import type {
 } from "@aurelia-ls/language-server/protocol";
 import type { AureliaWorkspaceIdentity } from "./types.js";
 import { createMiddleware } from "./client-middleware.js";
+import { reserveActivationHover } from "./core/queued-hover.js";
 import { retireStartupProviders } from "./core/startup-providers.js";
 import { TemplateActivity } from "./template-activity.js";
 import { WatchImpact } from "./core/watch-impact.js";
@@ -360,6 +361,7 @@ export class AureliaLanguageClient {
   #pendingGlobalReconciliation = false;
   #acceptingLifecycleRequests = false;
   #startConsumed = false;
+  #initialHover: ReturnType<typeof reserveActivationHover>;
   #stopRequest: Promise<void> | null = null;
   #started = false;
   #sourceAdmissionTimer: ReturnType<typeof setTimeout> | null = null;
@@ -391,6 +393,7 @@ export class AureliaLanguageClient {
     this.#sessionsChanged = new vscode.EventEmitter<readonly AureliaLanguageClientSession[]>();
     this.onDidChangeSessions = this.#sessionsChanged.event;
     this.#templateActivity = new TemplateActivity(vscode, this.onDidChangeSessions);
+    this.#initialHover = reserveActivationHover(vscode);
   }
 
   get sessions(): readonly AureliaLanguageClientSession[] {
@@ -547,6 +550,19 @@ export class AureliaLanguageClient {
       throw new Error("Aurelia language-client ownership may start only once.");
     }
     this.#startConsumed = true;
+    try {
+      await this.#startInitialSessions(context);
+    } finally {
+      this.#releaseInitialHover();
+    }
+  }
+
+  #releaseInitialHover(): void {
+    this.#initialHover?.dispose();
+    this.#initialHover = undefined;
+  }
+
+  async #startInitialSessions(context: ExtensionContext): Promise<void> {
     this.#acceptingLifecycleRequests = true;
     // A package/config watcher can supersede initial admission after one
     // folder has published. Its successor must still admit *all* folders,
@@ -708,6 +724,7 @@ export class AureliaLanguageClient {
   }
 
   async #runStop(): Promise<void> {
+    this.#releaseInitialHover();
     if (!this.#acceptingLifecycleRequests && !this.#started) return;
     this.#acceptingLifecycleRequests = false;
     this.#advanceLifecycleIntent();
@@ -1771,6 +1788,7 @@ export class AureliaLanguageClient {
         return null;
       }
       client = clientResult.value;
+      if (reason === "initial") this.#initialHover?.attach(client, key);
       if (this.#nativeHtmlLibrary) {
         client.onRequest(AureliaProtocolRequest.NativeHtmlScriptLibrary, this.#nativeHtmlLibrary);
       }
@@ -2371,6 +2389,7 @@ export class AureliaLanguageClient {
     const next = createLifecycleIntent(previous.generation + 1);
     this.#lifecycleIntent = next;
     previous.invalidate();
+    if (previous.generation > 0) this.#releaseInitialHover();
     return next;
   }
 

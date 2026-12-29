@@ -1,3 +1,5 @@
+import type { HoverProvider } from "vscode";
+import { reserveActivationHover } from "../../out/core/queued-hover.js";
 import { expect, test, vi } from "vitest";
 import { CancellationTokenSource } from "vscode-languageserver-protocol";
 import { createMiddleware } from "../../out/client-middleware.js";
@@ -229,4 +231,112 @@ test.each([
   h.wrapped.clear();
   caller.dispose();
   interest.dispose();
+});
+
+function duringActivation(mode = "auto", text = "<page title.bind='title'/>") {
+  const h = fixture();
+  const west = "file:///west";
+  const spy = vi.fn();
+  const source = new CancellationTokenSource();
+  const configuration = vi.fn(() => ({ get: (name: string) => name === "activationMode" ? mode : undefined }));
+  const { vscode, document, recorded, client, middleware, deliver } = h;
+  Object.assign(vscode.workspace, {
+    workspaceFolders: [{ name: "west", index: 0, uri: vscode.Uri.parse(west) }],
+    getConfiguration: configuration,
+  });
+  document.text = text;
+  Object.assign(document, { positionAt: (i: number) => new vscode.Position(0, Math.min(i, text.length)) });
+  recorded.fireActiveTextEditorChanged({ document });
+  const point = new vscode.Position(0, 3);
+  const disposed = vi.fn();
+  Object.assign(vscode.languages, {
+    registerHoverProvider: (_: unknown, provider: HoverProvider) => {
+      spy.mockImplementation(() => provider.provideHover(document as never, point as never, source.token));
+      return { dispose: disposed };
+    },
+  });
+  const sdk = vi.fn((doc, position, token) => middleware.provideHover!(doc, position, token, deliver as never));
+  Object.assign(client, { getFeature: () => ({ getProvider: () => ({ provideHover: sdk }) }) });
+  const reserve = () => reserveActivationHover(vscode as never);
+  return { ...h, reserve, source, sdk, disposed, point, west, invoke: spy };
+}
+
+test("a focused template gesture crosses registration once and still waits for actual confirmation", async () => {
+  const h = duringActivation();
+  const opening = h.reserve()!;
+  const pending = h.invoke();
+  const sibling = fixture();
+  opening.attach(sibling.client as never, "file:///east");
+  sibling.initialize();
+  expect(h.sdk).not.toHaveBeenCalled();
+  opening.attach(h.client as never, h.west);
+  h.initialize();
+  expect(h.disposed).not.toHaveBeenCalled();
+  // The host can still select both while a previous call is pending.
+  expect(await h.invoke()).toBeUndefined();
+  h.wrapped.initialize({ hoverProvider: true }, selector);
+  expect(h.deliver).not.toHaveBeenCalled();
+  h.publish();
+  expect(await pending).toEqual({ contents: "current" });
+  expect(h.sdk).toHaveBeenCalledExactlyOnceWith(h.document, h.point, expect.anything());
+  expect(h.deliver).toHaveBeenCalledOnce();
+  opening.dispose();
+  expect(h.disposed).toHaveBeenCalledOnce();
+  expect(await h.hover()).toEqual({ contents: "current" });
+  expect(h.deliver).toHaveBeenCalledTimes(2);
+  h.wrapped.clear();
+  sibling.wrapped.clear();
+});
+
+test.each(["cancel", "same-buffer", "away", "policy", "topology", "edit", "stop", "expiry"] as const)(
+  "a gesture taken before client startup can't survive %s", async mode => {
+    const h = duringActivation();
+    const opening = h.reserve()!;
+    opening.attach(h.client as never, h.west);
+    vi.useFakeTimers();
+    try {
+      const pending = h.invoke();
+      switch (mode) {
+        case "cancel": h.source.cancel(); break;
+        case "same-buffer":
+          h.recorded.fireDocumentClosed(h.document);
+          h.recorded.fireDocumentOpened(h.document);
+          break;
+        case "away":
+          h.recorded.fireActiveTextEditorChanged(null);
+          h.recorded.fireActiveTextEditorChanged({ document: h.document });
+          break;
+        case "policy": h.recorded.fireConfigurationChanged("aurelia.activationMode"); break;
+        case "topology": h.recorded.fireWorkspaceFoldersChanged(); break;
+        case "edit": h.recorded.fireDocumentChanged(h.document); break;
+        case "stop": opening.dispose(); break;
+        case "expiry": await vi.runAllTimersAsync(); break;
+      }
+      expect(await pending).toBeUndefined();
+      h.initialize();
+      h.wrapped.initialize({ hoverProvider: true }, selector);
+      h.publish();
+      expect(h.sdk).not.toHaveBeenCalled();
+      expect(h.disposed).toHaveBeenCalledOnce();
+      expect(await h.hover()).toEqual({ contents: "current" });
+    } finally {
+      h.wrapped.clear();
+      opening.dispose();
+      vi.useRealTimers();
+    }
+  },
+);
+
+test("no wait for disabled folders, plain HTML in Auto, competing owners or alternative servers", () => {
+  expect(duringActivation("off").reserve()).toBeUndefined();
+  expect(duringActivation("auto", "<p>text</p>").reserve()).toBeUndefined();
+  const h = duringActivation();
+  h.vscode.workspace.workspaceFolders!.push({ index: 1, name: "src", uri: h.vscode.Uri.parse("file:///west/src") });
+  expect(h.reserve()).toBeUndefined();
+  vi.stubEnv("AURELIA_LS_SERVER_PATH", "custom");
+  try {
+    expect(duringActivation().reserve()).toBeUndefined();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
