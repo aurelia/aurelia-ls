@@ -803,15 +803,20 @@ export class ProjectModuleResolver {
     moduleSpecifier: string,
     containingFile: string,
   ): LinkedPackageResolutionContext | null {
-    const knownPackage = this.knownLinkedPackageContaining(containingFile);
-    if (
-      knownPackage != null
-      && (
-        moduleSpecifier.startsWith('#')
-        || moduleSpecifier === knownPackage.packageInstance.name
-        || moduleSpecifier.startsWith(`${knownPackage.packageInstance.name}/`)
-      )
-    ) {
+    // Only imports and self-references can use the containing package.
+    // Avoid acquiring the importer's physical ancestry for unrelated misses.
+    // A possible self name is not an owner: nesting and ties still require
+    // selection across every known link before testing the actual winner.
+    const addresses = (link: KnownLinkedPackage) => moduleSpecifier.startsWith('#')
+      || moduleSpecifier === link.packageInstance.name
+      || moduleSpecifier.startsWith(link.packageInstance.name + '/');
+    let knownPackage: KnownLinkedPackage | null = null;
+    for (const link of this.knownLinkedPackages.values()) {
+      if (!addresses(link)) continue;
+      knownPackage = this.knownLinkedPackageContaining(containingFile);
+      break;
+    }
+    if (knownPackage && addresses(knownPackage)) {
       return {
         packageName: knownPackage.packageInstance.name,
         logicalPackageRoot: knownPackage.logicalPackageRoot,

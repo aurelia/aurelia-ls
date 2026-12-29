@@ -883,3 +883,21 @@ function linkDirectory(target: string, link: string): void {
   mkdirSync(path.dirname(link), { recursive: true });
   symlinkSync(target, link, process.platform === 'win32' ? 'junction' : 'dir');
 }
+
+test('a known link does not require the physical importer of an unrelated relative miss', () => {
+  const fixture = linkedPackageFixture();
+  const { resolver, readScope, generation } = capturedResolver(fixture.appRoot, 'irrelevant-link');
+  expect(resolver.resolveModuleName(PACKAGE_NAME, fixture.containingFile).kind)
+    .toBe(ProjectModuleResolutionKind.LinkedSource);
+  const importer = path.join(fixture.appRoot, 'src', 'pages', 'summary.ts');
+  const winner = path.join(path.dirname(importer), 'card.ts');
+  writeText(importer, 'import { Card } from "./card";');
+  expect(resolver.resolveModuleName('./card', importer).resolvedModule).toBeUndefined();
+  expect(readEvidence(readScope).some(read => read.kind === SemanticRuntimeProjectInputReadKind.Realpath
+    && read.path === importer)).toBe(false);
+  writeText(winner, 'export class Card {}');
+  expect(generation.validateRegisteredInputValues().isCurrent).toBe(false);
+  const next = capturedResolver(fixture.appRoot, 'new-winner');
+  expect(next.resolver.resolveModuleName('./card', importer).resolvedModule?.resolvedFileName)
+    .toBe(winner.replaceAll('\\', '/'));
+});
