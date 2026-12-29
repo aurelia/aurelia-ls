@@ -997,7 +997,7 @@ export class RuntimeControllerCreationMaterializer {
     if (creation.creationKind === RuntimeControllerCreationKind.TemplateController) {
       return;
     }
-    const sites = readControllerActivationViewFactoryResolveSites(this.publication, definition);
+    const sites = readControllerActivationViewFactoryResolveSites(this.publication, definition, frame.productHandle);
     sites.forEach((site, index) => {
       const publication = this.controllerIssuePublisher.publish(
         `${creation.local}:controller-issue:view-factory-provider:${index}`,

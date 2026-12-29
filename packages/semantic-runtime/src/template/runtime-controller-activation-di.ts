@@ -9,7 +9,7 @@ import {
   SourceSpanAddress,
   SourceSpanRole,
 } from '../kernel/address.js';
-import type { AddressHandle } from '../kernel/handles.js';
+import type { AddressHandle, ProductHandle } from '../kernel/handles.js';
 import type {
   KernelStoreRecord,
 } from '../kernel/store.js';
@@ -55,6 +55,7 @@ export interface ControllerActivationImportBindings {
 export function readControllerActivationViewFactoryResolveSites(
   publication: KernelPublicationContext,
   definition: CustomElementDefinition | CustomAttributeDefinition,
+  controller: ProductHandle,
 ): readonly RuntimeControllerActivationDiSite[] {
   const targetTypeProductHandle = definition.target.targetType?.productHandle ?? null;
   const shape = targetTypeProductHandle == null
@@ -75,7 +76,7 @@ export function readControllerActivationViewFactoryResolveSites(
       ? readClassActivationViewFactoryResolveSites(
         publication,
         definitionSourceFile.handle,
-        definition.name,
+        controller,
         declaration,
       )
       : []
@@ -85,7 +86,7 @@ export function readControllerActivationViewFactoryResolveSites(
 function readClassActivationViewFactoryResolveSites(
   publication: KernelPublicationContext,
   sourceFileAddressHandle: AddressHandle,
-  definitionName: string,
+  controller: ProductHandle,
   declaration: ts.ClassDeclaration,
 ): readonly RuntimeControllerActivationDiSite[] {
   const sourceFile = declaration.getSourceFile();
@@ -96,11 +97,11 @@ function readClassActivationViewFactoryResolveSites(
       continue;
     }
     if (ts.isPropertyDeclaration(member) && member.initializer != null) {
-      visitActivationNode(publication, sourceFileAddressHandle, sourceFile, bindings, definitionName, member.initializer, sites);
+      visitActivationNode(publication, sourceFileAddressHandle, sourceFile, bindings, controller, member.initializer, sites);
       continue;
     }
     if (ts.isConstructorDeclaration(member) && member.body != null) {
-      visitActivationNode(publication, sourceFileAddressHandle, sourceFile, bindings, definitionName, member.body, sites);
+      visitActivationNode(publication, sourceFileAddressHandle, sourceFile, bindings, controller, member.body, sites);
     }
   }
   return sites;
@@ -111,7 +112,7 @@ function visitActivationNode(
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
   bindings: ControllerActivationImportBindings,
-  definitionName: string,
+  controller: ProductHandle,
   node: ts.Node,
   sites: RuntimeControllerActivationDiSite[],
 ): void {
@@ -119,10 +120,10 @@ function visitActivationNode(
     return;
   }
   if (ts.isCallExpression(node) && isResolveIViewFactoryCall(node, bindings)) {
-    sites.push(sourceSiteForNode(publication, sourceFileAddressHandle, sourceFile, definitionName, node));
+    sites.push(sourceSiteForNode(publication, sourceFileAddressHandle, sourceFile, controller, node));
   }
   ts.forEachChild(node, (child) =>
-    visitActivationNode(publication, sourceFileAddressHandle, sourceFile, bindings, definitionName, child, sites)
+    visitActivationNode(publication, sourceFileAddressHandle, sourceFile, bindings, controller, child, sites)
   );
 }
 
@@ -149,14 +150,16 @@ function sourceSiteForNode(
   publication: KernelPublicationContext,
   sourceFileAddressHandle: AddressHandle,
   sourceFile: ts.SourceFile,
-  definitionName: string,
+  controller: ProductHandle,
   node: ts.Node,
 ): RuntimeControllerActivationDiSite {
   const start = node.getStart(sourceFile);
   const end = node.end;
+  // Multiple activations can report the same source span. Each publishes
+  // its own record; diagnostic presentation groups by source, not handle.
   const handle = publication.handles.address([
     'runtime-controller-activation-di',
-    localKeyPart(definitionName),
+    localKeyPart(controller),
     localKeyPart(sourceFile.fileName),
     start,
     end,
