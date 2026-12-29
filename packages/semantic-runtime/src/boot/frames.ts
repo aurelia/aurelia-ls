@@ -208,6 +208,13 @@ export class ProjectBootFrame {
     return (owner === undefined ? this.sourceOwnership : owner)?.admissionForHostPath(fileName) ?? null;
   }
 
+  /** Boot membership, workspace package owners and configuration behind module resolution. */
+  sharesModuleLayout(other: ProjectBootFrame): boolean {
+    return this.sourceFiles === other.sourceFiles
+      && this.workspacePackageSources === other.workspacePackageSources
+      && this.observedRevision === other.observedRevision;
+  }
+
   requireCurrent(): void {
     this.inputGeneration.requireCurrent();
   }

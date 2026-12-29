@@ -266,7 +266,11 @@ export class EvaluationPackageSourceResolver {
     return null;
   }
 
-  /** Read resolver-owned provenance without performing new host reads. */
+  /** Only the completed index, never the resolver or its host caches. */
+  get origins(): Pick<EvaluationPackageOriginIndex, 'read'> {
+    return this.originIndex;
+  }
+
   originForModulePath(modulePath: string): ResolvedEvaluationModuleOrigin | null {
     return this.originIndex.read(modulePath);
   }

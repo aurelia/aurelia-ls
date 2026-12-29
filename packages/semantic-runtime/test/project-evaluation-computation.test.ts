@@ -46,6 +46,57 @@ afterEach(() => {
 });
 
 describe('reusable project evaluation computations', () => {
+  test('renews links without sharing HTML exports, invocation arguments or dynamic imports', async () => {
+    const { runtime, project, root } = await createEvaluationRuntime();
+    const inputs = runtime.workspace.projectInputAuthority;
+    const acquire = () => runtime.projectEvaluations.acquire(
+      project.forInputGeneration(inputs.capture(project)), aureliaAppProjectEvaluationProfile,
+    );
+    writeFileSync(path.join(root, 'entry.ts'), [
+      "import view from './view.html'; import './other.html';",
+      'function capture(x: unknown) { return x; }',
+      'export const copy = capture({ view });',
+      "export const selection = view === 'old' ? 1 : 2;",
+      "export const late = import('./view.html');",
+    ].join('\n'));
+    const asset = path.join(root, 'view.html');
+    writeFileSync(asset, 'old');
+    const before = acquire();
+    const historic = before.forkSession();
+    const check = (session: StaticProjectEvaluationResult, text: string) => {
+      const entry = session.readEvaluatedSources().find(s => s.admission.path === 'entry.ts')!;
+      const invocation = entry.evaluation.invocations.find(row => row.node.getText().startsWith('capture('))!;
+      const arg = invocation.argumentList.exactEvidence()?.[0]?.value;
+      if (arg?.kind !== EvaluationValueKind.Object) throw new Error('Expected captured argument.');
+      expect(arg.properties.get('view')?.value).toMatchObject({ value: text });
+      const late = evaluatedBinding(session, 'entry.ts', 'late');
+      if (late.kind !== EvaluationValueKind.Promise) throw new Error('Expected dynamic import.');
+      const ns = late.settlement.evidence.value;
+      if (ns.kind !== EvaluationValueKind.ModuleNamespace) throw new Error('Expected module namespace.');
+      expect(ns.exportEntries.get('default')?.value).toMatchObject({ value: text });
+      expect(entry.evaluation.environment.readValue('selection')).toMatchObject({ value: text === 'old' ? 1 : 2 });
+    };
+    check(historic, 'old');
+    writeFileSync(asset, 'new');
+    inputs.advance();
+    const after = acquire();
+    expect(before.generation.isCurrent()).toBe(false);
+    expect(after.kind).toBe(StaticProjectEvaluationAcquisitionKind.Computed);
+    check(after.forkSession(), 'new');
+    check(historic, 'old');
+    expect(after.readBaseline().profile.sourceHost.moduleResolutions.calls).toBe(0);
+    expect(after.readBaseline().readUnresolvedModules()).toHaveLength(1);
+    const other = path.join(root, 'other.html');
+    writeFileSync(other, 'added');
+    const added = acquire().readBaseline();
+    expect(added.readUnresolvedModules()).toHaveLength(0);
+    expect(added.profile.sourceHost.moduleResolutions.calls).toBeGreaterThan(0);
+    rmSync(other);
+    expect(acquire().readBaseline().readUnresolvedModules()).toHaveLength(1);
+    runtime.projectEvaluations.retireAll();
+    expect(acquire().readBaseline().profile.sourceHost.moduleResolutions.calls).toBeGreaterThan(0);
+  }, 30_000);
+
   test.each(['retire evaluator', 'advance frame', 'advance ambient frame'])(
     'a synchronous input pull cannot validate its own interrupted generation: %s',
     async (operation) => {

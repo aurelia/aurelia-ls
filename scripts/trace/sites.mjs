@@ -58,8 +58,10 @@ export const sites = new Map(Object.entries({
   'evaluation/module-graph': `
     module-graph.readEvaluationModuleRecord`,
   'evaluation/module-host': `
-    FileSystemEvaluationModuleSourceHost.readSourceFile FileSystemEvaluationModuleSourceHost.resolveModuleSpecifier`,
+    FileSystemEvaluationModuleSourceHost.readSourceFile FileSystemEvaluationModuleSourceHost.resolveModuleSpecifier
+    FileSystemEvaluationModuleSourceHost.readLinkedHtml`,
   'evaluation/project-evaluation': `
+    StaticProjectEvaluationFrame.buildGraph StaticProjectEvaluationFrame.renewGraph
     StaticProjectEvaluationGeneration.readBaseline StaticProjectEvaluationAccess.forkSession
     project-evaluation.measureStaticProjectEvaluationPhase
     StaticProjectEvaluationComputationService.acquire

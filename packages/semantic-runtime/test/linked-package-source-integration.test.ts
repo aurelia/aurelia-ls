@@ -25,6 +25,58 @@ afterEach(() => {
 });
 
 describe('linked package source integration', () => {
+  test('an imported HTML value can independently steer linked package resolution', async () => {
+    const root = temporaryRoot();
+    const app = path.join(root, 'app');
+    const kit = path.join(root, 'kit');
+    const layout = path.join(app, 'layout.html');
+    const setLayout = (source: string) => writeJson(layout, { compilerOptions: { rootDir: '../kit/' + source } });
+    writeJson(path.join(app, 'package.json'), { name: 'desk', type: 'module' });
+    writeJson(path.join(app, 'tsconfig.json'), {
+      compilerOptions: { module: 'ESNext', moduleResolution: 'Bundler', target: 'ES2022' },
+      files: ['entry.ts'],
+    });
+    writeText(path.join(app, 'entry.ts'), [
+      "import view from './view.html'; import layout from './layout.html';",
+      "import { marker } from '@local/aurelia-kit';",
+      'export const selected = marker; export const payload = layout;',
+    ].join('\n'));
+    const asset = path.join(app, 'view.html');
+    writeText(asset, 'a');
+    setLayout('red');
+    writeJson(path.join(kit, 'package.json'), {
+      name: '@local/aurelia-kit', version: '1.0.0', type: 'module', types: 'dist/types/index.d.ts',
+      exports: { '.': { types: './dist/types/index.d.ts' } }, dependencies: { aurelia: '2.0.0' },
+    });
+    writeJson(path.join(kit, 'tsconfig.json'), {
+      extends: '../app/layout.html', compilerOptions: { declarationDir: 'dist/types' },
+    });
+    for (const color of ['red', 'sky']) writeText(path.join(kit, color, 'index.ts'), "export const marker = '" + color + "';");
+    linkDirectory(kit, path.join(app, 'node_modules', '@local', 'aurelia-kit'));
+    const runtime = await createSemanticRuntime({
+      workspaceRoot: app, projects: [{ projectKey: 'app', rootDir: app,
+        sourceFiles: [{ path: 'entry.ts', role: SourceFileRole.AppSource }] }],
+    });
+    const project = runtime.workspace.projects[0]!;
+    const inputs = runtime.workspace.projectInputAuthority;
+    const check = (color: string) => {
+      const baseline = runtime.projectEvaluations.acquire(
+        project.forInputGeneration(inputs.capture(project)), aureliaAppProjectEvaluationProfile,
+      ).readBaseline();
+      const entry = baseline.readEvaluatedSources().find(s => s.admission.path === 'entry.ts')!;
+      expect(entry.evaluation.environment.readValue('selected')).toMatchObject({ value: color });
+      expect(baseline.sources.find(s => s.packageOrigin)?.packageOrigin?.packageRelativePath).toBe(color + '/index.ts');
+      return baseline.profile.sourceHost.moduleResolutions.calls;
+    };
+    expect(check('red')).toBeGreaterThan(0);
+    writeText(asset, 'b');
+    expect(check('red')).toBe(0);
+    setLayout('sky');
+    expect(check('sky')).toBeGreaterThan(0);
+    writeText(asset, 'a');
+    expect(check('sky')).toBe(0);
+  }, 30_000);
+
   test('shares exact linked-source resolution while keeping evaluator admission and authored ownership separate', async () => {
     const root = temporaryRoot();
     const appRoot = path.join(root, 'app');

@@ -123,6 +123,26 @@ export class EvaluationModuleGraph {
       ?.get(evaluationModuleResolutionEdgeKey(moduleSpecifier, resolutionMode)) ?? null;
   }
 
+  /** A fresh graph with updated default-string exports. Never edit a graph
+   * retained by an older evaluator or one of its runtime-host closures. */
+  withHtmlSources(sources: ReadonlyMap<ts.SourceFile, ts.SourceFile>): EvaluationModuleGraph {
+    const next = new EvaluationModuleGraph();
+    for (const record of this.modules.values()) {
+      const file = sources.get(record.sourceFile);
+      if (file == null) {
+        next.addModule(record);
+        continue;
+      }
+      const updated = readEvaluationModuleRecord(file, record.moduleKey);
+      if (updated.imports.length || updated.exports.some(e => e.moduleSpecifier != null)) {
+        throw new Error('Generated HTML gained a module edge.');
+      }
+      next.addModule(updated);
+    }
+    for (const [key, edges] of this.resolvedEdges) next.resolvedEdges.set(key, new Map(edges));
+    return next;
+  }
+
   /** Read all known module records in insertion order. */
   readModules(): readonly EvaluationModuleRecord[] {
     return [...this.modules.values()];

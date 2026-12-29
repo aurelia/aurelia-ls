@@ -25,6 +25,7 @@ import {
 } from '../kernel/computation-lifecycle.js';
 import type { ProductHandle } from '../kernel/handles.js';
 import type {
+  SemanticRuntimeProjectInputRead,
   SemanticRuntimeProjectInputReadScope,
 } from '../kernel/project-input.js';
 import {
@@ -45,7 +46,7 @@ import type {
 import {
   buildEvaluationModuleGraphForEntries,
   FileSystemEvaluationModuleSourceHost,
-  type EvaluationModuleGraphBuildResult,
+  EvaluationModuleGraphBuildResult,
   type EvaluationModuleSourceHostProfile,
   type EvaluationModuleResolutionPolicy,
   type EvaluationModuleResolutionOpen,
@@ -846,6 +847,7 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
   private readonly authoritiesByLocus = new Map<string, StaticProjectEvaluationAuthority>();
   private readonly ambientAuthoritiesByProject = new Map<string, StaticEvaluationAmbientGlobalAuthority>();
   private readonly profilesByKey = new Map<string, StaticProjectEvaluationComputationProfile<unknown>>();
+  private readonly graphs = new WeakMap<StaticProjectEvaluationGeneration<unknown>, EvaluationLinks>();
   // No second owner of syntax: these sources already belong to this exact generation.
   private readonly sourcesByGeneration = new WeakMap<StaticProjectEvaluationGeneration<unknown>, readonly StaticProjectEvaluationSourceResult[]>();
   private readonly replacementProofs = new WeakMap<object, {
@@ -1034,7 +1036,7 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
     );
   }
 
-  /** Only evaluator syntax may cross a replacement. Never borrow resolution, values or input evidence. */
+  /** Syntax alone suffices when a replacement must resolve links from scratch. */
   private priorSyntax(authority: StaticProjectEvaluationAuthority): ReadonlyMap<string, ts.SourceFile> | undefined {
     const incumbent = authority.committedGeneration();
     if (incumbent == null) return undefined;
@@ -1058,7 +1060,12 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
     try {
       run.guardCurrent(project.inputGeneration.currentnessGuardKey, project.inputGeneration);
       const preparation = profile.prepare();
-      const result = observeSemanticRuntimePhase('static-evaluation', () => new StaticProjectEvaluationPass(this.priorSyntax(authority)).evaluateAndEmit(
+      const old = authority.committedGeneration();
+      const links: EvaluationLinkAttempt = {
+        previous: old != null && old.project.sharesModuleLayout(project)
+          ? this.graphs.get(old) : undefined,
+      };
+      const result = observeSemanticRuntimePhase('static-evaluation', () => new StaticProjectEvaluationPass(this.priorSyntax(authority), links).evaluateAndEmit(
         this.store,
         project,
         preparation.options,
@@ -1094,6 +1101,7 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
         preparation.context,
       );
       this.sourcesByGeneration.set(generation, result.sources);
+      if (links.next) this.graphs.set(generation, links.next);
       return new StaticProjectEvaluationAccess(
         generation,
         StaticProjectEvaluationAcquisitionKind.Computed,
@@ -1288,9 +1296,28 @@ export class StaticProjectEvaluationComputationService implements KernelStoreSid
   }
 }
 
+// A file can be both a generated HTML module and a resolver input. Keep
+// both obligations, in encounter order, even when they have the same path.
+type LinkInput = SemanticRuntimeProjectInputRead | { readonly htmlModuleKey: string };
+
+interface EvaluationLinks {
+  readonly build: EvaluationModuleGraphBuildResult;
+  readonly reads: readonly LinkInput[];
+  readonly origins: FileSystemEvaluationModuleSourceHost['origins'];
+  readonly policy: string;
+}
+
+interface EvaluationLinkAttempt {
+  readonly previous?: EvaluationLinks;
+  next?: EvaluationLinks;
+}
+
 /** Project-level static evaluation shared by Aurelia semantic passes. */
 export class StaticProjectEvaluationPass {
-  constructor(private readonly priorSyntax?: ReadonlyMap<string, ts.SourceFile>) {}
+  constructor(
+    private readonly priorSyntax?: ReadonlyMap<string, ts.SourceFile>,
+    private readonly links?: EvaluationLinkAttempt,
+  ) {}
 
   evaluate(
     project: ProjectBootFrame,
@@ -1341,7 +1368,7 @@ export class StaticProjectEvaluationPass {
       inputReadScope,
       ambientAccess,
       started,
-      this.priorSyntax,
+      this.priorSyntax, this.links,
     ).evaluate();
   }
 }
@@ -1350,6 +1377,10 @@ class StaticProjectEvaluationFrame {
   private readonly dataSnapshots = new StaticDataSnapshotPool();
   private readonly phases: StaticProjectEvaluationPhaseTiming[] = [];
   private readonly host: FileSystemEvaluationModuleSourceHost;
+  private readonly graphReads = new Map<string, LinkInput>();
+  private origins: FileSystemEvaluationModuleSourceHost['origins'];
+  private html = 0;
+  private missingHtml = false;
   private readonly runtimeHost: StaticEvaluationRuntimeHost;
   private readonly sources: StaticProjectEvaluationSourceResult[] = [];
   private readonly sourceResultsByModuleKey = new Map<string, StaticProjectEvaluationSourceResult>();
@@ -1364,13 +1395,22 @@ class StaticProjectEvaluationFrame {
     private readonly ambientAccess: StaticEvaluationAmbientGlobalAccess | null,
     private readonly started: number,
     priorSyntax?: ReadonlyMap<string, ts.SourceFile>,
+    private readonly links?: EvaluationLinkAttempt,
   ) {
+    const structural = links == null ? inputReadScope.host : project.inputGeneration.observedHost(read => {
+      this.graphReads.set(read.readKey, read);
+      inputReadScope.observe(read);
+    });
     this.host = FileSystemEvaluationModuleSourceHost.forProject(
-      this.project,
-      this.inputReadScope.host,
-      this.options.moduleResolutionPolicy,
-      priorSyntax,
+      project, structural, options.moduleResolutionPolicy, priorSyntax,
+      links == null ? undefined : (htmlModuleKey, file) => {
+        const text = inputReadScope.host.readFile(file);
+        if (text == null) this.missingHtml = true;
+        else this.graphReads.set('html:' + this.html++, { htmlModuleKey });
+        return text;
+      },
     );
+    this.origins = this.host.origins;
     const ambientGlobals = this.readAmbientGlobals();
     this.runtimeHost = withStaticEvaluationAmbientGlobals(this.options.runtimeHost, ambientGlobals);
   }
@@ -1397,7 +1437,7 @@ class StaticProjectEvaluationFrame {
     const build = measureStaticProjectEvaluationPhase(
       this.phases,
       'module-graph',
-      () => buildEvaluationModuleGraphForEntries(entryModuleKeys, this.host),
+      () => this.buildGraph(entryModuleKeys),
       (result) => result.graph.readModules().length,
     );
     const unresolvedByEntry = this.recordGraphOriginsAndUnresolvedModules(entryModuleKeys, build);
@@ -1423,6 +1463,58 @@ class StaticProjectEvaluationFrame {
     }, graphEvaluation.openValues, this.inputReadScope, this.ambientAccess == null
       ? []
       : [this.ambientAccess.generation], null, this.dataSnapshots);
+  }
+
+  private buildGraph(entries: readonly string[]): EvaluationModuleGraphBuildResult {
+    if (!this.links) return buildEvaluationModuleGraphForEntries(entries, this.host);
+    const policy = JSON.stringify([
+      this.host.moduleResolutionPolicy.admitSourceShippedPackageEntrypoints,
+      this.host.moduleResolutionPolicy.postTypeScriptRelativePathProbe,
+      this.host.moduleResolutionPolicy.externalPackageEntrypoints,
+      this.options.admittedSourceRoles,
+    ]);
+    const old = this.links.previous;
+    if (old?.policy === policy) {
+      const next = this.renewGraph(old);
+      if (next != null) {
+        this.links.next = next;
+        this.origins = next.origins;
+        return next.build;
+      }
+    }
+    const build = buildEvaluationModuleGraphForEntries(entries, this.host);
+    if (this.html && !this.missingHtml) {
+      this.links.next = { build, policy, origins: this.origins, reads: [...this.graphReads.values()] };
+    }
+    return build;
+  }
+
+  private renewGraph(old: EvaluationLinks): EvaluationLinks | null {
+    const current = this.project.inputGeneration;
+    const reads: LinkInput[] = [];
+    const body = current.createReadScope('static-evaluation:html');
+    const replacements = new Map<ts.SourceFile, ts.SourceFile>();
+    for (const prior of old.reads) {
+      if ('htmlModuleKey' in prior) {
+        const before = old.build.graph.readModule(prior.htmlModuleKey)?.sourceFile;
+        if (before == null) return null;
+        const after = this.host.readLinkedHtml(prior.htmlModuleKey, body.host, before);
+        if (after == null) return null;
+        if (before !== after) replacements.set(before, after);
+        reads.push(prior);
+      } else {
+        const read = current.tryRebaseRead(prior);
+        if (read == null) return null;
+        reads.push(read);
+      }
+    }
+    // Only a complete match can supply inputs for execution and publication.
+    current.requireCurrent();
+    for (const read of reads) if (!('htmlModuleKey' in read)) this.inputReadScope.observe(read);
+    for (const read of body.readRegisteredInputs()) this.inputReadScope.observe(read);
+    const graph = old.build.graph.withHtmlSources(replacements);
+    const build = new EvaluationModuleGraphBuildResult(graph, old.build.unresolvedModules);
+    return { build, reads, policy: old.policy, origins: old.origins };
   }
 
   private indexProjectAdmissions(): void {
@@ -1485,7 +1577,7 @@ class StaticProjectEvaluationFrame {
         null,
         unresolvedByEntry.get(graphModuleKey) ?? [],
         this.originsForModule(graphModuleKey),
-        this.host.readPackageOrigin(graphModuleKey),
+        this.origins.read(graphModuleKey),
       ));
       return;
     }
@@ -1498,7 +1590,7 @@ class StaticProjectEvaluationFrame {
           this.project,
           this.admissionsByModuleKey,
           seam,
-          this.host.readPackageOrigin(seam.sourceFile.fileName),
+          this.origins.read(seam.sourceFile.fileName),
         )
       );
     }
@@ -1509,7 +1601,7 @@ class StaticProjectEvaluationFrame {
       evaluation,
       unresolvedByEntry.get(graphModuleKey) ?? [],
       this.originsForModule(graphModuleKey),
-      this.host.readPackageOrigin(graphModuleKey),
+      this.origins.read(graphModuleKey),
       graphRecord.imports.flatMap(({ localName, moduleSpecifier, resolutionMode }) => {
         if (localName == null) return [];
         const targetModuleKey = graph.readLinkedModule(graphRecord.moduleKey, moduleSpecifier, resolutionMode);
@@ -1534,7 +1626,7 @@ class StaticProjectEvaluationFrame {
         null,
         unresolvedByEntry.get(entry.moduleKey) ?? [],
         this.originsForModule(entry.moduleKey),
-        this.host.readPackageOrigin(entry.moduleKey),
+        this.origins.read(entry.moduleKey),
       ));
     }
   }
@@ -1591,7 +1683,7 @@ class StaticProjectEvaluationFrame {
       this.kernelEmitter.store,
       this.project,
       sourceFile,
-      this.host.readPackageOrigin(graphModuleKey),
+      this.origins.read(graphModuleKey),
     );
     indexSourceAdmission(this.admissionsByModuleKey, this.project, admitted);
     this.admissionsByModuleKey.set(graphModuleKey, admitted);

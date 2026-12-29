@@ -53,7 +53,7 @@ export function evaluationModuleKey(rootDir: string, modulePath: string): string
   return evaluationModuleHostPathKey(absolute);
 }
 
-/** Identity-mode-aware origin index scoped to one exact evaluator/input generation. */
+/** Identity-mode-aware origins scoped to one exact module-resolution proof. */
 export class EvaluationPackageOriginIndex {
   private readonly originsByModulePath = new Map<string, ResolvedEvaluationModuleOrigin>();
 

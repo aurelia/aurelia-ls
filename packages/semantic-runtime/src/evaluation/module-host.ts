@@ -331,12 +331,13 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     inputHost: SemanticRuntimeProjectInputHost,
     policy?: EvaluationModuleResolutionPolicy,
     priorSyntax?: ReadonlyMap<string, ts.SourceFile>,
+    readHtml?: (moduleKey: string, path: string) => string | undefined,
   ): FileSystemEvaluationModuleSourceHost {
     return new FileSystemEvaluationModuleSourceHost(
       project.rootDir, inputHost, project.compilerOptions.options, policy, project.authoredSources,
       fileName => project.compilerOptions.optionsForFile(fileName),
       (root, file) => project.workspacePackageSource(root, file),
-      priorSyntax,
+      priorSyntax, readHtml,
     );
   }
 
@@ -354,6 +355,7 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     sourceOptions?: (fileName: string) => ts.CompilerOptions,
     workspacePackageSource?: ProjectBootFrame['workspacePackageSource'],
     private readonly priorSyntax?: ReadonlyMap<string, ts.SourceFile>,
+    private readonly readHtml?: (moduleKey: string, path: string) => string | undefined,
   ) {
     this.fileSystem = new CachedEvaluationModuleHostFileSystem(inputHost);
     this.projectModules = new ProjectModuleResolver(
@@ -384,22 +386,49 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     }
     this.sourceFileCacheMisses += 1;
     const readStarted = performance.now();
-    const text = this.fileSystem.readFile(absolute);
+    // Only the value fed to assetModuleText may change. A resolver that
+    // also reads this path (e.g. config extends) uses the normal host.
+    const text = this.readHtml && path.extname(absolute).toLowerCase() === '.html'
+      ? this.readHtml(moduleKey, absolute)
+      : this.fileSystem.readFile(absolute);
     this.sourceFileReadMilliseconds += performance.now() - readStarted;
     if (text == null) {
       this.missingSourceFiles += 1;
       this.sourceFileCache.set(normalized, null);
       return null;
     }
+    const sourceFile = this.parseSource(absolute, text);
+    this.sourceFileCache.set(normalized, sourceFile);
+    return sourceFile;
+  }
+
+  /** Replay only a reached HTML value, never a resolution probe. A changed
+   * package mode independently vetoes the link proof before it can commit. */
+  readLinkedHtml(moduleKey: string, input: SemanticRuntimeProjectInputHost, previous: ts.SourceFile): ts.SourceFile | null {
+    const absolute = this.toAbsolutePath(moduleKey);
+    this.sourceFileCacheMisses++;
+    const start = performance.now();
+    const text = input.readFile(absolute);
+    this.sourceFileReadMilliseconds += performance.now() - start;
+    if (text == null) {
+      this.missingSourceFiles++;
+      return null;
+    }
+    return this.parseSource(absolute, text, previous);
+  }
+
+  private parseSource(absolute: string, text: string, linked?: ts.SourceFile): ts.SourceFile {
     this.sourceBytes += text.length;
     const assetText = assetModuleText(absolute, text);
     const moduleText = assetText ?? text;
     const parseStarted = performance.now();
     // These are evaluator-only trees, never Program inputs. Read content and package mode
     // under this receipt first. Exact path spelling also fixes ScriptKind and asset lowering.
-    const impliedNodeFormat = this.projectModules.getImpliedNodeFormatForFile(absolute);
+    const impliedNodeFormat = linked == null
+      ? this.projectModules.getImpliedNodeFormatForFile(absolute)
+      : linked.impliedNodeFormat;
     // Match TypeScript fileName separators without merging case-distinct paths.
-    const previous = this.priorSyntax?.get(normalized);
+    const previous = linked ?? this.priorSyntax?.get(normalizeModuleKey(absolute));
     const sourceFile = previous != null
       && previous.text === moduleText
       && previous.impliedNodeFormat === impliedNodeFormat
@@ -413,7 +442,6 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
         );
     if (sourceFile === previous) this.reusedSyntaxFiles++;
     this.sourceFileParseMilliseconds += performance.now() - parseStarted;
-    this.sourceFileCache.set(normalized, sourceFile);
     return sourceFile;
   }
 
@@ -436,6 +464,8 @@ export class FileSystemEvaluationModuleSourceHost implements EvaluationModuleSou
     this.moduleResolutionMilliseconds += performance.now() - started;
     return resolved;
   }
+
+  get origins() { return this.packageSources.origins; }
 
   /** Read resolver-owned package provenance for one reached logical or physical module without new host reads. */
   readPackageOrigin(moduleKey: string): ResolvedEvaluationModuleOrigin | null {
