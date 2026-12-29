@@ -128,6 +128,7 @@ import {
   readSemanticApplicationTopologySummary,
   readSemanticTemplateDocumentOwnership,
   readComponentTemplateOwnership,
+  readCompiledTemplateFeatures,
   type SemanticApplicationTopologyResult,
   type SemanticTemplateDocumentOwnershipResult,
 } from './app-topology.js';
@@ -630,7 +631,8 @@ interface MountedCursorProposal {
  * do ordinary acquisition with a hint about the first input to recheck. */
 type DocumentPreflight = { readonly incumbent: ProjectBootFrame } | { readonly recheck: readonly string[] };
 
-type CacheProjection = 'editor-symbols' | 'compact-ownership' | 'editor-ownership' | 'project-references' | 'editor-limitations' | 'editor-inventory';
+type CacheProjection = 'editor-symbols' | 'compact-ownership' | 'editor-ownership'
+  | 'project-references' | 'editor-limitations' | 'editor-inventory' | 'task-availability';
 
 interface SemanticRuntimeQueryClaimInput extends AnalysisClaimInputs {
   readonly inquiryProfile: SemanticRuntimeInquiryProfile;
@@ -2046,16 +2048,26 @@ export class SemanticRuntime {
     const plan = this.documentRuntimePlan(selected, canonicalRequest, cachePreflightValidationScope);
     const compact = request.kind === SemanticAppQueryKind.TemplateDocumentOwnership
       && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact);
-    const editorTopology = inquiryProfile === 'lsp-cursor' && request.appRetention === 'retain-app'
+    const features = inquiryProfile === 'mcp-orientation' && request.projectKey === plan.project.projectKey
+      && request.kind === SemanticAppQueryKind.TemplateDocumentOwnership && request.detail === SemanticRuntimeDetail.Handles
+      && request.sourceFile == null && request.sourceFilePath == null;
+    const compilerTopology = (inquiryProfile === 'lsp-cursor' || features) && request.appRetention === 'retain-app'
       && plan.analysisDepth === SemanticAppAnalysisDepth.RuntimeTopology
       && plan.applicationEntrypointPolicy === SemanticApplicationEntrypointPolicy.RequireSingleGraph
       && plan.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
       && !plan.includeAuthoringTemplates && !plan.includeCompilerOccurrencePrecedents
       && plan.nominatedEntry == null && plan.conventionTransformAdmissions.length === 0;
-    const explorer = editorTopology && request.projectKey === plan.project.projectKey
+    const explorer = compilerTopology && request.projectKey === plan.project.projectKey
       && request.sourceFile == null && request.sourceFilePath == null;
     const projectReview = explorer && request.kind === SemanticAppQueryKind.AnalysisLimitations && request.page?.cursor == null;
-    const inventory = explorer && request.kind === SemanticAppQueryKind.ResourceInventory && request.includeTypeSurfaces === false;
+    const inventory = explorer && (features
+      || request.kind === SemanticAppQueryKind.ResourceInventory && request.includeTypeSurfaces === false);
+    const contract = inquiryProfile === 'mcp-orientation' && request.projectKey === plan.project.projectKey
+      && request.kind === SemanticAppQueryKind.TemplateResourceAvailability && request.appRetention === 'retain-app'
+      && request.includeTypeSurfaces === true && request.templateResourceScopeIdentityKey == null
+      && request.authoringTemplateSourceFiles == null && request.authoringTemplateLimit == null
+      && plan.includeAuthoringTemplates && plan.authoringTemplateSourceFiles.length === 1
+      && plan.authoringTemplateSourceFiles[0] === canonicalRequest.cursor?.filePath;
     // An open script's Outline asks for the project's converged definitions,
     // including the actual checker-backed bindable detail. It doesn't need
     // expression work in every other component's template.
@@ -2076,7 +2088,7 @@ export class SemanticRuntime {
       && request.authoringTemplateSourceFiles == null && request.authoringTemplateLimit == null
       && (request.detail == null || request.detail === SemanticRuntimeDetail.Compact);
     const app = this.readAppCachePreflight(plan, cachePreflightValidationScope,
-      compact && editorTopology ? 'editor-ownership' : compact ? 'compact-ownership'
+      contract ? 'task-availability' : compact && compilerTopology ? 'editor-ownership' : compact ? 'compact-ownership'
         : projectReview ? 'editor-limitations'
         : inventory ? 'editor-inventory'
         : symbols ? 'editor-symbols'
@@ -2095,7 +2107,7 @@ export class SemanticRuntime {
     // A cold inventory needs the complete mounted compiler, not a rendered
     // application. A review can consume an already admitted catalog only
     // when the configuration excludes every candidate, even suppressed ones.
-    if ((!compact && !inventory && !projectReview) || !editorTopology || app.cachedApp
+    if ((!compact && !inventory && !projectReview) || !compilerTopology || app.cachedApp
       // Leave valid but incompatible shapes to normal app replacement.
       // A revoked incumbent after editing is *not* such an app.
       || [...this.appsByCacheKey.values()].some(candidate =>
@@ -2143,6 +2155,11 @@ export class SemanticRuntime {
       // Pair the new subject with at most one recent standalone, not the
       // entire editing history. Never use a writer as an authorized subject.
       const { authoringFiles } = scope;
+      // Keep a saved file and its first peer local. If prior contributions cannot
+      // carry, repeatedly widening across new callers would rebuild each prefix.
+      // Give a third distinct subject the ordinary full application instead.
+      if (query.savedDocument && !authoringFiles.length && scope.files.length >= 2
+        && !incumbent.templates.reusableContributions && !scope.files.includes(file)) return plan;
       const last = authoringFiles.length === 1 ? authoringFiles[0]
         : this.lastDocumentByGeneration.get(previous.computationAuthority);
       const keep = last && last !== file && authoringFiles.includes(last)
@@ -2221,7 +2238,7 @@ export class SemanticRuntime {
   }
 
   /** Repeat the ordinary named selection against a live app, without acquiring inputs.
-   * Reuse the ordinary coverage test for another file, never an editor-only scope. */
+   * Reuse only a covered task document or an ordinary compatible application. */
   private taskDocumentProposal(request: SemanticRuntimeAppQueryRequest): DocumentProposal | null {
     const file = request.kind === SemanticAppQueryKind.TemplateCursorInfo
       ? request.cursor?.filePath : request.sourceFile?.filePath;
@@ -2246,18 +2263,18 @@ export class SemanticRuntime {
       request, semanticAppQueryCatalogRow(request.kind), 'mcp-orientation', undefined, { incumbent: frame },
     );
     if (plan.planningReads.length) return null;
-    // The full app can already include the second mounted template. Do not infer this
-    // from a filename or one matching component. Prove coverage in the issuing app.
+    // Name just this subject. A miss goes through ordinary acquisition and the
+    // complete incoming writer closure; a contributing writer is not a subject.
+    const canonicalRequest = bindProjectQueryPage(
+      this.pageIncarnation, frame, canonicalizeRuntimeAppQueryRequest(frame, request), request.pagePolicy,
+    ) as SemanticRuntimeAppQueryRequest;
+    const subject = editorTemplateSubject(plan, canonicalRequest);
+    const proposed = subject ? { ...plan, documentDemand: { subject, files: [subject] } } : plan;
     const expected = appCacheKey(plan);
     for (const [cacheKey, app] of this.appsByCacheKey) {
       if (app.analysisGenerationReference !== admitted.computationAuthority) continue;
-      if (cacheKey !== expected && !app.canProposeDocument(plan)) return null;
-      return {
-        cachedApp: app, cacheKey, plan, usingWiderGraph: cacheKey !== expected,
-        canonicalRequest: bindProjectQueryPage(
-          this.pageIncarnation, frame, canonicalizeRuntimeAppQueryRequest(frame, request), request.pagePolicy,
-        ),
-      };
+      if (cacheKey !== expected && !app.canProposeDocument(proposed)) return null;
+      return { cachedApp: app, cacheKey, plan: proposed, usingWiderGraph: cacheKey !== expected, canonicalRequest };
     }
     return null;
   }
@@ -2560,7 +2577,10 @@ export class SemanticRuntime {
             if (compiler == null) {
               const published = this.replaceProject(plan, transaction.token,
                 () => this.appAnalysisComputations.publishCompilerProjection(plan.project, plan,
-                  canonicalRequest.kind !== SemanticAppQueryKind.ResourceInventory ? 'ownership' : {
+                  canonicalRequest.kind === SemanticAppQueryKind.TemplateDocumentOwnership
+                    && canonicalRequest.detail === SemanticRuntimeDetail.Handles
+                    ? { acceptsInventory: () => true }
+                    : canonicalRequest.kind !== SemanticAppQueryKind.ResourceInventory ? 'ownership' : {
                     // A possible project finding needs ordinary project evidence,
                     // even if its display policy would suppress the last row.
                     acceptsInventory: configuration =>
@@ -2593,9 +2613,16 @@ export class SemanticRuntime {
                 ), page);
                 break;
               case SemanticAppQueryKind.TemplateDocumentOwnership:
-                response = ownershipAnswer(readComponentTemplateOwnership(
-                  this.workspace.store, issuer.preTemplate, issuer.compiledDefinitions,
-                ));
+                if (query.detail === SemanticRuntimeDetail.Handles) {
+                  if (!issuer.mountedCatalog) throw new Error('Feature projection requires the complete mounted catalog.');
+                  response = ownershipAnswer(readCompiledTemplateFeatures(
+                    this.workspace.store, issuer.preTemplate, issuer.mountedCatalog.compilations,
+                  ));
+                } else {
+                  response = ownershipAnswer(readComponentTemplateOwnership(
+                    this.workspace.store, issuer.preTemplate, issuer.compiledDefinitions,
+                  ));
+                }
                 break;
               default:
                 throw new Error(`Unsupported compiler-only query '${query.kind}'.`);
@@ -4834,8 +4861,7 @@ export class SemanticApp {
   /** @internal Selection only. A task may try the current issuer, not serve
    * an answer without the input barrier, claim validation and managed delivery. */
   canProposeDocument(plan: SemanticAppOpenPlan): boolean {
-    return !this.committedEmission.templates.runtimeScope
-      && this.matchesCacheRequest(plan, () => this.appGeneration.currentnessWitness.isCurrent());
+    return this.matchesCacheRequest(plan, () => this.appGeneration.currentnessWitness.isCurrent());
   }
 
   private matchesCacheRequest(
@@ -4845,9 +4871,20 @@ export class SemanticApp {
   ): boolean {
     const { includeAuthoringTemplates, authoringTemplateSourceFiles, authoringTemplateLimit } = plan;
     const scope = this.committedEmission.templates.runtimeScope;
-    if (this.committedEmission.documentProjection && !isTemplateDemand(plan) && projection !== 'editor-symbols' && projection !== 'editor-ownership'
-      && projection !== 'editor-limitations' && projection !== 'editor-inventory') return false;
-    if (scope && projection !== 'editor-symbols' && projection !== 'editor-ownership' && projection !== 'editor-limitations' && projection !== 'editor-inventory'
+    const partial = this.committedEmission.documentProjection || scope != null;
+    // The input contract consumes both a selected runtime cursor and all mounted
+    // compiler worlds. A catalog, a writer or a script alone does not prove both.
+    if (partial && projection === 'task-availability') {
+      const file = authoringTemplateSourceFiles[0];
+      const selected = file && plan.project.sourceOwnership.resolveWorkspacePath(file);
+      if (!scope || !selected || selected.kind !== 'resolved'
+        || selected.source.admission.role !== SourceFileRole.Template
+        || !scope.files.includes(selected.source.hostPath) || !this.committedEmission.templates.mountedCatalog) return false;
+    }
+    const projected = projection === 'editor-symbols' || projection === 'editor-ownership'
+      || projection === 'editor-limitations' || projection === 'editor-inventory' || projection === 'task-availability';
+    if (this.committedEmission.documentProjection && !projected && !isTemplateDemand(plan)) return false;
+    if (scope && !projected
       && !plan.documentDemand?.files.every(file => {
         if (scope.files.includes(file)) return true;
         if (file.endsWith('.html')) return false;
@@ -4881,11 +4918,11 @@ export class SemanticApp {
     // Keep ordinary admission, depth and generation checks and paging.
     if (projection === 'editor-symbols') return !budgetOmitted
       && this.cacheRequest.includeAuthoringTemplates && this.cacheRequest.authoringTemplateLimit == null;
-    if ((scope || this.committedEmission.documentProjection) && projection === 'editor-inventory') return templates.mountedCatalog != null;
+    if (partial && projection === 'editor-inventory') return templates.mountedCatalog != null;
     // A project review may keep the active document generation only when
     // the complete pre-template evidence rules out every candidate. A single
     // possible finding (even if suppressed) needs the ordinary full graph.
-    if (projection === 'editor-limitations' && (scope || this.committedEmission.documentProjection || templates.frontDoor.authoringCompilations.length > 0)) {
+    if (projection === 'editor-limitations' && (partial || templates.frontDoor.authoringCompilations.length > 0)) {
       return !budgetOmitted
         && configurationExcludesAnalysisLimitations(emission.configuration.readConfiguration(), this.runtime.workspace.store);
     }
@@ -6226,7 +6263,13 @@ export class SemanticApp {
       return claimed;
     }
     const scope = this.emission.templates.runtimeScope;
-    if (scope && includeHandles(detail)) throw new Error('Template handles require the complete app generation.');
+    if (scope && includeHandles(detail)) {
+      const catalog = this.emission.templates.mountedCatalog;
+      if (!catalog) throw new Error('Template handles require the complete mounted catalog.');
+      return ownershipAnswer(readCompiledTemplateFeatures(
+        this.runtime.workspace.store, this.emission.preTemplate, catalog.compilations,
+      ));
+    }
     const value = scope == null
       ? readSemanticTemplateDocumentOwnership(this.runtime.workspace.store, this.emission, includeHandles(detail))
       : readComponentTemplateOwnership(this.runtime.workspace.store, this.emission, scope.ownershipDefinitions);
@@ -7708,9 +7751,12 @@ function editorTemplateSubject(
   const decoration = kind === SemanticAppQueryKind.TemplateSemanticTokens
     || kind === SemanticAppQueryKind.TemplateFoldingRanges || kind === SemanticAppQueryKind.TemplateInlayHints;
   if (!cursor && !diagnostic && !decoration) return null;
-  if (request.inquiryProfile !== 'lsp-cursor'
+  const saved = request.savedDocument === true && request.inquiryProfile === 'mcp-orientation'
+    && request.projectKey === plan.project.projectKey && request.diagnosticProjection == null
+    && (kind === SemanticAppQueryKind.TemplateCursorInfo || kind === SemanticAppQueryKind.AppDiagnostics);
+  if (!saved && request.inquiryProfile !== 'lsp-cursor'
     && !(diagnostic && request.inquiryProfile === 'lsp-diagnostics')) return null;
-  if (!decoration && ((!completion && request.diagnosticProjection !== 'type-projection')
+  if (!decoration && ((!completion && !saved && request.diagnosticProjection !== 'type-projection')
     || plan.analysisDepth !== SemanticAppAnalysisDepth.BindingObservation)) return null;
 
   const subject = cursor ? request.cursor?.filePath : request.sourceFile?.filePath;

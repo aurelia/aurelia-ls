@@ -980,6 +980,9 @@ export interface SemanticAppQuery {
 }
 
 export interface SemanticRuntimeAppQueryRequest extends SemanticAppQuery {
+  /** @internal Saved task: one HTML cursor or a bounded, non-continuing file check.
+   * May use a proved document runtime. Never request this to issue a paging capability. */
+  readonly savedDocument?: true;
   /** Classify the selected project alongside a routed TemplateDocumentOwnership answer. */
   readonly includeOwnershipAnalysisKind?: boolean;
   /** Project key selected from the booted workspace. Omit to use source-file or default app selection. */

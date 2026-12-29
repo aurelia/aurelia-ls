@@ -928,7 +928,10 @@ export class AureliaAppWorldProjectPass {
   }
 
   private get canDeferSpelling(): boolean {
-    return this.support.buildCompilerTarget == null && !this.includeCompilerOccurrencePrecedents
+    // A saved feature page may continue after a project check. Keep its ordinary
+    // package witnesses even when the first subject doesn't use spelling rules.
+    return this.telemetry.inquiryProfile !== 'mcp-orientation'
+      && this.support.buildCompilerTarget == null && !this.includeCompilerOccurrencePrecedents
       && this.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal;
   }
 

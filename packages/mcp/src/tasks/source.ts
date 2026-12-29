@@ -359,7 +359,7 @@ export async function explainTask(context: Context, projectKey: string, input: E
   };
   if (input.view === 'navigation') return standalone(await navigation());
   const answer = await context.runtime.answerAppQuery({
-    ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor,
+    ...defaults, projectKey, kind: Query.TemplateCursorInfo, cursor, savedDocument: true,
   }) as SemanticRuntimeAnswer<SemanticTemplateCursorInfoResult>;
   if (answer.result !== Result.Answered) return finishSourceTask('aurelia_explain', input, projectKey, answer);
   if (input.view === 'bindables') {

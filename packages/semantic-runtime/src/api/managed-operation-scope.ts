@@ -19,8 +19,8 @@ const completionPage = new Set(['cursor']);
 const completionPolicy = new Set(['templateCompletions']);
 // A named task cursor has no secondary source, graph override, page or disposal policy.
 // Keep the positional query separate from its optional transport budget.
-const taskCursorFields = new Set(['kind', 'projectKey', 'cursor', 'inquiryProfile', 'appRetention', 'pagePolicy']);
-const taskCheckFields = new Set(['kind', 'projectKey', 'sourceFile', 'page', 'inquiryProfile', 'appRetention', 'pagePolicy']);
+const taskCursorFields = new Set(['savedDocument', 'kind', 'projectKey', 'cursor', 'inquiryProfile', 'appRetention', 'pagePolicy']);
+const taskCheckFields = new Set(['savedDocument', 'kind', 'projectKey', 'sourceFile', 'page', 'inquiryProfile', 'appRetention', 'pagePolicy']);
 const sourceFields = new Set(['filePath']);
 const pageFields = new Set(['size', 'cursor']);
 const pagePolicyFields = new Set(['maxSize', 'maxRowsJsonBytes']);

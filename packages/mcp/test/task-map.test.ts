@@ -296,6 +296,80 @@ test('file maps and project browsing preserve the exact scope of the next task',
   }
 }, 90_000);
 
+test('the feature map, input contract and file check reuse the compiler but a broad request still sees the peer', async () => {
+  const app = routerReviewApp();
+  const sessions = new SemanticRuntimeSessionRegistry();
+  const tasks = aureliaTaskOperations(sessions);
+  const scope = { workspaceRoot: app.root };
+  const ask = async (name: string, args: object) => {
+    const reply = await tasks.find(task => task.name === name)!.invoke({ ...scope, ...args });
+    return reply.structuredContent.value;
+  };
+  const opened = () => sessions.overview(scope, { cachedAppLimit: 2 },
+    value => value.sessions[0]!.analysisCache!.value);
+  const template = '<price-box amount.bind="total"></price-box><audit-box></audit-box>';
+  const owner = `import { Aurelia, StandardConfiguration, customElement, bindable } from '@aurelia/runtime-html';
+import template from './app.html';
+import audit from './audit.html';
+@customElement({ name: 'price-box', template: 'price' }) class Price { @bindable amount = 0; }
+@customElement({ name: 'audit-box', template: audit }) class Audit { value = 2; }
+@customElement({ name: 'desk', template, dependencies: [Price, Audit] }) class Desk { total = 2; }
+new Aurelia().register(StandardConfiguration).app({ host: document.body, component: Desk }).start();`;
+  const here = { filePath: 'app.html', offset: template.indexOf('amount') };
+  app.save('app.ts', owner);
+  app.save('app.html', template);
+  app.save('audit.html', '<p>${absent}</p>');
+  try {
+    const first = await ask('aurelia_map', { query: 'price-box', page: { size: 1 } });
+    expect(first).toMatchObject({ value: {
+      rows: [{ kind: 'use', component: { className: 'Price' } }], nextCall: { name: 'aurelia_map' },
+    } });
+    expect(await opened()).toMatchObject({ compactOwnershipCount: 1, cachedAppCount: 0 });
+    const direct = await ask('aurelia_explain', here);
+    expect(direct).toMatchObject({ value: { selectedBindable: { usageEffectiveMode: 'toView' } } });
+    const contract = await ask('aurelia_explain', { ...here, view: 'bindables' });
+    expect(contract).toMatchObject({ value: { rows: [{ name: 'amount', valueType: 'number' }] } });
+    expect(await ask('aurelia_check', { filePath: here.filePath })).toMatchObject({
+      coverage: 'complete', value: { rows: [], templateScope: { representedFiles: 1 } },
+    });
+    const follow = (first as { value: { nextCall: { arguments: object } } }).value.nextCall;
+    expect(await ask('aurelia_map', follow.arguments)).toMatchObject({ result: 'answered',
+      value: { rows: [{ kind: 'component', className: 'Price' }] } });
+    expect(await opened()).toMatchObject({ cachedApps: [{ runtimeTemplateFileCount: 1 }] });
+    const all = await ask('aurelia_check', {});
+    expect(all).toMatchObject({ value: { rows: expect.arrayContaining([
+      expect.objectContaining({ source: expect.objectContaining({ path: 'audit.html' }) }),
+    ]) } });
+    expect((await opened()).cachedApps[0]).not.toHaveProperty('runtimeTemplateFileCount');
+    expect(await ask('aurelia_map', follow.arguments)).toMatchObject({ result: 'answered',
+      value: { rows: [{ kind: 'component', className: 'Price' }] } });
+
+    // The unpaged task still issues a page if the byte cap or the default size clips it.
+    app.save('app.html', template + Array.from({ length: 10 }, (_, i) => '<i>${unknown' + i + '}</i>').join(''));
+    const findings = await ask('aurelia_check', { filePath: here.filePath });
+    const tail = (findings as { value: { nextCall: { arguments: object } } }).value.nextCall;
+    expect(tail).toBeTruthy();
+    await ask('aurelia_explain', { filePath: 'audit.html', offset: 6 });
+    expect(await ask('aurelia_check', tail.arguments)).toMatchObject({ result: 'answered', page: { totalRows: 10 } });
+    app.save('app.html', template);
+    expect(await ask('aurelia_check', tail.arguments)).toMatchObject({ result: 'invalid' });
+
+    // The full catalog knows the peer, but no cursor has requested it in this
+    // generation. A direct contract probe must acquire that subject first.
+    app.save('audit.html', '<p>${value}</p>');
+    await ask('aurelia_explain', here);
+    const [active] = (await opened()).cachedApps;
+    expect(active).toMatchObject({ runtimeTemplateFileCount: 1 });
+    const peer = await sessions.run(scope, ({ runtime }) => runtime.answerAppQuery({
+      projectKey: active!.projectKey, kind: 'template-resource-availability', includeTypeSurfaces: true,
+      cursor: { filePath: path.join(app.root, 'audit.html'), offset: 6 },
+      inquiryProfile: 'mcp-orientation', appRetention: 'retain-app',
+    }));
+    expect(peer).toMatchObject({ result: 'answered', selection: 'exact',
+      value: { selectedTemplate: { definitionName: 'audit-box', source: { path: 'audit.html' } } } });
+  } finally { await sessions.disposeAll(); app.dispose(); }
+}, 90_000);
+
 test('file pages use the admitted project root without evaluating a build profile', async () => {
   const app = routerReviewApp();
   const tmp = mkdtempSync(path.join(tmpdir(), 'task-map-source-root-'));

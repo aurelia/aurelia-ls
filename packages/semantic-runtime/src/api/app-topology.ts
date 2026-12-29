@@ -58,7 +58,7 @@ import {
   normalizeTypeSystemSourceFileName,
   typeSystemSourcePathIndex,
 } from '../type-system/source-path-index.js';
-import type { TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
+import type { TemplateResourceCompilationEmission, TemplateResourceRuntimeAnalysisEmission } from '../template/template-compilation-project-pass.js';
 import {
   resolvedRouteableComponentName,
   RouteConfigStageKind,
@@ -428,12 +428,9 @@ export function readSemanticTemplateDocumentOwnership(
   emission: AureliaAppWorldProjectEmission,
   includeFeatureSources = false,
 ): SemanticTemplateDocumentOwnershipResult {
-  const ownership = readComponentTemplateOwnership(
-    store, emission, emission.templates.resources.map(row => row.compilation.definition), includeFeatureSources,
-  );
-  return includeFeatureSources
-    ? { ...ownership, features: templateFeatureSources(store, emission, ownership.components) }
-    : ownership;
+  const compilations = emission.templates.resources.map(row => row.compilation);
+  return includeFeatureSources ? readCompiledTemplateFeatures(store, emission, compilations)
+    : readComponentTemplateOwnership(store, emission, compilations.map(row => row.definition));
 }
 
 /** Compact ownership does not spend route, binding or rendering products. The compiler
@@ -480,13 +477,15 @@ export function readComponentTemplateOwnership(
   };
 }
 
-// Read the actual resolved route target and hydration instruction. A tag
-// can denote different definitions even in two templates of the same app.
-function templateFeatureSources(
+/** Use only the complete ordered app compiler schedule. No standalone inventory
+ * or subset of rendered resources can stand in for all mounted call sites. */
+export function readCompiledTemplateFeatures(
   store: KernelStore,
-  emission: AureliaAppWorldProjectEmission,
-  components: readonly SemanticComponentFileOwnership[],
-): SemanticTemplateFeatureSource[] {
+  emission: Pick<AureliaAppWorldProjectEmission, 'project' | 'resourceIndex' | 'configuration' | 'routes'>,
+  compilations: readonly TemplateResourceCompilationEmission[],
+): SemanticTemplateDocumentOwnershipResult {
+  const ownership = readComponentTemplateOwnership(store, emission, compilations.map(row => row.definition), true);
+  const { components } = ownership;
   const byProduct = new Map<ProductHandle, number>();
   for (const [i, component] of components.entries()) {
     const handle = component.handles?.definitionProductHandle;
@@ -508,7 +507,7 @@ function templateFeatureSources(
       componentIndex: index(route.component?.resolvedProductHandle),
     });
   }
-  for (const { compilation } of emission.templates.resources) {
+  for (const compilation of compilations) {
     const consumerIndex = index(compilation.definition.productHandle);
     for (const instruction of compilation.compiledTemplate.instructions) {
       if (!(instruction instanceof HydrateElementInstruction)) continue;
@@ -522,7 +521,7 @@ function templateFeatureSources(
       });
     }
   }
-  return rows;
+  return { ...ownership, features: rows };
 }
 
 /**
@@ -706,7 +705,7 @@ function applicationRootRows(
 type RootOccurrences = { first: AppRoot; count: number };
 type RootConfiguration = { sequences: number; steps: number; admissions: Set<ProductHandle> };
 
-function rootDefinition(emission: AureliaAppWorldProjectEmission, root: AppRoot) {
+function rootDefinition(emission: Pick<AureliaAppWorldProjectEmission, 'resourceIndex'>, root: AppRoot) {
   const candidate = emission.resourceIndex.lookupByTargetReference(root.component);
   return candidate instanceof CustomElementDefinition ? candidate : null;
 }

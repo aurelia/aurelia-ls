@@ -249,7 +249,9 @@ export function readSemanticTemplateResourceAvailability(
   requestedScopeIdentityKey: string | null | undefined,
   includeTypeSurfaces = false,
 ): SemanticRuntimeAnswer<SemanticTemplateResourceAvailabilityResult> {
-  const inventory = new ResourceInventoryBuilder(emission, store, includeTypeSurfaces);
+  // A scoped app can answer only after proving both the cursor and the complete
+  // mounted compiler catalog. Its runtime resources are not a project inventory.
+  const inventory = new ResourceInventoryBuilder(emission, store, includeTypeSurfaces, emission.templates.mountedCatalog);
   inventory.collect();
   const completeness = inventory.completeness();
   const sourceDiscoveryTruncated = emission.project.sourceDiscovery?.truncated === true;
