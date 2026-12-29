@@ -8,6 +8,7 @@ import { htmlElementAttributeOwnersByAttributeProduct } from '../template/html-i
 import { HydrateElementInstruction } from '../template/instruction-ir.js';
 import { TemplateProductDetails } from '../template/product-details.js';
 import { resourceLocalTemplateInstructions } from '../template/runtime-resource-ownership.js';
+import { blockedStartupRegistration } from './blocked-startup-registration.js';
 import { attributeRenameDispatchConflict } from './attribute-rename-dispatch.js';
 import { describeAddress, type SemanticSourceReference } from './source-reference.js';
 
@@ -67,6 +68,10 @@ export function bindableAttributeConflict(
     }
   }
   if (owners.size === 0) return null;
+  // With no mounted cohort, authoring lookup can select the first same-name
+  // component even when a registration spread will choose one at runtime.
+  const mounted = emission.templates.runtimeScope?.ownershipDefinitions ?? emission.templates.resources;
+  const blocked = mounted.length === 0 && blockedStartupRegistration(emission);
 
   // An untouched occurrence on a *different* instance can be captured by
   // the new name. Use actual hydrate targets (including aliases/as-element).
@@ -87,11 +92,11 @@ export function bindableAttributeConflict(
       );
       if (conflict) return conflict;
     }
-    const hosts = new Map<ProductHandle, ProductHandle>();
+    const hosts = new Map<ProductHandle, HydrateElementInstruction>();
     for (const instruction of resourceLocalTemplateInstructions(resource)) {
       if (!(instruction instanceof HydrateElementInstruction)
         || instruction.definitionProductHandle == null || instruction.node.productHandle == null) continue;
-      if (owners.has(instruction.definitionProductHandle)) hosts.set(instruction.node.productHandle, instruction.definitionProductHandle);
+      if (owners.has(instruction.definitionProductHandle)) hosts.set(instruction.node.productHandle, instruction);
     }
     if (hosts.size === 0) continue;
     const { html, attributeSyntax, attributeClassification } = resource.compilation;
@@ -100,13 +105,24 @@ export function bindableAttributeConflict(
       if (syntax.attribute.productHandle == null) continue;
       const host = attributes.get(syntax.attribute.productHandle);
       if (host == null) continue;
-      const definition = hosts.get(host.element.productHandle);
+      const hydration = hosts.get(host.element.productHandle);
+      const definition = hydration?.definitionProductHandle;
       const owner = definition == null ? null : owners.get(definition);
       if (owner == null || (syntax.target !== destination && syntax.target !== owner.previous)) continue;
       const command = attributeClassification.classifications
         .find(row => row.syntaxProductHandle === syntax.productHandle)?.bindingCommand?.productHandle;
       if (command != null && store.readProductDetail(TemplateProductDetails.BindingCommandExecutable, command)?.ignoreAttr === true) continue;
       if (syntax.target === owner.previous) {
+        if (blocked && hydration && definition != null
+          && emission.resourceIndex.hasCompetingCustomElement(hydration.resourceLookupName, definition)) {
+          const key = hydration.resourceLookupName;
+          const local = emission.resourceIndex.lookupCustomElementByResourceNameInDependencies(
+            key, resource.compilation.definition.dependencies,
+          );
+          if (local?.productHandle !== definition) {
+            return `Cannot verify which <${key}> receives '${owner.previous}'. Resolve the registration spread in ${blocked.path} before renaming.`;
+          }
+        }
         if (syntax.command != null && syntax.rawValue === '') return implicitSourceConflict(owner.name, owner.previous);
         const conflict = attributeRenameDispatchConflict(
           store, resource.compilation.compilerWorld, host, syntax, destination,

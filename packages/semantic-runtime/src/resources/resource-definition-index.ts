@@ -340,6 +340,12 @@ export class ResourceDefinitionIndex {
     return matching.length === 1 ? matching[0]! : null;
   }
 
+  /** Check canonical names and aliases against the same index used for local dependency lookup. */
+  hasCompetingCustomElement(resourceName: string, selected: ProductHandle): boolean {
+    return this.byResourceName.get(resourceName.toLowerCase())?.some(definition =>
+      isCustomElementDefinition(definition) && definition.productHandle !== selected) ?? false;
+  }
+
   lookupCustomElementByResourceNameInDependencies(
     resourceName: string | null,
     dependencies: readonly ResourceDependencyReference[],

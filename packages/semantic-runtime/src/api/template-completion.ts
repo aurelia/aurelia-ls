@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
 import ts from 'typescript';
 import { sourceFileAddressHostPath } from '../boot/source-ownership.js';
-import { blockedFacadeRegistrationSpread } from '../configuration/aurelia-evaluation-runtime.js';
-import { isStaticInvocationOccurrence } from '../evaluation/invocation.js';
+import { blockedStartupRegistration } from './blocked-startup-registration.js';
 import path from 'node:path';
 import { formWriteAtCursor } from './form-write.js';
 import { navigationContextAt, templateNavigationContextAt } from '../router/navigation-context.js';
@@ -1209,20 +1208,9 @@ function blockedTemplateStartup(
   const authoringOnly = active.length === 0 && (request === 'template-file'
     || selections.some(selection => selection.lane === 'authoring'));
   if (request === 'template-file' && !authoringOnly) return undefined;
-  for (const source of emission.evaluation.sources) {
-    if (!source.evaluation || !source.sourceFile) continue;
-    if (selected && !authoringOnly && (selected.kind !== 'resolved'
-      || selected.source.admission.addressHandle !== source.admission.addressHandle)) continue;
-    for (const invocation of source.evaluation.invocationEvaluations) {
-      if (isStaticInvocationOccurrence(invocation)) continue;
-      const spread = blockedFacadeRegistrationSpread(invocation);
-      if (!spread || spread.getSourceFile() !== source.sourceFile) continue;
-      const owner = ownership.resolveProjectPath(source.admission.path);
-      if (owner.kind !== 'resolved') continue;
-      return { path: owner.source.workspacePath, start: spread.getStart(source.sourceFile), end: spread.end };
-    }
-  }
-  return undefined;
+  if (!authoringOnly && selected && selected.kind !== 'resolved') return undefined;
+  return blockedStartupRegistration(emission, authoringOnly || selected?.kind !== 'resolved'
+    ? undefined : selected.source.admission.addressHandle);
 }
 
 function diagnosticTemplateScope(
