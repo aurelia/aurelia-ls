@@ -6,7 +6,6 @@ import type { SemanticFrameworkObservation } from '../framework/versions.js';
 import type { ProjectBootFrame, SourceFileAdmission } from '../boot/frames.js';
 import {
   SourceFileRole,
-  SourceLanguage,
 } from '../kernel/address.js';
 import type { ResourceRecognitionContext } from './resource-recognition-context.js';
 import type { ResourceDefinitionHeaderEmission } from './resource-definition-header-emission.js';
@@ -331,14 +330,13 @@ function conventionTemplatePair(context: ResourceRecognitionContext): SourceFile
   const withoutExtension = extension.length === 0
     ? normalized
     : normalized.slice(0, -extension.length);
-  const base = normalizedAbsoluteProjectPath(context.projectRootDir, `${withoutExtension}${htmlTemplateExtension}`);
-  const view = normalizedAbsoluteProjectPath(context.projectRootDir, `${withoutExtension}-view${htmlTemplateExtension}`);
+  const base = context.sourceIndex.pairKey(`${withoutExtension}${htmlTemplateExtension}`);
+  const view = context.sourceIndex.pairKey(`${withoutExtension}-view${htmlTemplateExtension}`);
   const versioned = context.conventionExport !== 'unknown' || context.conventionStaticAu !== 'unknown';
   let primary: SourceFileAdmission | null = null;
   let override: SourceFileAdmission | null = null;
-  for (const source of context.sourceFiles) {
-    if (source.language !== SourceLanguage.Html || source.role !== SourceFileRole.Template) continue;
-    const candidate = normalizedAbsoluteProjectPath(context.projectRootDir, source.path);
+  for (const source of context.sourceIndex.pairCandidates(base, view)) {
+    const candidate = context.sourceIndex.pairKey(source.path);
     if (candidate === base) primary = source;
     else if (candidate === view) override = source;
     else continue;
@@ -390,14 +388,6 @@ function selectHtmlPair(
   }
   if (competingBase || host.fileExists(stem + '-view.haml') || laterExtensions.some(ext => host.fileExists(stem + '-view' + ext))) return null;
   return primary;
-}
-
-function normalizedAbsoluteProjectPath(projectRootDir: string | null, filePath: string): string {
-  const absolute = path.isAbsolute(filePath)
-    ? filePath
-    : path.resolve(projectRootDir ?? '', filePath);
-  const normalized = normalizeProjectPath(path.resolve(absolute));
-  return ts.sys.useCaseSensitiveFileNames ? normalized : normalized.toLowerCase();
 }
 
 function normalizeProjectPath(filePath: string): string {

@@ -139,7 +139,7 @@ import {
   TemplateControllerDefinitionHeader,
   ValueConverterDefinitionHeader,
 } from './resource-definition.js';
-import type { ResourceRecognitionContext } from './resource-recognition-context.js';
+import { normalizeProjectModulePath, type ResourceRecognitionContext } from './resource-recognition-context.js';
 import {
   conventionalResourceNameForFilePath,
   readConventionLocalDependencies,
@@ -2046,16 +2046,7 @@ function findTemplateAdmissionForAbsolutePath(
   context: ResourceRecognitionContext,
   absolutePath: string,
 ): SourceFileAdmission | null {
-  const normalized = normalizeAbsolutePath(absolutePath);
-  const projectRootDir = context.projectRootDir ?? path.dirname(context.sourceFile.fileName);
-  return context.sourceFiles.find((source) =>
-    normalizeAbsolutePath(path.resolve(projectRootDir, source.path)) === normalized
-  ) ?? null;
-}
-
-function normalizeAbsolutePath(value: string): string {
-  const normalized = path.resolve(value);
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+  return context.sourceIndex.imported(absolutePath, context.sourceFile.fileName);
 }
 
 function readShadowOptions(
@@ -2712,7 +2703,7 @@ function resolveTemplateImportModuleKey(
   const importerDir = path.posix.dirname(normalizeProjectModulePath(templatePath));
   const resolved = normalizeProjectModulePath(path.posix.normalize(path.posix.join(importerDir, pathOnly)));
   const candidates = templateImportModuleKeyCandidates(resolved);
-  return context.sourceFiles.find((source) => candidates.has(normalizeProjectModulePath(source.path)))?.path ?? null;
+  return context.sourceIndex.moduleKey(candidates);
 }
 
 function templateImportModuleKeyCandidates(
@@ -2752,10 +2743,6 @@ function htmlModuleExportTargets(context: ResourceRecognitionContext, moduleKey:
     const owner = project.readModuleKeyForSourceFile(declaration.getSourceFile());
     return localName == null || owner == null ? [] : [{ moduleKey: owner, localName }];
   });
-}
-
-function normalizeProjectModulePath(value: string): string {
-  return value.replace(/\\/g, '/').replace(/^\.\//, '');
 }
 
 function resourceDependencyReferenceKey(

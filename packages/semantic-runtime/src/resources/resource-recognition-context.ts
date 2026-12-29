@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { SourceFileRole, SourceLanguage } from '../kernel/address.js';
 import ts from 'typescript';
 import { normalizeModuleKey } from '../evaluation/module-graph.js';
 import { EvaluationRead, StaticEvaluationExpressionReader } from '../evaluation/expression-reader.js';
@@ -16,8 +18,101 @@ import type { HtmlPackageExports } from './html-package-imports.js';
 import { NamedResourceRecognizer } from './named-resource-recognizer.js';
 import type { ResourceRecognitionObservation } from './resource-observation.js';
 
+/** Lookup over exactly one recognition pass's ordered admissions, including evaluated and package-bridge sources.
+ * No template contents, convention decisions, or file-existence probes are retained here. */
+export class ResourceSourceIndex {
+  private readonly hostPaths = new Map<string, SourceFileAdmission>();
+  private examined = 0;
+  private templates?: Map<string, number[]>;
+  private modules?: Map<string, number>;
+
+  constructor(
+    readonly root: string | null,
+    readonly files: readonly SourceFileAdmission[],
+  ) {}
+
+  /** Imported values identify the producing file. Match the first admission, not only boot templates. */
+  imported(absolutePath: string, importer: string): SourceFileAdmission | null {
+    const target = importedKey(absolutePath);
+    // Standalone contexts can supply no project root; their lookup base is per source.
+    if (this.root == null) {
+      const base = path.dirname(importer);
+      return this.files.find(file => importedKey(path.resolve(base, file.path)) === target) ?? null;
+    }
+    const match = this.hostPaths.get(target);
+    if (match) return match;
+
+    // Stop at the first match as before. Later lookups can use the completed
+    // prefix, including misses, without paying for an otherwise unused tail.
+    while (this.examined < this.files.length) {
+      const source = this.files[this.examined++]!;
+      const key = importedKey(path.resolve(this.root, source.path));
+      if (!this.hostPaths.has(key)) this.hostPaths.set(key, source);
+      if (key === target) return source;
+    }
+    return null;
+  }
+
+  /** Preserve interleaving and duplicates: the first match wins unversioned;
+   * versioned selection can replace one side until it has both. */
+  pairCandidates(base: string, view: string): SourceFileAdmission[] {
+    if (!this.templates) {
+      const templates = new Map<string, number[]>();
+      for (const [index, source] of this.files.entries()) {
+        if (source.language !== SourceLanguage.Html || source.role !== SourceFileRole.Template) continue;
+        const key = this.pairKey(source.path);
+        const entries = templates.get(key);
+        if (entries) entries.push(index);
+        else templates.set(key, [index]);
+      }
+      this.templates = templates;
+    }
+    return [...(this.templates.get(base) ?? []), ...(this.templates.get(view) ?? [])]
+      .sort((a, b) => a - b).map(index => this.files[index]!);
+  }
+
+  pairKey(file: string): string {
+    const absolute = path.isAbsolute(file) ? file : path.resolve(this.root ?? '', file);
+    const normalized = path.resolve(absolute).replace(/\\/g, '/');
+    return ts.sys.useCaseSensitiveFileNames ? normalized : normalized.toLowerCase();
+  }
+
+  /** Relative template imports are case-sensitive. Admission order wins, not extension or candidate order. */
+  moduleKey(candidates: ReadonlySet<string>): string | null {
+    if (!this.modules) {
+      const modules = new Map<string, number>();
+      for (const [index, source] of this.files.entries()) {
+        const key = normalizeProjectModulePath(source.path);
+        if (!modules.has(key)) modules.set(key, index);
+      }
+      this.modules = modules;
+    }
+    let first = this.files.length;
+    for (const key of candidates) first = Math.min(first, this.modules.get(key) ?? first);
+    return this.files[first]?.path ?? null;
+  }
+}
+
+function importedKey(file: string): string {
+  const resolved = path.resolve(file);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export function normalizeProjectModulePath(value: string): string {
+  return value.replace(/\\/g, '/').replace(/^\.\//, '');
+}
+
 /** Source-local recognition contexts for graph-linked modules inside one project pass. */
 export class ResourceRecognitionContextIndex {
+  private admissions?: ResourceSourceIndex;
+
+  forAdmissions(root: string | null, files: readonly SourceFileAdmission[]): ResourceSourceIndex {
+    if (this.admissions?.files !== files || this.admissions.root !== root) {
+      this.admissions = new ResourceSourceIndex(root, files);
+    }
+    return this.admissions;
+  }
+
   private readonly byModuleKey = new Map<string, ResourceRecognitionContext>();
   private readonly bySourceFileName = new Map<string, ResourceRecognitionContext>();
 
@@ -45,6 +140,7 @@ export class ResourceRecognitionContextIndex {
 
 /** Inputs shared by resource recognizers for one evaluated source module. */
 export class ResourceRecognitionContext {
+  readonly sourceIndex: ResourceSourceIndex;
   private named?: readonly ResourceRecognitionObservation[];
   private namedByDeclaration?: Map<number, ResourceRecognitionObservation[]>;
   private subclasses?: Map<ts.ClassLikeDeclarationBase, ts.ClassDeclaration[]>;
@@ -88,6 +184,8 @@ export class ResourceRecognitionContext {
     /** File-pair probes belong to this recognition pass, not a reused checker generation. */
     readonly pairingHost?: Pick<SemanticRuntimeProjectInputHost, 'fileExists'>,
   ) {
+    this.sourceIndex = contextIndex?.forAdmissions(projectRootDir, sourceFiles)
+      ?? new ResourceSourceIndex(projectRootDir, sourceFiles);
     this.metadataOwner = metadata?.metadataOwner ?? null;
     this.watchInheritance = metadata?.watchInheritance ?? 'unknown';
     this.conventionExport = conventionRules.find(rule => rule.id === 'conventions-export')?.state ?? 'unknown';
