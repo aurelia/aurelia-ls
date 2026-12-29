@@ -3,6 +3,7 @@ import path from 'node:path';
 import { expect, test, vi } from 'vitest';
 import { createSemanticRuntime } from '../src/api/runtime.js';
 import { semanticRuntimeAnalysisReceiptFor as receipt } from '../src/api/analysis-receipt.js';
+import { SemanticRuntimeProjectInputRead } from '../src/kernel/project-input.js';
 import { ComputationRun } from '../src/kernel/computation-lifecycle.js';
 import { ResourceProductDetails } from '../src/resources/product-details.js';
 import { ResourceDefinitionConverger } from '../src/resources/resource-definition-converger.js';
@@ -83,6 +84,68 @@ test('reissue changed bodies and all attachment revisions but execute the curren
     expect(recognition).toHaveBeenCalledTimes(1);
     expect(updated.templateSource?.oldText).toBe(changed);
   } finally { close(); }
+}, 90_000);
+
+test('validate a common current input once while installing declarations and the pre-template child', async () => {
+  const { ask, close } = await board();
+  const validate = SemanticRuntimeProjectInputRead.prototype.validate;
+  const install = ComputationRun.prototype.tryInstallChild;
+  const seen: string[] = [];
+  let phase = '';
+  try {
+    vi.spyOn(SemanticRuntimeProjectInputRead.prototype, 'validate').mockImplementation(function (
+      this: SemanticRuntimeProjectInputRead, proof,
+    ) {
+      if (phase && this.descriptor.kind === 'file-content' && path.basename(this.descriptor.fileName) === 'first.html') {
+        seen.push(phase);
+      }
+      return validate.call(this, proof);
+    });
+    await ask();
+    vi.spyOn(ComputationRun.prototype, 'tryInstallChild').mockImplementation(function (
+      this: ComputationRun, locus, rebase,
+    ) {
+      const current = locus.summary.split(' ')[0]!;
+      const tracking = current === 'declarations' || current === 'pre-template';
+      if (tracking) phase = current;
+      try {
+        const result = install.call(this, locus, rebase);
+        if (tracking) expect(result).not.toBeNull();
+        return result;
+      } finally { phase = ''; }
+    });
+    expect((await ask('next')).value).toMatchObject({ rows: [] });
+    expect(seen).toEqual(['declarations']);
+  } finally { vi.restoreAllMocks(); close(); }
+}, 90_000);
+
+test('a silent peer change after the declaration install still vetoes publication', async () => {
+  const { ask, app, original, changed, set, close } = await board();
+  const install = ComputationRun.prototype.tryInstallChild;
+  try {
+    await ask();
+    const before = app.current()!;
+    let interrupted = false;
+    vi.spyOn(ComputationRun.prototype, 'tryInstallChild').mockImplementation(function (
+      this: ComputationRun, locus, rebase,
+    ) {
+      const result = install.call(this, locus, rebase);
+      if (result && !interrupted && locus.summary.startsWith('declarations ')) {
+        interrupted = true;
+        set(original.replace('title', 'other'));
+      }
+      return result;
+    });
+    await expect(ask('next')).rejects.toMatchObject({ reason: 'computation-inputs-changed' });
+    expect(interrupted).toBe(true);
+    expect(before.isAdmitted()).toBe(true);
+    expect(before.isCurrent()).toBe(false);
+    expect((await ask()).value).toMatchObject({ rows: [{ diagnosticKind: 'missing-expression-member' }] });
+    set(changed);
+    expect((await ask()).value).toMatchObject({ rows: [{ diagnosticKind: 'missing-expression-member' }] });
+    set(original);
+    expect((await ask()).value).toMatchObject({ rows: [] });
+  } finally { vi.restoreAllMocks(); close(); }
 }, 90_000);
 
 test('a failed attempt after renewal cannot corrupt a held declaration or poison the next edit', async () => {

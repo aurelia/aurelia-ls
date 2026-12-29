@@ -777,14 +777,30 @@ export class AureliaAppWorldProjectPass {
         // Rebase through this exact generation's input table like a template
         // family. The kernel validates the result here and again at commit;
         // the default read's tryRebaseCurrent would pull once more here.
-        const rebaseInput = (read: ComputationRead) => this.project.inputGeneration.rebaseComputationRead(read);
+        const checked = new Set<SemanticRuntimeProjectInputRead>();
+        const rebaseDeclaration = (read: ComputationRead) => {
+          const current = this.project.inputGeneration.rebaseComputationRead(read);
+          if (current) checked.add(current);
+          return current;
+        };
         // Only a document demand can keep the incumbent's app-only compiler
         // installed. This proves neither a standalone selection nor a runtime
         // scope. Both are derived again below, even for an unchanged subject.
         const declarations = this.declarationsLocus();
-        const staged = this.publication.tryInstallChild(declarations, rebaseInput) != null
-          || this.publication.tryCarryChild(declarations, rebaseInput) != null;
+        let staged = this.publication.tryInstallChild(declarations, rebaseDeclaration) != null;
+        if (!staged) {
+          checked.clear();
+          staged = this.publication.tryCarryChild(declarations, rebaseDeclaration) != null;
+        }
         if (staged) {
+          // Ask for the new grant even on a hit. Only the exact input already
+          // validated and registered by this successful declaration child
+          // can delegate to the run's equivalent. Commit validates afresh.
+          const rebaseInput = (read: ComputationRead) => {
+            const current = this.project.inputGeneration.rebaseComputationRead(read);
+            return current && checked.has(current) && current.readKey === read.readKey
+              && current.observedRevision === read.observedRevision ? undefined : current;
+          };
           const installed = this.runtimeTemplateFiles.length > 0
             && this.templateAnalysisBreadth === SemanticTemplateAnalysisBreadth.ResourceLocal
             && this.frameworkProfile === previous.framework.profile
