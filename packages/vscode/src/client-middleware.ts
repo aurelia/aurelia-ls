@@ -421,7 +421,10 @@ function prioritizeEditorReads(
   return (type, params, token, next) => {
     const method = typeof type === "string" ? type : type.method;
     const dispatch = () => send(type, params, token, next);
-    if (method === "textDocument/hover" || method === "textDocument/completion"
+    if (method === "textDocument/hover") {
+      return reads.run(() => related.hover(params, token, p => send(type, p, token, next)), "foreground");
+    }
+    if (method === "textDocument/completion"
       || method === "textDocument/definition" || method === "textDocument/references"
       || method === AureliaProtocolRequest.RelatedFiles) {
       return reads.run(dispatch, "foreground");

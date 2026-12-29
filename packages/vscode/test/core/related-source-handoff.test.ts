@@ -14,12 +14,12 @@ const paired = { resultId: "result", uris: [uri, "file:///app/panel.ts"] };
 const fallback = { resultId: "fallback", uris: [uri] };
 const answer = { templateOwned: true, sourceUri: uri, owners: [{ role: "template" }] };
 
-function fixture() {
+function fixture(languageId = "html") {
   const { vscode, recorded } = createVscodeApi();
-  const doc = { uri: vscode.Uri.parse(uri), version: 1, languageId: "html", isClosed: false, text: "", getText: () => "" };
+  const doc = { uri: vscode.Uri.parse(uri), version: 1, languageId, isClosed: false, text: "", getText: () => "" };
   recorded.fireDocumentOpened(doc);
   vscode.window.activeTextEditor = { document: doc } as never;
-  const calls: { method: string; requested?: { documentVersion: number; previousResultId?: string } }[] = [];
+  const calls: { method: string; hoverVersion?: number; requested?: { documentVersion: number; previousResultId?: string } }[] = [];
   let reply = async (): Promise<unknown> => ({ ...answer, relatedSources: { ...paired, documentVersion: 1 } });
   let release!: () => void;
   const busy = new Promise<void>(resolve => { release = resolve; });
@@ -41,11 +41,21 @@ function fixture() {
   const logger = { child: () => ({ debug() {}, warn() {} }) };
   const facade = new LspFacade(manager as never, logger as never, timings);
   const middleware = createMiddleware(vscode as never, logger as never, manager as never);
-  const send = timings.wrap(session.workspace.uri, middleware).sendRequest!;
+  const provider = timings.wrap(session.workspace.uri, middleware);
+  const send = provider.sendRequest!;
+  const hover = (keys?: unknown, convert: () => boolean | Promise<boolean> = () => true) =>
+    provider.provideHover!(doc as never, { line: 0, character: 1 } as never, primary.token, async (_, position, token) => {
+      await send("textDocument/hover", { textDocument: { uri }, position }, token, async (_method, params) => {
+        calls.push({ method: "textDocument/hover", hoverVersion: (params as { aureliaRelatedVersion?: number }).aureliaRelatedVersion });
+        return { contents: "real", aureliaRelatedSources: keys };
+      });
+      return await convert() ? { contents: ["real"] } : null;
+    });
   const block = raw.sendRequest("textDocument/diagnostic", { textDocument: { uri } }, new CancellationTokenSource().token);
   const snapshot = () => timings.snapshot(() => "app").recent;
   return {
-    calls, doc, primary, secondary, release, snapshot,
+    calls, doc, primary, secondary, release, snapshot, hover,
+    blur: () => { vscode.window.activeTextEditor = undefined; },
     respond: (read: typeof reply) => { reply = read; },
     current: (active = new ActiveTemplateOwnership(doc as never, primary.token)) =>
       active.run(() => facade.getSourceOwnership(uri, active.token)),
@@ -112,6 +122,60 @@ describe("visible Related sources at active ownership handoff", () => {
       expect(served.attempts).toHaveLength(1);
     } finally { await h.dispose(); }
   });
+
+  test("the accepted active hover can serve keys before ownership reaches the worker", async () => {
+    const h = fixture();
+    try {
+      const queued = h.read();
+      const offered = { ...paired, uris: ["file:///app/%70anel.html", paired.uris[1]], documentVersion: 1 };
+      expect(await h.hover(offered)).toEqual({ contents: ["real"] });
+      expect(h.calls.map(x => x.method)).toEqual(["textDocument/diagnostic", "textDocument/hover"]);
+      expect(h.calls[1].hoverVersion).toBe(1);
+      expect(await queued).toEqual({ resultId: offered.resultId, uris: offered.uris });
+      const trace = h.snapshot(), served = trace.find(r => r.method === "textDocument/hover")!;
+      expect(trace.find(r => r.method === keys)).toMatchObject({
+        servedBy: served.logicalRequest, attempts: [], outcome: "returned",
+      });
+    } finally { await h.dispose(); }
+  });
+
+  test("a later ownership answer can win during conversion without an old hover replacing its keys", async () => {
+    const h = fixture();
+    try {
+      const queued = h.read();
+      await h.hover({ ...paired, resultId: "older", documentVersion: 1 }, async () => {
+        await h.current();
+        return true;
+      });
+      expect(await queued).toEqual(paired);
+      const trace = h.snapshot();
+      expect(trace.find(r => r.method === keys)?.servedBy).toBe(trace.find(r => r.method === owner)?.logicalRequest);
+    } finally { await h.dispose(); }
+  });
+
+  test.each(["script", "unpaired", "elsewhere", "edited", "cancelled", "inactive", "empty", "wrong-version", "declined", "old-server"])(
+    "the hover cannot claim the shortcut: %s", async kind => {
+      const h = fixture(kind === "script" ? "typescript" : "html");
+      try {
+        const queued = h.read();
+        const offered = kind === "old-server" ? undefined : {
+          ...paired, documentVersion: kind === "wrong-version" ? 2 : 1,
+          uris: kind === "unpaired" ? [] : kind === "elsewhere" ? [paired.uris[1]] : paired.uris,
+          entrypointSelectionRequired: kind === "declined" ? ["other"] : undefined,
+        };
+        await h.hover(offered, () => {
+          if (kind === "edited") h.doc.version++;
+          if (kind === "cancelled") h.primary.cancel();
+          if (kind === "inactive") h.blur();
+          return kind !== "empty";
+        });
+        if (kind === "script") expect(h.calls[1].hoverVersion).toBeUndefined();
+        h.release();
+        expect(await queued).toEqual(fallback);
+        expect(h.calls.filter(c => c.method === keys)).toHaveLength(1);
+      } finally { await h.dispose(); }
+    },
+  );
 
   test("preserves an unchanged result id only for its own request", async () => {
     const h = fixture();

@@ -2279,6 +2279,58 @@ export class SemanticRuntime {
     return null;
   }
 
+  /** The selected document may be the only typed runtime, but the committed
+   * front door can already own a sibling's exact hydration. Borrow only a
+   * declaration for immediate presentation, never a cursor for navigation. */
+  private siblingTag(
+    project: ProjectBootFrame,
+    cursor: SemanticRuntimeSourceCursorInput,
+    text: string,
+    builder: SemanticRuntimeAnalysisReceiptBuilder,
+  ) {
+    if (!cursor.filePath.endsWith('.html') || this.activeAnalysisTransactions.size
+      || this.activePlanningReadCollectors.length || this.frameworkSupport.buildCompilerTarget != null) return;
+    const input = this.workspace.projectInputAuthority.admittedProject(project);
+    const current = this.appAnalysisComputations.authorityFor(project.projectKey).committed();
+    if (!input || !current?.currentnessWitness.isCurrent()) return;
+    const emission = current.readCommittedEmission();
+    if (emission.project.inputGeneration !== input || emission.project.sourceFiles !== project.sourceFiles
+      || emission.preTemplate.nominatedEntry || emission.preTemplate.conventionTransformAdmissions.length) return;
+    const { templates, preTemplate, resourceIndex } = emission;
+    const scope = templates.runtimeScope;
+    const source = emission.project.sourceOwnership.resolvePath(cursor.filePath);
+    if (!scope || scope.authoringFiles.length || source.kind !== 'resolved'
+      || source.source.admission.role !== SourceFileRole.Template
+      || scope.files.includes(source.source.hostPath)) return;
+    const store = this.workspace.store;
+    const compiler = templates.frontDoor;
+    const compilation = compiler.mountedCompilationForFile(store, emission.project, resourceIndex, source.source.hostPath);
+    if (!compilation || compilation.unit.templateSource.markup !== text
+      || !scope.compilerOrder.includes(compilation)) return;
+    const selected = mountedHoverSelection(store, preTemplate, compilation,
+      { ...cursor, filePath: source.source.workspacePath });
+    if (!selected) return;
+
+    let receipt: SemanticRuntimeAnalysisReceipt | undefined;
+    try {
+      const trial = input.tryReadExisting(probe => {
+        const { result, selection, value } = readMountedHover(store, selected);
+        builder.observeCommittedGeneration(this.computationLifecycle, current);
+        builder.observeProjectInputReads(appAnswerInputs(emission.project, preTemplate));
+        receipt = builder.seal();
+        probe.requireCoveredBy(receipt.projectInputReads);
+        const presentation: CursorPresentation = { kind: 'hover', answer: { result, selection, value } };
+        return {
+          receipt, cursor: presentation,
+          accept: () => current.currentnessWitness.isCurrent()
+            && this.appAnalysisComputations.authorityFor(project.projectKey).committed() === current,
+        };
+      });
+      if (trial?.value) receipt = undefined;
+      return trial?.value;
+    } finally { receipt?.dispose(); }
+  }
+
   /**
    * @internal For the managed editor presenter only. Build a disposable
    * cursor from a complete, already selected document. This never approves
@@ -2289,6 +2341,7 @@ export class SemanticRuntime {
     file: string,
     locate: (text: string) => SemanticRuntimeSourceCursorInput,
     builder: SemanticRuntimeAnalysisReceiptBuilder,
+    includeRelated = false,
   ) {
     if (!ManagedSemanticWorkspaceOperationScope.forStore(this.workspace.store)
       || !file || !path.isAbsolute(file)) return;
@@ -2309,6 +2362,7 @@ export class SemanticRuntime {
       }),
     };
     const candidate = this.documentProposal(request, kind === 'hover');
+    if (!candidate && kind === 'hover') return this.siblingTag(owners[0]!, cursor, text, builder);
     if (!candidate || 'compiler' in candidate || !candidate.cachedApp || candidate.plan.planningReads.length) return;
     const { plan, cachedApp: app, canonicalRequest: query, cacheKey } = candidate;
     const subject = plan.documentDemand?.subject;
@@ -2336,6 +2390,14 @@ export class SemanticRuntime {
             } else {
               presentation = { kind, answer: { result, selection, value: value as SemanticTemplateCursorInfoResult } };
             }
+            // The first pull may have already paid for this exact application's
+            // converged pairs. Never capture another project, classify a new
+            // project shape or ask the host another question for a shortcut.
+            if (includeRelated && presentation.kind === 'hover'
+              && plan.project.sourceOwnership.admissionForCanonicalHostPath(pathKey)?.role === SourceFileRole.Template) {
+              const related = this.retainedRelatedSources(plan.project, app, builder);
+              if (related) presentation = { ...presentation, related };
+            }
             receipt = builder.seal();
             probe.requireCoveredBy(receipt.projectInputReads);
             // No executable lease or navigable answer is lent to the presenter.
@@ -2362,6 +2424,28 @@ export class SemanticRuntime {
       // coverage check. It need not throw to its caller.
       receipt?.dispose();
     }
+  }
+
+  private retainedRelatedSources(
+    project: ProjectBootFrame, app: SemanticApp, builder: SemanticRuntimeAnalysisReceiptBuilder,
+  ) {
+    const shape = this.projectShapesByGenerationKey.get(projectShapeGenerationKey(project));
+    if (!shape || (shape.shape.analysisKind !== 'app-world' && shape.shape.analysisKind !== 'resource-library-authoring')) return;
+    builder.observeProjectInputReads(shape.reads);
+    builder.observeProjectInputReads(project.projectConfiguration.readRegisteredInputs());
+    const ownership = app[retainedOwnership]();
+    if (ownership.projectKey !== project.projectKey) return;
+    const uniqueSources = new Set<string>();
+    for (const row of ownership.components) {
+      for (const source of [row.templateSource, row.targetDeclarationSource, row.registrationSource]) {
+        const path = semanticSourceReferenceHostPath(this.workspace.rootDir, source);
+        if (!path) continue;
+        const key = canonicalTypeSystemPath(path);
+        if (project.sourceOwnership.admissionForCanonicalHostPath(key) && !this.workspace.projects.some(other =>
+          other.projectKey !== project.projectKey && other.sourceOwnership.admissionForCanonicalHostPath(key))) uniqueSources.add(key);
+      }
+    }
+    return { ownership, uniqueSources };
   }
 
   /** Reuse a previous document selection, never an answer or a previous
@@ -4740,6 +4824,9 @@ interface ActiveAppQuery {
   readonly transaction: SemanticAnswerTransaction;
 }
 
+// Only an editor proposal validating this exact app can borrow committed pairs.
+const retainedOwnership = Symbol('retained-ownership');
+
 /** Open app facade. It owns one project-level semantic app-world emission and compact query entrypoints. */
 export class SemanticApp {
   private readonly answerLocalKernelOwner: object;
@@ -4842,6 +4929,14 @@ export class SemanticApp {
 
   retireGeneration(): boolean {
     return this.runtime.appAnalysisComputations.retire(this.appGeneration);
+  }
+
+  /** @internal Only a projection under the enclosing app-generation proof. */
+  [retainedOwnership](): SemanticTemplateDocumentOwnershipResult {
+    const emission = this.committedEmission;
+    const scope = emission.templates.runtimeScope;
+    return scope ? readComponentTemplateOwnership(this.runtime.workspace.store, emission, scope.ownershipDefinitions)
+      : readSemanticTemplateDocumentOwnership(this.runtime.workspace.store, emission);
   }
 
   /** @internal Selection only; a matching scan is not permission to publish its results. */

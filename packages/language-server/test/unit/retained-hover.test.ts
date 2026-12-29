@@ -13,6 +13,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 
 import { routerReviewApp } from "../../../semantic-runtime/test/support/router-review-app.js";
 import { createServerContext } from "../../src/context.js";
+import { handleRelatedFileSources } from "../../src/handlers/custom.js";
 import { registerDiagnosticHandlers } from "../../src/handlers/diagnostics.js";
 import { handleCompletion, handleHover, registerFeatureHandlers } from "../../src/handlers/features.js";
 import { readLifecycleSupportSnapshot, registerLifecycleHandlers, shutdownLifecycle } from "../../src/handlers/lifecycle.js";
@@ -82,6 +83,8 @@ function fixture() {
     ctx, preferred, fallback, save, card,
     pull: () => pull({ textDocument: { uri } }, CancellationToken.None),
     hover: (token = CancellationToken.None) => hover(params, token),
+    related: () => ctx.semanticRuntime.runRequest(null, op => handleRelatedFileSources(ctx, op, undefined, [uri])),
+    withKeys: (aureliaRelatedVersion: number) => hover({ ...params, aureliaRelatedVersion } as HoverParams, CancellationToken.None),
     generic: () => ctx.semanticRuntime.runRequest(null, op => handleHover(ctx, params, op)),
     menu: (token = CancellationToken.None) => menu(params, token),
     ordinaryMenu: () => ctx.semanticRuntime.runRequest(null, op => handleCompletion(ctx, params, op)),
@@ -98,6 +101,24 @@ function fixture() {
     },
   };
 }
+
+test("a requested companion agrees with the independent visible-origin answer at this exact document", async () => {
+  const f = fixture();
+  try {
+    expect(await f.pull()).toMatchObject({ kind: "full", items: [] });
+    // A pull alone needn't have classified the project. Don't add that work to a hover.
+    expect(await f.withKeys(1)).toEqual(await f.hover());
+    const keys = await f.related();
+    const ordinary = vi.spyOn(f.ctx.semanticRuntime, "runRequest");
+    const result = await f.withKeys(1);
+    expect(result).toMatchObject(f.card("number"));
+    expect(ordinary).not.toHaveBeenCalled();
+
+    expect(keys.uris?.map(uri => path.basename(uri))).toEqual(["app.html", "app.ts"]);
+    expect(result).toEqual({ ...await f.hover(), aureliaRelatedSources: { ...keys, documentVersion: 1 } });
+    expect(await f.withKeys(2)).toEqual(await f.hover());
+  } finally { await f.close(); }
+}, 30_000);
 
 test("only the registered terminal hover checks a closed supplier once, and still detects a silent winner", async () => {
   const f = fixture();

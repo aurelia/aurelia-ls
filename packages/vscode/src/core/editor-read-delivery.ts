@@ -30,6 +30,7 @@ interface Attempt {
   readonly token?: CancellationToken;
   contextual: boolean;
   modified: boolean;
+  acceptRelated?: () => void;
   policy?: { current(): boolean; dispose(): void };
 }
 
@@ -37,6 +38,15 @@ interface Attempt {
 // Preserve typed refusal/context facts through conversion without keying
 // by a potentially shared cancellation token or exposing them on the wire.
 const invocation = new AsyncLocalStorage<Attempt>();
+
+/** The converter can outlive the wire reply. Commit the extra projection only
+ * if this provider attempt survives conversion, policy and currentness. */
+export function onAcceptedHover(uri: string, token: CancellationToken, accept: () => void): boolean {
+  const turn = invocation.getStore();
+  if (!turn || turn.method !== "textDocument/hover" || turn.key !== uri || turn.token !== token || turn.acceptRelated) return false;
+  turn.acceptRelated = accept;
+  return true;
+}
 
 function hasSuggestions(value: unknown): boolean {
   if (Array.isArray(value)) return value.length !== 0;
@@ -262,6 +272,7 @@ export class EditorReadDelivery {
       if (uncertain !== this.#uncertain) return withdraw("input-uncertain");
       if (since != null && watches?.uncertain(since)) return withdraw("watch-uncertain");
       if (sync === this.#revision && (since == null || !watches?.changed(since))) {
+        if (hover && value != null && !turn.modified && context === this.contextualRevision()) turn.acceptRelated?.();
         if (target.onAccepted) {
           // A command context can be queued behind a previous publication.
           // After releasing watch receipts any new input revokes this handoff.

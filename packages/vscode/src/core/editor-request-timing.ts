@@ -79,14 +79,14 @@ export function markReadWithdrawal(reason: ReadWithdrawal = "other"): void {
   if (read && read.end == null) read.withdrawal = withdrawalReasons.includes(reason) ? reason : "other";
 }
 
-/** Capture the parked request. Signal only from the active ownership
- * read when its projected keys actually satisfy this request. A handoff
+/** Capture the parked request. Signal only from its active ownership
+ * or hover read when its projected keys actually satisfy this request. A handoff
  * has no wire time of its own; don't charge the same Worker twice. */
-export function observeRelatedSourceHandoff(): () => void {
+export function observeRelatedSourceHandoff(): (method: "aurelia/sourceOwnership" | "textDocument/hover") => void {
   const keys = active.getStore();
-  return () => {
+  return method => {
     const owner = active.getStore();
-    if (keys?.method !== "aurelia/getRelatedFileSources" || owner?.method !== "aurelia/sourceOwnership"
+    if (keys?.method !== "aurelia/getRelatedFileSources" || owner?.method !== method
       || keys.workspace !== owner.workspace || keys.end != null || owner.end != null || keys.attempts.length) return;
     const reply = owner.attempts.at(-1);
     if (reply?.settled != null && !reply.failed) keys.servedBy ??= owner.ordinal;

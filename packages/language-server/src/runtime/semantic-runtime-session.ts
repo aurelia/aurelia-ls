@@ -3,6 +3,7 @@ import type { TextDocument } from "vscode-languageserver-textdocument";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
 import {
+  canonicalTypeSystemPath,
   isSemanticRuntimeAnalysisCurrentnessError,
   type FrameworkRegistrationCapability,
   ManagedSemanticWorkspaceOperationStaleError,
@@ -78,6 +79,7 @@ import { stableDigest } from "../utils/stable-digest.js";
 import { loadExtensionHostTestSemanticWorkspaceDescriptor } from "./extension-host-test-topology.js";
 import type { AureliaSupportSemanticSessionSnapshot, RouterComparison } from "../protocol.js";
 import { SourceDocument } from "./source-document.js";
+import { relatedFileSourceUris } from "../mapping/related-files.js";
 import { presentEditorCursor } from "@aurelia-ls/semantic-runtime/editor-cursor";
 import { mapSemanticRuntimeTemplateCompletions, mapSemanticRuntimeTemplateHover } from "../mapping/lsp-types.js";
 
@@ -691,6 +693,7 @@ export class SemanticRuntimeLspSession {
     position: Position,
     cancelled: (() => boolean) | null,
     checkPresentation: () => void,
+    relatedVersion?: number,
   ) {
     const state = this.captureRequestState(cancelled);
     this.assertRequestStateActive(state);
@@ -719,11 +722,27 @@ export class SemanticRuntimeLspSession {
             refusal = "completion edit mapping was blocked: " + mapped.failures.join(" ");
           } else {
             const mapped = mapSemanticRuntimeTemplateHover(cursor.answer, options);
-            if (!mapped.failures.length) return { kind: cursor.kind, value: mapped.value };
+            if (!mapped.failures.length) {
+              if (cursor.related && mapped.value) {
+                const key = canonicalTypeSystemPath(file);
+                const { ownership, uniqueSources } = cursor.related;
+                const uris = relatedFileSourceUris(ownership, this.documentUris, new Set([key])).filter(uri => {
+                  const local = this.documentUris.authoredHostPath(uri);
+                  return local && uniqueSources.has(canonicalTypeSystemPath(local));
+                });
+                if (uris.some(uri => this.documentUris.sameDocument(uri, file))) {
+                  const resultId = stableDigest(uris);
+                  return { kind: cursor.kind, value: { ...mapped.value, aureliaRelatedSources: {
+                    documentVersion: metadata.version, resultId, uris,
+                  } } };
+                }
+              }
+              return { kind: cursor.kind, value: mapped.value };
+            }
             refusal = "hover mapping was blocked: " + mapped.failures.join(" ");
           }
           return undefined;
-        }, scope.assertActive);
+        }, scope.assertActive, kind === "hover" && Number.isSafeInteger(relatedVersion) && relatedVersion === metadata.version);
         scope.assertActive();
         if (!result) return;
         if (result.value === undefined) {

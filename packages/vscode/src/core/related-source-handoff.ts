@@ -4,6 +4,7 @@ import { TEMPLATE_LANGUAGE_IDS } from "../client-languages.js";
 import type { VscodeApi } from "../vscode-api.js";
 import type { ActiveTemplateOwnership } from "./active-template-ownership.js";
 import { observeRelatedSourceHandoff } from "./editor-request-timing.js";
+import { onAcceptedHover } from "./editor-read-delivery.js";
 import { sameDocumentUri } from "./uri-identity.js";
 
 interface WaitingSources {
@@ -11,7 +12,7 @@ interface WaitingSources {
   readonly previousResultId?: string;
   readonly current: () => boolean;
   readonly accept: (result: RelatedFileSourcesResponse) => boolean;
-  readonly observe: () => void;
+  readonly observe: ReturnType<typeof observeRelatedSourceHandoff>;
   offered?: symbol;
 }
 
@@ -49,6 +50,31 @@ export class RelatedSourceHandoff {
     };
   }
 
+  /** A regular, already validated server hover can carry the parked
+   * key. A temporary presentation has no role in this handoff. */
+  hover<P, R>(params: P, token: CancellationToken | undefined, send: (params: P) => Promise<R>): Promise<R> {
+    const read = this.#pending;
+    const uri = (params as { textDocument?: { uri?: string } } | undefined)?.textDocument?.uri;
+    if (!read || !token || token.isCancellationRequested || !read.current()
+      || read.document.uri.toString() !== uri || this.vscode.window.activeTextEditor?.document !== read.document) return send(params);
+    const version = read.document.version;
+    let ready: RelatedFileSourcesResponse | undefined;
+    if (!onAcceptedHover(uri, token, () => {
+      if (ready && !token.isCancellationRequested && read.current() && this.vscode.window.activeTextEditor?.document === read.document
+        && read.accept(ready)) read.observe("textDocument/hover");
+    })) return send(params);
+    const response = send({ ...params, aureliaRelatedVersion: version });
+    void response.then(reply => {
+      const result = (reply as { aureliaRelatedSources?: SourceOwnershipResponse["relatedSources"] } | null)?.aureliaRelatedSources;
+      if (!result || result.entrypointSelectionRequired != null || result.documentVersion !== version || !result.resultId || typeof result.resultId !== "string"
+        || !Array.isArray(result.uris) || !result.uris.every(u => typeof u === "string")
+        || !result.uris.some(candidate => sameDocumentUri(this.vscode, candidate, read.document.uri))
+        || token.isCancellationRequested || !read.current() || this.vscode.window.activeTextEditor?.document !== read.document) return;
+      ready = { uris: result.uris, resultId: result.resultId };
+    }).catch(() => {});
+    return response;
+  }
+
   send<P, R>(active: ActiveTemplateOwnership, params: P, send: (params: P) => Promise<R>): Promise<R> {
     const read = this.#pending;
     // A timed-out startup attempt can be replaced exactly once. The keys
@@ -74,7 +100,7 @@ export class RelatedSourceHandoff {
         || !sameDocumentUri(this.vscode, owner.sourceUri, read.document.uri)
         || !read.current() || active.token.isCancellationRequested || active.superseded) return;
       const { documentVersion: _, ...keys } = result;
-      if (read.accept(keys)) read.observe();
+      if (read.accept(keys)) read.observe("aurelia/sourceOwnership");
     }).catch(() => {
       // Only this optional observer is detached. Its failure must not
       // replace the primary result (or the original request's rejection).

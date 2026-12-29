@@ -436,6 +436,7 @@ export class ManagedSemanticWorkspaceSession {
     locate: (text: string) => SemanticRuntimeSourceCursorInput,
     present: (cursor: CursorPresentation) => T,
     assertCurrent: () => void,
+    includeRelated = false,
   ): { readonly value: T } | undefined {
     const incarnation = this.admittedIncarnation();
     if (!incarnation || incarnation.activeOperationCount || this.checkingDelivery
@@ -450,7 +451,7 @@ export class ManagedSemanticWorkspaceSession {
         const identity = this.activeTemplateIdentity!(file);
         if (!identity) return;
         const sequence = this.inputs.authority.currentEventSequence;
-        const candidate = runtime[prepareEditorCursor](kind, file, locate, runtime.createAnalysisReceiptBuilder());
+        const candidate = runtime[prepareEditorCursor](kind, file, locate, runtime.createAnalysisReceiptBuilder(), includeRelated);
         if (!candidate) return;
         const { receipt } = candidate;
         try {

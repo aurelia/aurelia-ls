@@ -661,7 +661,8 @@ export function registerFeatureHandlers(ctx: ServerContext): void {
       return hover;
     }, assertCurrent, undefined, target != null || !isTemplateDocument({ uri }) ? undefined : cancelled => {
       if (ctx.presentations.inspect(uri)?.issue) return;
-      const hit = ctx.semanticRuntime.tryPresentCursor?.("hover", uri, params.position, cancelled, assertCurrent);
+      const version = (params as { aureliaRelatedVersion?: number }).aureliaRelatedVersion;
+      const hit = ctx.semanticRuntime.tryPresentCursor?.("hover", uri, params.position, cancelled, assertCurrent, version);
       return hit?.kind === "hover" ? hit : undefined;
     });
   });
