@@ -376,3 +376,56 @@ test('a vendor JS alternative cannot withdraw a declaration-only template read; 
     name: '@aurelia/template-compiler', runtimeFile: expect.stringMatching(/index\.mjs$/),
   });
 }, 60_000);
+
+test('an unresolved alias element keeps its own cause until the provider becomes available', async () => {
+  const { workspaceRoot, put, file } = await keys();
+  put('src/app.html', '<cargo-chip></cargo-chip>');
+  put('src/view.d.ts', "declare module '*.html' { const text: string; export default text; }");
+  put(file, `
+    import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    import template from './app.html';
+    import { card } from 'vendor';
+    @customElement({ name: 'price-card', aliases: ['order-line', card], template: '' }) class Summary {}
+    @customElement({ name: 'demo-app', template }) class App {}
+    new Aurelia().register(StandardConfiguration, Summary).app({ host: document.body, component: App }).start();
+  `);
+  put('node_modules/vendor/package.json', {
+    name: 'vendor', version: '1.0.0', type: 'module',
+    exports: { '.': { types: './dist/index.d.ts', import: './dist/index.js' }, './source': './src/index.ts' },
+  });
+  put('node_modules/vendor/dist/index.d.ts', 'export declare const card: string;');
+  const runtime = await createSemanticRuntime({ workspaceRoot, projectDiscovery: 'single-root' });
+  onTestFinished(() => runtime.retireWorkspaceIncarnation());
+  const filePath = path.join(workspaceRoot, 'src/app.html');
+  const hover = () => runtime.templateHover({
+    sourceFilePath: filePath, kind: 'template-cursor-info', inquiryProfile: 'lsp-cursor', appRetention: 'retain-app',
+    includeAuthoringTemplates: true, analysisDepth: 'binding-observation', diagnosticProjection: 'type-projection',
+    cursor: { filePath, line: 0, character: 2, offset: 2 },
+  });
+  const first = await hover();
+  expect(first.value.selectedDefinition).toBeNull();
+  expect(runtime.workspace.store.readOpenSeams()).toContainEqual(expect.objectContaining({
+    seamKindKey: 'resource.open-alias-expression', reasonKinds: ['external-module-value'],
+  }));
+  put('node_modules/vendor/src/index.ts', "export const card = 'cargo-chip';");
+  expect(semanticRuntimeAnalysisReceiptFor(first)!.isCurrent()).toBe(false);
+  expect((await hover()).value.selectedDefinition).toMatchObject({ name: 'price-card', matchedName: 'cargo-chip' });
+  unlinkSync(path.join(workspaceRoot, 'node_modules/vendor/src/index.ts'));
+  expect((await hover()).value.selectedDefinition).toBeNull();
+}, 60_000);
+
+test('incompatible alias and controller fields stay open instead of publishing an empty cause', async () => {
+  const { file, put, runtime } = await keys();
+  put(file, `
+    import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';
+    @customElement({ name: 'demo-app', aliases: [123], template: '' }) class Demo {}
+    class Maybe { static $au = { type: 'custom-attribute', name: 'maybe', isTemplateController: 123 }; }
+    new Aurelia().register(StandardConfiguration, Maybe).app({ host: document.body, component: Demo }).start();
+  `);
+  await runtime.openApp();
+  for (const seamKindKey of ['resource.open-alias-expression', 'resource.open-kind-expression']) {
+    expect(runtime.workspace.store.readOpenSeams()).toContainEqual(expect.objectContaining({
+      seamKindKey, reasonKinds: ['resource-definition-field-open'],
+    }));
+  }
+}, 60_000);

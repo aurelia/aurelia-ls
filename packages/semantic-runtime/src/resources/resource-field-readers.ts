@@ -9,6 +9,7 @@ import {
 } from '../evaluation/completion.js';
 import {
   openSeamReasonKindsForEvaluationRead,
+  openSeamReasonKindsForEvaluationValue,
   openSeamReasonKindsForEvaluationPressure,
 } from '../evaluation/boundary-open-reason.js';
 import { staticClassInitializer } from '../evaluation/class-values.js';
@@ -27,7 +28,7 @@ import {
   type StaticEvaluationExpressionReader,
 } from '../evaluation/expression-reader.js';
 import type { EvaluationOpenSeam } from '../evaluation/seams.js';
-import type { OpenSeamReasonKind } from '../kernel/open-seam.js';
+import { OpenSeamReasonKind } from '../kernel/open-seam.js';
 import {
   type EvaluationArrayElement,
   type EvaluationArrayValue,
@@ -296,11 +297,19 @@ export function readResourceAliasesField(
   }
   const entries = readStaticStringArrayEntries(value.value, value.node);
   if (entries == null) {
+    // The array itself can be closed while an element is a boundary
+    // value. Preserve that element's cause without guessing any aliases.
+    const causes = new Set(openSeamReasonKindsForEvaluationRead(value));
+    if (value.value.kind === EvaluationValueKind.Array) {
+      for (const element of value.value.elements) {
+        for (const cause of openSeamReasonKindsForEvaluationValue(element.value)) causes.add(cause);
+      }
+    }
     return new ResourceFieldRead(
       [],
       value.node,
       summaryWithEvaluationRead('Resource aliases field did not close to a static string array.', value),
-      openSeamReasonKindsForEvaluationRead(value),
+      causes.size ? [...causes] : [OpenSeamReasonKind.ResourceDefinitionFieldOpen],
       null,
     );
   }
@@ -339,21 +348,23 @@ export function readTemplateControllerFlag(
       read,
     );
   }
-  return read.value.kind === EvaluationValueKind.Boolean
-    ? resourceFieldReadWithEvaluationPressure(
-        read.value.value,
-        read.node,
-        null,
-        'Resource template-controller flag evaluation remained open.',
-        read,
-      )
-    : new ResourceFieldRead<boolean>(
-        null,
-        read.node,
-        summaryWithEvaluationRead('Resource template-controller flag did not close to a boolean.', read),
-        openSeamReasonKindsForEvaluationRead(read),
-        null,
-      );
+  if (read.value.kind === EvaluationValueKind.Boolean) {
+    return resourceFieldReadWithEvaluationPressure(
+      read.value.value,
+      read.node,
+      null,
+      'Resource template-controller flag evaluation remained open.',
+      read,
+    );
+  }
+  const causes = openSeamReasonKindsForEvaluationRead(read);
+  return new ResourceFieldRead<boolean>(
+    null,
+    read.node,
+    summaryWithEvaluationRead('Resource template-controller flag did not close to a boolean.', read),
+    causes.length ? causes : [OpenSeamReasonKind.ResourceDefinitionFieldOpen],
+    null,
+  );
 }
 
 export function readAttributePatternEntries(
