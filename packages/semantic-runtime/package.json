@@ -18,6 +18,10 @@
       "import": "./out/api/editor-cursor.js",
       "types": "./out/api/editor-cursor.d.ts"
     },
+    "./local-preview": {
+      "import": "./out/api/local-preview.js",
+      "types": "./out/api/local-preview.d.ts"
+    },
     "./browser-template": {
       "import": "./out/template/browser-template.js",
       "types": "./out/template/browser-template.d.ts"
