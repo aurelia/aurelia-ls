@@ -49,6 +49,22 @@ function panels(layout: 'mounted' | 'standalone' | 'interacting', resolution: 'd
   return { ...app, north: files[0]!, south: files[1]!, west: files[2]!, diagnostic, hover };
 }
 
+test('spelling verification keeps the app root authority for another standalone document', async () => {
+  const { root, north, south, diagnostic, hover, save, dispose } = panels('standalone', 'installed');
+  save('north.html', readFileSync(north, 'utf8') + '<let value.bind="title"></let>');
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  try {
+    expect(await runtime.answerAppQuery(diagnostic(north))).toMatchObject({ result: 'answered' });
+    expect(await runtime.answerAppQuery(hover(south))).toMatchObject({
+      result: 'answered',
+      value: {
+        selectedMemberName: 'title',
+        selectedMember: { typeDisplay: 'string', source: { path: 'south.ts' } },
+      },
+    });
+  } finally { runtime.retireWorkspaceIncarnation(); dispose(); }
+}, 60_000);
+
 test('document promotion keeps active siblings warm without lending their page or a partial app', async () => {
   const { root, north, south, diagnostic, hover, dispose } = panels('mounted');
   const runtime = await createSemanticRuntime({ workspaceRoot: root });

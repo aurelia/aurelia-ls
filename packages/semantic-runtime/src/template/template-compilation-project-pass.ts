@@ -776,8 +776,10 @@ export class TemplateCompilerEvidenceView {
   private readonly worlds = new Map<TemplateCompilerWorldEmission, TemplateCompilerWorldEmission>();
   private readonly plans = new Map<TemplateCompilationProjectPlan, TemplateCompilationProjectPlan>();
   readonly appWorld: AureliaAppWorldEmission;
+  private readonly originalRoots: AureliaAppWorldEmission['compilerWorlds'];
 
   constructor(app: AureliaAppWorldEmission, private readonly framework: AppFrameworkContexts) {
+    this.originalRoots = app.compilerWorlds;
     this.appWorld = app.withCompilerEvidence(framework, app.compilerWorlds.map(world => this.world(world)));
   }
 
@@ -804,7 +806,10 @@ export class TemplateCompilerEvidenceView {
       this.appWorld,
       new TemplateCompilationCohortProjectPlan(
         plan.projectKey,
-        plan.appRootCompilerWorlds.map(world => this.world(world)),
+        // A supplement requires the exact array of this app, not another array of identical roots.
+        plan.appRootCompilerWorlds === this.originalRoots
+          ? this.appWorld.compilerWorlds
+          : plan.appRootCompilerWorlds.map(world => this.world(world)),
         plan.ownerPlans.map(owner => new TemplateCompilationOwnerPlan(
           owner.definition, owner.cohorts.map(cohort => new TemplateCompilationCohortPlan(
             cohort.kind, cohort.analysisContextProductHandle, cohort.appRootDefinitionProductHandle,
