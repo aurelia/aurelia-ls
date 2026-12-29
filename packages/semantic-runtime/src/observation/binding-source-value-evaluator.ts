@@ -114,7 +114,7 @@ import {
   findVisibleTemplateResource,
   readVisibleTemplateResourceDefinition,
 } from '../template/compiler-resource-lookup.js';
-import { RuntimeBindingSourceEvaluationFrame } from './binding-source-evaluation-frame.js';
+import { BindingSession, RuntimeBindingSourceEvaluationFrame } from './binding-source-evaluation-frame.js';
 import { RuntimeBindingSourceArrayMethodEvaluator } from './binding-source-array-method-value.js';
 import { RuntimeBindingSourceMemberValueReader } from './binding-source-member-value.js';
 import {
@@ -228,7 +228,24 @@ interface RuntimeValueConverterInstanceRead {
  */
 export class RuntimeBindingSourceValueEvaluator {
   private readonly arrayMethods: RuntimeBindingSourceArrayMethodEvaluator;
-  private readonly memberValues: RuntimeBindingSourceMemberValueReader;
+  private memberReader?: RuntimeBindingSourceMemberValueReader;
+  private frame?: RuntimeBindingSourceEvaluationFrame;
+
+  private get memberValues(): RuntimeBindingSourceMemberValueReader {
+    return this.memberReader ??= new RuntimeBindingSourceMemberValueReader(this.evaluationFrame);
+  }
+
+  private get evaluationFrame(): RuntimeBindingSourceEvaluationFrame {
+    return this.frame ??= new RuntimeBindingSourceEvaluationFrame(this.evaluation, this.activationView);
+  }
+
+  get evaluation() {
+    return this.source instanceof BindingSession ? this.source.open().evaluation : this.source;
+  }
+
+  get activationView() {
+    return this.source instanceof BindingSession ? this.source.open().activation : this.activation;
+  }
   private readonly valueConverterInstances = new Map<string, RuntimeValueConverterInstanceRead>();
   private receivers: Map<BindingScopeContext, {
     readonly container: Container | null;
@@ -240,23 +257,22 @@ export class RuntimeBindingSourceValueEvaluator {
   private constructor(
     readonly kernel: KernelSourceFileReadView,
     readonly projector: CheckerTypeProjector,
-    readonly evaluation: StaticProjectEvaluationResult,
-    private readonly evaluationFrame: RuntimeBindingSourceEvaluationFrame,
+    private readonly source: StaticProjectEvaluationResult | BindingSession,
     readonly boundControllerValues: RuntimeBoundControllerValueTable = RuntimeBoundControllerValueTable.empty,
-    readonly activationView: DiProviderActivationView | null = null,
+    private readonly activation: DiProviderActivationView | null = null,
     private readonly defaultActiveContainer: Container | null = null,
   ) {
     this.arrayMethods = new RuntimeBindingSourceArrayMethodEvaluator(
       kernel,
       (context) => this.evaluateNode(context),
     );
-    this.memberValues = new RuntimeBindingSourceMemberValueReader(this.evaluationFrame);
+    if (!(source instanceof BindingSession)) this.frame = new RuntimeBindingSourceEvaluationFrame(source, activation);
   }
 
   static create(
     kernel: KernelSourceFileReadView,
     projector: CheckerTypeProjector,
-    evaluation: StaticProjectEvaluationResult,
+    evaluation: StaticProjectEvaluationResult | BindingSession,
     boundControllerValues: RuntimeBoundControllerValueTable = RuntimeBoundControllerValueTable.empty,
     activationView: DiProviderActivationView | null = null,
     defaultActiveContainer: Container | null = null,
@@ -265,7 +281,6 @@ export class RuntimeBindingSourceValueEvaluator {
       kernel,
       projector,
       evaluation,
-      new RuntimeBindingSourceEvaluationFrame(evaluation, activationView),
       boundControllerValues,
       activationView,
       defaultActiveContainer,

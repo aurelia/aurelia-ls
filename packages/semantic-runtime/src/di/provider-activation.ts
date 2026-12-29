@@ -351,6 +351,27 @@ export const noDiProviderActivationValues: DiProviderActivationValueSource = {
   },
 };
 
+type SlotSource = { readonly span: SourceSpanAddress; readonly path: string } | null;
+
+function readSlotSource(publication: KernelPublicationContext, address: AddressHandle | null): SlotSource {
+  if (address == null) return null;
+  const span = publication.read(address);
+  if (!(span instanceof SourceSpanAddress)) return null;
+  const file = publication.read(span.fileHandle);
+  return file instanceof SourceFileAddress ? { span, path: file.path } : null;
+}
+
+/** Preserve publication reads at the handoff even if no binding ever executes. */
+class BindingActivationSources {
+  readonly containers;
+  readonly slots;
+  constructor(publication: KernelPublicationContext, topology: DiProviderActivationTopology) {
+    this.containers = [...topology.containers];
+    this.slots = [...topology.resolverSlots, ...topology.selfResolverSlots, ...topology.factorySlots]
+      .map(slot => ({ slot, source: readSlotSource(publication, slot.sourceAddressHandle) }));
+  }
+}
+
 /**
  * DI-owned bridge between authored key expressions, runtime-shaped container state, and evaluator class activation.
  *
@@ -372,7 +393,7 @@ export class DiProviderActivationView {
     private readonly evaluation: StaticProjectEvaluationResult,
     private readonly typeSystem: TypeSystemProject,
     private readonly configuration: ConfigurationKernelEmission,
-    topology: DiProviderActivationTopology,
+    topology: DiProviderActivationTopology | BindingActivationSources,
     private readonly exactValues: DiProviderActivationValueSource,
     framework?: SemanticFrameworkSelection,
   ) {
@@ -400,13 +421,31 @@ export class DiProviderActivationView {
       }
     }
     this.indexExecutionOrder();
-    this.captureSlotExecutionOrder(topology);
+    if (topology instanceof BindingActivationSources) {
+      for (const { slot, source } of topology.slots) {
+        this.slotExecutionOrdinals.set(slot, this.executionOrdinalForSource(source));
+      }
+    } else {
+      this.captureSlotExecutionOrder(topology);
+    }
+  }
+
+  static prepareBindingActivation(
+    publication: KernelPublicationContext,
+    typeSystem: TypeSystemProject,
+    configuration: ConfigurationKernelEmission,
+    topology: DiProviderActivationTopology,
+  ): (evaluation: StaticProjectEvaluationResult) => DiProviderActivationView {
+    const sources = new BindingActivationSources(publication, topology);
+    return evaluation => new DiProviderActivationView(
+      publication, evaluation, typeSystem, configuration, sources, noDiProviderActivationValues,
+    );
   }
 
   /** Capture newly published slots while their source addresses are readable through the candidate's publication. */
   captureSlotExecutionOrder(topology: DiProviderActivationTopology): void {
     for (const slot of [...topology.resolverSlots, ...topology.selfResolverSlots, ...topology.factorySlots]) {
-      this.slotExecutionOrdinals.set(slot, this.executionOrdinalForSourceAddress(slot.sourceAddressHandle));
+      this.slotExecutionOrdinals.set(slot, this.executionOrdinalForSource(readSlotSource(this.publication, slot.sourceAddressHandle)));
     }
   }
 
@@ -824,19 +863,10 @@ export class DiProviderActivationView {
     }
   }
 
-  private executionOrdinalForSourceAddress(addressHandle: AddressHandle | null): number | null {
-    if (addressHandle == null) {
-      return null;
-    }
-    const span = this.publication.read(addressHandle);
-    if (!(span instanceof SourceSpanAddress)) {
-      return null;
-    }
-    const sourceFile = this.publication.read(span.fileHandle);
-    if (!(sourceFile instanceof SourceFileAddress)) {
-      return null;
-    }
-    const events = this.executionEventsBySourceKey.get(normalizeModuleKey(sourceFile.path)) ?? [];
+  private executionOrdinalForSource(source: SlotSource): number | null {
+    if (source == null) return null;
+    const { span } = source;
+    const events = this.executionEventsBySourceKey.get(normalizeModuleKey(source.path)) ?? [];
     let best: DiProviderActivationExecutionEvent | null = null;
     for (const event of events) {
       if (event.start > span.start || span.end > event.end) {

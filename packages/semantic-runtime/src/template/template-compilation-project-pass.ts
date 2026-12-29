@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { RuntimeBindingSourceEvaluationFrame } from '../observation/binding-source-evaluation-frame.js';
+import { BindingSession, RuntimeBindingSourceEvaluationFrame } from '../observation/binding-source-evaluation-frame.js';
 
 import type { ProjectBootFrame } from '../boot/frames.js';
 import type { AppFrameworkContexts } from '../framework/app-framework.js';
@@ -396,6 +396,8 @@ export interface TemplateCompilationProjectOptions {
   readonly runtimeAnalysisDepth?: SemanticAppAnalysisDepth | `${SemanticAppAnalysisDepth}`;
   readonly runtimeAnalysisBreadth?: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}`;
   readonly evaluation?: StaticProjectEvaluationResult | null;
+  /** App-owned graphs only: preserve slot evidence, spend a separate realm on demand. */
+  readonly deferBindingSession?: boolean;
   /** Pre-template state visibility authority; omitted only when the standalone compiler has no state project. */
   readonly stateStoreVisibility?: StateStoreVisibility;
   readonly includeAuthoringTemplates?: boolean;
@@ -1156,8 +1158,18 @@ export class TemplateCompilationProjectPass {
     incumbent?: TemplateCompilationProjectEmission,
   ): TemplateCompilationProjectEmission {
     const started = performance.now();
-    const evaluation = options.evaluation?.forkSession() ?? null;
-    const sourceValueActivationView = evaluation == null || typeSystem == null
+    // Only the app owner can defer this handoff. Standalone callers can
+    // supply a host with observable metadata transfer; preserve its snapshot.
+    const copy = () => options.evaluation?.forkSession() ?? null;
+    const evaluation = options.deferBindingSession && options.evaluation != null
+      ? new BindingSession(
+          () => copy()!,
+          typeSystem == null ? null : DiProviderActivationView.prepareBindingActivation(
+            this.publication, typeSystem, frontDoor.plan.appWorld.configuration, frontDoor.plan.appWorld.diWorld,
+          ),
+        )
+      : copy();
+    const sourceValueActivationView = evaluation == null || typeSystem == null || evaluation instanceof BindingSession
       ? null
       : new DiProviderActivationView(
           this.publication,
@@ -1235,7 +1247,8 @@ export class TemplateCompilationProjectPass {
         templateCompilationProfile(started, phaseRecorder.phases),
       ),
       scope,
-      scope != null && contributions != null && evaluation != null && !RuntimeBindingSourceEvaluationFrame.executedIn(evaluation),
+      scope != null && contributions != null && evaluation != null
+        && !(evaluation instanceof BindingSession ? evaluation.executed : RuntimeBindingSourceEvaluationFrame.executedIn(evaluation)),
     );
   }
 
@@ -1514,7 +1527,7 @@ export class TemplateCompilationProjectPass {
     schedules: Iterable<TemplateRuntimeSchedule>,
     scope: TemplateRuntimeScope | null,
     projectKey: string | null,
-    evaluation: StaticProjectEvaluationResult | null,
+    evaluation: BindingSession | StaticProjectEvaluationResult | null,
     typeSystem: TypeSystemProject | null,
     sourceValueActivationView: DiProviderActivationView | null,
     resourceDefinitions: ResourceDefinitionIndex | null,
@@ -2083,7 +2096,7 @@ export class TemplateCompilationProjectPass {
     compilation: TemplateResourceCompilationEmission,
     projectContext: TemplateRuntimeAnalysisProjectContext,
     projectKey: string | null,
-    evaluation: StaticProjectEvaluationResult | null,
+    evaluation: BindingSession | StaticProjectEvaluationResult | null,
     typeSystem: TypeSystemProject | null,
     sourceValueActivationView: DiProviderActivationView | null,
     resourceDefinitions: ResourceDefinitionIndex | null,

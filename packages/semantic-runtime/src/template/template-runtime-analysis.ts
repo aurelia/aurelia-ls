@@ -1,3 +1,4 @@
+import type { BindingSession } from '../observation/binding-source-evaluation-frame.js';
 import { performance } from 'node:perf_hooks';
 import { frameworkRuleEnabled } from '../framework/versions.js';
 
@@ -129,7 +130,7 @@ export class TemplateRuntimeAnalysisRequest {
     /** Project-level compiled-template index available before runtime rendering runs. */
     readonly projectContext: TemplateRuntimeAnalysisProjectContext,
     /** Shared static evaluation available for repeat-local value carriers and other runtime Scope value handoff. */
-    readonly evaluation: StaticProjectEvaluationResult | null,
+    readonly evaluation: StaticProjectEvaluationResult | BindingSession | null,
     /** Current TypeChecker epoch, if resource recognition supplied one. */
     readonly typeSystem: TypeSystemProject | null,
     /** App-world DI activation authority for source-value evaluation. */

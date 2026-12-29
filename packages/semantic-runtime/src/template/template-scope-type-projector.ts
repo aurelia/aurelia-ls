@@ -1,3 +1,4 @@
+import { BindingSession } from '../observation/binding-source-evaluation-frame.js';
 import type ts from 'typescript';
 import type { ExpressionAstNode } from '../expression/ast.js';
 import { ExpressionParseResultKind } from '../expression/parse-result-algebra.js';
@@ -315,13 +316,16 @@ export class TemplateScopeTypeProjector {
     if (context == null) {
       return new TemplateIteratorScopeProjection(parse, null, new CheckerBindingPatternLocalProjection([], []), null);
     }
+    const execution = input.evaluation;
     const handlerAdmission = binding == null
       ? NoCheckerRepeatableHandlerAdmission
       : runtimeRepeatableHandlerAdmission(
           this.store,
           input.runtimeBindings.requireRenderContextForBinding(binding.productHandle).requireActiveContainer(),
           input.typeSystem,
-          input.sourceValueActivationView ?? null,
+          execution instanceof BindingSession
+            ? () => execution.open().activation
+            : input.sourceValueActivationView ?? null,
         );
     const projection = this.typeEvaluator(input, binding).evaluateIteratorProjection(
       context,

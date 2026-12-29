@@ -1,3 +1,4 @@
+import type { BindingSession } from '../observation/binding-source-evaluation-frame.js';
 import { SemanticClaim } from '../kernel/claim.js';
 import { SemanticTemplateAnalysisBreadth } from '../configuration/app-analysis.js';
 import {
@@ -303,7 +304,7 @@ export interface TemplateScopeConstructionRequest {
   /** Whether child custom-element views belong to this resource's aggregate scope graph. */
   readonly analysisBreadth: SemanticTemplateAnalysisBreadth | `${SemanticTemplateAnalysisBreadth}`;
   /** Shared static evaluation available for runtime Scope value carriers. */
-  readonly evaluation: StaticProjectEvaluationResult | null;
+  readonly evaluation: StaticProjectEvaluationResult | BindingSession | null;
   /** Current TypeChecker epoch, if resource recognition supplied one. */
   readonly typeSystem: TypeSystemProject | null;
   /** Whether the selected repeat implementation assigns object-pattern locals. */

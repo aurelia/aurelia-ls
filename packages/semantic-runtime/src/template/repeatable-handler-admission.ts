@@ -39,7 +39,7 @@ export function runtimeRepeatableHandlerAdmission(
   store: KernelStore,
   container: Container,
   typeSystem: TypeSystemProject | null,
-  activationView: DiProviderActivationView | null,
+  activationView: DiProviderActivationView | null | (() => DiProviderActivationView | null),
 ): CheckerRepeatableHandlerAdmission {
   let capabilities = CheckerRepeatableHandlerCapability.None;
   const customContracts: CheckerRepeatableHandlerContract[] = [];
@@ -62,7 +62,7 @@ export function runtimeRepeatableHandlerAdmission(
         continue;
       }
       capabilities |= CheckerRepeatableHandlerCapability.Custom;
-      const contracts = customHandlerContracts(slot, typeSystem, activationView);
+      const contracts = customHandlerContracts(slot, typeSystem, typeof activationView === 'function' ? activationView() : activationView);
       customContracts.push(...(
         contracts.length > 0
           ? contracts

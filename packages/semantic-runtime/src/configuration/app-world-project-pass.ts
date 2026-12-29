@@ -1,3 +1,4 @@
+import { BindingSession } from '../observation/binding-source-evaluation-frame.js';
 import { LetBindingInstruction } from '../template/instruction-ir.js';
 import { completeSpelling, frameworkInputKey, resourceMetadataForSource, selectAppFramework, withRouterRegistrations, type AppFrameworkContexts } from '../framework/app-framework.js';
 import type { SemanticRuntimeInputReadScope } from '../kernel/project-input.js';
@@ -131,7 +132,6 @@ import {
 import { RuntimeBindingSourceValueEvaluator } from '../observation/binding-source-value-evaluator.js';
 import {
   DiProviderActivationView,
-  noDiProviderActivationValues,
 } from '../di/provider-activation.js';
 import { runtimeBoundControllerValueTableForTemplateResources } from '../observation/runtime-bound-controller-value.js';
 import {
@@ -666,7 +666,7 @@ export class AureliaAppWorldProjectPass {
     readonly project: ProjectBootFrame,
     private readonly support: SemanticRuntimeSupport,
     private readonly evaluationGeneration: StaticProjectEvaluationGeneration<null>,
-    private readonly evaluation: StaticProjectEvaluationResult,
+    private readonly createEvaluation: () => StaticProjectEvaluationResult,
     private readonly typeSystemProject: TypeSystemProjectGeneration,
     private readonly typeSystem: TypeSystemProject,
     private readonly conventionToolingEvaluation: StaticProjectEvaluationAccess<ResourceConventionToolingEvaluationContext>,
@@ -950,7 +950,9 @@ export class AureliaAppWorldProjectPass {
     deferSpelling: boolean,
     deferObservers: boolean,
   ): AureliaAppWorldPreTemplateEmission {
-    const evaluation = this.evaluation;
+    // A carried compiler did not need another executable copy. Explicit activation
+    // remains eager and returns its already checked nominated overlay.
+    const evaluation = this.createEvaluation();
     const typeSystem = this.typeSystem;
     const sourceExpressionWorld = new CheckerExpressionTypeWorld(
       this.store,
@@ -1256,20 +1258,15 @@ export class AureliaAppWorldProjectPass {
     const bindingObservation = this.materializeBindingObservationIssues(typeSystem, templates);
     const observation = mergeObservationSourceIssueProjectResults([sourceObservation, bindingObservation]);
     const state = this.materializeStateStoreLookupIssues(stateBase, templates, typeSystem);
-    const bindingSourceEvaluation = evaluation.forkSession();
     const bindingSourceValues = RuntimeBindingSourceValueEvaluator.create(
-      this.publication,
-      templates.expressionWorld.projector,
-      bindingSourceEvaluation,
-      runtimeBoundControllerValueTableForTemplateResources(templates.resources),
-      new DiProviderActivationView(
-        this.publication,
-        bindingSourceEvaluation,
-        typeSystem,
-        appWorld.configuration,
-        appWorld.diWorld,
-        noDiProviderActivationValues,
+      this.publication, templates.expressionWorld.projector,
+      new BindingSession(
+        () => evaluation.forkSession(),
+        DiProviderActivationView.prepareBindingActivation(
+          this.publication, typeSystem, appWorld.configuration, appWorld.diWorld,
+        ),
       ),
+      runtimeBoundControllerValueTableForTemplateResources(templates.resources),
     );
     const routeRuntimeTopology = this.materializeRouteRuntimeTopology(routeContexts, templates, bindingSourceValues);
     const routeInstructions = this.materializeRouteInstructions(
@@ -1332,6 +1329,7 @@ export class AureliaAppWorldProjectPass {
     return {
       projectKey: this.project.projectKey,
       evaluation,
+      deferBindingSession: true,
       stateStoreVisibility: state.readStoreVisibility(),
       runtimeAnalysisDepth: this.analysisDepth,
       runtimeAnalysisBreadth: this.templateAnalysisBreadth,

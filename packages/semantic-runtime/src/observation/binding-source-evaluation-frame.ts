@@ -25,6 +25,29 @@ import type { AddressHandle } from '../kernel/handles.js';
 import type { KernelStoreReadView } from '../kernel/store.js';
 import { sourceExpressionForSourceAddress } from '../type-system/source-address-expression.js';
 
+/** One isolated execution realm per pass, shared by that pass's readers.
+ * Each reader still owns its activation state and evaluator budget. */
+export class BindingSession {
+  private opened?: { evaluation: StaticProjectEvaluationResult; activation: DiProviderActivationView | null };
+
+  constructor(
+    private readonly fork: () => StaticProjectEvaluationResult,
+    private readonly activate: ((session: StaticProjectEvaluationResult) => DiProviderActivationView) | null,
+  ) {}
+
+  open() {
+    if (!this.opened) {
+      const evaluation = this.fork();
+      this.opened = { evaluation, activation: this.activate?.(evaluation) ?? null };
+    }
+    return this.opened;
+  }
+
+  get executed(): boolean {
+    return this.opened != null && RuntimeBindingSourceEvaluationFrame.executedIn(this.opened.evaluation);
+  }
+}
+
 /**
  * Per binding-source value read frame over the project evaluation output.
  *

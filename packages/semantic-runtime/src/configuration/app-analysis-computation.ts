@@ -528,7 +528,7 @@ export class AureliaAppWorldProjectComputationService implements KernelStoreSide
         project,
         this.support,
         appEvaluationAccess.generation,
-        nominatedEvaluation ?? appEvaluationAccess.forkSession(),
+        () => nominatedEvaluation ?? appEvaluationAccess.forkSession(),
         typeSystemProjectAccess.generation,
         typeSystemProjectAccess.typeSystem,
         conventionToolingEvaluationAccess,

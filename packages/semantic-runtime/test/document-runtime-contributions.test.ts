@@ -1,3 +1,5 @@
+import { StaticProjectEvaluationResult } from '../src/evaluation/project-evaluation.js';
+import { EvaluationValueKind } from '../src/evaluation/values.js';
 import { utimesSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, vi } from 'vitest';
@@ -166,4 +168,61 @@ test('changing a writer during expansion invalidates the carried analysis before
     expect(await ask('North')).toMatchObject({ value: { selectedMember: { typeDisplay: 'string | number' } } });
     expect(old.isAdmitted()).toBe(false);
   } finally { close(); }
+}, 60_000);
+
+test('a passive template can expand without constructing unused binding sessions', async () => {
+  const { ask, close, authority } = await desk();
+  const copies = vi.spyOn(StaticProjectEvaluationResult.prototype, 'forkSession');
+  try {
+    expect(await ask('North')).toMatchObject({ value: { selectedMember: { typeDisplay: 'string' } } });
+    // The executing app and DI registry are still independent sessions.
+    expect(copies).toHaveBeenCalledTimes(2);
+    const previous = authority.current()!;
+    copies.mockClear();
+    expect(await ask('South')).toMatchObject({ value: { selectedMember: { typeDisplay: 'string' } } });
+    expect(previous.isAdmitted()).toBe(false);
+    expect(authority.current()!.emission.templates.runtimeScope?.files).toHaveLength(2);
+    expect(copies).not.toHaveBeenCalled();
+  } finally { copies.mockRestore(); close(); }
+}, 60_000);
+
+test('a template getter cannot spend the router getter state or mutate the published evaluator', async () => {
+  const { root, save, dispose } = routerReviewApp();
+  save('destination.html', 'reports');
+  save('app.html', '<let probe.bind="next"></let><a load.bind="next">link</a><au-viewport></au-viewport>');
+  save('app.ts', [
+    "import { route, RouterConfiguration } from '@aurelia/router';",
+    "import { Aurelia, StandardConfiguration, customElement } from '@aurelia/runtime-html';",
+    "import template from './app.html'; import destination from './destination.html';",
+    "const box = { used: false };",
+    "@customElement({ name: 'reports-page', template: 'Reports' }) export class Reports {}",
+    "@customElement({ name: 'archive-page', template: 'Archive' }) export class Archive {}",
+    "@route({ routes: [{ path: 'reports', component: Reports }, { path: 'archive', component: Archive }] })",
+    "@customElement({ name: 'portal-app', template }) export class Portal {",
+    "  get next() { const target = box.used ? 'archive' : destination; box.used = true; return target; }",
+    "}",
+    "new Aurelia().register(StandardConfiguration, RouterConfiguration).app({ host: document.body, component: Portal }).start();",
+  ].join('\n'));
+  const runtime = await createSemanticRuntime({ workspaceRoot: root });
+  const copies = vi.spyOn(StaticProjectEvaluationResult.prototype, 'forkSession');
+  const filePath = path.join(root, 'app.html');
+  try {
+    const authority = runtime.appAnalysisComputations.authorityFor(runtime.workspace.projects[0]!.projectKey);
+    for (const target of ['reports', 'archive', 'reports']) {
+      save('destination.html', target);
+      copies.mockClear();
+      await runtime.answerAppQuery({
+        kind: 'app-diagnostics', sourceFilePath: filePath, sourceFile: { filePath },
+        inquiryProfile: 'lsp-diagnostics', diagnosticProjection: 'type-projection',
+        appRetention: 'retain-app', analysisDepth: 'binding-observation', includeAuthoringTemplates: true,
+      });
+      const { emission } = authority.current()!;
+      expect(emission.routeInstructions.occurrences.map(r => r.value)).toEqual([target]);
+      expect(copies).toHaveBeenCalledTimes(4);
+      const source = emission.evaluation.readEvaluatedSources().find(s => s.admission.path === 'app.ts')!;
+      const box = source.evaluation.environment.readValue('box');
+      if (box?.kind !== EvaluationValueKind.Object) throw new Error('Expected object in app session');
+      expect(box.properties.get('used')?.value).toMatchObject({ value: false });
+    }
+  } finally { copies.mockRestore(); runtime.retireWorkspaceIncarnation(); dispose(); }
 }, 60_000);
