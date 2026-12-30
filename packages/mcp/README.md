@@ -14,7 +14,7 @@ or run your app. Your coding agent may have other tools that do both.
 ## Install the published release
 
 Use Node.js `>=22.13 <25` and a stable TypeScript API `>=5.9 <7`.
-[Version 0.5.1](https://github.com/aurelia/aurelia-ls/releases/tag/mcp-v0.5.1)
+[Version 0.5.2](https://github.com/aurelia/aurelia-ls/releases/tag/mcp-v0.5.2)
 includes the server and CLI. If your app uses TypeScript 7,
 [install the tools separately](#if-the-app-uses-typescript-7).
 
@@ -23,7 +23,7 @@ server from GitHub Releases. The second prints the script path you'll
 give your client, even if npm installed it at the root of a monorepo.
 
 ```sh
-npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.1/aurelia-ls-mcp-0.5.1.tgz
+npm i -D https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.2/aurelia-ls-mcp-0.5.2.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
@@ -36,7 +36,7 @@ node --max-old-space-size=8192 ./node_modules/@aurelia-ls/mcp/au-mcp.js
 ```
 
 **Upgrading?** Restart the server and refresh your client's tools.
-If you also use VS Code, update the Aurelia 2 extension to **0.7.3**.
+If you also use VS Code, update the Aurelia 2 extension to **0.8.0**.
 Each tool checks renames independently. Updating one doesn't stop the
 other from [missing a use in a shared template](#check-a-rename).
 
@@ -131,7 +131,7 @@ node -p "require.resolve('@aurelia-ls/mcp/au-query.js')"
 Only the server is an npm bin. A client can launch it with:
 
 ```sh
-npx -y https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.1/aurelia-ls-mcp-0.5.1.tgz
+npx -y https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.2/aurelia-ls-mcp-0.5.2.tgz
 ```
 
 This temporary installation can resolve a different checker from the
@@ -144,7 +144,7 @@ install the server with its own checker:
 
 ```sh
 npm init -y
-npm i -D typescript@6.0.3 https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.1/aurelia-ls-mcp-0.5.1.tgz
+npm i -D typescript@6.0.3 https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.2/aurelia-ls-mcp-0.5.2.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
@@ -173,7 +173,7 @@ property on the button and one on the view model. A rename to
 `isDisabled.bind` would change the button property too. **Approve**
 could stay enabled.
 
-MCP 0.5.0 and 0.5.1 refuse that edit. If you applied a rename with an
+MCP has refused that edit since 0.5.0. If you applied a rename with an
 earlier version, check whether it changed the name on the button too.
 
 Write `disabled.bind="disabled"` first and save. Ask your agent to run
@@ -188,7 +188,7 @@ template that reads `${item.bay}`. If you change `bay` to `dock` in one
 app and in the template, that app can still display the right value.
 The other app supplies `bay`, so its column goes blank.
 
-MCP 0.5.1 can [refuse that rename even with zero candidates](docs/task-comparison.md#why-did-rename-stop-with-no-candidates).
+Since 0.5.1, MCP can [refuse that rename even with zero candidates](docs/task-comparison.md#why-did-rename-stop-with-no-candidates).
 There's only one line in the template, but both apps read it. Choosing
 a `projectKey` doesn't make the file private to that app. Check which
 property each app supplies before editing, then try both apps.
@@ -241,9 +241,6 @@ examples, such as `callback-context` in portal markup. Keep
 `callbackContext` in JavaScript.
 
 ## Develop from source
-
-This checkout builds [MCP 0.5.2](release-notes/mcp-v0.5.2.md).
-The [published install](#install-the-published-release) above is 0.5.1.
 
 From a [prepared checkout](../../docs/development.md#build-from-source),
 try the [calendar lookup](#ask-about-a-binding) without a coding client.
@@ -314,4 +311,4 @@ or [the query reference](docs/reference-v0.3.0.md).
   and what happened when you built the app. Review logs and replies first:
   they can contain file paths, project names and source code.
 
-[Project instructions for agents](docs/ai-authoring.md) · [Project configuration](../../docs/project-configuration.md) · [Framework versions](../../docs/framework-versions.md) · [Router migration](../../docs/router-migration.md) · [0.5.1 release notes](release-notes/mcp-v0.5.1.md) · [0.5.0 release notes](release-notes/mcp-v0.5.0.md) · [0.4.0 release notes](release-notes/mcp-v0.4.0.md)
+[Project instructions for agents](docs/ai-authoring.md) · [Project configuration](../../docs/project-configuration.md) · [Framework versions](../../docs/framework-versions.md) · [Router migration](../../docs/router-migration.md) · [0.5.2 release notes](release-notes/mcp-v0.5.2.md) · [0.5.1 release notes](release-notes/mcp-v0.5.1.md) · [0.5.0 release notes](release-notes/mcp-v0.5.0.md) · [0.4.0 release notes](release-notes/mcp-v0.4.0.md)

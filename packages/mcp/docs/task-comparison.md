@@ -1,6 +1,6 @@
 # Aurelia tasks: MCP and CLI reference
 
-[Aurelia MCP 0.5.1](../README.md#install-the-published-release) offers the
+[Aurelia MCP 0.5.2](../README.md#install-the-published-release) offers the
 same eight tasks to your coding agent and on the command line.
 If your server advertises `aurelia_workspace_overview` instead of
 `aurelia_map`, you're on the [query menu](reference-v0.3.0.md):
@@ -38,8 +38,8 @@ node /path/to/au-query.js map --workspaceRoot /work/shop --view projects
 
 ## Switching clients
 
-**Coming from 0.5.0 or 0.4.0?** Keep the same menu. Stop the old
-server, replace the package and [check the connection](providers/README.md#upgrade-an-existing-connection).
+**Coming from 0.5.1, 0.5.0 or 0.4.0?** Keep the same menu. Stop the
+old server, replace the package and [check the connection](providers/README.md#upgrade-an-existing-connection).
 Refresh tools, schemas, prompts and resources. From 0.4.0, look for
 `candidate-5e3888dfe6` in `aurelia_framework` if permitted, or
 `navigation-context` in the expert `aurelia_app_query_catalog`.
@@ -48,7 +48,7 @@ Both were already present in 0.5.0.
 **Start a fresh rename review.** MCP 0.5.0 could confirm a plan
 that missed [another caller](#why-did-rename-stop-with-no-candidates).
 For edits made with 0.4.0, check [computed dependencies](#when-a-dependency-is-outside-the-proposed-edits)
-too. If you use the VS Code extension, update it separately to 0.7.3.
+too. If you use the VS Code extension, update it separately to 0.8.0.
 Don't use a proposal from an older tool to get around a refusal.
 
 **Coming from 0.3.4?** Stop the server before replacing the package.
@@ -495,7 +495,7 @@ If you change `bay` to `dock` in one app and in the template, the other
 app still supplies `bay`. Its column goes blank.
 
 MCP 0.5.0 can propose that edit and confirm it on recheck.
-MCP 0.5.1 can refuse it with `shared-template-targets` and
+Since 0.5.1, MCP can refuse it with `shared-template-targets` and
 `candidateCount: 0`. There's no second occurrence of `bay` to point
 to in the template. Both apps render the same line.
 
@@ -509,7 +509,7 @@ plan. The refusal doesn't give you a rename across apps.
 or reviewed shipments. Only reviewed shipments have `tracking`.
 Ask to rename `Reviewed.tracking` to `trackKey` at its TypeScript
 declaration. MCP 0.5.0 can report `no-aurelia-references` even though
-the template reads the field. In 0.5.1, the selection can be `exact`
+the template reads the field. Since 0.5.1, the selection can be `exact`
 with `open` coverage and **one candidate**: `${item.tracking}`.
 That's a place to inspect, not an instruction to replace it. A
 nullable read such as `${maybe?.label}` can also stop a rename.
@@ -761,7 +761,7 @@ compare it with RC.2. Look for `let-underscores` **and**
 20 is a ceiling: a byte limit can end the page sooner. Adding up
 filtered results can double-count the same finding.
 
-Start a session in the sample's `store` directory with MCP 0.5.1
+Start a session in the sample's `store` directory with MCP 0.5.2
 installed locally:
 
 ```sh
@@ -841,7 +841,7 @@ Use `aurelia_read_guidance` with **either** a returned `patternId`
 your app's workspace. After adapting a Pattern, use `aurelia_check` on
 the actual project; `support.followUp` is guidance, not an autofix.
 
-Check **Docs source** and `cautions` before using a snippet. MCP 0.5.1
+Check **Docs source** and `cautions` before using a snippet. MCP 0.5.2
 bundles the [RC.2 guides](../docs-source.json). Neither `frameworkProfile`
 nor `compareTo` changes that revision. The linked site may show a
 different page. For example, the server can return a guide to

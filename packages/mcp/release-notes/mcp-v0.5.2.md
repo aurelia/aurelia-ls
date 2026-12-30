@@ -51,17 +51,15 @@ Stop the old server. Use Node.js `>=22.13 <25` and a stable TypeScript API
 the workspace instead. Run `npm init -y` and
 `npm install --save-dev typescript@6.0.3` there first.
 
-Put the 0.5.2 archive in the installation directory, then run:
-
 ```sh
-npm install --save-dev ./aurelia-ls-mcp-0.5.2.tgz
+npm install --save-dev https://github.com/aurelia/aurelia-ls/releases/download/mcp-v0.5.2/aurelia-ls-mcp-0.5.2.tgz
 node -p "require.resolve('@aurelia-ls/mcp/au-mcp.js')"
 ```
 
 **MCP client:** set the command to `node` and pass the printed path as
 one argument. Restart the server and refresh the client’s tools. See
 the [client guides](../docs/providers/README.md#choose-a-path-you-trust)
-for settings, but use the archive above for 0.5.2.
+for settings.
 
 Call `aurelia_map` with `view: "projects"` and the absolute path to the
 app or monorepo as `workspaceRoot`. Choose the project by directory and

@@ -4,17 +4,20 @@ Follow a binding from HTML into JavaScript or TypeScript, or start with a
 component and find the templates that use it. The VS Code extension and
 the local MCP server for coding agents share the same analyzer.
 
-[Install the VS Code extension (0.7.3)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.5.1)](packages/mcp/README.md#install-the-published-release) · [Try the CLI](packages/mcp/README.md#try-the-cli) · [What’s new](CHANGELOG.md)
+[Install the VS Code extension (0.8.0)](https://marketplace.visualstudio.com/items?itemName=AureliaEffect.aurelia-2) · [Set up MCP (0.5.2)](packages/mcp/README.md#install-the-published-release) · [Try the CLI](packages/mcp/README.md#try-the-cli) · [What’s new](CHANGELOG.md)
 
 ## In your own app
 
 - **VS Code:** On a custom element tag, press **F12** to open its class
   or **Shift+F12** to find its uses. Hover over a bound attribute to see
-  which way the value flows.
+  which way the value flows. If you see **Name match:** or **Possible:**
+  first, that's a [temporary preview](packages/vscode/README.md#hover)
+  from nearby code.
 - **MCP:** [Connect your client](packages/mcp/docs/providers/README.md)
   and ask your agent to [trace a binding](packages/mcp/README.md#ask-about-a-binding).
-  `aurelia_map` shows which class each tag uses. `aurelia_explain` tells
-  you whether the caller inherits the default binding mode or overrides it.
+  Find the tag with `aurelia_map`. On the bound attribute, `aurelia_explain`
+  can tell you whether the caller inherits the default binding mode
+  or overrides it.
 
 VS Code sees unsaved edits. The [MCP server](packages/mcp/README.md) and
 CLI read saved files without editing them or running your app.

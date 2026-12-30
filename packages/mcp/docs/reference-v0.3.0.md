@@ -1,6 +1,6 @@
 # Aurelia MCP 0.3.0 Protocol Reference
 
-This page covers the 19 query tools. With [MCP 0.5.1](../README.md#install-the-published-release),
+This page covers the 19 query tools. With [MCP 0.5.2](../README.md#install-the-published-release),
 start the server with `--expert` after the script path. Without it,
 you get the [eight default tasks](task-comparison.md), with different
 names and selectors.
@@ -35,7 +35,7 @@ not the compiler invoked by the build or the provider used by an editor:
 
 ## Tool Index
 
-MCP 0.5.1 retains the 19 tool names from 0.3.0.
+MCP 0.5.2 retains the 19 tool names from 0.3.0.
 
 | Area | Tools |
 |---|---|
@@ -490,7 +490,7 @@ minimum analysis depth, runtime boundary, selector support, paging, detail,
 batching, and continuation affordances. It does not accept `workspaceRoot` or
 create a managed session.
 
-MCP 0.5.0 and 0.5.1 have 92 query kinds. The addition since 0.4.0 is
+MCP 0.5.x has 92 query kinds. The addition since 0.4.0 is
 [`navigation-context`](#inspect-current-route-context).
 The 0.4.0 catalog has 91.
 

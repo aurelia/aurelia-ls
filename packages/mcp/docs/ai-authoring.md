@@ -6,7 +6,7 @@ analyzer for every edit. Put the relevant lines in a workspace rule file
 such as `AGENTS.md` or `CLAUDE.md`. Don't give an agent both sets of tool
 names or ask it to configure a second server automatically.
 
-**Upgrading from 0.4.0 or 0.5.0?** Keep the same menu. Restart the server
+**Upgrading from 0.4.0, 0.5.0 or 0.5.1?** Keep the same menu. Restart the server
 and [verify the connected client](providers/README.md#upgrade-an-existing-connection).
 If you still use 0.3.4, keep the query block. Replace it if you switch
 to tasks: an instruction to start with `aurelia_pattern_menu` won't

@@ -7,7 +7,7 @@ of the app itself.
 
 ## Connect the published server
 
-With [Aurelia MCP 0.5.1](../../README.md#install-the-published-release),
+With [Aurelia MCP 0.5.2](../../README.md#install-the-published-release),
 this example allows the [project check](README.md#verify-the-checker)
 and [binding review](../../../../docs/agent-workflows.md).
 `aurelia_rename` can list references or propose edits. It doesn't apply
