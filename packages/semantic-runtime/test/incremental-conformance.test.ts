@@ -74,16 +74,18 @@ describe('incremental production conformance', () => {
       'local-templates-app': [ComputationChildTransitionKind.Carried],
       'secondary-host': [ComputationChildTransitionKind.Executed],
     });
-    const preTemplate = changed.trace.children.find((child) =>
-      child.locusKind === 'aurelia-app-analysis-phase'
-      && child.summary.includes('pre-template'));
-    expect(preTemplate).toBeDefined();
-    if (preTemplate == null) {
-      throw new Error('Expected the pre-template activation trace.');
+    // Both carried and freshly compiled families must still depend on the
+    // declaration writer and on the application that activated its resources.
+    const declarations = analysisPhaseChild(changed.trace.children, AureliaAppAnalysisPhase.Resource);
+    const preTemplate = analysisPhaseChild(changed.trace.children, AureliaAppAnalysisPhase.PreTemplate);
+    expect(declarations.transition).toBe(ComputationChildTransitionKind.Executed);
+    expect(declarations.dependencyChildIds).toEqual([]);
+    expect(preTemplate.resultDependencies).toBe(1);
+    expect(preTemplate.dependencyChildIds).toEqual([declarations.childId]);
+    const owners = [declarations.childId, preTemplate.childId].sort((a, b) => a.localeCompare(b));
+    for (const child of changedFamilies) {
+      expect(child.dependencyChildIds, child.summary).toEqual(owners);
     }
-    expect(changedFamilies.every((child) =>
-      child.dependencyChildIds.length === 1
-      && child.dependencyChildIds[0] === preTemplate.childId)).toBe(true);
     expect(analysisPhaseTransition(changed.trace.children, AureliaAppAnalysisPhase.TemplateRuntime))
       .toBe(ComputationChildTransitionKind.Executed);
     expect(analysisPhaseTransition(changed.trace.children, AureliaAppAnalysisPhase.PostTemplate))

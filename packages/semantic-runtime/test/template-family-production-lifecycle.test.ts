@@ -11,6 +11,7 @@ import {
 } from '../src/api/runtime.js';
 import {
   AureliaAppAnalysisPhase,
+  AureliaAppAnalysisPhaseLocus,
   type AureliaAppWorldProjectEmission,
 } from '../src/configuration/app-world-project-pass.js';
 import {
@@ -116,6 +117,7 @@ describe('production template-family lifecycle', () => {
     expect(appState.children.filter((child) =>
       child.locus.kind === 'aurelia-app-analysis-phase'
     ).map((child) => child.locus.reconciliationKey).sort()).toEqual([
+      JSON.stringify([project.projectKey, AureliaAppAnalysisPhase.Resource]),
       JSON.stringify([project.projectKey, AureliaAppAnalysisPhase.PostTemplate]),
       JSON.stringify([project.projectKey, AureliaAppAnalysisPhase.PreTemplate]),
       JSON.stringify([project.projectKey, AureliaAppAnalysisPhase.TemplateRuntime]),
@@ -966,22 +968,35 @@ describe('production template-family lifecycle', () => {
       throw new Error('Expected the item-card resource definition.');
     }
     const baselineState = currentAppState(runtime, baseline.project.projectKey);
-    const preTemplate = baselineState.children.find((child) =>
-      child.locus.kind === 'aurelia-app-analysis-phase'
-      && child.locus.reconciliationKey === JSON.stringify([
-        baseline.project.projectKey,
-        AureliaAppAnalysisPhase.PreTemplate,
-      ])
-    ) ?? null;
+    const requirePhase = (phase: AureliaAppAnalysisPhase) => {
+      const locus = new AureliaAppAnalysisPhaseLocus(baseline.project.projectKey, phase);
+      const state = baselineState.children.find((child) =>
+        child.locus.kind === locus.kind && child.locus.reconciliationKey === locus.reconciliationKey
+      );
+      if (state == null) {
+        throw new Error(`Expected the ${phase} child in the production app.`);
+      }
+      return state;
+    };
+    const declarations = requirePhase(AureliaAppAnalysisPhase.Resource);
+    const preTemplate = requirePhase(AureliaAppAnalysisPhase.PreTemplate);
     const baselineItemListFamily = requireFamilyChildState(
       runtime,
       baseline.project.projectKey,
       baselineItemList.familyOwnerHandle,
     );
-    expect(preTemplate).not.toBeNull();
+    // Activation consumes the complete declaration result; the family depends on the exact definition.
+    const definitionKey = computationProductDetailReadKey(itemCardDefinitionHandle);
+    expect(declarations.outputs).toContainEqual(expect.objectContaining({
+      readKey: definitionKey,
+      detailKind: ResourceProductDetails.Definition.detailKind,
+    }));
+    expect(preTemplate.resultDependencies).toContainEqual(expect.objectContaining({
+      producerChildId: declarations.childId,
+    }));
     expect(baselineItemListFamily.structuralDependencies).toContainEqual(expect.objectContaining({
-      readKey: computationProductDetailReadKey(itemCardDefinitionHandle),
-      producerChildId: preTemplate?.childId,
+      readKey: definitionKey,
+      producerChildId: declarations.childId,
     }));
     const baselineBindableRead = requireCompilerRead(
       baselineItemList,

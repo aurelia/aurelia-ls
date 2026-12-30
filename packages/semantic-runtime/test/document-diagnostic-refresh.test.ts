@@ -33,6 +33,7 @@ function board(dormant = false) {
     `@customElement({name:'${name.toLowerCase()}-panel',template}) export class ${name} { ${title} = 'Ready'; }`,
   ].join('\n');
   save('app.ts', entry(names));
+  save('util.ts', 'export const item = 1;');
   save('app.html', names.map(name => `<${name.toLowerCase()}-panel></${name.toLowerCase()}-panel>`).join(''));
   for (const name of names) {
     save(name.toLowerCase() + '.html', view);
@@ -123,24 +124,40 @@ test('a sibling prepared for a refresh but never requested does not keep priming
   } finally { await app.close(); }
 }, 60_000);
 
-test.each([false, true])('a script-first refresh can serve references only with a complete compiler selection (dormant: %s)', async dormant => {
+test.each([
+  { script: 'app.ts', dormant: false },
+  { script: 'app.ts', dormant: true },
+  { script: 'util.ts', dormant: false },
+  { script: 'util.ts', dormant: true },
+])('a $script-first refresh can serve references only with a complete runtime and compiler selection (dormant: $dormant)', async ({ script, dormant }) => {
   const app = board(dormant);
+  const paired = script === 'app.ts';
   const prepare = vi.spyOn(AureliaAppWorldProjectComputationService.prototype, 'prepare');
   try {
     await app.diagnostic('north.html');
     await app.diagnostic('south.html');
     app.breakLabel(true);
-    await app.diagnostic('app.ts');
+    // The paired script needs only app.html. An unpaired source has to
+    // prepare the full mounted runtime, including both previously read views.
+    expect((await app.diagnostic(script)).value).toMatchObject({ rows: [] });
+    expect(app.cache()?.authoringTemplateSourceFileCount).toBe(1);
+    expect(app.cache()?.runtimeTemplateFileCount).toBe(paired ? 1 : undefined);
     prepare.mockClear();
-    await app.diagnostic('north.html');
-    await app.diagnostic('south.html');
+    expect((await app.diagnostic('north.html')).value).toMatchObject({
+      rows: [{ diagnosticKind: 'missing-expression-member', source: { path: 'north.html', start: 5, end: 10 } }],
+    });
+    expect(app.cache()?.runtimeTemplateFileCount).toBe(paired ? 3 : undefined);
+    expect(prepare).toHaveBeenCalledTimes(paired ? 1 : 0);
+    prepare.mockClear();
+    expect((await app.diagnostic('south.html')).value).toMatchObject({ rows: [] });
     expect(prepare).not.toHaveBeenCalled();
     app.breakLabel(false);
-    await app.diagnostic('app.ts');
+    expect((await app.diagnostic(script)).value).toMatchObject({ rows: [] });
+    expect(app.cache()?.runtimeTemplateFileCount).toBe(paired ? 1 : undefined);
     prepare.mockClear();
     const paths = await app.references();
-    expect(paths).toContain('north.html');
-    expect(paths.includes('extra.html')).toBe(dormant);
-    expect(prepare).toHaveBeenCalledTimes(dormant ? 1 : 0);
+    expect(paths).toEqual(dormant ? ['extra.html', 'north.html', 'north.ts'] : ['north.html', 'north.ts']);
+    expect(prepare).toHaveBeenCalledTimes(paired || dormant ? 1 : 0);
+    expect(app.cache()?.authoringTemplateSourceFileCount).toBe(paired || dormant ? 0 : 1);
   } finally { prepare.mockRestore(); await app.close(); }
 }, 60_000);

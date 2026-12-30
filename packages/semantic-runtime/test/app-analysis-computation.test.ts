@@ -456,8 +456,20 @@ describe('app analysis computation', () => {
     expect(after.types.checker).toBe(before.types.checker);
     expect(after.owner.checker).toBe(before.owner.checker);
     expect(after.result).toEqual(healthy);
-    expect(after.source.sourceFile).not.toBe(before.source.sourceFile);
-    for (const { types, owner, source } of [before, after]) {
+    // The evaluator can now share unchanged script syntax across an HTML edit.
+    expect(after.source.sourceFile === before.source.sourceFile).toBe(true);
+
+    // Also exercise a cold evaluator with warm checkers. Distinct nodes with the
+    // same text make a stale inverse map observable in either checker view.
+    expect(runtime.projectEvaluations.retireAll()).toBeGreaterThan(0);
+    sourceOverlay.write(templateFileName, readFileSync(templateFileName, 'utf8') + '\n\n');
+    projectInputAuthority.advance();
+    const cold = await read();
+    expect(cold.types.checker).toBe(after.types.checker);
+    expect(cold.owner.checker).toBe(after.owner.checker);
+    expect(cold.result).toEqual(healthy);
+    expect(cold.source.sourceFile === after.source.sourceFile).toBe(false);
+    for (const { types, owner, source } of [before, after, cold]) {
       for (const checkerView of [types, owner]) {
         expect(checkerView.readEvaluatedSourceFileByModuleKey(source.moduleKey) === source.sourceFile).toBe(true);
       }
@@ -468,7 +480,7 @@ describe('app analysis computation', () => {
     sourceOverlay.write(main, readFileSync(main, 'utf8').replace('    CreatedAttributePatternRegistration,', ''));
     projectInputAuthority.advance();
     const removed = await read();
-    expect(removed.types.checker).not.toBe(after.types.checker);
+    expect(removed.types.checker).not.toBe(cold.types.checker);
     expect(removed.result).toEqual({ ...healthy, created: false });
     runtime.retireWorkspaceIncarnation();
   }, 60_000);
